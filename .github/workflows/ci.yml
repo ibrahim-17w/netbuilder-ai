@@ -265,7 +265,14 @@ jobs:
       - name: Install engine dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pytest pyautogui pywinauto pillow pynput
+          # sidecar/requirements.txt is what the PyInstaller bundle ships;
+          # install from it so CI tests the pinned stack, not latest.
+          pip install -r sidecar/requirements.txt pytest pip-audit
+
+      # pip-audit fails the job when a pinned package has an advisory
+      # with a published fix, so a known-bad pin cannot ship quietly.
+      - name: Audit pinned engine dependencies
+        run: pip-audit -r sidecar/requirements.txt
 
       # The suite is file-isolated through sidecar/conftest.py, so a shared
       # working tree is safe. Some tests are platform-dependent (the Windows
@@ -293,7 +300,8 @@ jobs:
       - name: Install engine dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pytest pyautogui pywinauto pillow pynput
+          # Same pinned stack as the bundle (see sidecar/requirements.txt).
+          pip install -r sidecar/requirements.txt pytest
 
       - name: Test suite
         working-directory: sidecar
