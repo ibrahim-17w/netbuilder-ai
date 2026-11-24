@@ -65,6 +65,19 @@ void main() {
       expect(CasualEnglish.normalize('2 ppl on wifi'), contains('2 people'));
     });
 
+    test('network shorthand and contractions survive normalization', () {
+      final n = CasualEnglish.normalize(
+        "i'd spin up 2 rtrs and 1 sw, can't reach the srv",
+      );
+      expect(n, contains('2 routers'));
+      expect(n, contains('1 switch'));
+      expect(n, contains('cannot reach'));
+      expect(
+        CasualEnglish.canonical('the pc cannot reach the server'),
+        contains('no connectivity'),
+      );
+    });
+
     test('hedges and softeners never become plan words', () {
       // The sentence carries tone, the plan carries a count.
       expect(CasualEnglish.normalize('honestly just 2 routers'), '2 routers');

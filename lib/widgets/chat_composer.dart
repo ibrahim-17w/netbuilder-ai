@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/chat_message.dart';
+import '../services/bidi_text.dart';
 import '../services/settings_service.dart';
 import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
@@ -324,78 +325,90 @@ class ChatComposer extends StatelessWidget {
                         // below), because on Android it used to replace the
                         // Return key with Send - so a multi-line brief could
                         // not be written on a phone at all.
-                        child: CallbackShortcuts(
-                          bindings: <ShortcutActivator, VoidCallback>{
-                            const SingleActivator(LogicalKeyboardKey.enter):
-                                onSend,
-                            const SingleActivator(
-                              LogicalKeyboardKey.numpadEnter,
-                            ): onSend,
-                          },
-                          child: TextField(
-                            controller: input,
-                            focusNode: focusNode,
-                            // NEVER DISABLED WHILE THE ASSISTANT ANSWERS. The box
-                            // used to lock the moment a turn started, so a thought
-                            // that arrived mid-answer had to be remembered by the
-                            // user instead of written down. A disabled field also
-                            // swallows the caret and the Android keyboard, which
-                            // reads as "the app is broken" rather than "busy".
-                            autofocus: true,
-                            minLines: 1,
-                            // A phone gets fewer visible lines: six rows plus
-                            // the chips and the keyboard left the transcript
-                            // with almost nothing. A landscape phone gets two:
-                            // a long restored draft otherwise grew the box
-                            // until the opening screen overflowed. The text
-                            // still scrolls inside the field.
-                            maxLines: shortScreen
-                                ? 2
-                                : narrow
-                                ? 4
-                                : 6,
-                            // On a touch platform the IME action key inserts a
-                            // newline: Android used to replace Return with Send,
-                            // so a multi-line brief could not be written. A
-                            // desktop keyboard keeps Send, because there Enter
-                            // is the shortcut above and the action only backs
-                            // the synthetic submit path.
-                            textInputAction: mobile
-                                ? TextInputAction.newline
-                                : TextInputAction.send,
-                            // Keep the caret clear of the keyboard when the
-                            // field scrolls into view.
-                            scrollPadding: EdgeInsets.fromLTRB(
-                              20,
-                              20,
-                              20,
-                              mobile ? 96 : 20,
+                        child: ValueListenableBuilder<TextEditingValue>(
+                          valueListenable: input,
+                          // The app's chrome stays LTR; the field follows the
+                          // sentence being typed, so an Arabic brief gets a
+                          // right-aligned caret and an English one stays LTR.
+                          builder: (context, value, child) => Directionality(
+                            textDirection: BidiText.isRtl(value.text)
+                                ? TextDirection.rtl
+                                : TextDirection.ltr,
+                            child: child!,
+                          ),
+                          child: CallbackShortcuts(
+                            bindings: <ShortcutActivator, VoidCallback>{
+                              const SingleActivator(LogicalKeyboardKey.enter):
+                                  onSend,
+                              const SingleActivator(
+                                LogicalKeyboardKey.numpadEnter,
+                              ): onSend,
+                            },
+                            child: TextField(
+                              controller: input,
+                              focusNode: focusNode,
+                              // NEVER DISABLED WHILE THE ASSISTANT ANSWERS. The box
+                              // used to lock the moment a turn started, so a thought
+                              // that arrived mid-answer had to be remembered by the
+                              // user instead of written down. A disabled field also
+                              // swallows the caret and the Android keyboard, which
+                              // reads as "the app is broken" rather than "busy".
+                              autofocus: true,
+                              minLines: 1,
+                              // A phone gets fewer visible lines: six rows plus
+                              // the chips and the keyboard left the transcript
+                              // with almost nothing. A landscape phone gets two:
+                              // a long restored draft otherwise grew the box
+                              // until the opening screen overflowed. The text
+                              // still scrolls inside the field.
+                              maxLines: shortScreen
+                                  ? 2
+                                  : narrow
+                                  ? 4
+                                  : 6,
+                              // On a touch platform the IME action key inserts a
+                              // newline: Android used to replace Return with Send,
+                              // so a multi-line brief could not be written. A
+                              // desktop keyboard keeps Send, because there Enter
+                              // is the shortcut above and the action only backs
+                              // the synthetic submit path.
+                              textInputAction: mobile
+                                  ? TextInputAction.newline
+                                  : TextInputAction.send,
+                              // Keep the caret clear of the keyboard when the
+                              // field scrolls into view.
+                              scrollPadding: EdgeInsets.fromLTRB(
+                                20,
+                                20,
+                                20,
+                                mobile ? 96 : 20,
+                              ),
+                              decoration: InputDecoration(
+                                // labelText gives the field a real accessible
+                                // name; the hint teaches the shortcuts.
+                                labelText: 'Message',
+                                // An invitation, not a manual: the old hint
+                                // described the box's mechanics. This one says
+                                // what the app is for and what it will do with
+                                // the sentence.
+                                hintText: narrow || mobile
+                                    ? 'Describe the lab you want, or ask me anything'
+                                    : 'Describe the lab you want, or ask me anything '
+                                          '(Enter sends - Shift+Enter = new line)',
+                                // The capsule IS the field's surface: the fill and
+                                // outline are removed so the input melts into it.
+                                filled: false,
+                                border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
+                              ),
+                              // An explicit submit action still sends: some IMEs
+                              // ignore the configured newline action, and the
+                              // test harness delivers one. A real Android Return
+                              // key sends newline (above), so this never turns
+                              // "skip line" back into "send".
+                              onSubmitted: (_) => onSend(),
                             ),
-                            decoration: InputDecoration(
-                              // labelText gives the field a real accessible
-                              // name; the hint teaches the shortcuts.
-                              labelText: 'Message',
-                              // An invitation, not a manual: the old hint
-                              // described the box's mechanics. This one says
-                              // what the app is for and what it will do with
-                              // the sentence.
-                              hintText: narrow || mobile
-                                  ? 'Describe the lab you want, or ask me anything'
-                                  : 'Describe the lab you want, or ask me anything '
-                                        '(Enter sends - Shift+Enter = new line)',
-                              // The capsule IS the field's surface: the fill and
-                              // outline are removed so the input melts into it.
-                              filled: false,
-                              border: InputBorder.none,
-                              enabledBorder: InputBorder.none,
-                              focusedBorder: InputBorder.none,
-                            ),
-                            // An explicit submit action still sends: some IMEs
-                            // ignore the configured newline action, and the
-                            // test harness delivers one. A real Android Return
-                            // key sends newline (above), so this never turns
-                            // "skip line" back into "send".
-                            onSubmitted: (_) => onSend(),
                           ),
                         ),
                       ),

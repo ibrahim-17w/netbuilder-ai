@@ -293,6 +293,7 @@ class BriefSlotPipeline {
           'pc',
           'computer',
           'workstation',
+          'hosts',
         ])) {
       pcCount = 1;
     }
@@ -595,7 +596,9 @@ class BriefSlotPipeline {
 
   static final _pcQty = RegExp(
     r'(?<![\d./])\b(\d+)\s*(?:(?:more|extra|additional|further)\s+)?'
-    r'(?:pcs?|computers?|workstations?)\b',
+    // Only the plural "hosts": singular "host" is also infrastructure
+    // wording ("a host route"), and counting it would invent a PC.
+    r'(?:pcs?|computers?|workstations?|hosts)\b',
   );
 
   static final _serverQty = RegExp(
@@ -1171,7 +1174,7 @@ class BriefSlotPipeline {
 
   static final RegExp _infraWords = RegExp(r'\brouters?\b|\bswitch(?:es)?\b');
   static final RegExp _anyBulkEndpoints = RegExp(
-    r'\b(?:[2-9]|\d{2,})\s*(?:pcs?|servers?|phones?|printers?|laptops?)\b',
+    r'\b(?:[2-9]|\d{2,})\s*(?:pcs?|servers?|phones?|printers?|laptops?|hosts)\b',
   );
   static const List<String> _wiredKindWords = [
     'pc',

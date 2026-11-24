@@ -63,6 +63,28 @@ void main() {
       // 'جهاز التوجيه' is a router, not a PC: the longer phrase wins.
       expect(NetworkIntent.bridgeBrief('جهاز التوجيه'), isNot(contains('pc')));
     });
+
+    test('dialect, dual and plural forms reach the same vocabulary', () {
+      final gulf = NetworkIntent.bridgeBrief(
+        'أبغى شبكة فيها راوترين وسويتشين و٨ أجهزة',
+      );
+      expect(gulf, contains('2 routers'));
+      expect(gulf, contains('2 switches'));
+      expect(gulf, contains('8 pcs'));
+
+      final egyptian = NetworkIntent.bridgeBrief('عايز ٣ سويتشات و٦ كمبيوترات');
+      expect(egyptian, contains('3 switches'));
+      expect(egyptian, contains('6 pcs'));
+
+      final levantine = NetworkIntent.bridgeBrief(
+        'محتاج راوتر و٢ سويتش و٤ أجهزة',
+      );
+      expect(levantine, contains('router'));
+      expect(levantine, contains('2 switch'));
+      expect(levantine, contains('4 pcs'));
+
+      expect(NetworkIntent.bridgeBrief('ما بدي dns'), contains('without dns'));
+    });
   });
 
   group('Arabic-only security brief', () {
@@ -303,6 +325,20 @@ LabAdmin2026.
       // The server sits on the first LAN (the one switch the brief put it on).
       final srv = PacketTracerAdapter.endpointIpConfig(intent, 'SRV1');
       expect(srv['gw'], '192.168.1.1');
+    });
+
+    test('"40 hosts" means 40 PCs, while "a host route" names none', () {
+      final hosts = NetworkIntent.parseSimple(
+        'hosts',
+        'small office with 1 router 1 switch and 40 hosts',
+      );
+      expect(hosts.nodes.where((n) => n.type == 'pc').length, 40);
+
+      final route = NetworkIntent.parseSimple(
+        'host-route',
+        '1 router and 1 switch with a host route',
+      );
+      expect(route.nodes.where((n) => n.type == 'pc').length, 0);
     });
 
     test('one router with three switches gives each LAN its own subnet', () {

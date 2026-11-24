@@ -33,6 +33,7 @@ import '../services/ai_provider.dart';
 import '../services/assistant_voice.dart';
 import '../services/autopilot_service.dart';
 import '../services/attachment_ocr.dart';
+import '../services/bidi_text.dart';
 import '../services/build_guide.dart';
 import '../services/build_preflight.dart';
 import '../services/build_request_reader.dart';
@@ -9751,22 +9752,27 @@ class _ChatScreenState extends State<ChatScreen> {
                           if (message.text.trim().isNotEmpty)
                             // The bubble chooses the ink, so text and fill can
                             // never disagree (the invisible-text bug class).
-                            DefaultTextStyle(
-                              style:
-                                  (theme.textTheme.bodyMedium ??
-                                          const TextStyle())
-                                      .copyWith(color: ink, height: 1.5),
-                              // Headings, bullets, fenced code and tables
-                              // render as such; selection is kept so commands
-                              // can be copied.
-                              child: SelectionArea(
-                                child: ChatMarkdownView(
-                                  source: message.text,
-                                  // A `.pkt` path in the answer is a
-                                  // control: tap opens Packet Tracer when
-                                  // this machine has it, the built-in
-                                  // viewer when it does not.
-                                  onFilePathTap: _onPktPathTap,
+                            Directionality(
+                              textDirection: BidiText.isRtl(message.text)
+                                  ? TextDirection.rtl
+                                  : TextDirection.ltr,
+                              child: DefaultTextStyle(
+                                style:
+                                    (theme.textTheme.bodyMedium ??
+                                            const TextStyle())
+                                        .copyWith(color: ink, height: 1.5),
+                                // Headings, bullets, fenced code and tables
+                                // render as such; selection is kept so commands
+                                // can be copied.
+                                child: SelectionArea(
+                                  child: ChatMarkdownView(
+                                    source: message.text,
+                                    // A `.pkt` path in the answer is a
+                                    // control: tap opens Packet Tracer when
+                                    // this machine has it, the built-in
+                                    // viewer when it does not.
+                                    onFilePathTap: _onPktPathTap,
+                                  ),
                                 ),
                               ),
                             ),

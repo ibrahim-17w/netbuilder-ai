@@ -27,7 +27,7 @@ const List<DeviceKind> deviceKinds = [
     // Its own keyword, so 'wireless router' never reads as a plain AP (an AP
     // has no routing or NAT) - and no CLI either, because PT drives it from
     // the same GUI a home router has.
-    keywords: ['wireless router'],
+    keywords: ['wireless router', 'wifi router', 'wi-fi router'],
     models: ['Wireless Router-PT'],
     port: 'ethernet1',
   ),
@@ -40,7 +40,10 @@ const List<DeviceKind> deviceKinds = [
   ),
   DeviceKind(
     type: 'pc',
-    keywords: ['pc', 'workstation', 'desktop computer'],
+    // "Hosts" is how a brief often names its PCs. Only the plural is a
+    // keyword: the singular is also infrastructure wording ("a host route"),
+    // and a bare keyword would invent a PC there.
+    keywords: ['pc', 'workstation', 'desktop computer', 'desktop', 'hosts'],
     models: ['PC-PT'],
     port: 'f0',
     ipConfig: true,
@@ -427,6 +430,10 @@ const Map<String, int> numberWords = {
   'اربعون': 40,
   'خمسين': 50,
   'خمسون': 50,
+  'ميه': 100,
+  'مئه': 100,
+  'مائه': 100,
+  'الف': 1000,
 };
 
 /// Irregular plurals. "pcs" has no regular English plural, so the

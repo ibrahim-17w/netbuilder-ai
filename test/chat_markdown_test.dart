@@ -224,6 +224,22 @@ void main() {
     expect(find.textContaining('hello'), findsOneWidget);
   });
 
+  testWidgets('Arabic prose is RTL and a code block stays LTR', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: ChatMarkdownView(
+            source: 'مرحبا بالشبكة\n\n```\ninterface g0/0\n```\n',
+          ),
+        ),
+      ),
+    );
+    final paragraph = tester.element(find.text('مرحبا بالشبكة'));
+    expect(Directionality.of(paragraph), TextDirection.rtl);
+    final code = tester.widget<SelectableText>(find.byType(SelectableText));
+    expect(code.textDirection, TextDirection.ltr);
+  });
+
   testWidgets('tapping a link copies the address and says so', (tester) async {
     // The clipboard is a platform channel; the test binding has no plugin
     // for it, so stand one in. What is under test is the tap -> copy ->

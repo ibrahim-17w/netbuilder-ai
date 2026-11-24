@@ -53,6 +53,48 @@ class CasualEnglish {
     'bout': 'about',
     'tho': 'though',
     'til': 'until',
+    'thru': 'through',
+    'becuz': 'because',
+    // Contractions people type without the apostrophe, plus the ones the
+    // keyboard does not make easy. Whole-token matches only: "its" is left
+    // alone because the possessive is a real word.
+    "i'm": 'i am',
+    "i've": 'i have',
+    "i'd": 'i would',
+    "i'll": 'i will',
+    "you're": 'you are',
+    "you've": 'you have',
+    "we're": 'we are',
+    "we've": 'we have',
+    "they're": 'they are',
+    "they've": 'they have',
+    "can't": 'cannot',
+    "won't": 'will not',
+    "isn't": 'is not',
+    "aren't": 'are not',
+    "doesn't": 'does not',
+    "shouldn't": 'should not',
+    "couldn't": 'could not',
+    "wouldn't": 'would not',
+    "hasn't": 'has not',
+    "haven't": 'have not',
+    "didn't": 'did not',
+    "wasn't": 'was not',
+    "weren't": 'were not',
+    "what's": 'what is',
+    "that's": 'that is',
+    "let's": 'let us',
+    "y'all": 'you all',
+    // Networking shorthand. Device labels with digits (SW1, R2) are protected
+    // as data tokens before this table runs, so only the bare words fold.
+    'rtr': 'router',
+    'rtrs': 'routers',
+    'sw': 'switch',
+    'sws': 'switches',
+    'srv': 'server',
+    'srvs': 'servers',
+    'fw': 'firewall',
+    'fws': 'firewalls',
   };
 
   static const Map<String, String> _typos = {
@@ -79,6 +121,8 @@ class CasualEnglish {
     'servre': 'server', 'sevr': 'server', 'lapto': 'laptop',
     'printar': 'printer', 'firewal': 'firewall', 'vlaan': 'vlan',
     'ospff': 'ospf', 'gatewy': 'gateway', 'trnuk': 'trunk',
+    'netwrok': 'network', 'netwrk': 'network', 'newtork': 'network',
+    'netowrk': 'network', 'switche': 'switch',
   };
 
   static const List<String> _filler = [
@@ -305,6 +349,14 @@ class CasualEnglish {
     'no ip address': '169.254',
     'cable shows red': 'red link',
     'link shows red': 'red link',
+    // Every spelling below is a real trigger of the no-connectivity entry once
+    // it lands on the canonical phrase; the contraction is already expanded by
+    // normalize() before canonical() runs.
+    'cannot reach': 'no connectivity',
+    'cannot connect': 'no connectivity',
+    'no connection': 'no connectivity',
+    'does not connect': 'no connectivity',
+    'will not connect': 'no connectivity',
     // The wireless triggers carry the article ('connect to the wifi');
     // re-adding it keeps both spellings routing after the fold above.
     'connect to wifi': 'connect to the wifi',
