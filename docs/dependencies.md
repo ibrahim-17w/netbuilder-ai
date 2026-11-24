@@ -35,6 +35,29 @@ Adding `share_plus` 13 then fails because `package_info_plus` 9 pins `win32` 5.
 Keeping secure storage 10 also pins `win32` 5. There is no honest single-package
 order that resolves; the group has to move together.
 
+### Verified resolvable on Flutter 3.44 / Dart 3.12 (2026-11-24)
+
+Moving all four in one `flutter pub get` **does** resolve - `win32` 5.15.0 ->
+6.4.0, `windows_file_picker` 2.0.2 added, 18 dependencies changed, no
+`dependency_overrides`. The resolver is settled; the code migration is the
+work:
+
+- `FilePicker.platform` no longer exists; the API is top-level
+  (`FilePicker.pickFiles(...)`). 16 call sites: `chat_screen`, `import_screen`,
+  `memory_screen`, `pkt_files_screen`, `project_package_actions`,
+  `settings_screen`, `capability_registry`, `pkt_export_service`.
+- `pickFiles` returns `List<PlatformFile>` directly, so the `.files` unwrap
+  goes away, and `allowMultiple` is gone: single vs multi is which method you
+  call.
+- `withData` is gone; read through `PlatformFile.readAsBytes()`.
+- `saveFile` requires `bytes` and returns a `Uri`, so all 4 callers that treated
+  the result as a filesystem path have to change.
+
+That is the same 20-call-site surface the safe order below already asks for,
+which is why it is a dependency-only PR. The native dialogs cannot be exercised
+by `flutter test`, so it still lands with the Windows release, Android debug and
+packaged-launch smoke tests.
+
 ### Safe order
 
 1. Ship the v10 secure-storage build and let users open it at least once. That
