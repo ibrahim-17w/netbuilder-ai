@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/models/chat_message.dart';
 import 'package:net_builder/screens/chat_screen.dart';
+import 'package:net_builder/screens/pkt_files_screen.dart';
 import 'package:net_builder/services/memory_service.dart';
 import 'package:net_builder/services/settings_service.dart';
 import 'package:net_builder/widgets/action_hub.dart';
@@ -115,6 +116,36 @@ void _watchLayoutErrors(WidgetTester tester) {
   addTearDown(() => FlutterError.onError = previous);
 }
 
+/// The saved-network (.pkt file) screen. It reaches for the engine only from
+/// its buttons, so it mounts with no providers - which is also how the shell
+/// boots it before anything has answered.
+Widget _saved() => const MaterialApp(
+  home: Scaffold(body: PktFilesScreen(initialProject: 'lab')),
+);
+
+Future<Object?> _sizeSaved(
+  WidgetTester tester,
+  Size size, {
+  double textScale = 1.0,
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  _watchLayoutErrors(tester);
+  await tester.pumpWidget(
+    MediaQuery(
+      data: MediaQueryData(
+        size: size,
+        textScaler: TextScaler.linear(textScale),
+      ),
+      child: _saved(),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return tester.takeException();
+}
+
 void main() {
   group('the chat survives a small window', () {
     testWidgets('320x568 at normal text', (tester) async {
@@ -127,6 +158,22 @@ void main() {
 
     testWidgets('640x360 landscape', (tester) async {
       expect(await _size(tester, const Size(640, 360)), isNull);
+    });
+  });
+
+  group('the saved-network screen survives a small window', () {
+    // The chat above is checked at 1.5x; this one at the 1.3x step Android's
+    // "large" setting actually produces, with the long engine message and the
+    // path field both on screen.
+    testWidgets('360x640 at 1.3x text', (tester) async {
+      expect(
+        await _sizeSaved(tester, const Size(360, 640), textScale: 1.3),
+        isNull,
+      );
+    });
+
+    testWidgets('320x568 at normal text', (tester) async {
+      expect(await _sizeSaved(tester, const Size(320, 568)), isNull);
     });
   });
 
