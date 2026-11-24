@@ -55,8 +55,12 @@ void main() {
     expect(find.text('Understood'), findsOneWidget);
     expect(find.text('2 routers'), findsOneWidget);
     expect(find.text('4 switches'), findsOneWidget);
-    // The parser says how sure it is, in numbers.
-    expect(find.textContaining('%'), findsWidgets);
+    // The card states the concrete counts it could check, not a heuristic
+    // confidence percentage (those were removed on purpose).
+    expect(
+      find.textContaining('extracted requirements satisfied in plan'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('a sized brief shows its VLANs and its open questions', (

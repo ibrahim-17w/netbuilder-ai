@@ -97,10 +97,12 @@ class CasualEnglish {
     'so yeah',
     'ok so',
     // Hedges and softeners. They carry tone, never a plan meaning: "honestly
-    // just 2 routers actually" and "2 routers" must read the same, or the
-    // parse answers the politeness instead of the request.
+    // just 2 routers" and "2 routers" must read the same, or the parse
+    // answers the politeness instead of the request. "actually" is NOT one
+    // of these: it is a correction marker ("actually 8 pcs") that both the
+    // count-correction reader and the tentative gate key on, so stripping it
+    // turned a correction into a fresh request.
     'honestly',
-    'actually',
     'literally',
     'pretty much',
     'kind of',

@@ -23,6 +23,11 @@ class ChatComposer extends StatelessWidget {
   final List<ChatImage> pending;
   final Widget? skillMenu;
   final Widget? planPrompt;
+
+  /// The network the conversation is standing on, in one quiet line above
+  /// the box. Empty when nothing is planned yet. It keeps "build it" from
+  /// feeling like a guess about which lab.
+  final String standing;
   final VoidCallback onSend;
   final VoidCallback onCancelGeneration;
   final VoidCallback onOpenTools;
@@ -54,6 +59,7 @@ class ChatComposer extends StatelessWidget {
     required this.onPaste,
     this.skillMenu,
     this.planPrompt,
+    this.standing = '',
     this.canCancelWhileBusy = true,
   });
 
@@ -189,6 +195,37 @@ class ChatComposer extends StatelessWidget {
                         ),
                         onDeleted: () => onRemovePending(image),
                       ),
+                  ],
+                ),
+              ),
+            // WHAT THE CONVERSATION IS STANDING ON. One muted line, not a
+            // card: the lab is context for the sentence being typed, and a
+            // chat that has a plan should say so where the next message is
+            // written. Hidden on a landscape phone and while the keyboard is
+            // open, where the transcript needs the rows more.
+            if (standing.isNotEmpty && !shortScreen && !keyboardOpen)
+              Padding(
+                key: const ValueKey('composer-standing-lab'),
+                padding: const EdgeInsets.fromLTRB(6, 0, 6, 4),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.hub_outlined,
+                      size: 13,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        standing,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),

@@ -7280,10 +7280,17 @@ class _ChatScreenState extends State<ChatScreen> {
       // conversation turns into a form.
       clarifyingQuestions: const [],
     );
-    // The advice branch already closes with its own "nothing changed" line,
-    // and the scope decline speaks for itself; every other branch gets the
-    // guarantee, so no exploring answer ever leaves it implied.
-    final body = reply.intent == 'advice' || reply.intent == 'offtopic'
+    // EVERY exploring answer carries the guarantee unless it already says
+    // it. Advice used to be exempt on the assumption that its closing line
+    // said "nothing changed" - but an advice answer with no plan to offer
+    // has no closing line at all, so a what-if about scale could leave the
+    // user unsure whether the lab had moved. Only a decline (which speaks
+    // for itself) and an answer already saying it may skip the line.
+    final alreadySaysIt = RegExp(
+      r'nothing (?:in your lab |in the plan )?changed',
+      caseSensitive: false,
+    ).hasMatch(reply.text);
+    final body = reply.intent == 'offtopic' || alreadySaysIt
         ? reply.text
         : '${reply.text}$_exploringTail';
     if (!mounted) return;
@@ -7307,12 +7314,9 @@ class _ChatScreenState extends State<ChatScreen> {
       actions: const [],
     );
     _state.observe(answer);
-    final store = _memory;
-    if (store != null && store.ready) {
-      try {
-        await store.setSessionState(_conversation, _state.encode());
-      } catch (_) {}
-    }
+    // Reveal FIRST, persist after: a stored write can take a moment, and a
+    // blank turn sitting under the question while it finishes is the app
+    // looking stuck. The answer is already computed; let it start typing.
     _revealAnswer(
       turn,
       body,
@@ -7327,6 +7331,12 @@ class _ChatScreenState extends State<ChatScreen> {
         await _refreshConversations();
       },
     );
+    final store = _memory;
+    if (store != null && store.ready) {
+      try {
+        await store.setSessionState(_conversation, _state.encode());
+      } catch (_) {}
+    }
   }
 
   void _reportConversationPersistenceIssue({
@@ -11280,7 +11290,23 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ],
           ),
-          if (chooseDesignFirst)
+          if (expiredBuildCard)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, left: 26),
+              child: Text(
+                actionRevision == _lastIntent?.revision
+                    ? 'This card was written for plan rev $actionRevision, '
+                          'but the drawing has changed since. Ask me to build '
+                          'the current plan for a fresh card.'
+                    : 'This card was written for plan rev '
+                          '${actionRevision.isEmpty ? 'unknown' : actionRevision}'
+                          '; the plan is now rev '
+                          '${_lastIntent?.revision ?? 'unknown'}. Ask me to '
+                          'build the current plan for a fresh card.',
+                style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+              ),
+            )
+          else if (chooseDesignFirst)
             Padding(
               padding: const EdgeInsets.only(top: 4, left: 26),
               child: Text(
@@ -12029,10 +12055,58 @@ class _ChatScreenState extends State<ChatScreen> {
     return b.toString();
   }
 
+  /// The network this conversation is standing on, in one quiet line above
+  /// the box: "Following: 2 routers · 4 switches · 10 PCs".
+  String _standingLabLine() {
+    final plan = _lastIntent;
+    if (plan == null || plan.nodes.isEmpty) return '';
+    final counts = <String, int>{};
+    for (final node in plan.nodes) {
+      counts.update(node.type, (value) => value + 1, ifAbsent: () => 1);
+    }
+    const order = <String>[
+      'router',
+      'wireless-router',
+      'switch',
+      'wireless',
+      'firewall',
+      'server',
+      'pc',
+      'laptop',
+      'tablet',
+      'phone',
+      'printer',
+    ];
+    const labels = <String, String>{
+      'router': 'router',
+      'wireless-router': 'wireless router',
+      'switch': 'switch',
+      'wireless': 'AP',
+      'firewall': 'firewall',
+      'server': 'server',
+      'pc': 'PC',
+      'laptop': 'laptop',
+      'tablet': 'tablet',
+      'phone': 'phone',
+      'printer': 'printer',
+    };
+    final parts = <String>[
+      for (final type in order)
+        if ((counts[type] ?? 0) > 0)
+          HumanLanguage.count(counts[type]!, labels[type]!),
+      for (final entry in counts.entries)
+        if (!labels.containsKey(entry.key))
+          HumanLanguage.count(entry.value, entry.key),
+    ];
+    if (parts.isEmpty) return '';
+    return 'Following: ${parts.join(' · ')}';
+  }
+
   Widget _composer() {
     final scheme = Theme.of(context).colorScheme;
     return ChatComposer(
       busy: _busy,
+      standing: _standingLabLine(),
       canCancelWhileBusy:
           _activeRequestSnapshotPendingToken == null ||
           _generation.isCurrent(_activeRequestSnapshotPendingToken!),

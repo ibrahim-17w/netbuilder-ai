@@ -82,15 +82,33 @@ class _RequestOutcomeCardState extends State<RequestOutcomeCard> {
           coverage?.forRequirement(fact.id)?.planning ==
           PlanningStatus.satisfied,
     );
-    final issues = <String, String>{
-      for (final issue in request.issues) issue.id: issue.message,
-      for (final issue in widget.outcome.clarifications)
-        issue.id: issue.message,
-      for (final fragment in request.unresolvedFragments)
-        fragment.id: fragment.text,
-      for (final question in request.pendingQuestions)
-        question.id: question.prompt,
-    };
+    // One row per open item. A diagnostic is repeated ABOVE in the answer
+    // itself, so the card labels the action and keeps the full sentence in a
+    // tooltip; a clarification or a pending question is the thing the user
+    // must read and answer, so it is shown whole.
+    final issues = <({String id, String text, String label})>[];
+    final seenIssues = <String>{};
+    void addIssue(String id, String text, String label) {
+      // The coordinator can carry one finding as both an issue and a
+      // clarification. The card is a short list of what to answer, not a
+      // place to say the same sentence twice.
+      final key = text.trim().toLowerCase();
+      if (key.isEmpty || !seenIssues.add(key)) return;
+      issues.add((id: id, text: text, label: label));
+    }
+
+    for (final issue in request.issues) {
+      addIssue(issue.id, issue.message, _issueLabel(issue.code, issue.kind));
+    }
+    for (final issue in widget.outcome.clarifications) {
+      addIssue(issue.id, issue.message, issue.message);
+    }
+    for (final fragment in request.unresolvedFragments) {
+      addIssue(fragment.id, fragment.text, fragment.text);
+    }
+    for (final question in request.pendingQuestions) {
+      addIssue(question.id, question.prompt, question.prompt);
+    }
     final changes = _changes(widget.outcome);
     final counts = <String, int>{};
     for (final node in plan?.nodes ?? <NetNode>[]) {
@@ -288,13 +306,16 @@ class _RequestOutcomeCardState extends State<RequestOutcomeCard> {
                   arabic ? 'بحاجة إلى توضيح:' : 'Need to resolve:',
                   style: theme.textTheme.labelMedium,
                 ),
-                for (final issue in issues.entries)
-                  TextButton(
-                    key: ValueKey('request-issue-${issue.key}'),
-                    onPressed: isCurrent && onReply != null
-                        ? () => onReply(issue.key, issue.value)
-                        : null,
-                    child: Text(issue.value),
+                for (final issue in issues)
+                  Tooltip(
+                    message: issue.text,
+                    child: TextButton(
+                      key: ValueKey('request-issue-${issue.id}'),
+                      onPressed: isCurrent && onReply != null
+                          ? () => onReply(issue.id, issue.text)
+                          : null,
+                      child: Text(issue.label),
+                    ),
                   ),
               ] else if (plan?.questions.isNotEmpty == true) ...[
                 const SizedBox(height: AppTheme.s6),
@@ -344,6 +365,33 @@ class _RequestOutcomeCardState extends State<RequestOutcomeCard> {
       ),
     );
   }
+
+  /// The button on a diagnostic issue names what the user can DO about it.
+  /// The full sentence stays available as the tooltip and as the reply seed.
+  static String _issueLabel(String code, RequestIssueKind kind) =>
+      switch (code) {
+        'no_plan_for_requested_output' => 'Tell me what to build',
+        'device_not_found' => 'Name an existing device',
+        'device_name_ambiguous' => 'Pick one device',
+        'routing_replacement_source_missing' => 'Confirm the protocol change',
+        'router_total_requires_capacity_decision' =>
+          'Choose how to fit the routers',
+        'candidate_interpretation_disagreement' => 'Clarify the wording',
+        'requirement_history_conflict' => 'Resolve the conflicting requirement',
+        'requirement_conflict' => 'Resolve the conflict',
+        'invalid_requested_subnet' => 'Fix the subnet',
+        'unsupported_service_configuration' => 'Choose supported settings',
+        'missing_plan_identity' => 'Confirm the project',
+        'stale_base_revision' => 'Refresh the plan',
+        'stale_operation_identity' => 'Refresh the edit',
+        _ => switch (kind) {
+          RequestIssueKind.ambiguity => 'Pick one match',
+          RequestIssueKind.conflict => 'Resolve the conflict',
+          RequestIssueKind.invalid => 'Fix the value',
+          RequestIssueKind.unsupported => 'Choose a supported option',
+          RequestIssueKind.missingInput => 'Answer this',
+        },
+      };
 
   static String _unit(String type, int count) => switch (type) {
     'pc' => count == 1 ? 'PC' : 'PCs',

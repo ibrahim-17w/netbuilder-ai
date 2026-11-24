@@ -67,9 +67,12 @@ void main() {
 
     test('hedges and softeners never become plan words', () {
       // The sentence carries tone, the plan carries a count.
+      expect(CasualEnglish.normalize('honestly just 2 routers'), '2 routers');
+      // "actually" is a correction marker, not a hedge: the planner and the
+      // tentative gate both need to see it.
       expect(
         CasualEnglish.normalize('honestly just 2 routers actually'),
-        '2 routers',
+        '2 routers actually',
       );
       expect(
         CasualEnglish.normalize('if possible make it a tree'),
