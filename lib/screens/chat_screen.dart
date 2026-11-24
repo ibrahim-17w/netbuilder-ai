@@ -5942,27 +5942,17 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     final editInPlace = fileIntent == FileEditIntent.editExisting;
     final userTurn = _makeUserTurn(text, attachments);
+    // A question ABOUT the lab must not overwrite the turn that built it.
+    // `requestOutcomeJson` is the standing plan's identity, revision and
+    // requirements - exactly what a later "build it" merges against. Writing
+    // an answer-only reading over it made an advice turn look like a new plan
+    // turn and dropped those requirements, so the build command stopped
+    // resolving to the network the conversation had just agreed on. An advice
+    // turn therefore records nothing structured: the plan, its outcome and its
+    // requirements stay exactly as the committed turn wrote them, and the
+    // question itself is kept in the transcript like any other turn.
     if (_activeRequestToken == token && _activeRequestOutcome != null) {
       _state.requestOutcomeTurnCreatedAt = userTurn.createdAt;
-    } else if (!ScopeGate.isOffTopic(text) &&
-        (helpOnly || exploring || _wantsPreview.hasMatch(text))) {
-      final reading = RequestInterpretationAdapter.adapt(
-        originalText: text,
-        projectName: _lastIntent?.projectName ?? _conversation,
-        turnId: '$_conversation-${DateTime.now().microsecondsSinceEpoch}',
-        conversationId: _conversation,
-        projectId: _conversation,
-        basePlanRevision: _lastIntent?.revision ?? '',
-      ).copyWith(requirements: _currentRequirements);
-      _state
-        ..requestOutcomeJson = jsonEncode(
-          RequestOutcome(
-            interpretation: reading,
-            candidatePlan: _lastIntent,
-            disposition: RequestDisposition.answerOnly,
-          ).toJson(),
-        )
-        ..requestOutcomeTurnCreatedAt = userTurn.createdAt;
     }
     // LAYER 2: fold the new turn into the structured state before anything is
     // sent, so "what about its gateway?" is answerable from data rather than
