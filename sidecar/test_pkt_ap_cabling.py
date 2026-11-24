@@ -134,14 +134,29 @@ def test_the_generated_file_cables_the_ap_without_inventing_a_name(tmp_path):
          if "AccessPoint" in b and "<DEVICE>" in b),
         None)
     assert ap_block is not None, "the AP is not in the generated file"
-    ap_ports = pb.re.findall(
-        r"<PORT>\s*<TYPE>([^<]*)</TYPE>.*?</PORT>", ap_block, pb.re.S)
+    # Every <PORT> in the block, with its TYPE found wherever it sits. A real
+    # PORT block carries ACL/TIMEOUT fields ahead of <TYPE>, so anchoring the
+    # pattern on "<PORT><TYPE>" matched nothing.
+    ap_ports = [
+        type_match.group(1)
+        for block in pb.re.findall(r"<PORT>.*?</PORT>", ap_block, pb.re.S)
+        if (type_match := pb.re.search(r"<TYPE>([^<]*)</TYPE>", block))
+    ]
 
     # The AP end of the cable must be a port the AP block really has, by
     # position: the name comes from the manifest, the port from the template.
-    assert "FastEthernet0" in ports, (
-        f"the cable references {ports}, and none is the AP's Ethernet port")
-    assert len(ap_ports) >= 1, "the AP block has no ports at all"
+    # A repeater module's pins are labelled "Port N" by Packet Tracer - naming
+    # them after an interface family is exactly what made PT reject the file
+    # (see pkt_template_build.PORT_NUMBERED_KINDS). The switch end keeps its
+    # own FastEthernet name, so the pair is these two and nothing else.
+    assert "FastEthernet0/1" in ports, (
+        f"the cable references {ports}, and none is the switch's port")
+    assert "Port 0" in ports, (
+        f"the cable references {ports}, and none is the AP's copper port")
+    assert len(set(ports)) == 2, f"both ends name one port: {ports}"
+    assert ap_ports, "the AP block has no ports at all"
+    assert [t for t in ap_ports if "Ethernet" in t], (
+        f"the AP block declares no copper port, only {ap_ports}")
 
     invented = [p for p in pb.re.findall(r"<PORT>.*?</PORT>", xml, pb.re.S)
                 if "<NAME" in p]

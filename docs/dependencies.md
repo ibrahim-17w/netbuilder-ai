@@ -60,22 +60,32 @@ package names. The ubuntu job also runs
 `pip-audit -r sidecar/requirements.txt`, which fails the build when an
 advisory has a fixed version.
 
-## Known sidecar test failures (not dependency-related)
+## Sidecar suite status
 
-These fail identically on `pillow` 12.3.0 and 13.0.0, so the pin bump did not
-cause them and is not blocked on them. They are listed so the next run does
-not treat them as upgrade regressions:
+The suite is green: `635 passed, 1 skipped` on Windows with the pinned stack.
+Run it from a 3.12 virtualenv, matching the Python the CI sidecar jobs use
+(`uv venv --python 3.12 .venv`, then
+`uv pip install -r sidecar/requirements.txt pytest`).
 
-- `test_device_palette.py` (3 tests): a planner kind that should be reported
-  as `unsupported` comes back as `offline_only`, the offline palette has no
-  `bridge` entry, and the "rejects an unsupported kind" case trips
-  `pkt_builder`'s overwrite guard because the gitignored `sidecar/pkt_output/`
-  already holds a local `unsupported.pkt`; that last one only fails on a dirty
-  working tree, not in CI.
-- `test_pkt_ap_cabling.py`: the generated LINK block references
-  `FastEthernet0/1` and `Port 0` instead of the AP's Ethernet port.
-- `test_pkt_generator.py::test_harvest_adds_models_without_losing_existing_ones`:
-  the harvest scans 1 source where the test expects 2.
-- `test_reported_fixes.py` (2 tests): the mocked model endpoint answers
-  `HTTP 502` / `HTTP 400`, so the gateway error path runs instead of the
-  mocked response.
+The seven failures this file used to list were stale test expectations, not
+product defects, and they are fixed:
+
+- `test_device_palette.py` (3 tests) still treated `bridge` as unsupported
+  after it graduated to `OFFLINE_ONLY_DEVICE_KINDS` on 2026-11-14, when a
+  harvested `Bridge-PT` template made the offline build work. The offline
+  compile map gained `"bridge": "Bridge-PT"`, and the "no substitute" cases
+  moved to `repeater`, which is the kind that is still unsupported. The
+  overwrite-guard failure was the dirty-tree case, now prevented by the
+  per-test `NETBUILDER_PKT_DIR` in `conftest.py`.
+- `test_pkt_ap_cabling.py` asserted `FastEthernet0` for the AP end of the
+  cable. Packet Tracer labels a repeater module's pins `Port N`, and naming
+  them after an interface family is what made PT reject the file; the test now
+  asserts the switch end and the AP end separately. Its port scan anchored on
+  `<PORT><TYPE>`, which no real block matches because ACL fields come first.
+- `test_pkt_generator.py::test_harvest_adds_models_without_losing_existing_ones`
+  harvested one source while asserting two were scanned. It now harvests both
+  saves, which makes "an existing model survives" a real dedup check.
+- `test_reported_fixes.py` (2 tests) patched `urllib.request.urlopen`, but
+  `_llm_request` goes through `model_gateway` first, so the mock was never
+  reached and the test opened a real socket. They force the documented direct
+  fallback (`_llm_gateway_ready` -> False) before patching urlopen.

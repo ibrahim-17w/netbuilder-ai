@@ -529,7 +529,10 @@ class TestTemplateBuild:
         extra = tmp_path / "extra.pkt"
         extra.write_bytes(pkt_codec.encrypt_pkt(
             _sample_save().replace(b'model="2811"', b'model="1841"')))
-        result = tb.harvest_templates([str(extra)], str(library_dir))
+        # Harvest both: `first` repeats what the library already has, `extra`
+        # adds the 1841. Two sources scanned is what makes "an existing model
+        # survives" a real dedup check instead of a no-op.
+        result = tb.harvest_templates([str(first), str(extra)], str(library_dir))
         assert result["ok"] is True and result["scanned"] == 2
         assert any(key.startswith("1841") for key in result["added"])
         keys = {entry["key"] for entry in result["devices"]}

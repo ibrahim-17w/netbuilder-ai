@@ -35,6 +35,10 @@ def test_privacy_disable_wins_over_an_older_configuration(monkeypatch):
 
 def test_local_openai_repair_uses_selected_provider(monkeypatch):
     import urllib.request
+    # These two tests exercise the urllib transport, which is the documented
+    # fallback: the gateway answers first when it can carry the call, so the
+    # patched urlopen was never reached and the test hit a real socket.
+    monkeypatch.setattr(pt, '_llm_gateway_ready', lambda config: False)
     monkeypatch.setattr(pt, 'LLM', {**pt.LLM, 'configRevision': 0})
     pt.llm_configure(api_key='', model='local-model', enabled=True, provider='openai', base_url='http://localhost:1234/v1', revision=1)
     class Response:
@@ -51,6 +55,7 @@ def test_local_openai_repair_uses_selected_provider(monkeypatch):
 
 def test_inflight_response_is_discarded_after_privacy_change(monkeypatch):
     import urllib.request
+    monkeypatch.setattr(pt, '_llm_gateway_ready', lambda config: False)
     monkeypatch.setattr(pt, 'LLM', {**pt.LLM, 'configRevision': 0})
     pt.llm_configure(api_key='key', model='model', enabled=True, revision=1)
     class Response:

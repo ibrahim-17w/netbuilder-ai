@@ -219,7 +219,7 @@ def test_an_unknown_type_never_places_silently_as_a_router():
 
 
 def test_an_unsupported_planner_kind_is_skipped_not_substituted():
-    """A bridge must not become a router: no palette click happens at all."""
+    """An unsupported kind must not become a router: no click happens."""
     _reset_run_state()
     calls = []
 
@@ -239,7 +239,8 @@ def test_an_unsupported_planner_kind_is_skipped_not_substituted():
          patch.object(pt, "record_event"), \
          patch.object(pt, "log"):
         pt.place_nodes((0, 0, 1000, 700),
-                       [{"name": "B1", "type": "bridge", "model": "Bridge-PT"}],
+                       [{"name": "B1", "type": "repeater",
+                         "model": "Repeater-PT"}],
                        "test")
 
     assert not calls, calls
@@ -302,6 +303,7 @@ def test_offline_only_kinds_compile_from_real_templates():
     if not offline:
         pytest.skip("no offline-only kinds: every kind has a taught path")
     models = {
+        "bridge": "Bridge-PT",
         "hub": "Hub-PT",
         "sniffer": "Sniffer",
         "plc": "PLC-PT",
@@ -353,10 +355,10 @@ def test_the_seven_former_offline_kinds_compile_from_real_templates():
 
 def test_generate_rejects_an_unsupported_kind_without_substituting():
     plan = {"steps": [{"action": "create_nodes", "nodes": [
-        {"name": "B1", "type": "bridge", "model": "Bridge-PT"}]}]}
+        {"name": "R1", "type": "repeater", "model": "Repeater-PT"}]}]}
     with pytest.raises(pt.pkt_builder.BuildError) as caught:
         pt.pkt_generate(plan, project="unsupported", filename="unsupported")
-    assert "bridge" in str(caught.value)
+    assert "repeater" in str(caught.value)
     assert "Supported device types:" in str(caught.value)
     assert "No substitute" in str(caught.value)
 

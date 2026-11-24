@@ -31,6 +31,8 @@ migrate_working_dir/
 .pub-cache/
 .pub/
 /build/
+# Python virtualenv for the sidecar suite (see docs/dependencies.md)
+/.venv/
 /coverage/
 
 # Symbolication related
