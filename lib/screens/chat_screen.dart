@@ -3876,8 +3876,8 @@ class _ChatScreenState extends State<ChatScreen> {
       // "done".
       Map<String, dynamic>? audit;
       try {
-        final a = OnDevicePktBuilder.auditReport(
-          built.file.readAsBytesSync(),
+        final a = await OnDevicePktBuilder.auditReportInBackground(
+          await built.file.readAsBytes(),
           path: path,
           project: buildIdentity.projectId,
         );
@@ -11812,7 +11812,10 @@ class _ChatScreenState extends State<ChatScreen> {
             '${HumanLanguage.count(library.devices.length, 'device template')}: '
             '${(library.kinds.toList()..sort()).join(', ')}';
       });
-      final audit = OnDevicePktBuilder.audit(File(path).readAsBytesSync());
+      final audit = await OnDevicePktBuilder.auditInBackground(
+        await File(path).readAsBytes(),
+      );
+      if (!mounted) return;
       _appendSystem(
         '**Seed imported.** I can now build '
         '${audit.kinds.toList()..sort()}\n\n'

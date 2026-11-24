@@ -507,6 +507,19 @@ class OnDevicePktBuilder {
     );
   }
 
+  /// [audit] on a background isolate. Decrypting and parsing a save is linear
+  /// in device count, so running it on the UI isolate janks the screen for a
+  /// full-size lab. Same result, off the UI thread.
+  static Future<PktAudit> auditInBackground(Uint8List bytes) =>
+      Isolate.run(() => audit(bytes));
+
+  /// [auditReport] on a background isolate; see [auditInBackground].
+  static Future<Map<String, dynamic>> auditReportInBackground(
+    Uint8List bytes, {
+    String path = '',
+    String project = '',
+  }) => Isolate.run(() => auditReport(bytes, path: path, project: project));
+
   /// Read a built file back and describe it, using the same audit the
   /// verification step needs on either platform.
   static PktAudit audit(Uint8List bytes) {
