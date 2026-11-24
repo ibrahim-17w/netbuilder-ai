@@ -1180,7 +1180,7 @@ class _ChatScreenState extends State<ChatScreen> {
       }
       _scroll.animateTo(
         target,
-        duration: const Duration(milliseconds: 220),
+        duration: AppTheme.motionMedium,
         curve: Curves.easeOut,
       );
     });
@@ -9130,7 +9130,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (target != null) {
         Scrollable.ensureVisible(
           target,
-          duration: const Duration(milliseconds: 240),
+          duration: AppTheme.motionMedium,
           curve: Curves.easeOut,
           alignment: 0.05,
         );

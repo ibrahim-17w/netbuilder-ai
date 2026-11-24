@@ -202,7 +202,7 @@ class ChatComposer extends StatelessWidget {
                 final focused = focusNode.hasFocus;
                 return AnimatedContainer(
                   key: const ValueKey('composer-capsule'),
-                  duration: const Duration(milliseconds: 160),
+                  duration: AppTheme.motionFast,
                   curve: Curves.easeOut,
                   padding: const EdgeInsets.fromLTRB(4, 4, 6, 4),
                   decoration: BoxDecoration(
@@ -375,7 +375,7 @@ class ChatComposer extends StatelessWidget {
                         builder: (context, value, _) {
                           final hasText = value.text.trim().isNotEmpty;
                           return AnimatedContainer(
-                            duration: const Duration(milliseconds: 160),
+                            duration: AppTheme.motionFast,
                             curve: Curves.easeOut,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
