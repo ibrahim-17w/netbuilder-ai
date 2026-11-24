@@ -46,6 +46,12 @@ def isolated_learning_stores(tmp_path_factory, monkeypatch):
     # any test that generates a .pkt writes to it.
     monkeypatch.setenv("NETBUILDER_PKT_LEARNING",
                        str(root / "pkt_learning.json"))
+    # A generated save must never land in the repository.  The artifact
+    # directory is overridable (NETBUILDER_PKT_DIR) and a few tests already
+    # point it at tmp_path themselves; covering the rest here means a
+    # developer's leftover pkt_output/ can neither be inherited nor trip the
+    # overwrite guard that made test_device_palette fail on a dirty tree.
+    monkeypatch.setenv("NETBUILDER_PKT_DIR", str(root / "pkt_output"))
     try:
         import pkt_learning as pl
         pl.reset()
