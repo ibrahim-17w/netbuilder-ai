@@ -42,6 +42,17 @@ class CasualEnglish {
     'n': 'and',
     'nd': 'and',
     'abt': 'about',
+    // Speech that reaches the box faster than the spelling does. Each maps to
+    // a phrase the readers already parse, so a casual sentence lands on the
+    // same path as the formal one instead of falling through to the model.
+    'dunno': 'do not know',
+    'hafta': 'have to',
+    'oughta': 'ought to',
+    'gimme': 'give me',
+    'ppl': 'people',
+    'bout': 'about',
+    'tho': 'though',
+    'til': 'until',
   };
 
   static const Map<String, String> _typos = {
@@ -85,6 +96,19 @@ class CasualEnglish {
     'thank you',
     'so yeah',
     'ok so',
+    // Hedges and softeners. They carry tone, never a plan meaning: "honestly
+    // just 2 routers actually" and "2 routers" must read the same, or the
+    // parse answers the politeness instead of the request.
+    'honestly',
+    'actually',
+    'literally',
+    'pretty much',
+    'kind of',
+    'sort of',
+    'if possible',
+    'if you can',
+    'for me',
+    'for us',
   ];
 
   static final RegExp _dataToken = RegExp(r'[\d٠-٩۰-۹/@\\.:_+=-]');

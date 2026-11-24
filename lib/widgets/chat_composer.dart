@@ -338,9 +338,13 @@ class ChatComposer extends StatelessWidget {
                               // labelText gives the field a real accessible
                               // name; the hint teaches the shortcuts.
                               labelText: 'Message',
+                              // An invitation, not a manual: the old hint
+                              // described the box's mechanics. This one says
+                              // what the app is for and what it will do with
+                              // the sentence.
                               hintText: narrow || mobile
-                                  ? 'Ask a question, or describe what to do'
-                                  : 'Ask a question, or describe what to do '
+                                  ? 'Describe the lab you want, or ask me anything'
+                                  : 'Describe the lab you want, or ask me anything '
                                         '(Enter sends - Shift+Enter = new line)',
                               // The capsule IS the field's surface: the fill and
                               // outline are removed so the input melts into it.

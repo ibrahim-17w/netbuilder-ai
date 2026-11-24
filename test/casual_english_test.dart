@@ -51,6 +51,32 @@ void main() {
       expect(n, contains('2 routers'));
       expect(n, isNot(contains('other stuff')));
     });
+
+    test('expands the shorthand people actually type', () {
+      expect(
+        CasualEnglish.normalize('dunno what to do'),
+        contains('do not know'),
+      );
+      expect(
+        CasualEnglish.normalize('hafta be 2 routers'),
+        contains('have to'),
+      );
+      expect(CasualEnglish.normalize('gimme 2 switches'), contains('give me'));
+      expect(CasualEnglish.normalize('2 ppl on wifi'), contains('2 people'));
+    });
+
+    test('hedges and softeners never become plan words', () {
+      // The sentence carries tone, the plan carries a count.
+      expect(
+        CasualEnglish.normalize('honestly just 2 routers actually'),
+        '2 routers',
+      );
+      expect(
+        CasualEnglish.normalize('if possible make it a tree'),
+        'make it a tree',
+      );
+      expect(CasualEnglish.normalize('kind of a star for me'), 'a star');
+    });
   });
 
   group('canonical: full names and fault phrases to table tokens', () {
