@@ -39,10 +39,7 @@ void main() {
       'Design a campus with 4 switches and 12 PCs.',
     );
     expect(quantities.where((q) => q.distribution), isEmpty);
-    expect(
-      quantities.where((q) => q.kind == 'switch').single.value,
-      4,
-    );
+    expect(quantities.where((q) => q.kind == 'switch').single.value, 4);
     expect(quantities.where((q) => q.kind == 'pc').single.value, 12);
   });
 

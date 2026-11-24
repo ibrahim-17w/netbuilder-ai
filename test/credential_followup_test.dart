@@ -21,7 +21,10 @@ void main() {
       previous: standing,
       previousBrief: '1 router, 1 switch, 10 pcs and 1 AAA server',
       brief: 'AAA client name admin password Lab123',
-      parsed: NetworkIntent.parseSimple('campus', 'AAA client name admin password Lab123'),
+      parsed: NetworkIntent.parseSimple(
+        'campus',
+        'AAA client name admin password Lab123',
+      ),
       project: 'campus',
     );
 
@@ -45,7 +48,10 @@ void main() {
       previous: standing,
       previousBrief: 'brief',
       brief: 'AAA client name admin password Other123',
-      parsed: NetworkIntent.parseSimple('campus', 'AAA client name admin password Other123'),
+      parsed: NetworkIntent.parseSimple(
+        'campus',
+        'AAA client name admin password Other123',
+      ),
       project: 'campus',
     );
     final aaaNode = turn.plan.nodes.firstWhere(
@@ -64,10 +70,10 @@ void _countCorrectionNotFileEdit() {
       final standing = NetworkIntent.parseSimple(
         'enterprise',
         'Build the enterprise network for company Contoso. HQ: 2 firewalls '
-        '(ASA 5506-X) at the internet edge, 2 core routers running OSPF, '
-        '2 distribution switches and 3 access switches. 40 PCs. A branch '
-        'office with 1 router, 1 switch, 10 PCs and 1 printer connected '
-        'over a serial WAN.',
+            '(ASA 5506-X) at the internet edge, 2 core routers running OSPF, '
+            '2 distribution switches and 3 access switches. 40 PCs. A branch '
+            'office with 1 router, 1 switch, 10 PCs and 1 printer connected '
+            'over a serial WAN.',
       );
       // The chat's file-intent gate must skip the file-edit reading for a
       // count correction: "it" in "make it 60 PCs" is the lab, not the
@@ -104,7 +110,7 @@ void _serverRolesDistribute() {
       final plan = NetworkIntent.parseSimple(
         'enterprise',
         'Server farm with 8 servers: DHCP, DNS, web with HTTP and HTTPS, '
-        'mail, FTP, AAA TACACS+, syslog and NTP, CME voice. 40 PCs.',
+            'mail, FTP, AAA TACACS+, syslog and NTP, CME voice. 40 PCs.',
       );
       final servers = plan.nodes.where((n) => n.type == 'server').toList();
       expect(servers.length, 8);
@@ -142,22 +148,21 @@ void _perFindingFixCards() {
           'missing_ip_config',
       'Interface r1:g0/2 is used by 2 links.': 'shared_port',
       'FW1 has no link in the plan, so it would ship standing alone on the '
-          'canvas; cable it or say so': 'uncabled_device',
+              'canvas; cable it or say so':
+          'uncabled_device',
       'SW1 is cabled to 32 devices but a Packet Tracer 2960 has only 24 '
-          'ports; 8 cable(s) land on interfaces the switch does not have.':
+              'ports; 8 cable(s) land on interfaces the switch does not have.':
           'switch_overflow',
       'The AAA server holds no account, so no login can be verified. Add '
-          'one - for example "AAA client name admin password 123" - and it '
-          'is written into the server\'s Services tab.': 'aaa_account_missing',
+              'one - for example "AAA client name admin password 123" - and it '
+              'is written into the server\'s Services tab.':
+          'aaa_account_missing',
       'R1: no IPSec pre-shared key was stated, so the tunnel is staged and '
-          'cannot establish until one is given': 'ipsec_psk_missing',
+              'cannot establish until one is given':
+          'ipsec_psk_missing',
     };
     for (final e in messages.entries) {
-      expect(
-        PlanRepairService.fixKindFor(e.key),
-        e.value,
-        reason: e.key,
-      );
+      expect(PlanRepairService.fixKindFor(e.key), e.value, reason: e.key);
       expect(known, contains(e.value));
     }
     // A finding with no deterministic repair maps to nothing - the card then

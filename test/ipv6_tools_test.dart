@@ -19,8 +19,10 @@ void main() {
     });
 
     test('compress follows RFC 5952: longest zero run, leftmost on a tie', () {
-      expect(Ipv6Tools.compress('2001:0db8:0000:0000:0000:0000:0000:0001'),
-          '2001:db8::1');
+      expect(
+        Ipv6Tools.compress('2001:0db8:0000:0000:0000:0000:0000:0001'),
+        '2001:db8::1',
+      );
       // Two equal runs: the leftmost is compressed.
       expect(Ipv6Tools.compress('1:0:0:2:0:0:3:4'), '1::2:0:0:3:4');
       // A single zero group is NOT compressed.
@@ -30,9 +32,17 @@ void main() {
     });
 
     test('round trip: compress(expand(x)) is stable', () {
-      for (final raw in ['2001:db8::1', '::1', '::', 'fe80::1', '::ffff:10.0.0.7']) {
-        expect(Ipv6Tools.compress(Ipv6Tools.expand(raw)!),
-            Ipv6Tools.compress(raw));
+      for (final raw in [
+        '2001:db8::1',
+        '::1',
+        '::',
+        'fe80::1',
+        '::ffff:10.0.0.7',
+      ]) {
+        expect(
+          Ipv6Tools.compress(Ipv6Tools.expand(raw)!),
+          Ipv6Tools.compress(raw),
+        );
       }
     });
 
@@ -64,12 +74,12 @@ void main() {
         Ipv6Tools.classify('::ffff:192.168.1.1'),
         'IPv4-mapped (::ffff:0:0/96)',
       );
-      expect(
-        Ipv6Tools.classify('fd00:ab::1'),
-        'unique-local (fc00::/7)',
-      );
+      expect(Ipv6Tools.classify('fd00:ab::1'), 'unique-local (fc00::/7)');
       expect(Ipv6Tools.classify('fe80::1'), 'link-local (fe80::/10)');
-      expect(Ipv6Tools.classify('2001:db8::1'), 'documentation (2001:db8::/32)');
+      expect(
+        Ipv6Tools.classify('2001:db8::1'),
+        'documentation (2001:db8::/32)',
+      );
       expect(
         Ipv6Tools.classify('2606:4700::1111'),
         'global unicast (2000::/3)',
@@ -100,8 +110,10 @@ void main() {
     });
 
     test('EUI-64 needs a /64 prefix', () {
-      expect(Ipv6Tools.eui64Address('00:1a:2b:3c:4d:5e', '2001:db8::/48'),
-          isNull);
+      expect(
+        Ipv6Tools.eui64Address('00:1a:2b:3c:4d:5e', '2001:db8::/48'),
+        isNull,
+      );
     });
 
     test('a bad MAC is refused', () {
@@ -128,8 +140,7 @@ void main() {
 
     test('a /48 covers 65536 /64 subnets', () {
       final info = Ipv6Tools.prefixInfo('2001:db8:1::/48')!;
-      expect(info['total addresses'],
-          '1208925819614629174706176');
+      expect(info['total addresses'], '1208925819614629174706176');
       expect(info['/64 subnets'], '65536');
     });
 
@@ -146,10 +157,7 @@ void main() {
       expect(Ipv6Tools.split('2001:db8:1::/64', 48), isNull);
       expect(Ipv6Tools.split('2001:db8::/32', 64, count: 0), isNull);
       // A count larger than the space is capped, not a lie.
-      expect(
-        Ipv6Tools.split('2001:db8:1::/64', 65, count: 100)!.length,
-        2,
-      );
+      expect(Ipv6Tools.split('2001:db8:1::/64', 65, count: 100)!.length, 2);
     });
   });
 }

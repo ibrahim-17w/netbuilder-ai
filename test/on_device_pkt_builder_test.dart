@@ -6,6 +6,7 @@
 // a genuine save rather than something that merely looks like one.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/models/network_intent.dart';
@@ -327,6 +328,30 @@ void main() {
       final devices = report['devices'] as List;
       final ipcfg = (devices.first as Map)['ipcfg'] as Map;
       expect(ipcfg['addresses'], ['10.0.0.1/24']);
+    });
+  });
+
+  group('the audit runs off the UI isolate with the same answer', () {
+    test('background audit matches the synchronous audit', () async {
+      final bytes = Uint8List.fromList(File(seedPath).readAsBytesSync());
+      final sync = OnDevicePktBuilder.auditReport(
+        bytes,
+        path: 'p.pkt',
+        project: 'proj',
+      );
+      final background = await OnDevicePktBuilder.auditReportInBackground(
+        bytes,
+        path: 'p.pkt',
+        project: 'proj',
+      );
+      // 'generated' is a wall-clock stamp taken inside each call.
+      expect(
+        Map.of(background)..remove('generated'),
+        Map.of(sync)..remove('generated'),
+      );
+      final sizes = await OnDevicePktBuilder.auditInBackground(bytes);
+      expect(sizes.devices, OnDevicePktBuilder.audit(bytes).devices);
+      expect(sizes.kinds, OnDevicePktBuilder.audit(bytes).kinds);
     });
   });
 }

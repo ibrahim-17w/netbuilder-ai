@@ -52,6 +52,7 @@ class _PersistenceProvider extends ProviderChatService {
     String sessionState = '',
     String memories = '',
     String storedSummary = '',
+    String mandatoryState = '',
     Future<void>? abortTrigger,
     bool Function()? abortProbe,
   }) async* {

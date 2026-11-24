@@ -109,9 +109,7 @@ void campusPlan() {
         .where((n) => n.type == 'firewall')
         .map((n) => n.name)
         .toSet();
-    final cloudName = plan.nodes
-        .firstWhere((n) => n.type == 'cloud')
-        .name;
+    final cloudName = plan.nodes.firstWhere((n) => n.type == 'cloud').name;
     final fwCabled = plan.links
         .where((l) => fwNames.contains(l.a) || fwNames.contains(l.b))
         .toList();

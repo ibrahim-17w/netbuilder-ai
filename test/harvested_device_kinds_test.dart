@@ -45,7 +45,12 @@ void main() {
           {
             'action': 'create_nodes',
             'nodes': [
-              {'name': 'R1', 'type': 'router', 'model': '2911', 'exactModel': true},
+              {
+                'name': 'R1',
+                'type': 'router',
+                'model': '2911',
+                'exactModel': true,
+              },
               {
                 'name': 'SW1',
                 'type': 'switch',

@@ -16,10 +16,7 @@ void main() {
         calls.add('${request.method} ${request.url.path}');
         final path = request.url.path;
         if (request.method == 'POST' && path == '/v2/projects') {
-          return http.Response(
-            jsonEncode({'project_id': 'proj-1'}),
-            201,
-          );
+          return http.Response(jsonEncode({'project_id': 'proj-1'}), 201);
         }
         if (request.method == 'GET' && path == '/v2/templates') {
           // GNS3 2.2 answers templates with `template_id`, never `id`.
@@ -92,10 +89,7 @@ void main() {
         1,
         reason: 'the switch instantiates once, from the 2.x template_id',
       );
-      expect(
-        calls.where((c) => c.endsWith('/templates/t-vpcs')).length,
-        2,
-      );
+      expect(calls.where((c) => c.endsWith('/templates/t-vpcs')).length, 2);
       expect(calls.where((c) => c.endsWith('/links')).length, 2);
       expect(report, contains('3/3 nodes'));
       expect(report, contains('2/2 links'));
@@ -145,7 +139,10 @@ void main() {
           'Basic ${base64Encode(utf8.encode('admin:secret'))}',
           reason: 'GNS3 2.2+ requires HTTP auth on every call',
         );
-        return http.Response(jsonEncode({'version': '2.2.61', 'local': true}), 200);
+        return http.Response(
+          jsonEncode({'version': '2.2.61', 'local': true}),
+          200,
+        );
       }
 
       final version = await Gns3Adapter.testConnection(
@@ -166,13 +163,7 @@ void main() {
           pass: 'wrong',
           client: MockClient(denied),
         ),
-        throwsA(
-          isA<Gns3ApiException>().having(
-            (e) => e.status,
-            'status',
-            401,
-          ),
-        ),
+        throwsA(isA<Gns3ApiException>().having((e) => e.status, 'status', 401)),
       );
     },
   );

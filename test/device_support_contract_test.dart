@@ -37,28 +37,22 @@ void main() {
     expect(supportedDeviceKinds.contains('hub'), isTrue);
   });
 
-  test(
-    'a bare controller is recognized and fully supported, not ignored',
-    () {
-      final built = NetworkIntent.parseSimple(
-        'contract',
-        CasualEnglish.normalize('1 controller'),
-      );
-      expect(
-        built.nodes.where((node) => node.type == 'controller'),
-        hasLength(1),
-      );
-      final message = ValidatorService.validate(
-        built,
-        target: 'packet-tracer',
-      ).map((issue) => issue.message).join('\n');
-      expect(
-        message,
-        isNot(contains('controller device type is not supported')),
-      );
-      expect(message, isNot(contains('offline .pkt')));
-    },
-  );
+  test('a bare controller is recognized and fully supported, not ignored', () {
+    final built = NetworkIntent.parseSimple(
+      'contract',
+      CasualEnglish.normalize('1 controller'),
+    );
+    expect(
+      built.nodes.where((node) => node.type == 'controller'),
+      hasLength(1),
+    );
+    final message = ValidatorService.validate(
+      built,
+      target: 'packet-tracer',
+    ).map((issue) => issue.message).join('\n');
+    expect(message, isNot(contains('controller device type is not supported')));
+    expect(message, isNot(contains('offline .pkt')));
+  });
 
   test('a supported device does not trip the unsupported gate', () {
     const intent = NetworkIntent(

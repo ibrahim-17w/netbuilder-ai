@@ -9,10 +9,8 @@ import 'package:net_builder/services/casual_english.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  NetworkIntent parse(String brief) => NetworkIntent.parseSimple(
-    'vocabulary',
-    CasualEnglish.normalize(brief),
-  );
+  NetworkIntent parse(String brief) =>
+      NetworkIntent.parseSimple('vocabulary', CasualEnglish.normalize(brief));
 
   test('common equipment words map to one device each', () {
     const cases = <String, String>{
@@ -48,7 +46,8 @@ void main() {
       expect(
         plan.nodes.where((n) => n.type == entry.value),
         hasLength(1),
-        reason: '${entry.key} should be a ${entry.value}: '
+        reason:
+            '${entry.key} should be a ${entry.value}: '
             '${plan.nodes.map((n) => '${n.name}:${n.type}').join(', ')}',
       );
     }
