@@ -377,6 +377,26 @@ LabAdmin2026.
       expect(cfgs['R3']!, isNot(contains('ip route 192.168.3.0')));
     });
 
+    test('a long router chain renders instead of crashing', () {
+      // Four routers chain deeper than one hop. The hop lookup used the
+      // directly-connected table for every router in the queue, so the third
+      // router had no entry and the render threw - a plan the planner builds
+      // happily could not produce a single config line.
+      final intent = NetworkIntent.parseSimple(
+        'chain',
+        '5 routers 5 switches 10 pcs',
+      );
+      expectCompleteTopology(intent);
+      final cfgs = CiscoAdapter.render(intent);
+      final r1Routes = cfgs['R1']!
+          .split('\n')
+          .where((l) => l.startsWith('ip route '))
+          .length;
+      expect(r1Routes, 4, reason: 'one route per far LAN, none for transit');
+      expect(cfgs['R3']!, contains('ip route '));
+      expect(cfgs['R1']!, isNot(contains('ip route 10.0.0.')));
+    });
+
     test('no static routes are added when OSPF was asked for', () {
       final intent = NetworkIntent.parseSimple(
         'ospf',
