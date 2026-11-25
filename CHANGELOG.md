@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.1.0 - 2026-11-25
+
 ### Fixed
 
 - A generated `.pkt` no longer drops a cableable device out of the Physical
