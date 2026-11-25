@@ -26,7 +26,7 @@ void main() {
     expect(r.intent, 'advice');
     expect(r.advice, isNotNull);
     expect(r.text, contains('About 40 active devices'));
-    expect(r.text, contains('2 AP(s)'));
+    expect(r.text, contains('2 APs'));
   });
 
   test('without a profile the same question asks for the count', () {

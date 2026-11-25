@@ -30,7 +30,10 @@ void main() {
       for (final pair in [(l.a, l.aIf), (l.b, l.bIf)]) {
         final device = pair.$1;
         ports.putIfAbsent(device, () => <String, String>{});
-        ports[device]![pair.$2] = 'port${ports[device]!.length}';
+        // The real saved spelling: the address comparison looks the plan's
+        // interface up on the port the generator reports, so a fake name
+        // would read as a port the file does not have.
+        ports[device]![pair.$2] = _expanded(pair.$2);
       }
     }
     return [
@@ -41,7 +44,7 @@ void main() {
   /// An audit whose devices match the plan exactly, so the structural half
   /// has nothing to complain about.
   Map<String, dynamic> cleanAudit({
-    Map<String, List<String>>? services,
+    Map<String, List<Object>>? services,
     List<String> findings = const [],
   }) {
     // A sound file enables exactly the services the plan gave each device.
@@ -49,7 +52,12 @@ void main() {
     return {
       'devices': [
         for (final n in plan.nodes)
-          {'name': n.name, 'type': n.type, 'services': svcs[n.name] ?? []},
+          {
+            'name': n.name,
+            'type': n.type,
+            'services': svcs[n.name] ?? [],
+            'interfaces': _addressRows(plan, n.name),
+          },
       ],
       'linkCount': plan.links.length,
       'links': [
@@ -127,8 +135,16 @@ void main() {
         intent: plan,
         builtDevices: builtPorts(),
         audit: cleanAudit(
-          services: {for (final n in plan.nodes) n.name: <String>[]},
-        ), // every device reports zero services
+          // The file was read and every role it was asked for is OFF - an
+          // empty list would be "unreadable", not "disabled".
+          services: {
+            for (final n in plan.nodes)
+              n.name: [
+                for (final role in n.services)
+                  {'service': role, 'enabled': false},
+              ],
+          },
+        ),
       );
       expect(r.verified, isFalse);
       final text = r.lines.join('\n');
@@ -226,6 +242,7 @@ void main() {
         rows[a.node]!.add({
           'name': _expanded(a.iface),
           'ip': rewrite == null ? ip : rewrite(ip),
+          if (_maskFor(a.ipCidr).isNotEmpty) 'mask': _maskFor(a.ipCidr),
         });
       }
       return rows;
@@ -268,7 +285,7 @@ void main() {
       expect(r.verified, isTrue, reason: r.lines.join('\n'));
       expect(
         r.lines.join('\n'),
-        contains('address(es) verified against the saved ports'),
+        contains('verified against saved IPs and masks'),
       );
     });
 
@@ -325,12 +342,13 @@ void main() {
         audit: auditedRows(rows),
         builtDevices: identityPorts(),
       );
-      expect(r.verified, isTrue, reason: r.lines.join('\n'));
-      expect(
-        r.lines.join('\n'),
-        contains('not comparable'),
-        reason: 'the honest note belongs in the success line',
-      );
+      // Fail closed: evidence that could not be read is not evidence of a
+      // match, so the build is not claimed verified - but the missing device
+      // is reported as unreadable evidence, never as a wrong address.
+      expect(r.verified, isFalse);
+      final text = r.lines.join('\n');
+      expect(text, contains('unverified address/mask observations'));
+      expect(text, isNot(contains('carries')), reason: 'no address is blamed');
     });
   });
 
@@ -354,6 +372,28 @@ String _expanded(String iface) {
   return '${full[m.group(1)] ?? m.group(1)!.toUpperCase()}${m.group(2)}';
 }
 
+/// The dotted mask a save carries for a prefix length, so a fixture can hand
+/// the comparison the same evidence Packet Tracer writes.
+String _maskFor(String cidr) {
+  final parts = cidr.split('/');
+  if (parts.length != 2) return '';
+  final bits = (int.tryParse(parts[1]) ?? -1).clamp(0, 32);
+  var mask = bits == 0 ? 0 : (0xFFFFFFFF << (32 - bits)) & 0xFFFFFFFF;
+  return [for (var i = 24; i >= 0; i -= 8) (mask >> i) & 0xFF].join('.');
+}
+
+/// The plan's addressing as saved interface rows, so the address half of the
+/// verification has evidence to compare instead of reading as unverified.
+List<Map<String, String>> _addressRows(NetworkIntent plan, String device) => [
+  for (final a in plan.addressing)
+    if (a.node == device)
+      {
+        'name': _expanded(a.iface),
+        'ip': a.ipCidr.split('/').first,
+        if (_maskFor(a.ipCidr).isNotEmpty) 'mask': _maskFor(a.ipCidr),
+      },
+];
+
 /// The saved cables are read back out of the file and compared against the
 /// plan, endpoint pair against endpoint pair, order ignored - because a
 /// generator report that says "the port was used" cannot tell a cable that
@@ -374,7 +414,12 @@ void cableCheckTests() {
   Map<String, dynamic> auditWithCables(List<Map<String, String>> cables) => {
     'devices': [
       for (final n in plan.nodes)
-        {'name': n.name, 'type': n.type, 'services': n.services},
+        {
+          'name': n.name,
+          'type': n.type,
+          'services': n.services,
+          'interfaces': _addressRows(plan, n.name),
+        },
     ],
     'linkCount': cables.length,
     'summary': {'links': cables.length},
@@ -420,7 +465,7 @@ void cableCheckTests() {
     expect(r.verified, isTrue, reason: r.lines.join('\n'));
     expect(
       r.lines.join('\n'),
-      contains('cable(s) verified against the saved file'),
+      contains('cables verified against the saved file'),
     );
   });
 

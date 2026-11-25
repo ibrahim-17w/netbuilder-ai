@@ -268,7 +268,7 @@ void main() {
         target: 'packet-tracer',
         andBuild: true,
       );
-      expect(reply.text, contains('I am compiling it'));
+      expect(reply.text, contains('compiling it into a .pkt'));
       expect(reply.text, isNot(contains('Press "Build the .pkt"')));
       expect(reply.repairedPlan, isNotNull);
       expect(

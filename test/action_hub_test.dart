@@ -74,7 +74,7 @@ void main() {
 
     expect(find.text('Terraform (AWS VPC)'), findsOneWidget);
     expect(find.text('Subnet calculator'), findsNothing);
-    expect(find.textContaining('feature(s) match'), findsOneWidget);
+    expect(find.textContaining('match "terraform"'), findsOneWidget);
   });
 
   testWidgets(

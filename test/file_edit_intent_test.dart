@@ -146,7 +146,7 @@ void main() {
       expect(text, contains('serial-lab.pkt'));
       expect(text.toLowerCase(), contains('edit that file'));
       expect(text.toLowerCase(), contains('create a new'));
-      expect(text, contains('20 device(s)'));
+      expect(text, contains('20 devices'));
 
       expect(FileEditIntentReader.choiceReplies('serial-lab.pkt'), [
         'Edit serial-lab.pkt',

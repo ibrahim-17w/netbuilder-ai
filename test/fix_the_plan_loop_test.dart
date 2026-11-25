@@ -136,7 +136,7 @@ void main() {
       );
       expect(
         second.text,
-        contains('Nothing in this plan blocks the build'),
+        contains('This plan is clean'),
         reason: 'a plan that is already clean must not be repaired again',
       );
     });

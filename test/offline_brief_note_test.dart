@@ -33,7 +33,7 @@ void main() {
     '2 routers and 4 switches and 50 PCs',
   );
   const briefLine =
-      'You are also describing a lab with 2 routers, 4 switches, 50 PCs';
+      'You are also describing a lab with 2 routers, 4 switches, and 50 PCs';
 
   group('a counted question answers the question AND names the lab', () {
     test('the covered question keeps its answer', () {
@@ -78,7 +78,7 @@ void main() {
       final r = ask('2 routers and 4 switches, where do I start?', plan: lab);
       expect(r.intent, isNot('build'));
       expect(r.text.toLowerCase(), contains('offline material'));
-      expect(r.text, isNot(contains('Here is the lab I understand')));
+      expect(r.text, isNot(contains("Here's the lab")));
     });
 
     test('and the lab still gets its line', () {
@@ -109,14 +109,14 @@ void main() {
     test('a plain build request still builds', () {
       final r = ask('2 routers and 4 switches for the lab', plan: lab);
       expect(r.intent, 'build');
-      expect(r.text, contains('Here is the lab I understand'));
+      expect(r.text, contains("Here's the lab"));
       expect(r.text, isNot(contains('You are also describing')));
     });
 
     test('a yes/no turn about the lab gets the lab, not a coverage gap', () {
       final r = ask('2 routers and 4 switches, is that enough?', plan: lab);
       expect(r.intent, 'build');
-      expect(r.text, contains('Here is the lab I understand'));
+      expect(r.text, contains("Here's the lab"));
       expect(r.text.toLowerCase(), isNot(contains('offline material')));
     });
 

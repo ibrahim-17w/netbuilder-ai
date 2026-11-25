@@ -49,8 +49,8 @@ void main() {
 
     test('the request is a follow-up, not a fresh tiny office', () {
       expect(plan.revision, isNotEmpty);
-      expect(plan.revisionLabel, contains('17 device(s)'));
-      expect(plan.revisionLabel, contains('16 link(s)'));
+      expect(plan.revisionLabel, contains('17 devices'));
+      expect(plan.revisionLabel, contains('16 links'));
     });
 
     test('"1 dhcp server and 1 AAA server" lands on two different servers', () {
@@ -105,7 +105,7 @@ void main() {
     });
 
     test(
-      'the reply describes this plan, by revision, and offers the build',
+      'the reply describes this plan, by content, and offers the build',
       () {
         final reply = OfflineAssistantService.reply(
           rawText: brief,
@@ -115,7 +115,10 @@ void main() {
           modelError: 'HTTP 503',
         );
         expect(reply.text, contains('17'));
-        expect(reply.text, contains(plan.revision));
+        // The paragraph deliberately carries no revision hash - the user
+        // cannot check one - so the counts are what makes it THIS plan.
+        expect(reply.text, contains('16 links'));
+        expect(reply.text, isNot(contains(plan.revision)));
         expect(reply.text, contains('Build the .pkt'));
         expect(reply.quickReplies, contains('Build the .pkt'));
       },
@@ -165,8 +168,8 @@ void main() {
         intent: plan,
         target: 'packet-tracer',
       ).join('\n');
-      expect(lines, contains('17 device(s)'));
-      expect(lines, contains('16 link(s)'));
+      expect(lines, contains('17 devices'));
+      expect(lines, contains('16 links'));
     });
   });
 
@@ -252,7 +255,7 @@ void main() {
       ).where((i) => i.severity == 'error' || i.severity == 'warning').toList();
       if (blocking.isNotEmpty) {
         expect(reply.quickReplies, isNot(contains('Build the .pkt')));
-        expect(reply.text, contains('cannot build this one yet'));
+        expect(reply.text, contains("can't build this yet"));
         expect(reply.text, isNot(contains('Press "Build the .pkt" below')));
       }
     });

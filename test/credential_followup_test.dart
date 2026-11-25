@@ -153,9 +153,9 @@ void _perFindingFixCards() {
       'SW1 is cabled to 32 devices but a Packet Tracer 2960 has only 24 '
               'ports; 8 cable(s) land on interfaces the switch does not have.':
           'switch_overflow',
-      'The AAA server holds no account, so no login can be verified. Add '
-              'one - for example "AAA client name admin password 123" - and it '
-              'is written into the server\'s Services tab.':
+      'SRV1 has no AAA login yet, so nobody could sign in. Tell me a user '
+              'name and password - for example "username admin password 123" - '
+              'and I will add it to the server\'s Services tab.':
           'aaa_account_missing',
       'R1: no IPSec pre-shared key was stated, so the tunnel is staged and '
               'cannot establish until one is given':

@@ -541,7 +541,9 @@ void main() {
           .toList();
 
       final report = RequestLog.last!;
-      expect(report.toText(), contains('1 attachment(s)'));
+      // The report labels the current-message section with the count in the
+      // same human phrasing as the rest of the app: "1 attachment".
+      expect(report.toText(), contains('1 attachment'));
       final logged = jsonEncode(report.toJson());
       expect(logged, isNot(contains('base64')));
       expect(logged, isNot(contains('data:image')));

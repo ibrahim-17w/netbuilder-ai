@@ -182,7 +182,7 @@ void main() {
             'a 50-PC plan is refused by the validator, so its build must '
             'not be advertised as ready',
       );
-      expect(reply.text, contains('cannot build this one yet'));
+      expect(reply.text, contains("can't build this yet"));
       expect(
         reply.text,
         contains('more than 50 devices'),

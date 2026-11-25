@@ -430,23 +430,24 @@ wireless access point, 2 IP phones, 1 laptop and 1 printer. 2 tablets and
       reason: intent.links.map((l) => '${l.a}<->${l.b}').toString(),
     );
     expect(intent.links.any((l) => l.a == 'FW1' && l.b == 'CLOUD1'), isTrue);
-    // phones and access points cable on their own port names, not 'f0'
-    // `FastEthernet0` is the name the template library gives the port Packet
-    // Tracer names only from the host module - the one a real save's links
-    // use - so it is what the plan asks for.
+    // phones and access points cable on their own port names, not 'f0'.
+    // An AP's Ethernet port has no <NAME> of its own - Packet Tracer labels
+    // it from the host module as "Port 0" - so that is what the plan asks
+    // for; asking for FastEthernet0 forced a spare-port remap and left the
+    // AP floating.
     expect(
       intent.links.any(
         (l) =>
-            (l.b == 'AP1' && l.bIf == 'FastEthernet0') ||
-            (l.a == 'AP1' && l.aIf == 'FastEthernet0'),
+            (l.b == 'AP1' && l.bIf == 'Port 0') ||
+            (l.a == 'AP1' && l.aIf == 'Port 0'),
       ),
       isTrue,
     );
     expect(
       intent.links.any(
         (l) =>
-            (l.b == 'PH1' && l.bIf == 'FastEthernet0') ||
-            (l.a == 'PH1' && l.aIf == 'FastEthernet0'),
+            (l.b == 'PH1' && l.bIf == 'Port 0') ||
+            (l.a == 'PH1' && l.aIf == 'Port 0'),
       ),
       isTrue,
     );

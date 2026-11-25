@@ -56,7 +56,9 @@ void main() {
         readBase64: (_) async => 'aGk=',
         ocr: (_) async => '   \n  ',
       );
-      expect(e.any, isTrue);
+      // "any" means readable text was produced, so an unreadable image is
+      // not claimed as read - but the block still says so plainly.
+      expect(e.any, isFalse);
       expect(e.block, contains('no readable text'));
     });
 

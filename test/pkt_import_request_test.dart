@@ -63,8 +63,8 @@ void main() {
       );
       final text = PktImportReply.text(imported, fileName: 'office.pkt');
       expect(text, contains('**office.pkt is the lab now.**'));
-      expect(text, contains('2 device(s)'));
-      expect(text, contains('1 link(s)'));
+      expect(text, contains('2 devices'));
+      expect(text, contains('1 link'));
       expect(text, contains('device models'));
       expect(text, contains('service panels'));
       expect(text, contains('how do I build this?'));
@@ -85,7 +85,7 @@ void main() {
         replaced: replaced,
       );
       expect(text, contains('replaces the plan that was standing'));
-      expect(text, contains('6 device(s)'));
+      expect(text, contains('6 devices'));
       expect(text, contains('undo that'));
     });
 

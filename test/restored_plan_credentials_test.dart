@@ -154,7 +154,7 @@ void main() {
         plan: plan,
         target: 'packet-tracer',
       );
-      expect(reply.text, contains('Fixed 1 thing'));
+      expect(reply.text, contains('Fixed 1 issue'));
       expect(reply.text, contains('placeholder'));
       expect(reply.text, contains('SRV1'));
 

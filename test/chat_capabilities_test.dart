@@ -91,7 +91,7 @@ void main() {
       );
       final reply = ask('validate the network', plan: withDupes);
       expect(reply.intent, 'capability');
-      expect(reply.text, contains('[error]'));
+      expect(reply.text, contains('Error:'));
       expect(reply.text.toLowerCase(), contains('duplicate'));
     });
 
@@ -118,7 +118,7 @@ void main() {
     test('no plan yet says so instead of inventing one', () {
       final reply = ask('check the plan for errors');
       expect(reply.intent, 'capability');
-      expect(reply.text.toLowerCase(), contains('do not have a plan'));
+      expect(reply.text.toLowerCase(), contains("don't have a plan"));
     });
 
     test('a fallback plan (no devices named) is not checked as if real', () {
@@ -128,7 +128,7 @@ void main() {
       final fallback = NetworkIntent.parseSimple('p', 'build something');
       final reply = ask('validate the plan', plan: fallback);
       expect(reply.intent, 'capability');
-      expect(reply.text.toLowerCase(), contains('do not have a plan'));
+      expect(reply.text.toLowerCase(), contains("don't have a plan"));
     });
   });
 

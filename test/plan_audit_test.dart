@@ -209,7 +209,7 @@ void main() {
       final built = plan('2 routers 1 switch 8 pcs with aaa on the vty lines');
       expect(
         blocking(built).map((i) => i.message).join(' | '),
-        contains('holds no account'),
+        contains('has no AAA login yet'),
       );
     });
   });

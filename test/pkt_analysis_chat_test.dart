@@ -87,7 +87,7 @@ void main() {
     expect(text, contains('3 devices and 2 links'));
     expect(text, contains('2 conditional'));
     expect(text, contains('R0 <-> R1'));
-    expect(text, contains('nothing has been changed'));
+    expect(text, contains('nothing changed'));
     expect(text, isNot(contains('approve a fix below')));
   });
 
@@ -98,7 +98,7 @@ void main() {
     );
     expect(reply, isNotNull);
     expect(reply!.text, contains('unused spare port should usually stay shut'));
-    expect(reply.text, contains('2 cabled link(s)'));
+    expect(reply.text, contains('2 cabled links'));
     expect(reply.text, contains('clock rate'));
     expect(
       reply.fixes,

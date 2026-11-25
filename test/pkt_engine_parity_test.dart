@@ -35,16 +35,18 @@ void main() {
     expect(built.version, '9.0.0.0810');
 
     // Model selection is the scoring port: 2811 for unhinted routers (fewer
-    // ports wins the tie), IE-2000 for unhinted switches, and the exact host
-    // templates for the endpoints.
+    // ports wins the tie), Switch-PT for unhinted switches (the winner moved
+    // when the many-port model joined the library on 2026-11-14 - see the
+    // comparison note in pkt_engine_builder), and the exact host templates
+    // for the endpoints.
     Map<String, dynamic> device(String name) => built.devices.firstWhere(
       (d) => d['name'] == name,
       orElse: () => <String, dynamic>{},
     );
     expect(device('R1')['model'], '2811');
     expect(device('R2')['model'], '2811');
-    expect(device('SW1')['model'], 'IE-2000');
-    expect(device('SW2')['model'], 'IE-2000');
+    expect(device('SW1')['model'], 'Switch-PT');
+    expect(device('SW2')['model'], 'Switch-PT');
     expect(device('PC1')['model'], 'PC-PT');
     expect(device('SRV1')['model'], 'Server-PT');
     expect(device('PC1')['template'], 'PC-PT+PT-HOST-NM-1CFE');
@@ -56,10 +58,13 @@ void main() {
       'GigabitEthernet0/0': 'FastEthernet0/0',
       'GigabitEthernet0/1': 'FastEthernet0/1',
     });
+    // Switch-PT's slots are numbered per family: its uplink lands on
+    // FastEthernet1/1, the first access port is already FastEthernet0/1, and
+    // the second remaps onto the next family slot.
     expect(device('SW1')['ports'], {
-      'GigabitEthernet0/1': 'GigabitEthernet1/1',
-      'FastEthernet0/1': 'FastEthernet1/1',
-      'FastEthernet0/2': 'FastEthernet1/2',
+      'GigabitEthernet0/1': 'FastEthernet1/1',
+      'FastEthernet0/1': 'FastEthernet0/1',
+      'FastEthernet0/2': 'FastEthernet2/1',
     });
     expect(device('PC1')['ports'], {'FastEthernet0': 'FastEthernet0'});
 
@@ -73,10 +78,10 @@ void main() {
       built.links.map((l) => '${l['a']}:${l['aIf']}<->${l['b']}:${l['bIf']}'),
       [
         'R1:FastEthernet0/0<->R2:FastEthernet0/0',
-        'R1:FastEthernet0/1<->SW1:GigabitEthernet1/1',
-        'R2:FastEthernet0/1<->SW2:GigabitEthernet1/1',
-        'SW1:FastEthernet1/1<->PC1:FastEthernet0',
-        'SW1:FastEthernet1/2<->SRV1:FastEthernet0',
+        'R1:FastEthernet0/1<->SW1:FastEthernet1/1',
+        'R2:FastEthernet0/1<->SW2:FastEthernet0/1',
+        'SW1:FastEthernet0/1<->PC1:FastEthernet0',
+        'SW1:FastEthernet2/1<->SRV1:FastEthernet0',
       ],
     );
 
@@ -88,11 +93,10 @@ void main() {
       'config: GigabitEthernet0/1 -> FastEthernet0/1 (slot remap)',
       'R2: dropped exec-only line(s) from the saved config: end',
       'SW1: dropped exec-only line(s) from the saved config: end',
-      'SW1: GigabitEthernet0/1 -> GigabitEthernet1/1 (slot remap)',
-      'SW1: FastEthernet0/1 -> FastEthernet1/1 (slot remap)',
-      'SW1: FastEthernet0/2 -> FastEthernet1/2 (slot remap)',
+      'SW1: GigabitEthernet0/1 -> FastEthernet1/1 (slot remap)',
+      'SW1: FastEthernet0/2 -> FastEthernet2/1 (slot remap)',
       'SW2: dropped exec-only line(s) from the saved config: end',
-      'SW2: GigabitEthernet0/1 -> GigabitEthernet1/1 (slot remap)',
+      'SW2: GigabitEthernet0/1 -> FastEthernet0/1 (slot remap)',
     ]);
 
     // The app learns the drawing the build used, positions included.

@@ -33,14 +33,14 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(TopologyThumbnail), findsNWidgets(3));
-    expect(find.text('3 of 14 designs shown'), findsOneWidget);
+    expect(find.text('3 of ${kLayoutStyles.length} designs shown'), findsOneWidget);
     expect(find.text('Show more designs'), findsOneWidget);
     expect(find.text(layoutStyleLabel(kLayoutStyles[3])), findsNothing);
 
     await tester.tap(find.text('Show more designs'));
     await tester.pumpAndSettle();
     expect(find.byType(TopologyThumbnail), findsNWidgets(6));
-    expect(find.text('6 of 14 designs shown'), findsOneWidget);
+    expect(find.text('6 of ${kLayoutStyles.length} designs shown'), findsOneWidget);
 
     while (find.text('Show more designs').evaluate().isNotEmpty) {
       await tester.tap(find.text('Show more designs'));
@@ -55,7 +55,7 @@ void main() {
     }
     // Every style appears only after its batch is requested.
     expect(find.byType(TopologyThumbnail), findsNWidgets(kLayoutStyles.length));
-    expect(find.text('All 14 designs shown'), findsOneWidget);
+    expect(find.text('All ${kLayoutStyles.length} designs shown'), findsOneWidget);
   });
 
   testWidgets('starts with the current design and loads large plans singly', (
@@ -80,12 +80,12 @@ void main() {
           .style,
       'compact',
     );
-    expect(find.text('1 of 14 designs shown'), findsOneWidget);
+    expect(find.text('1 of ${kLayoutStyles.length} designs shown'), findsOneWidget);
 
     await tester.tap(find.text('Show more designs'));
     await tester.pumpAndSettle();
     expect(find.byType(TopologyThumbnail), findsNWidgets(2));
-    expect(find.text('2 of 14 designs shown'), findsOneWidget);
+    expect(find.text('2 of ${kLayoutStyles.length} designs shown'), findsOneWidget);
   });
 
   testWidgets('selecting a layout highlights it and returns it', (
@@ -174,6 +174,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.byType(TopologyThumbnail), findsNWidgets(3));
-    expect(find.text('3 of 14 designs shown'), findsOneWidget);
+    expect(find.text('3 of ${kLayoutStyles.length} designs shown'), findsOneWidget);
   });
 }

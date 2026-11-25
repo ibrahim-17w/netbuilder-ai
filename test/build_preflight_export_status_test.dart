@@ -26,7 +26,7 @@ void main() {
 
     expect(lines, hasLength(2));
     expect(lines.first, contains('Export status: VALID'));
-    expect(lines.first, contains('6/6 device(s), 5/5 cable(s)'));
+    expect(lines.first, contains('6 of 6 devices, 5 of 5 cables'));
     expect(lines.last, contains('matches the build'));
     expect(lines.join('\n'), isNot(contains('missing')));
   });
@@ -51,7 +51,7 @@ void main() {
     final text = lines.join('\n');
     expect(text, contains('EXPORT_INCOMPLETE'));
     expect(text, contains('the file is not the plan'));
-    expect(text, contains('4/6 device(s), 3/5 cable(s)'));
+    expect(text, contains('4 of 6 devices, 3 of 5 cables'));
     expect(text, contains('HOLO1 (no template for holo)'));
     expect(text, contains('PDU1'));
     expect(text, contains('R1-HOLO1'));
@@ -84,7 +84,7 @@ void main() {
 
     expect(lines, hasLength(1));
     expect(lines.single, contains('Export status: not reported'));
-    expect(lines.single, contains('3 device(s), 2 cable(s)'));
+    expect(lines.single, contains('3 devices, 2 cables'));
   });
 
   test('an empty report adds nothing to the message', () {

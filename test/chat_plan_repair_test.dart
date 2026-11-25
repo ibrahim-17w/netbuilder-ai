@@ -133,9 +133,9 @@ void main() {
         modelError: 'HTTP 503: {}',
       );
       expect(reply.intent, 'build');
-      expect(reply.text, contains('25 PC(s)'));
-      expect(reply.text, contains('3 router(s)'));
-      expect(reply.text, contains('35 device(s) in total'));
+      expect(reply.text, contains('25 PCs'));
+      expect(reply.text, contains('3 routers'));
+      expect(reply.text, contains('35 devices in total'));
       expect(reply.text, isNot(contains('Fix these first')));
       expect(reply.quickReplies, contains('Build the .pkt'));
     });
@@ -297,7 +297,7 @@ void main() {
         modelError: 'HTTP 503: {}',
       );
       expect(reply.intent, 'fix');
-      expect(reply.text, contains('Fixed 1 thing(s)'));
+      expect(reply.text, contains('Fixed 1 issue'));
       expect(reply.text, contains('PC2'));
       expect(reply.text, contains('buildable now'));
       expect(reply.repairedPlan, isNotNull);
@@ -312,7 +312,7 @@ void main() {
         target: 'packet-tracer',
       );
       expect(reply.intent, 'fix');
-      expect(reply.text, contains('Nothing in this plan blocks the build'));
+      expect(reply.text, contains('This plan is clean'));
       // The plan still travels back, so the caller can re-stamp a fresh card
       // over a card that was written for an older revision of it.
       expect(reply.repairedPlan, isNotNull);
@@ -325,7 +325,7 @@ void main() {
         target: 'packet-tracer',
       );
       expect(reply.intent, 'fix');
-      expect(reply.text, contains('no plan on the table'));
+      expect(reply.text, contains("There's no plan to fix yet"));
       expect(reply.repairedPlan, isNull);
     });
 
@@ -461,7 +461,7 @@ void main() {
         plan: oversized,
         target: 'packet-tracer',
       );
-      expect(reply.text, contains('Fixed 1 thing(s)'));
+      expect(reply.text, contains('Fixed 1 issue'));
       expect(reply.text, contains('placeholder account admin'));
       expect(reply.text, contains('Packet Tracer build limit'));
       expect(reply.repairedPlan?.security.aaaAccountPassword, 'cisco123');
@@ -519,10 +519,10 @@ void main() {
       expect(
         reply.text,
         contains(
-          'Count mismatch: your brief says 28 devices, but this plan contains 60.',
+          'Your brief says 28 devices but this plan has 60.',
         ),
       );
-      expect(reply.text, contains('printer: 60'));
+      expect(reply.text, contains('60 printers'));
       expect(reply.text.length, lessThan(5000));
       expect(reply.text, isNot(contains('PRINTER60')));
     });

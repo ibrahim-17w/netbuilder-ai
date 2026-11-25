@@ -25,20 +25,25 @@ void main() {
     expect(reply.questions, isNotEmpty);
   });
 
-  test('a build answer names the earlier request it follows', () {
+  test('a build answer reads as the next turn of one conversation', () {
     final history = [
       const ChatMessage(role: 'user', text: 'a small office with guest wifi'),
     ];
+    final previous = NetworkIntent.parseSimple('p', '1 router 1 switch 2 pcs');
     final reply = OfflineAssistantService.reply(
       rawText: 'now add 2 routers and a switch',
       normalized: 'now add 2 routers and a switch',
       target: 'pt',
       plan: NetworkIntent.parseSimple('p', '2 routers 1 switch 4 pcs'),
+      previousPlan: previous,
       history: history,
     );
     expect(reply.intent, 'build');
-    expect(reply.text, contains('guest wifi'));
-    expect(reply.text, contains('Next steps'));
+    // Continuity is carried by what changed and by the counts, not by a
+    // revision hash or a quote of the first message.
+    expect(reply.text, contains('+1 router'));
+    expect(reply.text, contains('7 devices in total'));
+    expect(reply.text, contains('Build the .pkt'));
   });
 
   test('a recall question is answered from memory, not re-planned', () {
@@ -59,7 +64,7 @@ void main() {
     expect(reply.intent, 'recall');
     expect(reply.text, contains('two-site OSPF lab'));
     expect(reply.text, contains('now add a DNS server'));
-    expect(reply.text, contains('ORIGINAL request'));
+    expect(reply.text, contains('Your original ask was'));
   });
 
   test('a recall question with no history says so', () {

@@ -537,7 +537,7 @@ void main() {
       // The middle of a long session is not paraphrased into the prompt: the
       // model is told plainly that asks were left out, so it cannot assume the
       // short list it sees is the whole conversation.
-      expect(summary, contains('earlier request(s) omitted'));
+      expect(summary, contains('earlier turns compacted'));
     });
   });
 }
