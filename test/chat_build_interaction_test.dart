@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/main.dart';
+import 'package:net_builder/services/pkt_build_job_service.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:path_provider_platform_interface/src/method_channel_path_provider.dart';
 
@@ -165,6 +166,9 @@ void main() {
   testWidgets(
     'an unreachable engine is stated up front, with a way to fix it',
     (tester) async {
+      // A build started in an earlier test leaves the service non-idle, and
+      // one status bar at a time is the rule: the banner would stay hidden.
+      PktBuildJobService.instance.resetForTesting();
       await tester.pumpWidget(const NetBuilderApp());
       // No engine is listening in a test, so the banner is expected once the
       // reachability check has run.

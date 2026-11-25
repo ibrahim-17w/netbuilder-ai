@@ -125,7 +125,9 @@ void main() {
         selectVariant(library, {
           'name': 'SW1',
           'type': 'switch',
-          'model': 'Switch-PT-Empty',
+          // Switch-PT-Empty is a real bundled chassis; this one is not a
+          // catalogue model at all, so the pick must fail closed.
+          'model': 'Catalyst-9999-NoSuchChassis',
           'exactModel': true,
         }, []),
         throwsA(isA<PktBuildFailure>()),

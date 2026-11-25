@@ -228,7 +228,12 @@ void main() {
 
     // The reply names the routing it planned: the taught rule applied to
     // the plan the user is looking at.
-    expect(find.textContaining('routing: ospf'), findsWidgets);
+    // The answer states routing in the link sentence now ("running OSPF"),
+    // not as a 'routing: ospf' label.
+    expect(
+      find.textContaining(RegExp('ospf', caseSensitive: false)),
+      findsWidgets,
+    );
 
     // The record the reopen path restores from (conversationMeta ->
     // stateJson -> intentJson -> NetworkIntent) is the SAME plan.

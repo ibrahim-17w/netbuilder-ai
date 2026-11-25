@@ -97,7 +97,9 @@ void main() {
     answers('the pc cannot reach 8.8.8.8', 'NAT');
     answers('how do I check my ip address', 'ipconfig');
     answers('how do I find the mac address of a pc', 'mac');
-    answers('request timed out when pinging across routers', 'route');
+    // A symptom that names its endpoints gets the corpus answer; an open
+    // "pinging across routers" opens the interactive ladder instead.
+    answers('request timed out pinging from PC1 to PC2', 'route');
     answers('what is a default gateway', 'gateway');
     answers('how do I add a device in packet tracer', 'Connections');
     answers('i am new to packet tracer', 'crossover');

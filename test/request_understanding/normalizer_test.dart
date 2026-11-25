@@ -100,7 +100,22 @@ void main() {
   test('A54 Arabic removal keeps the named device and original excerpt', () {
     const text = 'شيل PC10 بس، ولا تغيّر عناوين الباقي';
     final result = adapt(text);
-    final removal = result.operations.single;
+    // The clip asks for two things: drop PC10, and leave the remaining
+    // addressing alone - the second is a real operation, not a comment.
+    final removal = result.operations.firstWhere(
+      (op) => op.kind == PlanOperationKind.removeDevices,
+    );
+    expect(
+      result.operations.any(
+        (op) =>
+            op.kind == PlanOperationKind.preserve &&
+            (op.payload['properties'] ?? '')
+                .toString()
+                .contains('addressing'),
+      ),
+      isTrue,
+      reason: 'not changing the rest of the addressing must be recorded',
+    );
 
     expect(removal.kind, PlanOperationKind.removeDevices);
     expect(removal.payload['deviceIds'], ['PC10']);

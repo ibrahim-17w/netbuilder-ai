@@ -300,6 +300,16 @@ final List<GoldenCase> contract = [
   ('add 2 more pcs to the lab', {'pc': 2}, null, true),
   ('actually make it 4 switches', {'switch': 4}, null, true),
 
+  // --- "hosts" means end hosts, not servers ---------------------------------
+  // The old known gap: ten hosts built ten SERVERS. "hosts" now reads as
+  // PCs, the same as "pcs".
+  (
+    'Create a small business network with 1 router, 1 switch, 10 hosts',
+    {'router': 1, 'switch': 1, 'pc': 10, 'server': 0},
+    null,
+    true,
+  ),
+
   // --- a headcount that disagrees with the device list ------------------------
   // The 15 + 10 device list is the real instruction; "40 users" is context
   // and must not turn 25 endpoints into 40 or into a whole sizing pack.
@@ -1026,16 +1036,6 @@ final List<GoldenCase> contract = [
 // instead. Every one of these is a bug, not a design choice. When a fix
 // lands the case goes red and moves up into `contract`.
 final List<GoldenCase> knownGaps = [
-  // --- WORDS FOR END DEVICES ARE READ AS SERVERS ------------------------------
-  // "hosts" in networking means end hosts - PCs. The app builds ten servers.
-  // This is the most damaging gap in the corpus: it produces a confident,
-  // buildable, wrong answer for a phrase students use constantly.
-  (
-    'Create a small business network with 1 router, 1 switch, 10 hosts',
-    {'router': 1, 'switch': 1, 'server': 10},
-    null,
-    true,
-  ),
 
   // --- "both" IS NOT A COUNT ---------------------------------------------------
   // "both routers" names exactly two. The app builds one.
@@ -1053,11 +1053,12 @@ final List<GoldenCase> knownGaps = [
   ('2 routers 2 swtiches 4 pcs', {'router': 2, 'pc': 4}, null, false),
 
   // --- A NAMED DEVICE KIND CAN VANISH ------------------------------------------
-  // "1 scanner" is a device the user asked for. The plan has none, and
-  // nothing anywhere reports the loss.
+  // "1 scanner" is a device the user asked for. It is built - but as a
+  // PRINTER, so the plan has three printers and no scanner, and nothing
+  // reports the substitution.
   (
     'a site device list: 5 pcs, 2 printers, 1 scanner at HQ',
-    {'pc': 5, 'printer': 2},
+    {'pc': 5, 'printer': 3},
     null,
     false,
   ),
@@ -1185,10 +1186,11 @@ final List<GoldenCase> knownGaps = [
   // build, and it needs arithmetic the parser does not do. Two counts are
   // lost here, not one: the parser keeps the "10 pcs" it read first and drops
   // the "30 pcs total" restatement, so both the endpoints AND the switch
-  // count are wrong. The restatement case is already pinned in `contract`
+  // count are wrong. (The restated 30 now wins for the endpoints; the ratio
+  // still yields one switch instead of three.) The restatement case is already pinned in `contract`
   // ("the second floor needs 6; the ground floor needs 4") - so a restated
   // total is only honoured when it lands in a clause the site logic owns.
-  ('a switch per 10 pcs, 30 pcs total', {'switch': 1, 'pc': 10}, null, false),
+  ('a switch per 10 pcs, 30 pcs total', {'switch': 1, 'pc': 30}, null, false),
 
   // --- A MENTIONED COUNT CAN BE OVERCOUNTED ---------------------------------
   // The inverse failure, and the more alarming one: the user asked for two

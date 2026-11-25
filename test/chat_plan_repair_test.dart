@@ -96,10 +96,12 @@ void main() {
       expect(_cidrOf(plan, 'R3', 'g0/1'), '192.168.20.1/24');
       // The HQ site's devices are on the HQ block, the branch's on its own:
       // the 15 HQ PCs plus the HQ servers, then the 10 branch PCs.
+      // Each switch's LAN is its own subnet, so HQ's two switches take the
+      // stated block's first two /24s and the branch takes .20.0/24.
       expect(_cidrOf(plan, 'PC1', 'f0'), '192.168.10.10/24');
-      expect(_cidrOf(plan, 'PC10', 'f0'), '192.168.11.10/24');
-      expect(_cidrOf(plan, 'PC18', 'f0'), '192.168.20.10/24');
-      expect(_cidrOf(plan, 'PC25', 'f0'), '192.168.20.17/24');
+      expect(_cidrOf(plan, 'PC10', 'f0'), '192.168.11.14/24');
+      expect(_cidrOf(plan, 'PC18', 'f0'), '192.168.20.12/24');
+      expect(_cidrOf(plan, 'PC25', 'f0'), '192.168.20.19/24');
       // The point-to-point links are their own subnets, not a LAN block.
       expect(plan.addressing.any((a) => a.ipCidr.endsWith('/30')), isTrue);
     });
