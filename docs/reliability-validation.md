@@ -168,6 +168,15 @@ New or changed coverage:
 
 ## 5. Manual Packet Tracer checks still required
 
+Observed on 2026-11-25 with Packet Tracer 9.0.0: a generated nine-device
+lab (2x 2911, 2x 2960-24TT, Server-PT, 4x PC-PT) and a generated 50-device
+lab (10 routers, 10 switches, 20 PCs, 10 printers, 49 cables) both open from
+the OS association, draw every device with its label and model, and show a
+green link light at both ends of every cable - including the dashed
+crossover between the routers. That is the open-and-render gate only;
+nothing below was executed, and a ping, lease or adjacency is still the
+thing that would turn this line into a runtime claim.
+
 1. Open a generated printer lab and confirm the printer has `FastEthernet0`,
    its cable is present, and its IP Configuration panel is filled.
 2. Open the 50-device printer scenario and confirm 50 devices and 47 cables

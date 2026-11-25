@@ -15,6 +15,8 @@ kChangelogEntries = [
           'the plan and the file it builds',
       'The .pkt builder no longer drops a cableable device out of the '
           'Physical Workspace, which made Packet Tracer refuse some saves',
+      'A lab whose routers chain more than one hop away builds again: '
+          '4+ router chains used to stop while writing routes',
       'Explicit server roles stay on the server the brief names '
           '("DHCP on SRV1, DNS on SRV2")',
       'Unsupported service requests (DHCP failover, Active Directory) are '

@@ -6,6 +6,12 @@
 
 ### Fixed
 
+- A plan whose routers chain deeper than one hop builds again. The
+  static-route walk asked the directly-connected table for a router two
+  hops out, hit a null-check exception and produced no configuration at
+  all: "4 routers 4 switches 8 pcs" could neither be built live nor
+  exported offline, while the same intent planned cleanly. The hop now
+  comes from the hop that reaches the current router.
 - A generated `.pkt` no longer drops a cableable device out of the Physical
   Workspace. The builder now refuses a save whose model can carry a physical
   leaf but has none (the 48-device GUI-Services save Packet Tracer 9.0.0
