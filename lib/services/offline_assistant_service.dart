@@ -885,12 +885,21 @@ class OfflineAssistantService {
       words.length,
       hasPlan: plan != null && plan.nodes.isNotEmpty,
     )) {
-      return _missingReply(
+      final gap = _missingReply(
         t,
         arabic: arabic,
         opening: opening,
         plan: plan,
         seed: seed,
+      );
+      // The turn asked something AND described a lab: the gap answer is the
+      // answer, but the lab it also wrote must not be dropped on the floor.
+      if (briefNote.isEmpty) return gap;
+      return AssistantReply(
+        _join(gap.text, briefNote),
+        questions: gap.questions,
+        quickReplies: gap.quickReplies,
+        intent: gap.intent,
       );
     }
     if (plan != null && plan.nodes.isNotEmpty) {
