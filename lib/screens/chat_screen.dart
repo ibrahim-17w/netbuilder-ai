@@ -6769,14 +6769,22 @@ class _ChatScreenState extends State<ChatScreen> {
         !NetworkingHelpReader.asksForExplanation(text) &&
         !ScopeGate.isOffTopic(text)) {
       _bindLegacyPendingQuestionContexts();
-      if (_hasStalePendingQuestionContext()) {
-        await _rejectStalePendingAnswer();
-        return;
-      }
       final answered = await _resolvePendingClarification(
         normalized.isEmpty ? text : normalized,
       );
+      // Only a message that RESOLVES a pending question can be an answer, so
+      // only that message can be refused for being stale. The check used to
+      // run first, against any message at all: while a question asked about an
+      // older plan revision was open, a correction that answered nothing -
+      // "not 99 servers 3 servers AAA, dhcp, and http" - was still swallowed
+      // with "I did not apply that answer", and the user's fix was lost
+      // instead of being planned. Unanswered text falls through to the normal
+      // routing below, as it does when no question is open.
       if (answered.isNotEmpty) {
+        if (_hasStalePendingQuestionContext()) {
+          await _rejectStalePendingAnswer();
+          return;
+        }
         await _applyClarificationAnswers(answered);
         return;
       }

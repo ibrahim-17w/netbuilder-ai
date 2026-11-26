@@ -2400,6 +2400,54 @@ void main() {
       );
     });
 
+    testWidgets('a stale question does not swallow a correction', (
+      tester,
+    ) async {
+      _wide(tester);
+      final originalPlan = basePlan(project: 'P1');
+      final activePlan = originalPlan.copyWith(routing: 'eigrp');
+      final saved =
+          SessionState(
+            project: 'P2',
+            intentJson: jsonEncode(activePlan.toJson(includeSecrets: false)),
+            lastBrief: '2 routers, 2 switches, 10 PCs, 2 servers; use EIGRP',
+          )..setPendingQuestions([
+            PendingQuestionContext(
+              questionId: 'routing',
+              project: 'P1',
+              baseRevision: originalPlan.revision,
+              property: 'routing',
+            ),
+          ]);
+      final store = _FakeStore(
+        transcripts: const {'P2': []},
+        stateJson: saved.encode(),
+      );
+      await tester.pumpWidget(_chat(store, initialProject: 'P2'));
+      await tester.pumpAndSettle();
+
+      // Answers no pending question - so it is a brief change, not an answer,
+      // and must be planned even though the open question is stale.
+      await tester.enterText(
+        _composer(),
+        'not 99 servers 3 servers AAA, dhcp, and http',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('I did not apply that answer'),
+        findsNothing,
+      );
+      final reopened = SessionState.decode(store.savedState!);
+      expect(
+        NetworkIntent.fromJson(
+          jsonDecode(reopened.intentJson),
+        ).nodes.where((node) => node.type == 'server').length,
+        3,
+      );
+    });
+
     testWidgets('a what-if about the lab does not change the lab', (
       tester,
     ) async {

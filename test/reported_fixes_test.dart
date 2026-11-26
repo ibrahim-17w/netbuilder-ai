@@ -69,6 +69,34 @@ void main() {
     expect(slots.count('switch'), 4);
     expect(slots.count('server'), 4);
   });
+  test('a password does not become a server count', () {
+    final plan = NetworkIntent.parseSimple(
+      'lab',
+      'build me an office network 30 pc 2 switches an AAA server name admin '
+      'password Net@99 dhcp server and http server and 2 routers',
+    );
+    expect(count(plan, 'router'), 2);
+    expect(count(plan, 'switch'), 2);
+    expect(count(plan, 'pc'), 30);
+    // The three named roles provision one server here; the password must not
+    // add ninety-nine more.
+    expect(count(plan, 'server'), 1);
+    expect(plan.nodes.length, 35);
+  });
+
+  test('not N servers, M servers reads the correction', () {
+    final plan = NetworkIntent.parseSimple(
+      'lab',
+      'an office network 30 pc 2 switches and 2 routers. '
+      'not 99 servers 3 servers AAA, dhcp, and http',
+    );
+    expect(count(plan, 'server'), 3);
+    expect(
+      plan.nodes.where((n) => n.type == 'server').expand((n) => n.services),
+      containsAll(<String>['aaa', 'dhcp', 'http']),
+    );
+  });
+
   test('HQ and each branch are counted separately', () {
     final slots = BriefSlotPipeline.extract(
       'lab',

@@ -96,6 +96,39 @@ void main() {
       );
     });
 
+    test('digits inside a password are not a device count', () {
+      // Reported from the app: "an AAA server name admin password Net@99
+      // dhcp server and http server" planned 99 servers, because the "@"
+      // gave the 99 a word boundary and "99 dhcp server" read as a quantity
+      // of DHCP servers. The office brief states 35 devices, not 133.
+      final s = BriefSlotPipeline.extract(
+        't',
+        'an office network 30 pc 2 switches an AAA server name admin password '
+        'Net@99 dhcp server and http server and 2 routers',
+      );
+      expect(s.count('router'), 2);
+      expect(s.count('switch'), 2);
+      expect(s.count('pc'), 30);
+      expect(s.count('server'), 1);
+    });
+
+    test('an address is not a device count', () {
+      final s = BriefSlotPipeline.extract('t', 'a lab at 10.0.0.99 servers');
+      expect(s.count('server'), 1);
+    });
+
+    test('a correction after a rejected count still counts', () {
+      // "not 99 servers 3 servers AAA, dhcp, and http" is one correction:
+      // the negation rejects 99 and the 3 is the replacement. The negation
+      // window used to reach across the 99 and negate the 3 as well.
+      final s = BriefSlotPipeline.extract(
+        't',
+        'an office network 30 pc 2 switches and 2 routers. '
+        'not 99 servers 3 servers AAA, dhcp, and http',
+      );
+      expect(s.count('server'), 3);
+    });
+
     test('all-empty default gives a tiny office', () {
       final s = BriefSlotPipeline.extract('t', 'something vague');
       expect(s.count('router'), 1);

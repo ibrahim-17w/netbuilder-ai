@@ -17,6 +17,12 @@ kChangelogEntries = [
           'Physical Workspace, which made Packet Tracer refuse some saves',
       'A lab whose routers chain more than one hop away builds again: '
           '4+ router chains used to stop while writing routes',
+      'Digits inside a password no longer count as devices: "password Net@99" '
+          'used to plan ninety-nine servers, and "not 99 servers, 3 servers" '
+          'now corrects the count it was arguing with',
+      'An answer to an old question can no longer swallow your message: a '
+          'correction you type is planned even while an outdated question is '
+          'still on screen',
       'Explicit server roles stay on the server the brief names '
           '("DHCP on SRV1, DNS on SRV2")',
       'Unsupported service requests (DHCP failover, Active Directory) are '

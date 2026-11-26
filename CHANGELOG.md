@@ -6,6 +6,21 @@
 
 ### Fixed
 
+- Digits inside a password are no longer a device count. In "an AAA server
+  name admin password Net@99 dhcp server and http server" the "@" gave the
+  digits a word boundary, and "99 dhcp server" read as ninety-nine DHCP
+  servers: a 35-device office brief planned 133 devices and refused to build.
+  A count must now be a standalone number, so passwords, addresses
+  ("10.0.0.99 servers") and names stop inventing inventory.
+- A correction that rejects a count is read as a correction. The negation
+  window reached across the rejected quantity, so "not 99 servers 3 servers
+  AAA, dhcp, and http" negated the replacement too and the lab kept one
+  server; the "not" now binds only to the number beside it.
+- An open question can no longer swallow an unrelated message. While a
+  question asked about an older plan revision was open, any message was
+  refused with "I did not apply that answer", including a correction that
+  answered nothing, so the user's fix was lost. Only a message that actually
+  resolves the question can be refused now; everything else is planned.
 - A plan whose routers chain deeper than one hop builds again. The
   static-route walk asked the directly-connected table for a router two
   hops out, hit a null-check exception and produced no configuration at
