@@ -15,7 +15,10 @@
 - A correction that rejects a count is read as a correction. The negation
   window reached across the rejected quantity, so "not 99 servers 3 servers
   AAA, dhcp, and http" negated the replacement too and the lab kept one
-  server; the "not" now binds only to the number beside it.
+  server; the "not" now binds only to the number beside it. The same
+  sentence on an existing lab is also treated as a count correction now,
+  so it moves the server count and leaves the PCs, switches and routers
+  standing instead of re-planning the turn down to five devices.
 - An open question can no longer swallow an unrelated message. While a
   question asked about an older plan revision was open, any message was
   refused with "I did not apply that answer", including a correction that

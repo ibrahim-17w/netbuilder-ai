@@ -97,6 +97,28 @@ void main() {
     );
   });
 
+  test('a rejected count corrects a standing lab instead of replacing it', () {
+    const base =
+        'an office network 30 pc 2 switches an AAA server name admin '
+        'password Cisco dhcp server and http server and 2 routers';
+    const fix = 'not 99 servers 3 servers AAA, dhcp, and http';
+    final previous = NetworkIntent.parseSimple('lab', base);
+    expect(NetworkIntent.readsAsCountCorrection(fix), isTrue);
+    final out = NetworkIntent.followUp(
+      previous: previous,
+      previousBrief: base,
+      brief: fix,
+      parsed: NetworkIntent.parseSimple('lab', fix),
+      project: 'lab',
+    );
+    // The PCs and the routers were not mentioned, so they stand; only the
+    // server count moves - and it moves to the number the user gave, not to
+    // the ninety-nine the password-shaped text had invented.
+    expect(count(out.plan, 'pc'), 30);
+    expect(count(out.plan, 'router'), 2);
+    expect(count(out.plan, 'server'), 3);
+  });
+
   test('HQ and each branch are counted separately', () {
     final slots = BriefSlotPipeline.extract(
       'lab',

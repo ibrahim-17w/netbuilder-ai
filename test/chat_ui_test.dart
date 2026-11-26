@@ -2440,12 +2440,11 @@ void main() {
         findsNothing,
       );
       final reopened = SessionState.decode(store.savedState!);
-      expect(
-        NetworkIntent.fromJson(
-          jsonDecode(reopened.intentJson),
-        ).nodes.where((node) => node.type == 'server').length,
-        3,
-      );
+      final planned = NetworkIntent.fromJson(jsonDecode(reopened.intentJson));
+      expect(planned.nodes.where((node) => node.type == 'server').length, 3);
+      // The correction names servers only; the rest of the lab stands.
+      expect(planned.nodes.where((node) => node.type == 'pc').length, 10);
+      expect(planned.nodes.where((node) => node.type == 'router').length, 2);
     });
 
     testWidgets('a what-if about the lab does not change the lab', (

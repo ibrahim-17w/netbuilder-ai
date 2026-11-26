@@ -2639,8 +2639,28 @@ class NetworkIntent {
     caseSensitive: false,
   );
 
+  /// "not 99 servers 3 servers", "not 6 access points but 4" - a rejected
+  /// count followed by the number that replaces it. This is a correction of
+  /// the standing lab's count even though it carries none of the cue words
+  /// ("actually", "no wait"), and without it the message was read as a new
+  /// specification: a 33-device lab plus "not 99 servers 3 servers AAA, dhcp,
+  /// and http" became five devices, the PCs and the second site server gone.
+  static final RegExp _notCountCorrection = RegExp(
+    r'\bnot\s+\d{1,4}\s*(?:[a-z+-]+\s+){0,3}?'
+    r'(?:routers?|switch(?:es)?|pcs?|servers?|laptops?|printers?|firewalls?|'
+    r'phones?|access\s+points?)\b[\s\S]{0,40}?\b\d{1,4}\s*'
+    r'(?:routers?|switch(?:es)?|pcs?|servers?|laptops?|printers?|'
+    r'firewalls?|phones?|access\s+points?)\b',
+    caseSensitive: false,
+  );
+
   static bool _readsAsCountCorrection(String brief) {
     final lower = brief.toLowerCase();
+    if (_notCountCorrection.hasMatch(lower)) {
+      if (_readsAsAddition(brief)) return false;
+      if (_additiveCountWording.hasMatch(lower)) return false;
+      return true;
+    }
     final makeIt = _makeItCountCorrection.firstMatch(lower);
     if (makeIt != null) {
       if (_readsAsAddition(brief)) return false;
