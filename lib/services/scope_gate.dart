@@ -1,3 +1,5 @@
+import 'nlu/parser.dart' show bridgeBrief;
+
 /// The networking-only scope gate.
 ///
 /// NetBuilder answers networking questions and builds networks - nothing
@@ -55,21 +57,46 @@ class ScopeGate {
   /// substrings after lowercasing - a phrase cannot accidentally hit inside
   /// one unrelated word.
   static const List<String> networkingPhrases = [
-    'access point', 'access points', 'wireless router', 'patch panel',
-    'ip address', 'mac address', 'static route', 'inter-vlan',
-    'router-on-a-stick', 'spanning tree', 'port forwarding', 'port forward',
-    'packet tracer', 'running-config', 'startup-config', 'show run',
-    'palo alto', 'tp-link', 'wi-fi', '802.11', 'load balancer',
-    'intrusion detection', '.pkt', '802.1x',
-    'power over ethernet', 'client isolation', 'guest wifi', 'guest wi-fi',
-    'guest network', 'captive portal', 'site-to-site', 'fixed wireless',
-    'fibre to the home', 'fiber to the home',
+    'access point',
+    'access points',
+    'wireless router',
+    'patch panel',
+    'ip address',
+    'mac address',
+    'static route',
+    'inter-vlan',
+    'router-on-a-stick',
+    'spanning tree',
+    'port forwarding',
+    'port forward',
+    'packet tracer',
+    'running-config',
+    'startup-config',
+    'show run',
+    'palo alto',
+    'tp-link',
+    'wi-fi',
+    '802.11',
+    'load balancer',
+    'intrusion detection',
+    '.pkt',
+    '802.1x',
+    'power over ethernet',
+    'client isolation',
+    'guest wifi',
+    'guest wi-fi',
+    'guest network',
+    'captive portal',
+    'site-to-site',
+    'fixed wireless',
+    'fibre to the home',
+    'fiber to the home',
   ];
 
   /// True when the message carries networking vocabulary (or looks like a
   /// networking brief: device counts, labels, CIDR, IP addresses).
   static bool isNetworking(String text) {
-    final t = text.toLowerCase().trim();
+    final t = bridgeBrief(text).toLowerCase().trim();
     if (t.isEmpty) return true; // nothing to decline
 
     // Whole-token word hits.
@@ -182,17 +209,24 @@ class ScopeGate {
     if (t.isEmpty) return false;
     if (isNetworking(t)) return false;
     if (isOffTopic(t)) return false;
+    if (RegExp(
+      r'^(?:مرحبا|مرحباً|اهلا|أهلا|أهلاً|السلام عليكم|شكرا|شكراً|شكراً لك|تمام)[.!؟\s]*$',
+    ).hasMatch(t)) {
+      return true;
+    }
     if (_identityAsk.hasMatch(t)) return true;
     // A greeting is only small talk when it is ONLY a greeting: "thanks,
     // now add a server" carries the request and must not be swallowed.
     if (!_smallTalk.hasMatch(t)) return false;
     final withoutOpener = t.replaceFirst(_smallTalk, '').trim();
     return withoutOpener.isEmpty ||
-        RegExp(r'^[\s,.!?:;-]*(there|you|netbuilder|again|all|everyone|'
-                r'ok|okay|sure|thanks?|thank you|cheers)?'
-                r'([\s,.!?:;-]*(there|you|netbuilder|again|all|everyone|'
-                r'ok|okay|sure|thanks?|thank you|cheers))?'
-                r'[\s,.!?:;-]*$').hasMatch(withoutOpener);
+        RegExp(
+          r'^[\s,.!?:;-]*(there|you|netbuilder|again|all|everyone|'
+          r'ok|okay|sure|thanks?|thank you|cheers)?'
+          r'([\s,.!?:;-]*(there|you|netbuilder|again|all|everyone|'
+          r'ok|okay|sure|thanks?|thank you|cheers))?'
+          r'[\s,.!?:;-]*$',
+        ).hasMatch(withoutOpener);
   }
 
   /// True when the message is clearly NOT about networking and must be
@@ -211,6 +245,11 @@ class ScopeGate {
   /// The one-line decline. Short, says what this app IS, and points at the
   /// very thing it can do instead - a refusal with no door through it is
   /// just a wall.
+  static String declineFor(String text) =>
+      RegExp(r'[\u0621-\u064a]').hasMatch(text)
+      ? 'أساعد في تخطيط الشبكات وبناء مختبراتها وشرحها فقط. صف الشبكة التي تريدها أو اسأل عن تقنية شبكية.'
+      : decline;
+
   static const String decline =
       'I only do networking: planning, building and explaining Packet Tracer '
       'and GNS3 labs, and helping design real networks. I do not write code, '

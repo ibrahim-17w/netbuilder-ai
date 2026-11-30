@@ -1,5 +1,7 @@
 import 'package:net_builder/models/chat_message.dart';
 
+import 'human_language.dart';
+
 /// What the user means when they talk about "the file" after a build.
 ///
 /// The bug this exists to stop: "edit it" was read as a fresh build request,
@@ -121,9 +123,9 @@ class FileEditIntentReader {
 
   /// The two choices offered for [FileEditIntent.ambiguous], as quick replies.
   static List<String> choiceReplies(String artifactName) => [
-        'Edit $artifactName',
-        'Create a new file instead',
-      ];
+    'Edit $artifactName',
+    'Create a new file instead',
+  ];
 
   /// The first pointer at the existing artifact ("it", "that file", "the
   /// same project") with its position in [text], or null. The
@@ -149,33 +151,33 @@ class FileEditIntentReader {
     String project = '',
     int blocking = 0,
   }) => [
-        ChatAction(
-          kind: 'pkt_edit',
-          summary: 'Edit $name in place (a timestamped backup is kept first)',
-          payload: <String, dynamic>{
-            'path': path,
-            'name': name,
-            'mode': 'in-place',
-            if (devices > 0) 'devices': devices,
-            if (links > 0) 'links': links,
-            // The plan version this choice was written against, so the edit
-            // cannot be run against a plan the user never saw.
-            if (revision.isNotEmpty) 'revision': revision,
-          },
-        ),
-        ChatAction(
-          kind: 'pkt_generate',
-          summary: 'Create a new .pkt from the same plan instead',
-          payload: <String, dynamic>{
-            'mode': 'new',
-            if (revision.isNotEmpty) 'revision': revision,
-            if (project.isNotEmpty) 'project': project,
-            'devices': devices,
-            'links': links,
-            'blocking': blocking,
-          },
-        ),
-      ];
+    ChatAction(
+      kind: 'pkt_edit',
+      summary: 'Edit $name in place (a timestamped backup is kept first)',
+      payload: <String, dynamic>{
+        'path': path,
+        'name': name,
+        'mode': 'in-place',
+        if (devices > 0) 'devices': devices,
+        if (links > 0) 'links': links,
+        // The plan version this choice was written against, so the edit
+        // cannot be run against a plan the user never saw.
+        if (revision.isNotEmpty) 'revision': revision,
+      },
+    ),
+    ChatAction(
+      kind: 'pkt_generate',
+      summary: 'Create a new .pkt from the same plan instead',
+      payload: <String, dynamic>{
+        'mode': 'new',
+        if (revision.isNotEmpty) 'revision': revision,
+        if (project.isNotEmpty) 'project': project,
+        'devices': devices,
+        'links': links,
+        'blocking': blocking,
+      },
+    ),
+  ];
 
   /// The answer when the user points at a file the app can see but cannot
   /// re-create.
@@ -202,11 +204,11 @@ class FileEditIntentReader {
     String writtenAt = '',
   }) {
     final shape = devices > 0
-        ? ' The plan on the table has $devices device(s)'
-              '${links > 0 ? ' and $links link(s)' : ''}.'
+        ? ' The plan on the table has ${HumanLanguage.count(devices, 'device')}'
+              '${links > 0 ? ' and ${HumanLanguage.count(links, 'link')}' : ''}.'
         : '';
     final when = writtenAt.isEmpty ? '' : ' (written $writtenAt)';
-    return 'I have `$name`$when already, so I am not going to quietly build a '
+    return 'I have `$name`$when already, so I\'m not going to quietly build a '
         'second file and leave the first one behind.$shape\n\n'
         'Do you want me to **edit that file** (a timestamped backup is kept '
         'first), or **create a new .pkt** from the same plan?';

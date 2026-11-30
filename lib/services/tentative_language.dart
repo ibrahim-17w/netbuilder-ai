@@ -1,3 +1,5 @@
+import 'nlu/parser.dart' show bridgeBriefWithMapping;
+
 /// One turn's reading: exploration or request.
 ///
 /// [cues] carries the matched phrases that DROVE the verdict - the definite
@@ -172,7 +174,7 @@ class TentativeLanguageService {
   /// pcs" states a requirement.
   static final RegExp _frameOpeners = RegExp(
     r'\b(?:what\s+if|suppos(?:e|ing)|hypothetically|imagine|'
-    r"let'?s\s+say|what\s+about|how\s+about)\b",
+    r"let(?:'?s|\s+us)\s+say|what\s+about|how\s+about)\b",
   );
 
   /// Correction and need markers. Not imperatives - there is no verb
@@ -201,7 +203,9 @@ class TentativeLanguageService {
     RegExp(r'\bwhat\s+if\b'),
     RegExp(r'\bsuppos(?:e|ing)\b'),
     RegExp(r'\bhypothetically\b'),
-    RegExp(r"\blet'?s\s+say\b"),
+    // "let's say" survives normalization as "let us say", so both spellings
+    // must fire or the flagship exploration frame silently stops working.
+    RegExp(r"\blet(?:'?s|\s+us)\s+say\b"),
     RegExp(r'\bimagine\b'),
     // Hedges and design musing.
     RegExp(r'\bmaybe\b'),
@@ -250,7 +254,13 @@ class TentativeLanguageService {
   ///    a general classifier. A turn it does not recognize keeps the chat
   ///    behaviour that existed before this gate.
   static TentativeVerdict analyze(String normalizedText) {
-    var t = normalizedText.trim().toLowerCase();
+    final normalized = bridgeBriefWithMapping(normalizedText);
+    var t = List.generate(
+      normalized.normalizedText.length,
+      (index) => normalized.overlapsOpaqueSource(start: index, end: index + 1)
+          ? ' '
+          : normalized.normalizedText[index],
+    ).join().trim().toLowerCase();
     if (!_hasWords.hasMatch(t)) {
       return const TentativeVerdict(tentative: false);
     }
@@ -258,7 +268,10 @@ class TentativeLanguageService {
     // the repair block above for why this is safe).
     t = t
         .replaceAllMapped(_mangledCould, (m) => 'could ${m.group(1)}')
-        .replaceAllMapped(_mangledCouldAfterSubject, (m) => '${m.group(1)} could');
+        .replaceAllMapped(
+          _mangledCouldAfterSubject,
+          (m) => '${m.group(1)} could',
+        );
 
     final definite = [
       ..._matches(_politeImperative, t),

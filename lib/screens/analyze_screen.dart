@@ -4,10 +4,12 @@ import 'package:flutter/material.dart';
 
 import '../models/network_intent.dart';
 import '../services/autopilot_service.dart';
+import '../services/human_language.dart';
 import '../services/validator_service.dart';
 import '../theme/app_kit.dart';
 import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
+import 'network_evidence_review_screen.dart';
 
 /// Read-only network review with an explicit approval gate before fixes.
 class AnalyzeScreen extends StatefulWidget {
@@ -295,7 +297,7 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
     setState(() {
       _busy = true;
       _message =
-          'Approved. Applying $count fix(es) and preparing verification...';
+          'Approved. Applying ${HumanLanguage.count(count, 'fix')} and preparing verification...';
     });
     try {
       final svc = AutopilotService.of(context);
@@ -422,6 +424,18 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
                     'indicators. Connectivity is tested with real Packet '
                     'Tracer pings from endpoint command prompts.',
               ),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const NetworkEvidenceReviewScreen(),
+                    ),
+                  ),
+                  icon: const Icon(Icons.description_outlined),
+                  label: const Text('Review configuration or command output'),
+                ),
+              ),
               // A screen reader has to be told when a multi-minute analysis
               // starts and finishes: this line is the only place the state is
               // reported.
@@ -547,14 +561,13 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
           ),
       ],
       children: [
-        if (error.isNotEmpty)
-          AppBanner(tone: AppTone.danger, message: error),
+        if (error.isNotEmpty) AppBanner(tone: AppTone.danger, message: error),
         if (summary.isNotEmpty) ...[
           AppKeyValue(
             label: 'Scope',
             value:
-                '${summary['device_count'] ?? 0} device(s), '
-                '${summary['finding_count'] ?? 0} finding(s)',
+                '${HumanLanguage.count(((summary['device_count'] as num?) ?? 0).toInt(), 'device')}, '
+                '${HumanLanguage.count(((summary['finding_count'] as num?) ?? 0).toInt(), 'finding')}',
           ),
           AppKeyValue(
             label: 'Severity',
@@ -603,7 +616,7 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
       icon: count == 0 ? Icons.lock_outline : Icons.approval_outlined,
       title: count == 0
           ? 'No fixes selected'
-          : 'Review and approve $count fix(es)',
+          : 'Review and approve ${HumanLanguage.count(count, 'fix')}',
       subtitle: count == 0
           ? 'Tick a suggested fix on a device below. Nothing is applied '
                 'without this step.'
@@ -615,7 +628,7 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
           label: Text(
             count == 0
                 ? 'Select suggested fixes first'
-                : 'Review and approve $count fix(es)',
+                : 'Review and approve ${HumanLanguage.count(count, 'fix')}',
           ),
         ),
       ],
@@ -632,8 +645,7 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
     final ipcfg = Map<String, dynamic>.from((dev['ipcfg'] as Map? ?? const {}));
     final ospf = (dev['ospf'] as List? ?? []).join(', ');
     final name = (dev['name'] ?? 'device').toString();
-    final high =
-        findings.where((f) => f['severity'] == 'high').length;
+    final high = findings.where((f) => f['severity'] == 'high').length;
     return Padding(
       padding: const EdgeInsets.only(bottom: AppTheme.s8),
       child: AppPanel(
@@ -669,12 +681,10 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
             ),
             title: Row(
               children: [
-                Flexible(
-                  child: Text('$name (${dev['type'] ?? 'device'})'),
-                ),
+                Flexible(child: Text('$name (${dev['type'] ?? 'device'})')),
                 const SizedBox(width: AppTheme.s8),
                 AppTag(
-                  label: '${findings.length} finding(s)',
+                  label: HumanLanguage.count(findings.length, 'finding'),
                   tone: findings.isEmpty ? AppTone.success : AppTone.warning,
                 ),
               ],
@@ -754,7 +764,9 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         AppTag(
-                          label: probe['readable'] == true ? 'read' : 'unreadable',
+                          label: probe['readable'] == true
+                              ? 'read'
+                              : 'unreadable',
                           tone: probe['readable'] == true
                               ? AppTone.success
                               : AppTone.warning,
@@ -787,7 +799,9 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
                       Icon(
                         Icons.check_circle_outline,
                         size: 16,
-                        color: AppPalette.success(Theme.of(context).colorScheme),
+                        color: AppPalette.success(
+                          Theme.of(context).colorScheme,
+                        ),
                       ),
                       const SizedBox(width: AppTheme.s8),
                       Text(
@@ -862,11 +876,7 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            AppIconBubble(
-              icon: Icons.info_outline,
-              tone: tone,
-              size: 24,
-            ),
+            AppIconBubble(icon: Icons.info_outline, tone: tone, size: 24),
             const SizedBox(width: AppTheme.s10),
             Expanded(
               child: Column(
@@ -891,7 +901,10 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
       padding: const EdgeInsets.only(top: AppTheme.s6),
       child: Material(
         color: selected
-            ? AppPalette.tone(Theme.of(context).colorScheme, AppTone.accent).fill
+            ? AppPalette.tone(
+                Theme.of(context).colorScheme,
+                AppTone.accent,
+              ).fill
             : Colors.transparent,
         borderRadius: BorderRadius.circular(AppTheme.rMd),
         child: InkWell(
@@ -962,6 +975,7 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
     final error = (reachability['error'] ?? '').toString();
     final passed = reachability['passed'] ?? 0;
     final failed = reachability['failed'] ?? 0;
+    final inconclusive = reachability['inconclusive'] ?? 0;
     final bad = failed is num && failed > 0;
     return AppPanel(
       icon: bad ? Icons.wifi_tethering_error : Icons.wifi_tethering,
@@ -970,7 +984,8 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
       title: 'Live connectivity tests',
       subtitle:
           'Attempted ${reachability['attempted'] ?? 0}  ·  '
-          'passed $passed  ·  failed $failed  ·  skipped ${skipped.length}',
+          'passed $passed  ·  failed $failed  ·  '
+          'inconclusive $inconclusive  ·  skipped ${skipped.length}',
       children: [
         if (error.isNotEmpty)
           AppBanner(tone: AppTone.danger, message: error, dense: true),
@@ -983,9 +998,13 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
                 AppIconBubble(
                   icon: result['ok'] == true
                       ? Icons.check_circle_outline
+                      : result['status'] == 'inconclusive'
+                      ? Icons.help_outline
                       : Icons.error_outline,
                   tone: result['ok'] == true
                       ? AppTone.success
+                      : result['status'] == 'inconclusive'
+                      ? AppTone.warning
                       : AppTone.danger,
                   size: 26,
                 ),
@@ -999,8 +1018,13 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
                         style: Theme.of(context).textTheme.titleSmall,
                       ),
                       Text(
-                        '${result['ok'] == true ? 'Reply received' : 'No verified reply'}  ·  '
+                        '${result['ok'] == true
+                            ? 'Reply received'
+                            : result['status'] == 'inconclusive'
+                            ? 'Inconclusive'
+                            : 'No verified reply'}  ·  '
                         'attempts ${result['attempts'] ?? '?'}'
+                        '${(result['note'] ?? '').toString().isEmpty ? '' : '  ·  ${result['note']}'}'
                         '${(result['evidence'] ?? '').toString().isEmpty ? '' : '\n${result['evidence']}'}',
                         maxLines: 4,
                         overflow: TextOverflow.ellipsis,

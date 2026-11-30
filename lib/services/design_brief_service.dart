@@ -43,8 +43,11 @@ class DesignBriefService {
     // them FIRST means this turn's fresh statement still wins a same-rank
     // tie, and the app never asks about something it has already been told.
     for (final rule in standingRules) {
-      brief = _applyText(brief, rule.trim().toLowerCase(),
-          source: 'your standing rule');
+      brief = _applyText(
+        brief,
+        rule.trim().toLowerCase(),
+        source: 'your standing rule',
+      );
     }
 
     // Applied lowest precedence first: each later claim wins only when its
@@ -69,6 +72,7 @@ class DesignBriefService {
             display: '${profile.scale} users',
             source: 'from your environment profile',
             origin: BriefSource.profile,
+            quantityKind: QuantityKind.userLoad,
           ),
         );
       }
@@ -93,6 +97,7 @@ class DesignBriefService {
               display: '$n devices',
               source: 'from the lab you described',
               origin: BriefSource.plan,
+              quantityKind: QuantityKind.deviceInventory,
             ),
           );
         }
@@ -160,19 +165,18 @@ class DesignBriefService {
         announced.add('${_slotLabel(id)}: no longer set');
       }
     }
-    return BriefTurn(
-      brief: brief,
-      changed: changed,
-      announced: announced,
-    );
+    return BriefTurn(brief: brief, changed: changed, announced: announced);
   }
 
   // --- text claims ---------------------------------------------------------
 
   /// [source] names where the words came from - this turn's message or a
   /// standing rule - so the card and the announced lines can say so.
-  static DesignBrief _applyText(DesignBrief brief, String t,
-      {String source = 'from your words'}) {
+  static DesignBrief _applyText(
+    DesignBrief brief,
+    String t, {
+    String source = 'from your words',
+  }) {
     if (t.isEmpty) return brief;
 
     // Scale: a number attached to a count-of-people/devices noun.
@@ -181,17 +185,20 @@ class DesignBriefService {
       final n = int.tryParse(count.group(1)!);
       if (n != null && n > 0 && n <= 5000) {
         final noun = (count.group(2) ?? '').trim();
-        final peopleish = RegExp(
+        final userLoad = RegExp(
           r'^(users?|employees?|people|staff|students?|patients?|clients?'
-          r'|guests?|customers?|seats?|workstations?|endpoints?)$',
+          r'|guests?|customers?|seats?)$',
         ).hasMatch(noun);
         brief = brief.withFact(
           DesignBrief.scale,
           BriefFact(
             value: '$n',
-            display: peopleish ? '$n users' : '$n devices',
+            display: userLoad ? '$n users' : '$n devices',
             source: source,
             origin: BriefSource.user,
+            quantityKind: userLoad
+                ? QuantityKind.userLoad
+                : QuantityKind.deviceInventory,
           ),
         );
       }
@@ -341,9 +348,7 @@ class DesignBriefService {
     r'|wireless routers?|laptops?|phones?)\b',
   );
 
-  static final RegExp _protocol = RegExp(
-    r'\b(ospf|eigrp|rip|bgp)\b',
-  );
+  static final RegExp _protocol = RegExp(r'\b(ospf|eigrp|rip|bgp)\b');
 
   /// The text was ABOUT routing - the gate for trusting the plan's routing
   /// value as a user decision rather than a planner default.

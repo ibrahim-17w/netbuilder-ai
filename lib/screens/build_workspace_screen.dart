@@ -1,16 +1,63 @@
+import 'dart:convert';
+import 'dart:io' show File;
+
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../models/build_record.dart';
 import '../models/network_intent.dart';
+import '../services/adapters/packet_tracer_adapter.dart';
+import '../services/build_artifact_service.dart';
+import '../services/human_language.dart';
+import '../services/layout_engine.dart' show layoutStyleLabel, resolveSideNames;
+import '../services/layout_intent.dart';
+import '../services/pkt/on_device_pkt_builder.dart';
+import '../services/pkt_build_job_service.dart';
+import '../services/pkt/pkt_export_service.dart';
 import '../services/planner_suggestions_service.dart';
+import '../services/settings_service.dart';
+import '../services/plan_version_service.dart';
+import '../services/request_understanding/build_readiness.dart';
+import '../services/request_understanding/build_action_identity.dart';
+import '../services/request_understanding/artifact_evidence_service.dart';
+import '../models/request_requirement.dart';
 import '../services/validator_service.dart';
 import '../theme/app_kit.dart';
 import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_dialogs.dart';
+import '../widgets/pkt_verification_status.dart';
 import 'builder_detail_screen.dart';
 import 'chat_screen.dart';
+import 'layout_gallery_screen.dart';
 
 enum WorkspacePhase { thinking, execution, chat }
+
+String _chosenLayoutStyle(NetworkIntent intent) {
+  for (final note in intent.notes) {
+    final style = LayoutRequest.styleFromNote(note);
+    if (style.isNotEmpty) return style;
+  }
+  return '';
+}
+
+BuildReadinessResult _workspaceReadiness(
+  NetworkIntent intent,
+  BuildRecord record,
+) {
+  final outcome = PlanVersionService.requestOutcomeOf(record);
+  return BuildReadiness.evaluate(
+    plan: intent,
+    target: record.target,
+    offlineBuild: true,
+    requirements: outcome?.interpretation.requirements ?? const <Requirement>[],
+    interpretation: outcome?.interpretation,
+  );
+}
+
+List<Requirement> _workspaceRequirements(BuildRecord record) =>
+    PlanVersionService.requestOutcomeOf(record)?.interpretation.requirements ??
+    const <Requirement>[];
 
 /// One screen for the whole build: the **thinking** (why the plan looks like
 /// this), the **execution** (running it and proving it on screen) and the
@@ -23,6 +70,8 @@ class BuildWorkspaceScreen extends StatefulWidget {
 
   /// The brief that produced this plan (for the planner-cache feedback loop).
   final String brief;
+  final ValueChanged<NetworkIntent>? onIntentChanged;
+  final ValueChanged<Map<String, dynamic>>? onReviewFailure;
 
   const BuildWorkspaceScreen({
     super.key,
@@ -31,6 +80,8 @@ class BuildWorkspaceScreen extends StatefulWidget {
     required this.configText,
     this.monitorSidecar = true,
     this.brief = '',
+    this.onIntentChanged,
+    this.onReviewFailure,
   });
 
   @override
@@ -39,6 +90,21 @@ class BuildWorkspaceScreen extends StatefulWidget {
 
 class _BuildWorkspaceScreenState extends State<BuildWorkspaceScreen> {
   WorkspacePhase _phase = WorkspacePhase.thinking;
+  late NetworkIntent _intent;
+
+  @override
+  void initState() {
+    super.initState();
+    _intent = widget.intent;
+  }
+
+  @override
+  void didUpdateWidget(covariant BuildWorkspaceScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.intent, widget.intent)) _intent = widget.intent;
+  }
+
+  bool get _hasChosenDesign => _chosenLayoutStyle(_intent).isNotEmpty;
 
   @override
   Widget build(BuildContext context) {
@@ -75,7 +141,7 @@ class _BuildWorkspaceScreenState extends State<BuildWorkspaceScreen> {
                   style: theme.textTheme.titleLarge,
                 ),
                 Text(
-                  'Planner: ${widget.intent.planningSource}',
+                  'Planner: ${_intent.planningSource}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall?.copyWith(
@@ -90,16 +156,21 @@ class _BuildWorkspaceScreenState extends State<BuildWorkspaceScreen> {
           // reading the plan, then building it, then talking about it.
           SegmentedButton<WorkspacePhase>(
             showSelectedIcon: false,
-            segments: const [
+            segments: [
               ButtonSegment(
                 value: WorkspacePhase.thinking,
                 icon: Icon(Icons.psychology_outlined, size: 16),
-                label: Text('Thinking'),
+                label: const Text('Plan'),
               ),
               ButtonSegment(
                 value: WorkspacePhase.execution,
-                icon: Icon(Icons.play_circle_outline, size: 16),
-                label: Text('Execution'),
+                icon: Icon(
+                  !_hasChosenDesign
+                      ? Icons.dashboard_customize_outlined
+                      : Icons.play_circle_outline,
+                  size: 16,
+                ),
+                label: Text(_hasChosenDesign ? 'Build' : 'Design'),
               ),
               ButtonSegment(
                 value: WorkspacePhase.chat,
@@ -116,15 +187,15 @@ class _BuildWorkspaceScreenState extends State<BuildWorkspaceScreen> {
   }
 
   Widget _statusStrip() {
-    final intent = widget.intent;
-    final issues = ValidatorService.validate(
-      intent,
-      target: widget.record.target,
-    );
-    final errors = issues.where((i) => i.severity == 'error').length;
-    final warnings = issues.where((i) => i.severity == 'warning').length;
+    final intent = _intent;
+    final readiness = _workspaceReadiness(intent, widget.record);
+    final errors = readiness.blockers.length;
+    final warnings = readiness.warnings.length;
+    final needsDesign = !_hasChosenDesign;
     final tone = errors > 0
         ? AppTone.danger
+        : needsDesign
+        ? AppTone.info
         : warnings > 0
         ? AppTone.warning
         : AppTone.success;
@@ -133,16 +204,21 @@ class _BuildWorkspaceScreenState extends State<BuildWorkspaceScreen> {
       dense: true,
       icon: errors > 0
           ? Icons.error_outline
+          : needsDesign
+          ? Icons.dashboard_customize_outlined
           : warnings > 0
           ? Icons.warning_amber_rounded
           : Icons.verified_outlined,
       title: errors > 0
-          ? 'The validator blocks this plan'
+          ? 'Requirements or validation block this build'
+          : needsDesign
+          ? 'Choose a network design'
           : 'Ready to build',
       message:
           '${intent.nodes.length} devices, ${intent.links.length} links, '
           'routing ${intent.routing.isEmpty ? 'none' : intent.routing}  ·  '
-          '$errors error(s), $warnings warning(s)  ·  '
+          '${HumanLanguage.count(errors, 'error')}, '
+          '${HumanLanguage.count(warnings, 'warning')}  ·  '
           'target ${widget.record.target}',
       actions: [
         if (errors > 0)
@@ -157,24 +233,402 @@ class _BuildWorkspaceScreenState extends State<BuildWorkspaceScreen> {
   Widget _body() {
     switch (_phase) {
       case WorkspacePhase.execution:
+        if (SettingsService.isMobile) {
+          return _PhoneBuildPanel(
+            record: widget.record,
+            intent: _intent,
+            onDesignChosen: (intent) {
+              setState(() => _intent = intent);
+              widget.onIntentChanged?.call(intent);
+            },
+          );
+        }
+        if (!_hasChosenDesign) {
+          return _WindowsDesignGate(
+            intent: _intent,
+            onDesignChosen: (intent) {
+              setState(() => _intent = intent);
+              widget.onIntentChanged?.call(intent);
+            },
+          );
+        }
         return BuilderDetailScreen(
           record: widget.record,
-          intent: widget.intent,
+          intent: _intent,
           configText: widget.configText,
           monitorSidecar: widget.monitorSidecar,
           brief: widget.brief,
           target: widget.record.target,
+          onReviewFailure: widget.onReviewFailure,
         );
       case WorkspacePhase.chat:
         return ChatScreen(initialProject: widget.record.projectName);
       case WorkspacePhase.thinking:
         return _ThinkingPanel(
           record: widget.record,
-          intent: widget.intent,
+          intent: _intent,
+          hasChosenDesign: _hasChosenDesign,
           onExecute: () => setState(() => _phase = WorkspacePhase.execution),
           onChat: () => setState(() => _phase = WorkspacePhase.chat),
         );
     }
+  }
+}
+
+/// A phone build has no Packet Tracer window to drive. It compiles the plan
+/// with the bundled library and saves the finished file through Android.
+class _PhoneBuildPanel extends StatefulWidget {
+  final BuildRecord record;
+  final NetworkIntent intent;
+  final ValueChanged<NetworkIntent> onDesignChosen;
+
+  const _PhoneBuildPanel({
+    required this.record,
+    required this.intent,
+    required this.onDesignChosen,
+  });
+
+  @override
+  State<_PhoneBuildPanel> createState() => _PhoneBuildPanelState();
+}
+
+class _PhoneBuildPanelState extends State<_PhoneBuildPanel> {
+  bool _busy = false;
+
+  String get _designStyle => _chosenLayoutStyle(widget.intent);
+
+  Future<void> _chooseDesign() async {
+    final intent = widget.intent;
+    final picked = await LayoutGalleryScreen.show(
+      context,
+      intent: intent,
+      currentStyle: _designStyle.isEmpty ? 'tree' : _designStyle,
+    );
+    if (!mounted || picked == null) return;
+    final parked = picked == 'grouped'
+        ? resolveSideNames(intent, kinds: LayoutRequest.defaultSideKinds)
+        : const <String>[];
+    final notes = [
+      for (final note in intent.notes)
+        if (!note.toLowerCase().startsWith('layout:')) note,
+      LayoutRequest.noteFor(
+        picked,
+        sideKinds: parked.isEmpty
+            ? const <String>[]
+            : LayoutRequest.defaultSideKinds,
+        sideNames: parked,
+      ),
+    ];
+    widget.onDesignChosen(intent.copyWith(notes: notes));
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(
+          'Design selected: ${layoutStyleLabel(picked)}. The build is ready.',
+        ),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  Future<void> _build() async {
+    if (_busy) return;
+    final intent = widget.intent;
+    if (_designStyle.isEmpty) {
+      await _chooseDesign();
+      return;
+    }
+    final readiness = _workspaceReadiness(intent, widget.record);
+    if (!readiness.canBuild) {
+      await showLinesDialog(
+        context,
+        title: 'Fix these plan errors first',
+        subtitle:
+            '${intent.nodes.length} devices, ${intent.links.length} links',
+        icon: Icons.error_outline,
+        warn: true,
+        lines: [for (final blocker in readiness.blockers) blocker.reason],
+      );
+      return;
+    }
+
+    final requirements = _workspaceRequirements(widget.record);
+    final storedAction = PlanVersionService.actionIdentityOf(widget.record);
+    final outcomeProject = PlanVersionService.requestOutcomeOf(
+      widget.record,
+    )?.interpretation.projectId;
+    final projectId = storedAction?.projectId.isNotEmpty == true
+        ? storedAction!.projectId
+        : outcomeProject?.isNotEmpty == true
+        ? outcomeProject!
+        : PlanVersionService.projectKeyOf(widget.record);
+    final actionIdentity = BuildActionIdentity.forPlan(
+      plan: intent,
+      requirements: requirements,
+      target: widget.record.target,
+      projectId: projectId,
+    );
+    bool current() =>
+        mounted &&
+        widget.intent.buildRevision == intent.buildRevision &&
+        BuildActionIdentity.digestRequirements(
+              _workspaceRequirements(widget.record),
+            ) ==
+            actionIdentity.requirementsDigest;
+    setState(() => _busy = true);
+    final layout = PacketTracerAdapter.intentLayoutFromNotes(intent);
+    final plan = PacketTracerAdapter.autopilotPlan(intent, layout: layout);
+    final jobs = PktBuildJobService.instance;
+    final buildFuture = jobs.start(
+      project: intent.projectName,
+      sourceRecordId: widget.record.id,
+      planRevision: intent.revision,
+      planJson: jsonEncode(intent.toPlannerJson()),
+      actionIdentity: actionIdentity,
+      build: (reportProgress) async {
+        final appDir = await getApplicationDocumentsDirectory();
+        final outputDir = OnDevicePktBuilder.outDirIn(appDir);
+        final taken = <String>{};
+        if (outputDir.existsSync()) {
+          for (final entry in outputDir.listSync(followLinks: false)) {
+            if (entry is File) {
+              taken.add(entry.uri.pathSegments.last.toLowerCase());
+            }
+          }
+        }
+        final filename = BuildArtifactService.networkFileName(
+          plan: intent,
+          taken: taken,
+        );
+        return OnDevicePktBuilder.buildFromPlan(
+          plan: plan,
+          appDir: getApplicationDocumentsDirectory,
+          filename: filename,
+          project: intent.projectName,
+          onProgress: reportProgress,
+          isCancelled: () => jobs.cancelRequested,
+        );
+      },
+    );
+    final jobId = jobs.currentJobId;
+    final built = await buildFuture;
+    if (!mounted) return;
+    if (built == null) {
+      setState(() => _busy = false);
+      return;
+    }
+
+    final evidence = await ArtifactEvidenceService.completeOnDevice(
+      file: built.file,
+      action: actionIdentity,
+      requirements: requirements,
+      planning: readiness.coverage,
+    );
+    if (!current()) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
+    jobs.updateEvidence(
+      actionIdentity: actionIdentity,
+      artifactHash: evidence.artifactHash,
+      coverage: evidence.coverage,
+      audit: evidence.audit,
+      jobId: jobId,
+    );
+    final exported = await PktExportService.saveToChosenFolder(
+      built.file,
+      suggestedName: built.file.uri.pathSegments.last,
+    );
+    if (!current()) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
+    if (!exported.cancelled && exported.path.isNotEmpty) {
+      jobs.markSaved(exported.path);
+    }
+    setState(() => _busy = false);
+
+    final report = built.report ?? const <String, dynamic>{};
+    final warnings = (report['warnings'] as List? ?? const [])
+        .map((warning) => warning.toString())
+        .toList();
+    final saved = !exported.cancelled && exported.path.isNotEmpty;
+    final reportLayout = report['layout'];
+    final layoutName = reportLayout is Map ? reportLayout['style'] : null;
+    if (!mounted) return;
+    await showArtifactDialog(
+      context,
+      title: saved ? 'The .pkt is saved' : 'The .pkt is ready',
+      subtitle: exported.message,
+      contentHeader: PktVerificationStatus(
+        verification: jobs.history
+            .where((entry) => entry.id == jobId)
+            .firstOrNull
+            ?.verification,
+      ),
+      text: [
+        'Built on this phone using the bundled Packet Tracer device library.',
+        'Devices: ${report['deviceCount'] ?? intent.nodes.length}',
+        'Cables: ${report['linkCount'] ?? intent.links.length}',
+        'Layout: ${layoutName ?? layout['style'] ?? 'saved design'}',
+        if (saved) 'Saved file: ${exported.path}',
+        if (!saved)
+          'The built file remains in app storage at ${built.file.path}. '
+              'Choose a save location to make it visible in Android Files.',
+        ...evidence.lines,
+        if (requirements.isEmpty)
+          'Legacy build: the original requirement provenance was not recorded; no full request-delivery claim is available.',
+        if (warnings.isNotEmpty) '',
+        if (warnings.isNotEmpty) 'Warnings:',
+        ...warnings.map((warning) => '- $warning'),
+      ].join('\n'),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final intent = widget.intent;
+    return AppPage(
+      maxWidth: 820,
+      header: AppPageHeader(
+        eyebrow: _designStyle.isEmpty ? 'Network design' : 'Packet Tracer file',
+        title: _designStyle.isEmpty
+            ? 'Choose network design'
+            : 'Build on this phone',
+        description: _designStyle.isEmpty
+            ? 'Preview the available drawings and choose one before the phone build is shown.'
+            : 'Create a .pkt from the design you chose, then pick where Android saves it.',
+      ),
+      children: [
+        AppPanel(
+          icon: Icons.hub_outlined,
+          title: intent.projectName,
+          subtitle:
+              '${intent.nodes.length} devices · ${intent.links.length} '
+              'cables · ${_designStyle.isEmpty ? 'design not chosen' : 'layout ${layoutStyleLabel(_designStyle)}'}',
+          children: [
+            AppBanner(
+              tone: _designStyle.isEmpty ? AppTone.info : AppTone.success,
+              dense: true,
+              icon: _designStyle.isEmpty
+                  ? Icons.dashboard_customize_outlined
+                  : Icons.phone_android_outlined,
+              message: _designStyle.isEmpty
+                  ? 'Choose a drawing first. The phone build action appears after your selection.'
+                  : 'This build runs locally. It does not need the desktop engine or Packet Tracer open.',
+            ),
+            const SizedBox(height: AppTheme.s12),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: _busy
+                    ? null
+                    : _designStyle.isEmpty
+                    ? _chooseDesign
+                    : _build,
+                icon: _busy
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(
+                        _designStyle.isEmpty
+                            ? Icons.dashboard_customize_outlined
+                            : Icons.download_outlined,
+                      ),
+                label: Text(
+                  _busy
+                      ? 'Building...'
+                      : _designStyle.isEmpty
+                      ? 'Choose network design'
+                      : 'Build and save .pkt',
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// Windows starts in the same design-first state as Android. Selecting a
+/// drawing updates the shared plan; the next frame opens the normal desktop
+/// execution and verification controls.
+class _WindowsDesignGate extends StatelessWidget {
+  final NetworkIntent intent;
+  final ValueChanged<NetworkIntent> onDesignChosen;
+
+  const _WindowsDesignGate({
+    required this.intent,
+    required this.onDesignChosen,
+  });
+
+  Future<void> _choose(BuildContext context) async {
+    final current = _chosenLayoutStyle(intent);
+    final picked = await LayoutGalleryScreen.show(
+      context,
+      intent: intent,
+      currentStyle: current.isEmpty ? 'tree' : current,
+    );
+    if (!context.mounted || picked == null) return;
+    final parked = picked == 'grouped'
+        ? resolveSideNames(intent, kinds: LayoutRequest.defaultSideKinds)
+        : const <String>[];
+    final updated = intent.copyWith(
+      notes: [
+        for (final note in intent.notes)
+          if (!note.toLowerCase().startsWith('layout:')) note,
+        LayoutRequest.noteFor(
+          picked,
+          sideKinds: parked.isEmpty
+              ? const <String>[]
+              : LayoutRequest.defaultSideKinds,
+          sideNames: parked,
+        ),
+      ],
+    );
+    onDesignChosen(updated);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AppPage(
+      maxWidth: 820,
+      header: AppPageHeader(
+        eyebrow: 'Network design',
+        title: 'Choose network design',
+        description:
+            'Preview the drawings first. The selected device positions carry '
+            'into the Windows build and Packet Tracer file.',
+      ),
+      children: [
+        AppPanel(
+          icon: Icons.dashboard_customize_outlined,
+          title: intent.projectName,
+          subtitle:
+              '${intent.nodes.length} devices · ${intent.links.length} cables',
+          children: [
+            const AppBanner(
+              tone: AppTone.info,
+              dense: true,
+              icon: Icons.visibility_outlined,
+              message:
+                  'This step saves your design choice. It does not start Packet Tracer or run the lab.',
+            ),
+            const SizedBox(height: AppTheme.s12),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: () => _choose(context),
+                icon: const Icon(Icons.dashboard_customize_outlined),
+                label: const Text('Choose network design'),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
   }
 }
 
@@ -186,23 +640,29 @@ class _ThinkingPanel extends StatelessWidget {
   final NetworkIntent intent;
   final VoidCallback onExecute;
   final VoidCallback onChat;
+  final bool hasChosenDesign;
 
   const _ThinkingPanel({
     required this.record,
     required this.intent,
     required this.onExecute,
     required this.onChat,
+    required this.hasChosenDesign,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final issues = ValidatorService.validate(intent, target: record.target);
+    final issues = ValidatorService.validate(
+      intent,
+      target: record.target,
+      offlineBuild: true,
+    );
     final suggestions = PlannerSuggestionsService.forIntent(
       intent,
       target: record.target,
     );
-    final errors = issues.where((i) => i.severity == 'error').length;
+    final errors = _workspaceReadiness(intent, record).blockers.length;
 
     return AppPage(
       maxWidth: 900,
@@ -217,7 +677,9 @@ class _ThinkingPanel extends StatelessWidget {
             FilledButton.icon(
               onPressed: onExecute,
               icon: const Icon(Icons.play_arrow),
-              label: const Text('Go to execution'),
+              label: Text(
+                hasChosenDesign ? 'Continue to build' : 'Choose network design',
+              ),
             ),
             OutlinedButton.icon(
               onPressed: onChat,
@@ -252,9 +714,9 @@ class _ThinkingPanel extends StatelessWidget {
               tone: AppTone.info,
             ),
             AppMetric(
-              label: 'Confidence',
-              value: '${(intent.confidence * 100).round()}%',
-              icon: Icons.insights_outlined,
+              label: 'Readiness',
+              value: errors == 0 ? 'Plan checks pass' : '$errors blockers',
+              icon: Icons.fact_check_outlined,
               tone: AppTone.accent,
             ),
           ],
@@ -274,12 +736,13 @@ class _ThinkingPanel extends StatelessWidget {
             for (final n in intent.nodes.take(24))
               AppKeyValue(
                 label: n.name,
-                value: '${n.type}${n.model == null || n.model!.isEmpty ? '' : '  ·  ${n.model}'}'
+                value:
+                    '${n.type}${n.model == null || n.model!.isEmpty ? '' : '  ·  ${n.model}'}'
                     '${n.services.isEmpty ? '' : '  ·  ${n.services.join(', ')}'}',
               ),
             if (intent.nodes.length > 24)
               Text(
-                '+ ${intent.nodes.length - 24} more device(s)',
+                '+ ${HumanLanguage.count(intent.nodes.length - 24, 'more device')}',
                 style: theme.textTheme.bodySmall,
               ),
             if (intent.links.isNotEmpty) ...[
@@ -305,7 +768,11 @@ class _ThinkingPanel extends StatelessWidget {
             if (intent.addressing.isNotEmpty) ...[
               const AppDivider(label: 'Addressing'),
               for (final a in intent.addressing.take(10))
-                AppKeyValue(label: a.node, value: '${a.iface}  ${a.ipCidr}', mono: true),
+                AppKeyValue(
+                  label: a.node,
+                  value: '${a.iface}  ${a.ipCidr}',
+                  mono: true,
+                ),
             ],
           ],
         ),
@@ -398,9 +865,12 @@ class _ThinkingPanel extends StatelessWidget {
           ),
         AppBanner(
           tone: AppTone.info,
-          message:
-              'Nothing is typed into Packet Tracer until you approve it on '
-              'the Execution tab; the assistant still only proposes.',
+          title: hasChosenDesign
+              ? 'Design selected: ${layoutStyleLabel(_chosenLayoutStyle(intent))}'
+              : 'Choose network design',
+          message: hasChosenDesign
+              ? 'The workspace and Packet Tracer builder use this drawing.'
+              : 'Choose a drawing before opening the build controls.',
         ),
       ],
     );

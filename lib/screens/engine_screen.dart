@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../services/app_version.dart';
 import '../services/engine_status.dart';
 import '../services/settings_service.dart';
 import '../theme/app_kit.dart';
@@ -35,10 +36,12 @@ class _EngineScreenState extends State<EngineScreen> {
     super.initState();
     _address.text = widget.settings?.engineBase ?? _engine.base;
     _engine.addListener(_onEngine);
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await _engine.probe(force: true);
-      await _loadLog();
-    });
+    if (!SettingsService.isMobile) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        await _engine.probe(force: true);
+        await _loadLog();
+      });
+    }
   }
 
   @override
@@ -78,31 +81,79 @@ class _EngineScreenState extends State<EngineScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final phone = SettingsService.isMobile;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Local engine'),
+        title: Text(phone ? 'On this phone' : 'Local engine'),
         actions: [
-          IconButton(
-            tooltip: 'Check now',
-            icon: const Icon(Icons.refresh),
-            onPressed: _busy
-                ? null
-                : () => _run(() => _engine.probe(force: true)),
-          ),
+          if (!phone)
+            IconButton(
+              tooltip: 'Check now',
+              icon: const Icon(Icons.refresh),
+              onPressed: _busy
+                  ? null
+                  : () => _run(() => _engine.probe(force: true)),
+            ),
         ],
       ),
       body: AppPage(
         maxWidth: 1000,
-        children: [
-          _statusHero(),
-          _actionsPanel(),
-          _addressPanel(),
-          _capabilityPanel(),
-          _logPanel(),
-        ],
+        children: phone
+            ? _phoneSections()
+            : [
+                _statusHero(),
+                _actionsPanel(),
+                _addressPanel(),
+                _capabilityPanel(),
+                _logPanel(),
+              ],
       ),
     );
   }
+
+  List<Widget> _phoneSections() => [
+    AppPanel(
+      icon: Icons.phone_android_outlined,
+      tone: AppTone.success,
+      title: 'Ready on this phone',
+      subtitle:
+          'The everyday network tools and Packet Tracer file builder run here.',
+      children: const [
+        _Tier(
+          icon: Icons.hub_outlined,
+          tone: AppTone.success,
+          title: 'Plan and preview',
+          body:
+              'Create a network, review the device and cable choices, and '
+              'arrange the topology before building.',
+        ),
+        _Tier(
+          icon: Icons.save_outlined,
+          tone: AppTone.success,
+          title: 'Build and save .pkt files',
+          body:
+              'The phone uses its bundled Packet Tracer library and Android’s '
+              'save screen. A PC engine is not needed for this path.',
+        ),
+        _Tier(
+          icon: Icons.calculate_outlined,
+          tone: AppTone.success,
+          title: 'Use local network tools',
+          body:
+              'Subnet math, plan checks, configuration exports, and the '
+              'offline assistant are available here.',
+        ),
+      ],
+    ),
+    AppPanel(
+      icon: Icons.desktop_windows_outlined,
+      title: 'Live Packet Tracer control',
+      subtitle:
+          'Typing into a Packet Tracer window, reading its CLI, and controlling '
+          'a live run require the desktop app. This phone does not connect to '
+          'a PC engine.',
+    ),
+  ];
 
   // -------------------------------------------------------------------------
   // Status
@@ -163,10 +214,21 @@ class _EngineScreenState extends State<EngineScreen> {
           spacing: AppTheme.s8,
           runSpacing: AppTheme.s8,
           children: [
+            _factChip('App version', AppVersion.full, Icons.info_outline),
             _factChip(
               'Engine version',
               _engine.version.isEmpty ? 'unknown' : _engine.version,
               Icons.info_outline,
+            ),
+            _factChip(
+              'Engine launched by',
+              _engine.appVersion.isEmpty ? 'unknown' : _engine.appVersion,
+              Icons.link_outlined,
+              tone:
+                  _engine.appVersion.isNotEmpty &&
+                      _engine.appVersion != AppVersion.full
+                  ? AppTone.warning
+                  : AppTone.neutral,
             ),
             _factChip(
               'Drives Packet Tracer',
@@ -268,18 +330,15 @@ class _EngineScreenState extends State<EngineScreen> {
       title: 'Controls',
       subtitle: local
           ? 'Start, restart or stop the helper that drives Packet Tracer.'
-          : 'The engine runs on a PC, not on this device.',
+          : 'This phone builds .pkt files on-device; no PC engine is used.',
       children: [
         if (!local)
           const AppBanner(
             tone: AppTone.info,
             message:
-                'On the PC, start the app (or run python '
-                'sidecar/pt_autopilot.py in the project folder), find that '
-                'PC\'s address with ipconfig on Windows or `ifconfig` / '
-                '`ip addr` on Linux and macOS, then enter it below as '
-                'http://<pc-address>:5005 and press Test. On the Android '
-                'emulator the host PC is 10.0.2.2.',
+                'This device builds .pkt files on-device with its bundled '
+                'templates. Live Packet Tracer control needs the desktop app; '
+                'a phone cannot connect to a PC engine.',
           )
         else
           Padding(
@@ -356,9 +415,9 @@ class _EngineScreenState extends State<EngineScreen> {
         AppField(
           label: 'Engine base URL',
           help:
-              'On this PC that is 127.0.0.1. On a phone the engine runs on '
-              'your PC, so this must be that PC\'s address (for the Android '
-              'emulator, 10.0.2.2).',
+              'On this PC that is 127.0.0.1. Remote engine addresses are '
+              'unsupported: the engine API is unauthenticated, so provider '
+              'keys are never sent off this machine.',
           child: LayoutBuilder(
             builder: (context, constraints) {
               final field = TextField(

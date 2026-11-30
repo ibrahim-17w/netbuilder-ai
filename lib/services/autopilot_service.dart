@@ -4,6 +4,10 @@ import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 
+import 'app_diagnostics.dart';
+import 'credential_redaction.dart';
+import 'engine_token.dart';
+import 'request_understanding/build_action_identity.dart';
 import 'settings_service.dart';
 import 'sidecar_supervisor.dart';
 
@@ -18,22 +22,59 @@ import 'sidecar_supervisor.dart';
 ///
 /// If the engine is not running you get a friendly hint naming the address
 /// that did not answer, NOT a raw ClientException dump.
+/// Adds the engine bearer token to loopback requests.
+///
+/// The token is the second lock behind the sidecar's Origin/Host guard: a
+/// browser page can neither read nor set it. It is only attached to loopback
+/// addresses, because a remote address is not this machine and must never
+/// receive a credential.
+class _EngineClient extends http.BaseClient {
+  _EngineClient(this._inner);
+
+  final http.Client _inner;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (SettingsService.isLoopbackEngineBase(request.url.toString())) {
+      final token = await EngineToken.ensure();
+      if (token.isNotEmpty) {
+        request.headers.putIfAbsent('Authorization', () => 'Bearer $token');
+      }
+    }
+    return _inner.send(request);
+  }
+}
+
 class AutopilotService {
   /// The address used when nothing else says where the engine is. A
   /// last-resort default for a bare client, never a decision this class makes
   /// for the app: main.dart provides one instance bound to the settings.
   static const loopbackBase = 'http://127.0.0.1:5005';
 
+  /// The /health contract this app can speak. A sidecar from a different
+  /// schema generation is refused rather than allowed to answer half the
+  /// routes with different shapes.
+  static const apiSchemaVersion = 1;
+
+  /// Older sidecars did not report a schema. Missing means "unknown", not
+  /// "incompatible": a hand-started engine from an older checkout still gets
+  /// the benefit of a health check. A present value must match exactly.
+  static bool healthSchemaCompatible(Map<String, dynamic> health) {
+    final raw = health['apiSchemaVersion'];
+    if (raw == null || '$raw'.trim().isEmpty) return true;
+    return int.tryParse('$raw') == apiSchemaVersion;
+  }
+
   final String? _baseOverride;
   final String Function()? baseProvider;
   final http.Client _client;
 
-  AutopilotService({
-    String? base,
-    this.baseProvider,
-    http.Client? c,
-  }) : _baseOverride = base?.trim(),
-       _client = c ?? http.Client();
+  AutopilotService({String? base, this.baseProvider, http.Client? c})
+    : _baseOverride = base?.trim(),
+      // A caller-supplied client is used as-is: tests inject fakes and must
+      // not be made to depend on the token file. The app's real client adds
+      // the token, which is what the engine it launched requires.
+      _client = c ?? _EngineClient(http.Client());
 
   /// Where the next request goes. Resolved per call, so a settings change is
   /// picked up without rebuilding anything.
@@ -76,9 +117,9 @@ class AutopilotService {
     // steps would send the user to install something on the wrong machine.
     if (!SettingsService.isLoopbackEngineBase(base)) {
       return 'The engine at $base is not answering. That address is not this '
-          'machine, so this app does not start an engine for it - start the '
-          'sidecar on that host, or set the engine address in Settings back '
-          'to ${SettingsService.defaultEngineBase()}.';
+          'machine; remote engines are unsupported and provider keys are '
+          'never sent there. Start the engine on this PC, or set the address '
+          'back to ${SettingsService.defaultEngineBase()}.';
     }
     return SidecarSupervisor.canRunLocally
         ? desktopStartHintFor(base)
@@ -104,7 +145,7 @@ class AutopilotService {
   Future<bool> get healthy async {
     try {
       final j = await healthDetails();
-      return j['ok'] == true;
+      return j['ok'] == true && healthSchemaCompatible(j);
     } catch (_) {
       return false;
     }
@@ -114,9 +155,7 @@ class AutopilotService {
     Duration timeout = healthTimeout,
   }) async {
     try {
-      final r = await _client
-          .get(Uri.parse('$base/health'))
-          .timeout(timeout);
+      final r = await _client.get(Uri.parse('$base/health')).timeout(timeout);
       if (r.statusCode != 200) {
         throw Exception('sidecar HTTP ${r.statusCode}: ${r.body}');
       }
@@ -338,13 +377,26 @@ class AutopilotService {
   /// Create a redacted, opt-in tester diagnostics archive locally.
   Future<Map<String, dynamic>> exportDiagnostics({
     bool includeScreenshots = false,
+    String appLogHeader = '',
   }) async {
+    // The app error log is local and redacted; it rides along so one archive
+    // explains both sides of a failure. A missing log is not an export error.
+    var appLog = '';
+    try {
+      appLog = await AppDiagnostics.instance.exportText();
+    } catch (_) {}
+    if (appLogHeader.trim().isNotEmpty) {
+      appLog = '${appLogHeader.trim()}\n\n$appLog';
+    }
     try {
       final r = await _client
           .post(
             Uri.parse('$base/diagnostics/export'),
             headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'includeScreenshots': includeScreenshots}),
+            body: jsonEncode({
+              'includeScreenshots': includeScreenshots,
+              'appLog': appLog,
+            }),
           )
           .timeout(const Duration(seconds: 30));
       if (r.statusCode != 200) {
@@ -473,15 +525,30 @@ class AutopilotService {
     }
   }
 
-  /// Kick off LIVE post-build verification in Packet Tracer. Poll
-  /// [verifyReport] until `running` is false.
-  Future<void> verifyRun(Map<String, dynamic> plan) async {
+  /// Kick off LIVE post-build verification in Packet Tracer and return the
+  /// run id the sidecar assigned. The optional binding fields tie the run
+  /// to one exact saved file and one build action: the sidecar re-derives
+  /// the hash from the bytes it opens, and a report that does not match is
+  /// refused rather than quoted. Poll [verifyReport] with that run id until
+  /// `running` is false.
+  Future<String> verifyRun(
+    Map<String, dynamic> plan, {
+    String? artifactPath,
+    String? artifactHash,
+    BuildActionIdentity? actionIdentity,
+  }) async {
     try {
+      final body = <String, dynamic>{'plan': plan};
+      if (artifactPath != null) body['artifactPath'] = artifactPath;
+      if (artifactHash != null) body['artifactHash'] = artifactHash;
+      if (actionIdentity != null) {
+        body['actionIdentity'] = actionIdentity.toJson();
+      }
       final r = await _client
           .post(
             Uri.parse('$base/verify/run'),
             headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'plan': plan}),
+            body: jsonEncode(body),
           )
           .timeout(const Duration(seconds: 10));
       final j = jsonDecode(r.body);
@@ -490,21 +557,40 @@ class AutopilotService {
           (j['error'] as String?) ?? 'verify/run ${r.statusCode}: ${r.body}',
         );
       }
+      final runId = '${j['runId'] ?? ''}';
+      if (runId.isEmpty) {
+        throw Exception('verify/run returned no run id');
+      }
+      return runId;
     } catch (e) {
       throw Exception(_friendly(e));
     }
   }
 
-  /// Latest verification report (null while nothing has run yet).
-  Future<Map<String, dynamic>?> verifyReport() async {
+  /// The verification report for [runId] (or the engine's latest run when
+  /// null - a compatibility retrieval the sidecar marks historyOnly, never
+  /// identity-bound proof). Null while the run has not produced a report
+  /// yet or the id has expired from the bounded history. The returned map
+  /// merges the envelope (runId, running) with the report content, so a
+  /// caller binds on the same map it reads the results from.
+  Future<Map<String, dynamic>?> verifyReport({String? runId}) async {
     try {
-      final r = await _client
-          .get(Uri.parse('$base/verify/report'))
-          .timeout(const Duration(seconds: 10));
+      final uri = runId == null || runId.isEmpty
+          ? Uri.parse('$base/verify/report')
+          : Uri.parse(
+              '$base/verify/report',
+            ).replace(queryParameters: {'runId': runId});
+      final r = await _client.get(uri).timeout(const Duration(seconds: 10));
       final j = jsonDecode(r.body);
       if (j is! Map) return null;
+      if (r.statusCode != 200 || j['ok'] != true) return null;
       final rep = j['report'];
-      return rep is Map ? Map<String, dynamic>.from(rep) : null;
+      if (rep is! Map) return null;
+      return {
+        ...Map<String, dynamic>.from(rep),
+        'runId': '${j['runId'] ?? rep['runId'] ?? ''}',
+        'running': j['running'] == true,
+      };
     } catch (e) {
       throw Exception(_friendly(e));
     }
@@ -545,7 +631,21 @@ class AutopilotService {
     bool? autoSuggest,
     bool? autoTeach,
     bool offDevice = false,
+    String provider = 'gemini',
+    String baseUrl = '',
+    Map<String, String> extraHeaders = const {},
+    int? configRevision,
   }) async {
+    // The engine owns its credentials locally. Sending a provider key to a
+    // host the app does not own turns every remote engine into a credential
+    // collector, and the current API has no TLS or authentication to protect
+    // it. Loopback is the only supported destination.
+    if (!SettingsService.isLoopbackEngineBase(base)) {
+      throw StateError(
+        'Refusing to send provider credentials to $base. Remote engines are '
+        'unsupported; run the engine on this PC.',
+      );
+    }
     try {
       final r = await _client
           .post(
@@ -555,6 +655,10 @@ class AutopilotService {
               'apiKey': apiKey,
               'model': model,
               'enabled': enabled,
+              'provider': provider,
+              'baseUrl': baseUrl,
+              'extraHeaders': extraHeaders,
+              'configRevision': ?configRevision,
               'autoLearn': ?autoLearn,
               'autoSuggest': ?autoSuggest,
               'autoTeach': ?autoTeach,
@@ -665,8 +769,7 @@ class AutopilotService {
               if (store.isNotEmpty) 'store': store,
               if (key.isNotEmpty) 'key': key,
               if (steps.isNotEmpty) 'steps': steps,
-              if (project != null && project.isNotEmpty)
-                'project': project,
+              if (project != null && project.isNotEmpty) 'project': project,
             }),
           )
           .timeout(const Duration(seconds: 10));
@@ -1143,14 +1246,10 @@ class AutopilotService {
     required Map<String, dynamic> after,
     required List<Map<String, dynamic>> fixes,
   }) async {
-    final res = await _postJson(
-      '/tools/call',
-      {
-        'name': 'verify_repair',
-        'args': {'before': before, 'after': after, 'fixes': fixes},
-      },
-      timeoutSeconds: 60,
-    );
+    final res = await _postJson('/tools/call', {
+      'name': 'verify_repair',
+      'args': {'before': before, 'after': after, 'fixes': fixes},
+    }, timeoutSeconds: 60);
     final result = res['result'];
     return result is Map
         ? Map<String, dynamic>.from(result)
@@ -1191,11 +1290,20 @@ class AutopilotService {
   Future<Map<String, dynamic>> pktIdentify(String path) =>
       _postJson('/pkt/identify', {'path': path}, timeoutSeconds: 20);
 
+  /// Read an attached image with the engine's own Tesseract - the keyless
+  /// chat's eyes for a screenshot. No Packet Tracer, no window: the text is
+  /// evidence for the reply, never a claim about any device.
+  Future<String> ocrImageBase64(String imageBase64) async {
+    final r = await _postJson('/ocr', {
+      'image': imageBase64,
+    }, timeoutSeconds: 90);
+    return (r['text'] ?? '').toString();
+  }
+
   /// Apply ONLY the approved fixes to a .pkt and encrypt a valid save again.
   /// The source file is never modified, and Packet Tracer is not involved.
-  Future<Map<String, dynamic>> pktApplyFixes(
-    Map<String, dynamic> request,
-  ) => _postJson('/pkt/apply_fixes', request, timeoutSeconds: 120);
+  Future<Map<String, dynamic>> pktApplyFixes(Map<String, dynamic> request) =>
+      _postJson('/pkt/apply_fixes', request, timeoutSeconds: 120);
 
   /// Record a rejection - the approval gate's audit trail. Nothing is
   /// written, exported or changed by this call.
@@ -1348,7 +1456,7 @@ class AutopilotService {
   }
 
   String _friendly(Object e) {
-    final s = e.toString();
+    final s = CredentialRedaction.redact(e.toString());
     if (s.contains('SocketException') ||
         s.contains('Connection refused') ||
         s.contains('refused the network connection') ||
@@ -1416,8 +1524,8 @@ class CorrectionRow {
     final where = device.isNotEmpty
         ? device
         : dtype.isNotEmpty
-            ? dtype
-            : 'any device';
+        ? dtype
+        : 'any device';
     final scope = project.isNotEmpty ? ' [$project]' : '';
     return '${failureKind.isEmpty ? 'correction' : failureKind}'
         '$scope on $where';
@@ -1466,15 +1574,17 @@ class CorrectionSnapshot {
       // `rejected` key.
       rejected: rows(j['rejected']).isNotEmpty
           ? rows(j['rejected'])
-          : rows(summary['corrections'])
-              .where((r) => r.status == 'rejected')
-              .toList(),
+          : rows(
+              summary['corrections'],
+            ).where((r) => r.status == 'rejected').toList(),
       pending: rows(j['pending']),
       thrash: rows(j['thrash']),
-      proposedCount:
-          summary['proposed'] is num ? summary['proposed'] as int : 0,
-      verifiedCount:
-          summary['verified'] is num ? summary['verified'] as int : 0,
+      proposedCount: summary['proposed'] is num
+          ? summary['proposed'] as int
+          : 0,
+      verifiedCount: summary['verified'] is num
+          ? summary['verified'] as int
+          : 0,
       hits: summary['hits'] is num ? summary['hits'] as int : 0,
     );
   }

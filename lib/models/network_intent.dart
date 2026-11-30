@@ -2,17 +2,36 @@
 // Adapters compile this into GNS3 / Cisco / PT / Terraform.
 import '../services/nlu/lexicon.dart';
 import '../services/nlu/parser.dart' as brief_reader;
+import '../services/human_language.dart';
+import 'normalized_message.dart';
 import 'dart:convert';
 import 'dart:ui' show Offset;
 
 import '../services/nlu/slots.dart';
+import '../services/nlu/routing_constraints.dart';
+import '../services/nlu/requirement_scope_reader.dart';
+import '../services/networking_help_reader.dart';
+import '../services/packet_tracer/catalog.dart';
+import '../services/packet_tracer/brief_reader.dart' show PtBriefRequest;
+import '../services/packet_tracer/endpoint_reference.dart';
 import '../services/sizing_service.dart';
 
 class NetNode {
   final String name;
   final String type; // router, switch, pc, server, firewall, cloud
   final String? model; // e.g. c3725, 2960
+  final bool exactModel;
+  final List<String> modules;
+
+  /// Exact bundled hardware variant selected by the user. Preserve the key
+  /// verbatim: module sets alone cannot identify a physical slot layout.
+  /// Null retains the legacy model/module-inclusion selection behavior.
+  final String? variantKey;
   final String? mgmtIp;
+
+  /// Explicit site ownership when the source brief scopes this device to a
+  /// named or repeated site. Null means the source did not identify a site.
+  final String? siteId;
 
   /// Server roles for Services-tab automation: dhcp, dns, http, aaa,
   /// email, ftp, ntp, tftp, syslog. Empty for all other types.
@@ -28,7 +47,11 @@ class NetNode {
     required this.name,
     required this.type,
     this.model,
+    this.exactModel = false,
+    this.modules = const [],
+    this.variantKey,
     this.mgmtIp,
+    this.siteId,
     this.services = const [],
     this.serviceRules = const {},
   });
@@ -37,7 +60,11 @@ class NetNode {
     'name': name,
     'type': type,
     if (model != null) 'model': model,
+    if (exactModel) 'exactModel': true,
+    if (modules.isNotEmpty) 'modules': modules,
+    if (variantKey != null) 'variantKey': variantKey,
     if (mgmtIp != null) 'mgmtIp': mgmtIp,
+    if (siteId != null) 'siteId': siteId,
     if (services.isNotEmpty) 'services': services,
     if (serviceRules.isNotEmpty)
       'serviceRules': _copyServiceValue(serviceRules, includeSecrets),
@@ -47,7 +74,11 @@ class NetNode {
     name: j['name'] as String? ?? '',
     type: j['type'] as String? ?? '',
     model: j['model'] as String?,
+    exactModel: j['exactModel'] == true,
+    modules: List<String>.from(j['modules'] ?? const []),
+    variantKey: j['variantKey'] as String?,
     mgmtIp: j['mgmtIp'] as String?,
+    siteId: j['siteId'] as String?,
     services: ((j['services'] as List?) ?? [])
         .map((e) => e.toString())
         .toList(),
@@ -92,6 +123,7 @@ class NetLink {
   /// interfaces are Serial ports is wired as serial whatever this says - the
   /// field exists for the pairs the interface names cannot express.
   final String? cable;
+  final bool exactPorts;
 
   /// Which endpoint supplies the clock on a serial link: 'a', 'b', or a
   /// device name.  Null leaves the executor's deterministic default ('a'),
@@ -104,12 +136,21 @@ class NetLink {
     required this.b,
     required this.bIf,
     this.cable,
+    this.exactPorts = false,
     this.dce,
   });
 
   /// True when either end sits on a Serial port.
   bool get isSerial =>
-      aIf.toLowerCase().startsWith('s') || bIf.toLowerCase().startsWith('s');
+      RegExp(
+        r'^(?:s|se|ser|serial)\d',
+        caseSensitive: false,
+      ).hasMatch(aIf.replaceAll(' ', '')) ||
+      RegExp(
+        r'^(?:s|se|ser|serial)\d',
+        caseSensitive: false,
+      ).hasMatch(bIf.replaceAll(' ', '')) ||
+      (cable ?? '').toLowerCase().startsWith('serial');
 
   /// The endpoint that clocks this link ('a' unless stated otherwise).
   ///
@@ -119,6 +160,7 @@ class NetLink {
   String get dceEnd {
     final hint = (dce ?? '').trim().toLowerCase();
     if (hint == 'b' || hint == b.toLowerCase()) return 'b';
+    if (hint.isEmpty && cable == 'serial-dte') return 'b';
     return 'a';
   }
 
@@ -128,6 +170,7 @@ class NetLink {
     'b': b,
     'bIf': bIf,
     if (cable != null) 'cable': cable,
+    if (exactPorts) 'exactPorts': true,
     if (dce != null) 'dce': dce,
   };
 
@@ -137,6 +180,7 @@ class NetLink {
     b: j['b'] as String,
     bIf: j['bIf'] as String,
     cable: j['cable'] as String?,
+    exactPorts: j['exactPorts'] == true,
     dce: j['dce'] as String?,
   );
 
@@ -245,8 +289,7 @@ class DeviceKind {
 
 /// Canonical node-name prefixes per device kind (FW1, AP1, ISP1, ...).
 
-String devicePrefix(String type) =>
-    devicePrefixes[type] ?? type.toUpperCase();
+String devicePrefix(String type) => devicePrefixes[type] ?? type.toUpperCase();
 
 /// The kind with this canonical type, or null.
 DeviceKind? deviceKindOf(String type) {
@@ -648,9 +691,7 @@ class PlanPrompt {
     message: j['message'] as String? ?? '',
     options: ((j['options'] as List?) ?? const [])
         .map(
-          (e) => PlanPromptOption.fromJson(
-            Map<String, dynamic>.from(e as Map),
-          ),
+          (e) => PlanPromptOption.fromJson(Map<String, dynamic>.from(e as Map)),
         )
         .toList(),
   );
@@ -681,12 +722,11 @@ class PlanPromptOption {
     'recommended': recommended,
   };
 
-  factory PlanPromptOption.fromJson(Map<String, dynamic> j) =>
-      PlanPromptOption(
-        label: j['label'] as String? ?? '',
-        reply: j['reply'] as String? ?? '',
-        recommended: j['recommended'] as bool? ?? false,
-      );
+  factory PlanPromptOption.fromJson(Map<String, dynamic> j) => PlanPromptOption(
+    label: j['label'] as String? ?? '',
+    reply: j['reply'] as String? ?? '',
+    recommended: j['recommended'] as bool? ?? false,
+  );
 }
 
 /// What kind of ADVISORY turn a message is, if any.
@@ -805,8 +845,9 @@ class AdviceIntentReader {
   /// question: "add a router or switch" is an addition, not advice.
   static bool _orPair(String t) {
     if (!t.endsWith('?') &&
-        !RegExp(r'^(?:which|what|should|is|are|do|does|can|could|would)\b')
-            .hasMatch(t)) {
+        !RegExp(
+          r'^(?:which|what|should|is|are|do|does|can|could|would)\b',
+        ).hasMatch(t)) {
       return false;
     }
     final parts = t.split(RegExp(r'\bor\b'));
@@ -931,13 +972,10 @@ class NetworkIntent {
     'planningSource': planningSource,
     'security': security.toJson(includeSecrets: includeSecrets),
     if (layout.isNotEmpty)
-      'layout': layout.map((k, v) => MapEntry(
-          k,
-          v == null
-              ? null
-              : {'x': v.dx, 'y': v.dy})),
-    if (prompts.isNotEmpty)
-      'prompts': prompts.map((e) => e.toJson()).toList(),
+      'layout': layout.map(
+        (k, v) => MapEntry(k, v == null ? null : {'x': v.dx, 'y': v.dy}),
+      ),
+    if (prompts.isNotEmpty) 'prompts': prompts.map((e) => e.toJson()).toList(),
   };
 
   /// Safe copy for third-party planners.  Credentials remain in the local
@@ -946,11 +984,21 @@ class NetworkIntent {
 
   /// A short, stable identity for THIS version of the plan.
   ///
-  /// Two plans with the same devices, links, addressing, routing and requested
-  /// services share a revision; any real edit changes it. Canvas drag
-  /// positions and the parser's prose fields are deliberately left out, so
-  /// nudging a box or re-reading the same brief never makes a build card look
-  /// stale.
+  /// Two plans with the same devices, links, addressing (IPv4 AND IPv6),
+  /// management addresses, service settings, routing and requested security
+  /// share a revision; any semantic edit changes it. Canvas positions and
+  /// parser prose are deliberately left out of this identity. Build actions
+  /// also use [buildRevision], which includes the saved drawing and positions.
+  ///
+  /// The service rules ARE hashed - through the same sanitized copy the
+  /// planner export uses, so a password, PSK or token key never enters the
+  /// identifier - because the validator reads them: a DHCP pool, a DNS
+  /// record or an AAA account edited in place must move the revision, or
+  /// the memoized validation keeps serving the previous answer (the cache
+  /// is keyed on identity + revision, and identity does not change when the
+  /// SAME plan object is edited in place). Keys are sorted recursively, so
+  /// two plans carrying the same rules hash the same however they were
+  /// built.
   ///
   /// The project name is left out for the same reason: the chat plans the same
   /// brief as `chat` on the model path and as `offline-chat` on the keyless
@@ -960,9 +1008,9 @@ class NetworkIntent {
   /// for a plan whose findings had not changed at all, and there was nothing
   /// the user could do about it.
   ///
-  /// Every display and every action reads this, which is what stops a build
-  /// card, the plan summary and the compiled file from describing three
-  /// different networks.
+  /// Semantic summaries and actions read this. Build actions additionally
+  /// check [buildRevision], so a drawing-only edit cannot leave an old build
+  /// card live against a different artifact layout.
   String get revision {
     final b = StringBuffer()
       ..write('|routing:')
@@ -980,6 +1028,24 @@ class NetworkIntent {
         ..write(n.model ?? '')
         ..write('/')
         ..write(services.join(','));
+      if (n.mgmtIp != null && n.mgmtIp!.trim().isNotEmpty) {
+        b.write('|mgmt:${n.mgmtIp}');
+      }
+      if (n.exactModel || n.modules.isNotEmpty) {
+        b.write(
+          '|hardware:${n.exactModel}:${(n.modules.toList()..sort()).join(',')}',
+        );
+      }
+      if (n.variantKey != null) {
+        b.write('|variant:${jsonEncode(n.variantKey)}');
+      }
+      if (n.serviceRules.isNotEmpty) {
+        // Sanitized exactly like the planner export: credential keys never
+        // reach the identifier.
+        b.write(
+          '|rules:${_stableJson(_copyServiceValue(n.serviceRules, false))}',
+        );
+      }
     }
     for (final l in links) {
       b
@@ -991,6 +1057,7 @@ class NetworkIntent {
         ..write(l.b)
         ..write(':')
         ..write(l.bIf);
+      if (l.exactPorts) b.write('|exact:${l.cable ?? 'auto'}:${l.dceEnd}');
     }
     for (final a in addressing) {
       b
@@ -1000,12 +1067,49 @@ class NetworkIntent {
         ..write(a.iface)
         ..write('=')
         ..write(a.ipCidr);
+      if (a.ip6Cidr != null && a.ip6Cidr!.trim().isNotEmpty) {
+        b.write('|v6:${a.ip6Cidr}');
+      }
     }
     b.write('|sec:${jsonEncode(security.toJson(includeSecrets: false))}');
     return _shortHash(b.toString());
   }
 
-  /// A plan version a person can read: "17 device(s), 16 link(s), rev 3f9a1c02".
+  /// Identity for a build action, including the drawing that the generated
+  /// artifact will use. The semantic [revision] intentionally ignores canvas
+  /// positions and descriptive notes; a build card cannot, because the saved
+  /// drawing style and explicit positions change the artifact.
+  String get buildRevision {
+    final layoutNotes = notes
+        .where((note) => note.trim().toLowerCase().startsWith('layout:'))
+        .map((note) => note.trim())
+        .toList();
+    final positions = <String, dynamic>{};
+    for (final name in layout.keys.toList()..sort()) {
+      final position = layout[name];
+      positions[name] = position == null
+          ? null
+          : {'x': position.dx, 'y': position.dy};
+    }
+    return _shortHash(
+      '$revision|build-layout:${_stableJson({'notes': layoutNotes, 'positions': positions})}',
+    );
+  }
+
+  /// JSON with map keys sorted at every depth, so two plans carrying the
+  /// same service settings hash the same however the rules were assembled.
+  static String _stableJson(dynamic value) {
+    if (value is Map) {
+      final keys = value.keys.map((k) => '$k').toList()..sort();
+      return '{${keys.map((k) => '${jsonEncode(k)}:${_stableJson(value[k])}').join(',')}}';
+    }
+    if (value is List) {
+      return '[${value.map(_stableJson).join(',')}]';
+    }
+    return jsonEncode(value);
+  }
+
+  /// A plan version a person can read: "17 devices, 16 links (revision 3f9a1c02)".
   /// The plan's links with a physically correct cable kind filled in.
   ///
   /// The executor's plan payload is written from this list, so the crossover
@@ -1023,7 +1127,9 @@ class NetworkIntent {
     };
     return [
       for (final l in links)
-        if (l.isSerial || !_isCopperCable(l.cable))
+        if (l.isSerial ||
+            !_isCopperCable(l.cable) ||
+            (l.exactPorts && l.cable != null))
           l
         else
           NetLink(
@@ -1031,12 +1137,14 @@ class NetworkIntent {
             aIf: l.aIf,
             b: l.b,
             bIf: l.bIf,
-            cable: NetLink.pairNeedsCrossover(
-              types[l.a.toLowerCase()] ?? '',
-              types[l.b.toLowerCase()] ?? '',
-            )
+            cable:
+                NetLink.pairNeedsCrossover(
+                  types[l.a.toLowerCase()] ?? '',
+                  types[l.b.toLowerCase()] ?? '',
+                )
                 ? 'copper-cross'
                 : (l.cable ?? 'copper'),
+            exactPorts: l.exactPorts,
             dce: l.dce,
           ),
     ];
@@ -1044,12 +1152,17 @@ class NetworkIntent {
 
   static bool _isCopperCable(String? cable) {
     final c = (cable ?? '').trim().toLowerCase();
-    return c.isEmpty || c == 'copper' || c == 'straight' || c == 'copper-cross' ||
-        c == 'cross' || c == 'crossover';
+    return c.isEmpty ||
+        c == 'copper' ||
+        c == 'straight' ||
+        c == 'copper-cross' ||
+        c == 'cross' ||
+        c == 'crossover';
   }
 
   String get revisionLabel =>
-      '${nodes.length} device(s), ${links.length} link(s), rev $revision';
+      '${HumanLanguage.count(nodes.length, 'device')}, '
+      '${HumanLanguage.count(links.length, 'link')} (revision $revision)';
 
   /// FNV-1a, 32-bit, rendered as 8 hex digits. Not a security hash - just a
   /// cheap, stable identity so two different plans cannot look like the same.
@@ -1089,13 +1202,17 @@ class NetworkIntent {
     security: SecurityIntent.fromJson(
       Map<String, dynamic>.from((j['security'] as Map?) ?? const {}),
     ),
-    layout: ((j['layout'] as Map?) ?? const {}).map((k, v) => MapEntry(
-      k.toString(),
-      v == null
-          ? null
-          : Offset(((v as Map)['x'] as num?)?.toDouble() ?? 0,
-              ((v)['y'] as num?)?.toDouble() ?? 0),
-    )),
+    layout: ((j['layout'] as Map?) ?? const {}).map(
+      (k, v) => MapEntry(
+        k.toString(),
+        v == null
+            ? null
+            : Offset(
+                ((v as Map)['x'] as num?)?.toDouble() ?? 0,
+                ((v)['y'] as num?)?.toDouble() ?? 0,
+              ),
+      ),
+    ),
     prompts: ((j['prompts'] as List?) ?? const [])
         .map((e) => PlanPrompt.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList(),
@@ -1152,6 +1269,26 @@ class NetworkIntent {
     final n = int.tryParse(match.group(1)!);
     if (n == null || n <= 0) return 24;
     return n;
+  }
+
+  /// How many copper Ethernet ports a Packet Tracer ROUTER model actually
+  /// has. The planner assigns router interfaces the same way it assigns
+  /// switch ports - "2 core routers, 3 access switches and a firewall" asks
+  /// one router for a transit, two uplinks and the firewall on an ISR 4331,
+  /// which has three - and a plan that hands a router a fourth interface
+  /// builds a cable pointing at a port the device does not have. Counts come
+  /// from the bundled template catalogue (copper family only: the SFP
+  /// slots on an ISR are fiber, and a copper cable cannot land there); a
+  /// model the catalogue does not know is treated as 4, the classic ISR
+  /// layout, never as more.
+  static int routerPortCapacity(String? model) {
+    try {
+      final device = PacketTracerCatalog.instance.device(model ?? '');
+      if (device == null) return 4;
+      return device.ports.where((p) => ptPortMedium(p.type) == 'copper').length;
+    } catch (_) {
+      return 4;
+    }
   }
 
   /// Pick the best PT model for the job from instruction text.
@@ -1280,7 +1417,8 @@ class NetworkIntent {
     // office-hours rule the user never asked for - and blocked the build on
     // it. Digits that are part of a dotted address are rejected.
     final hoursMatch = _timeRange(text);
-    final wantsManager = lower.contains('manager') ||
+    final wantsManager =
+        lower.contains('manager') ||
         lower.contains('management access') ||
         lower.contains('office hours') ||
         lower.contains('office-hours') ||
@@ -1359,32 +1497,52 @@ class NetworkIntent {
       ),
     );
     key ??= firstMatch(
-      RegExp(
-        r'\bkey\s*(?:is|:|=)\s*([^\s,.]+)',
-        caseSensitive: false,
-      ),
+      RegExp(r'\bkey\s*(?:is|:|=)\s*([^\s,.]+)', caseSensitive: false),
     );
     final nodes = <NetNode>[
-      NetNode(name: 'HQ_Router', type: 'router', model: routerModel),
-      NetNode(name: 'BR_Router', type: 'router', model: routerModel),
-      NetNode(name: 'HQ_Switch', type: 'switch', model: switchModel),
-      NetNode(name: 'BR_Switch', type: 'switch', model: switchModel),
+      NetNode(
+        name: 'HQ_Router',
+        type: 'router',
+        model: routerModel,
+        siteId: 'hq',
+      ),
+      NetNode(
+        name: 'BR_Router',
+        type: 'router',
+        model: routerModel,
+        siteId: 'branch',
+      ),
+      NetNode(
+        name: 'HQ_Switch',
+        type: 'switch',
+        model: switchModel,
+        siteId: 'hq',
+      ),
+      NetNode(
+        name: 'BR_Switch',
+        type: 'switch',
+        model: switchModel,
+        siteId: 'branch',
+      ),
       const NetNode(
         name: 'AAA1',
         type: 'server',
         model: 'Server-PT',
+        siteId: 'hq',
         services: ['aaa'],
       ),
       NetNode(
         name: 'DHCP1',
         type: 'server',
         model: 'Server-PT',
+        siteId: 'hq',
         services: isAllFeaturesLab ? const ['dhcp'] : const ['dhcp', 'dns'],
       ),
       NetNode(
         name: 'WEB1',
         type: 'server',
         model: 'Server-PT',
+        siteId: 'hq',
         services: ['http'],
         serviceRules: isAllFeaturesLab
             ? const {
@@ -1397,6 +1555,7 @@ class NetworkIntent {
           name: 'SRV1',
           type: 'server',
           model: 'Server-PT',
+          siteId: 'hq',
           services: const ['dns', 'ftp', 'email', 'ntp', 'tftp'],
           serviceRules: {
             'dns': {
@@ -1419,9 +1578,14 @@ class NetworkIntent {
             if (emailDomain != null) 'email': {'domain': emailDomain},
           },
         ),
-      const NetNode(name: 'MGR1', type: 'pc', model: 'PC-PT'),
-      const NetNode(name: 'HQ_PC1', type: 'pc', model: 'PC-PT'),
-      const NetNode(name: 'BR_PC1', type: 'pc', model: 'PC-PT'),
+      const NetNode(name: 'MGR1', type: 'pc', model: 'PC-PT', siteId: 'hq'),
+      const NetNode(name: 'HQ_PC1', type: 'pc', model: 'PC-PT', siteId: 'hq'),
+      const NetNode(
+        name: 'BR_PC1',
+        type: 'pc',
+        model: 'PC-PT',
+        siteId: 'branch',
+      ),
     ];
     final links = <NetLink>[
       const NetLink(
@@ -1505,12 +1669,12 @@ class NetworkIntent {
         : 'weekdays ${hoursMatch.group(1)!.trim()}-${hoursMatch.group(2)!.trim()}';
     final hasTacacs = lower.contains('tacacs');
     final hasRadius = lower.contains('radius');
-    final hasTelnet =
-        lower.contains('telnet') || lower.contains('vty');
+    final hasTelnet = lower.contains('telnet') || lower.contains('vty');
     // Layer-2 security is what the brief asked for even when it names no
     // command: 'secure the access ports' is the same request as
     // 'enable port security on every user port'.
-    final layer2Security = lower.contains('layer 2 security') ||
+    final layer2Security =
+        lower.contains('layer 2 security') ||
         lower.contains('layer-2 security') ||
         lower.contains('access ports') ||
         lower.contains('user ports');
@@ -1518,7 +1682,8 @@ class NetworkIntent {
     // a password for a device it is about to configure.
     // Named once, because a tunnel the brief never asked for must not also
     // come with a demand for its pre-shared key.
-    final wantsIpsec = lower.contains('ipsec') ||
+    final wantsIpsec =
+        lower.contains('ipsec') ||
         lower.contains('site-to-site') ||
         lower.contains('vpn') ||
         lower.contains('tunnel');
@@ -1572,7 +1737,8 @@ class NetworkIntent {
       allowedWebServerIp: '192.168.1.102',
       ipsecVpn: wantsIpsec,
       ssh: lower.contains('ssh'),
-      spanningTree: lower.contains('spanning-tree') ||
+      spanningTree:
+          lower.contains('spanning-tree') ||
           lower.contains('spanning tree') ||
           lower.contains('root bridge') ||
           lower.contains('rapid-pvst'),
@@ -1716,7 +1882,7 @@ class NetworkIntent {
     // Naming devices is a re-plan, not a tweak: leave it to the parser.
     if (namesAnyDeviceIn(t)) return null;
     final asksToChange = RegExp(
-      r'\b(use|switch to|change to|change it to|set|go with|prefer|instead of|'
+      r'\b(use|switch to|change to|change it to|change\s+(?:the\s+)?routing(?:\s+protocol)?\s+to|set\s+(?:the\s+)?routing(?:\s+protocol)?\s+to|set|go with|prefer|instead of|'
       r'rather than|make it)\b',
     ).hasMatch(t);
     if (!asksToChange) return null;
@@ -1743,40 +1909,24 @@ class NetworkIntent {
   /// Null when the brief said nothing positive about routing; callers keep
   /// their own default (static) in that case.
   static String? resolveRouting(String lower) {
-    final negatedBefore = RegExp(
-      r"\b(?:not|no|never|avoid|without|drop|remove|instead\s+of|"
-      r"rather\s+than|don['’]?t|do\s+not)\b[^.;,!?]{0,18}$",
+    // Technical words inside a name, quoted value or credential are data,
+    // not routing decisions. Mask them without changing the clause offsets.
+    lower = lower.replaceAllMapped(
+      RegExp(r'`[^`\n]*`|"[^"\n]*"|\x27[^\x27\n]*\x27'),
+      (match) => ' ' * (match.end - match.start),
     );
-    final instructedBefore = RegExp(
-      r'\b(?:use|using|run|running|switch\s+to|change\s+(?:it\s+)?to|'
-      r'go\s+with|set\s+(?:routing\s+)?to|prefer|enable|configure|'
-      r'implement|adopt|choose|pick|make\s+it|go\s+for)\b[^.;,!?]{0,6}$',
+    lower = lower.replaceAllMapped(
+      RegExp(
+        r'\b(?:ssid|password|secret|psk)\s+(?:name\s+)?[^\s,;]+',
+        caseSensitive: false,
+      ),
+      (match) => ' ' * (match.end - match.start),
     );
-    final instructedAfter = RegExp(r'^\s*(?:instead|as\s+the\s+protocol)');
-    final mentions =
-        <({int at, String proto, bool negated, bool instructed})>[];
-    for (final proto in const ['ospf', 'eigrp', 'bgp', 'static']) {
-      final pattern =
-          proto == 'static' ? RegExp(r'\bstatic\b') : RegExp('\\b$proto\\b');
-      for (final m in pattern.allMatches(lower)) {
-        final before =
-            lower.substring(m.start > 40 ? m.start - 40 : 0, m.start);
-        final end = m.end + 12 > lower.length ? lower.length : m.end + 12;
-        mentions.add((
-          at: m.start,
-          proto: proto,
-          negated: negatedBefore.hasMatch(before),
-          instructed: instructedBefore.hasMatch(before) ||
-              instructedAfter.hasMatch(lower.substring(m.end, end)),
-        ));
-      }
-    }
-    mentions.sort((a, b) => a.at.compareTo(b.at));
-    final positive = [for (final m in mentions) if (!m.negated) m];
+    final mentions = RoutingConstraintReader.read(lower);
+    final positive = mentions.where((mention) => !mention.forbidden).toList();
     if (positive.isEmpty) return null;
-    final instructed = [for (final m in positive) if (m.instructed) m];
-    final pool = instructed.isEmpty ? positive : instructed;
-    return pool.last.proto;
+    final instructed = positive.where((mention) => mention.instructed).toList();
+    return (instructed.isEmpty ? positive : instructed).last.protocol;
   }
 
   /// What the chat's standing plan becomes after one more turn, plus the brief
@@ -1825,6 +1975,102 @@ class NetworkIntent {
     if (!hasStanding) {
       return (plan: parsed, brief: brief);
     }
+    // A cabling-only turn edits the existing inventory, not a fresh parse of
+    // the brief. Reparsing "Connect PC1 to SW1" invented another switch and
+    // discarded configured devices when merged as an inventory request.
+    final connections = PtBriefRequest.read(brief).connections;
+    final connectionOnly =
+        connections.isNotEmpty &&
+        RegExp(r'^\s*connect\b', caseSensitive: false).hasMatch(brief) &&
+        !RegExp(
+          r'\b(?:add|remove|delete|create|replace|rename|configure|assign)\b',
+          caseSensitive: false,
+        ).hasMatch(brief);
+    if (connectionOnly) {
+      final changed = <NetLink>[];
+      final questions = <String>[];
+      for (final requested in connections) {
+        final a = EndpointReference.resolve(requested.a, previous.nodes);
+        final b = EndpointReference.resolve(requested.b, previous.nodes);
+        if (a.node == null || b.node == null) {
+          questions.add(
+            'Name the existing devices for ${requested.a} to ${requested.b}; no inventory or cabling was changed.',
+          );
+          continue;
+        }
+        changed.add(
+          NetLink.fromJson({
+            ...requested.toJson(),
+            'a': a.node!.name,
+            'b': b.node!.name,
+          }),
+        );
+      }
+      if (questions.isNotEmpty) {
+        return (
+          plan: previous.copyWith(
+            questions: {...previous.questions, ...questions}.toList(),
+          ),
+          brief: previousBrief,
+        );
+      }
+      bool endpoint(String node, String port, String other, String otherPort) =>
+          node.toLowerCase() == other.toLowerCase() &&
+          ptPortName(port) == ptPortName(otherPort);
+      final keep = previous.links.where(
+        (old) => !changed.any(
+          (next) =>
+              endpoint(old.a, old.aIf, next.a, next.aIf) ||
+              endpoint(old.a, old.aIf, next.b, next.bIf) ||
+              endpoint(old.b, old.bIf, next.a, next.aIf) ||
+              endpoint(old.b, old.bIf, next.b, next.bIf),
+        ),
+      );
+      final combined = [
+        previousBrief.trim(),
+        brief.trim(),
+      ].where((s) => s.isNotEmpty).join('\n');
+      return (
+        plan: previous.copyWith(links: [...keep, ...changed]),
+        brief: combined,
+      );
+    }
+    // A replacement and an addition are separate operations, in spoken order.
+    final mixed = RegExp(
+      r'(?:,|\band\b)\s*(?=(?:add|include|also\s+add)\b)',
+      caseSensitive: false,
+    ).firstMatch(brief);
+    if (mixed != null &&
+        _countCorrectionCue.hasMatch(brief.substring(0, mixed.start))) {
+      final replacement = brief.substring(0, mixed.start).trim();
+      final addition = brief.substring(mixed.end).trim();
+      final corrected = followUp(
+        previous: previous,
+        previousBrief: previousBrief,
+        brief: replacement,
+        parsed: parseSimple(project, replacement),
+        project: project,
+      );
+      return followUp(
+        previous: corrected.plan,
+        previousBrief: corrected.brief,
+        brief: addition,
+        parsed: parseSimple(project, addition),
+        project: project,
+      );
+    }
+    // AN EDIT OF THE LAB THAT STANDS. "remove 2 pcs", "make it 30 pcs",
+    // "change the pcs to 30", "we need 2 more switches" name the lab that
+    // exists and change it. Read before the re-plan branch below, which used
+    // to answer "remove 2 pcs" with a two-PC lab and threw away everything
+    // the conversation had built.
+    final inventoryEdit = _applyInventoryEdit(
+      previous: previous,
+      previousBrief: previousBrief,
+      brief: brief,
+      project: project,
+    );
+    if (inventoryEdit != null) return inventoryEdit;
     // "we will need more than 1 router and 1 switch and 1 server" states
     // FLOORS, not exact counts: the standing lab grows to meet them and is
     // never shrunk back to the stated minimums (a discussed 2-site network
@@ -1895,12 +2141,597 @@ class NetworkIntent {
     final changed = applyFollowUpChange(previous: previous, brief: brief);
     if (changed != null) {
       final base = previousBrief.trim();
-      return (
-        plan: changed,
-        brief: base.isEmpty ? brief : '$base $brief',
-      );
+      return (plan: changed, brief: base.isEmpty ? brief : '$base $brief');
+    }
+    // A credential turn the standing lab has been waiting for: the
+    // validator's own remedy text says to type 'AAA client name admin
+    // password 123', and this fallthrough used to file that sentence under
+    // "no device named - keep the plan", dropping the credentials it
+    // carried so the finding could never clear.
+    final credMerged = _mergeStatedCredentials(
+      previous: previous,
+      parsed: parsed,
+    );
+    if (credMerged != null) {
+      final base = previousBrief.trim();
+      return (plan: credMerged, brief: base.isEmpty ? brief : '$base $brief');
     }
     return (plan: previous, brief: previousBrief);
+  }
+
+  /// Land the credentials a short follow-up states onto the standing lab.
+  ///
+  /// Only what the lab LACKS: an account on a server that already has one,
+  /// or a key on a tunnel that has one, is left alone - re-stating a
+  /// credential must never overwrite one the user already gave.
+  static NetworkIntent? _mergeStatedCredentials({
+    required NetworkIntent previous,
+    required NetworkIntent parsed,
+  }) {
+    final user = (parsed.security.aaaUsername ?? '').trim();
+    final pass =
+        (parsed.security.aaaAccountPassword ?? parsed.security.aaaPassword)
+            ?.trim() ??
+        '';
+    final psk = (parsed.security.vpnPreSharedKey ?? '').trim();
+    if (user.isEmpty && psk.isEmpty) return null;
+
+    var security = previous.security;
+    var nodes = previous.nodes;
+    var changed = false;
+
+    if (user.isNotEmpty && pass.isNotEmpty) {
+      // The server the plan points at, else the node that already runs AAA,
+      // else the first server.
+      NetNode? server;
+      for (final n in nodes) {
+        if (n.name == security.aaaServer) {
+          server = n;
+          break;
+        }
+      }
+      server ??= nodes.cast<NetNode?>().firstWhere(
+        (n) =>
+            ((n!.serviceRules['aaa'] as Map?)?['users'] as List?)?.isNotEmpty ??
+            false ||
+                n.services.contains('aaa') ||
+                n.name.toUpperCase().startsWith('AAA'),
+        orElse: () => null,
+      );
+      final idx = server == null ? -1 : nodes.indexOf(server);
+      if (idx >= 0) {
+        final s = server!;
+        final rules = Map<String, dynamic>.from(s.serviceRules);
+        final aaa = Map<String, dynamic>.from(
+          (rules['aaa'] as Map?) ?? const {},
+        );
+        final users = [...((aaa['users'] as List?) ?? const [])];
+        final alreadyListed = users.any(
+          (u) => u is Map && '${u['username'] ?? ''}' == user,
+        );
+        if (!alreadyListed) {
+          aaa['users'] = [
+            ...users,
+            {'username': user, 'password': pass},
+          ];
+          rules['aaa'] = aaa;
+          nodes = [...nodes];
+          nodes[idx] = NetNode(
+            name: s.name,
+            type: s.type,
+            model: s.model,
+            exactModel: s.exactModel,
+            modules: s.modules,
+            variantKey: s.variantKey,
+            mgmtIp: s.mgmtIp,
+            siteId: s.siteId,
+            services: s.services,
+            serviceRules: rules,
+          );
+          changed = true;
+        }
+        if ((security.aaaUsername ?? '').isEmpty) {
+          security = security.copyWith(
+            aaaUsername: user,
+            aaaAccountPassword: pass,
+          );
+        }
+      }
+    }
+
+    if (psk.isNotEmpty && (security.vpnPreSharedKey ?? '').trim().isEmpty) {
+      security = security.copyWith(vpnPreSharedKey: psk);
+      changed = true;
+    }
+
+    if (!changed) return null;
+    return previous.copyWith(security: security, nodes: nodes);
+  }
+
+  // --- edits of the lab that stands ----------------------------------------
+  //
+  // The whole point of a conversation about a network is that the next
+  // sentence is about the SAME network. "remove 2 pcs", "make it 30 pcs",
+  // "change the pcs to 30", "we need 2 more switches" are edits of the lab on
+  // the table; reading them with the brief parser produced a brand-new lab out
+  // of the fragment, so a 24-device network became the two devices the
+  // sentence happened to name. These readers decide WHAT the edit changes, and
+  // the plan is changed in place instead of being replaced.
+
+  /// Verbs that take something out of the lab.
+  static final RegExp _removalVerb = RegExp(
+    r'\b(?:remove|removing|removed|delete|deleting|deleted|drop|dropping|'
+    r'dropped|take\s+out|takes\s+out|taking\s+out|get\s+rid\s+of|'
+    r'strip\s+out|eliminate|discard|lose)\b',
+    caseSensitive: false,
+  );
+
+  /// Verbs and words that put something into it.
+  static final RegExp _addVerb = RegExp(
+    r'\b(?:add|adding|added|also|plus|include|including|another|more|'
+    r'extra|additional|further|give|provision|deploy|stand\s+up)\b',
+    caseSensitive: false,
+  );
+
+  /// Wording that points at the lab that already stands rather than at a new
+  /// one: "it", "them", "the network", or the act of changing it.
+  static final RegExp _editCue = RegExp(
+    r'\b(?:it|them|the\s+(?:lab|network|topology|design|plan)|'
+    r'this\s+(?:lab|network|topology|design|plan)|'
+    r'change|changing|update|updating|edit|editing|modify|modifying|'
+    r'adjust|adjusting|give\s+it|instead)\b|'
+    r'\bmake\s+(?:it|them|the\s+(?:lab|network|plan))\b',
+    caseSensitive: false,
+  );
+
+  /// A request for a NEW lab replaces the standing one on purpose; it is not
+  /// an edit of it, however it is phrased.
+  static final RegExp _freshLabWording = RegExp(
+    r'\b(?:new\s+(?:network|lab|topology|design|project)|'
+    r'start\s+(?:over|again)|from\s+scratch|another\s+(?:network|lab)|'
+    r'separate\s+(?:network|lab))\b',
+    caseSensitive: false,
+  );
+
+  /// Every noun the planner knows for a device kind, mapped back to the kind's
+  /// type. Built from [deviceKinds] so "access point", "laptop" and "ec2"
+  /// cannot drift from the words the parser itself counts.
+  static final Map<String, String> _kindByNoun = () {
+    final map = <String, String>{};
+    void add(String noun, String type) =>
+        map.putIfAbsent(noun.toLowerCase(), () => type);
+    for (final kind in deviceKinds) {
+      add(kind.type, kind.type);
+      add(_pluralNoun(kind.type), kind.type);
+      for (final keyword in kind.keywords) {
+        add(keyword, kind.type);
+        add(_pluralNoun(keyword), kind.type);
+      }
+    }
+    // Everyday plurals the keyword table spells only in the singular.
+    add('pcs', 'pc');
+    add('computers', 'pc');
+    add('routers', 'router');
+    add('switches', 'switch');
+    add('servers', 'server');
+    add('aps', 'wireless');
+    add('access points', 'wireless');
+    return map;
+  }();
+
+  static String _pluralNoun(String noun) {
+    final parts = noun.toLowerCase().split(' ');
+    final last = parts.last;
+    const esEndings = ['ch', 'sh', 'ss', 's', 'x', 'z'];
+    parts[parts.length - 1] = esEndings.any(last.endsWith)
+        ? '${last}es'
+        : '${last}s';
+    return parts.join(' ');
+  }
+
+  /// The noun alternation every count pattern is built from, longest first so
+  /// "access points" is read whole before "access".
+  static final String _kindNouns = () {
+    final nouns = _kindByNoun.keys.toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    return nouns
+        .map((noun) => RegExp.escape(noun).replaceAll(' ', r'\s+'))
+        .join('|');
+  }();
+
+  /// "2 more switches", "one router", "a server": a number in front of a
+  /// kind. Group 2 is the additive marker when the sentence wrote one.
+  static final RegExp _countBeforeKind = RegExp(
+    '\\b(\\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|an|a)\\s+'
+    '(more\\s+|additional\\s+|extra\\s+|another\\s+|new\\s+|'
+    'of\\s+(?:the\\s+)?)?'
+    '($_kindNouns)\\b',
+    caseSensitive: false,
+  );
+
+  /// "another server", "one more switch" - an addition written without a
+  /// number of its own.
+  static final RegExp _anotherKind = RegExp(
+    '\\b(?:another|an\\s+extra|one\\s+more)\\s+($_kindNouns)\\b',
+    caseSensitive: false,
+  );
+
+  /// "the pcs to 30", "the routers should be 3" - a count stated AFTER the
+  /// kind. Old-style model numbers are refused by the three-digit bound, so
+  /// "change the switch model to 2960" is not 2960 switches.
+  static final RegExp _kindThenCount = RegExp(
+    '\\b($_kindNouns)\\s+(?:count\\s+|number\\s+)?'
+    '(?:to|should\\s+be|must\\s+be|needs\\s+to\\s+be|is|be|=)\\s*(\\d{1,3})\\b',
+    caseSensitive: false,
+  );
+
+  /// "make the routers 3", "set the pcs 30".
+  static final RegExp _makeKindCount = RegExp(
+    '\\b(?:make|set|change|update|turn)\\s+(?:the\\s+|our\\s+|its\\s+)?'
+    '($_kindNouns)\\s+(?:to\\s+|into\\s+)?(\\d{1,3})\\b',
+    caseSensitive: false,
+  );
+
+  static int? _countValue(String raw) {
+    final digits = int.tryParse(raw.trim());
+    if (digits != null) return digits;
+    const words = {
+      'a': 1,
+      'an': 1,
+      'one': 1,
+      'two': 2,
+      'three': 3,
+      'four': 4,
+      'five': 5,
+      'six': 6,
+      'seven': 7,
+      'eight': 8,
+      'nine': 9,
+      'ten': 10,
+    };
+    return words[raw.toLowerCase()];
+  }
+
+  /// Where the clause holding [at] starts. Only punctuation ends a clause:
+  /// "remove the old server and add 2 pcs" keeps its verbs in one clause, and
+  /// the LAST verb before the number decides what happens to it.
+  static int _clauseStart(String lower, int at) {
+    var start = 0;
+    for (final match in RegExp(r'[,.;]').allMatches(lower)) {
+      if (match.end > at) break;
+      start = match.end;
+    }
+    return start;
+  }
+
+  /// What the words in front of [at] ask for: a removal, an addition, or a
+  /// restated total.
+  ///
+  /// Only the sixty characters before the number are read: a verb from an
+  /// earlier sentence is not the verb governing this number, and reading it
+  /// made "set phone switchports ... VLAN 20 AP client traffic" an addition.
+  static String _actionBefore(String lower, int at) {
+    final start = _clauseStart(lower, at);
+    final prefix = lower.substring(start > at - 60 ? start : at - 60, at);
+    var removalAt = -1;
+    for (final match in _removalVerb.allMatches(prefix)) {
+      removalAt = match.start;
+    }
+    var addAt = -1;
+    for (final match in _addVerb.allMatches(prefix)) {
+      addAt = match.start;
+    }
+    if (removalAt >= 0 && removalAt > addAt) return 'remove';
+    if (addAt >= 0) return 'add';
+    return 'set';
+  }
+
+  /// True when the words around [at] ask to CHANGE a count ("make it 30 pcs",
+  /// "3 routers instead") rather than merely mentioning one.
+  ///
+  /// The cue has to sit next to the number. A whole-clause test read "Set
+  /// phone switchports to user access VLAN 10 with voice VLAN 20 AP ..." as
+  /// twenty access points, because the word "set" was somewhere in the same
+  /// sentence.
+  static bool _explicitCountEdit(String lower, int at) {
+    final before = lower.substring(at > 60 ? at - 60 : 0, at);
+    if (RegExp(
+      r'\b(?:make|change|changing|update|updating|set|setting|turn|'
+      r'give\s+it|edit|editing|modify|modifying|adjust|adjusting)\b',
+    ).hasMatch(before)) {
+      return true;
+    }
+    final after = lower
+        .substring(at, at + 40 > lower.length ? lower.length : at + 40)
+        .split(RegExp(r'[,.;]'))
+        .first;
+    return RegExp(r'\b(?:instead|total|exactly)\b').hasMatch(after);
+  }
+
+  /// The edit an inventory turn asks for, as data: what to take out, what to
+  /// put in, and which counts it restates.
+  static ({
+    Map<String, int> removals,
+    Map<String, int> additions,
+    Map<String, int> sets,
+    Set<String> named,
+  })
+  _readInventoryEdit(String brief, {Iterable<NetNode> standing = const []}) {
+    final lower = brief.toLowerCase();
+    final removals = <String, int>{};
+    final additions = <String, int>{};
+    final sets = <String, int>{};
+    final named = <String>{};
+
+    if (standing.isNotEmpty && _removalVerb.hasMatch(lower)) {
+      // "remove PC3", "delete SRV1": a device the lab actually has.
+      final known = {
+        for (final node in standing) node.name.toLowerCase(): node.name,
+      };
+      for (final token in lower.split(RegExp(r'[^a-z0-9]+'))) {
+        final name = known[token];
+        if (name != null) named.add(name);
+      }
+    }
+
+    for (final match in _countBeforeKind.allMatches(lower)) {
+      final value = _countValue(match.group(1)!);
+      final type = _kindByNoun[match.group(3)!.replaceAll(RegExp(r'\s+'), ' ')];
+      if (value == null || type == null) continue;
+      final marker = (match.group(2) ?? '').trim();
+      final additive = marker.isNotEmpty && !marker.startsWith('of');
+      final action = _actionBefore(lower, match.start);
+      if (additive || action == 'add') {
+        additions[type] = (additions[type] ?? 0) + value;
+      } else if (action == 'remove') {
+        removals[type] = (removals[type] ?? 0) + value;
+      } else if ((RegExp(r'^\d').hasMatch(match.group(1)!) || value > 1) &&
+          _explicitCountEdit(lower, match.start)) {
+        // A bare "a server" restates nothing, and a count merely mentioned
+        // ("VLAN 20 AP client traffic" is not twenty access points) restates
+        // nothing either: the clause has to ask for the change.
+        sets[type] = value;
+      }
+    }
+    for (final match in _kindThenCount.allMatches(lower)) {
+      final value = _countValue(match.group(2)!);
+      final type = _kindByNoun[match.group(1)!.replaceAll(RegExp(r'\s+'), ' ')];
+      if (value == null || type == null) continue;
+      sets[type] = value;
+    }
+    for (final match in _makeKindCount.allMatches(lower)) {
+      final value = _countValue(match.group(2)!);
+      final type = _kindByNoun[match.group(1)!.replaceAll(RegExp(r'\s+'), ' ')];
+      if (value == null || type == null) continue;
+      sets[type] = value;
+    }
+    // "another server DNS" names a DIFFERENT existing server to configure,
+    // not one more device, when the sentence also names a service.
+    final assignsService = RegExp(
+      r'\b(?:dhcp|dns|https?|web|aaa|radius|tacacs|ftp|mail|email|ntp|syslog)\b',
+    ).hasMatch(lower);
+    if (!assignsService) {
+      for (final match in _anotherKind.allMatches(lower)) {
+        final type =
+            _kindByNoun[match.group(1)!.replaceAll(RegExp(r'\s+'), ' ')];
+        if (type == null) continue;
+        additions[type] = (additions[type] ?? 0) + 1;
+      }
+    }
+    // "delete the server" / "remove a switch": a kind named for removal with
+    // no number of its own means one of it.
+    if (_removalVerb.hasMatch(lower)) {
+      final namedLines = RegExp(
+        '\\b(?:remove|removing|delete|deleting|drop|dropping|'
+        'take\\s+out|get\\s+rid\\s+of|strip\\s+out|eliminate|discard)'
+        '\\b[\\w\\s,]{0,20}?\\b($_kindNouns)\\b',
+        caseSensitive: false,
+      ).allMatches(lower);
+      for (final match in namedLines) {
+        final type =
+            _kindByNoun[match.group(1)!.replaceAll(RegExp(r'\s+'), ' ')];
+        if (type == null) continue;
+        if (removals.containsKey(type) || additions.containsKey(type)) {
+          continue;
+        }
+        removals[type] = 1;
+      }
+    }
+    return (removals: removals, additions: additions, sets: sets, named: named);
+  }
+
+  /// The parts of a plan one edit turn may change: the device kinds it resized
+  /// or removed, and the devices it named for removal.
+  ///
+  /// Everything else in the standing lab has to survive the turn. Exposed so
+  /// the request coordinator can tell an edit that keeps the network from one
+  /// that quietly rebuilds it.
+  static ({Set<String> kinds, Set<String> names}) editTargets(
+    String brief, {
+    Iterable<NetNode> standing = const [],
+  }) {
+    final read = _readInventoryEdit(brief, standing: standing);
+    return (
+      kinds: {...read.removals.keys, ...read.additions.keys, ...read.sets.keys},
+      names: read.named,
+    );
+  }
+
+  /// Apply an inventory edit to [previous] instead of re-planning it.
+  ///
+  /// Returns null when the brief is not an edit of the standing lab, so the
+  /// caller keeps its existing behaviour.
+  static ({NetworkIntent plan, String brief})? _applyInventoryEdit({
+    required NetworkIntent previous,
+    required String previousBrief,
+    required String brief,
+    required String project,
+  }) {
+    final lower = brief.toLowerCase();
+    if (_freshLabWording.hasMatch(lower)) return null;
+    // "more than 2 switches" is a FLOOR the lab grows toward, not a count that
+    // replaces one - the floor reader owns that turn.
+    if (_readsAsGrowth(brief)) return null;
+    // A count scoped to a site ("30 PCs at HQ") replaces that site's count and
+    // keeps the other sites; the scoped correction reader owns that turn.
+    if (RegExp(
+      r'(\d{1,4})\s*(?:pcs?|routers?|switch(?:es)?|servers?|laptops?|'
+      r'printers?)\s+(?:at|in|for)\s+\w+',
+    ).hasMatch(lower)) {
+      return null;
+    }
+    // A correction cue ("actually", "no wait") belongs to the correction
+    // reader, which also carries services and addressing of its own.
+    final correctionTurn =
+        _countCorrectionCue.hasMatch(lower) ||
+        _makeItCountCorrection.hasMatch(lower) ||
+        _notCountCorrection.hasMatch(lower);
+    final structural =
+        _editCue.hasMatch(lower) ||
+        _removalVerb.hasMatch(lower) ||
+        _kindThenCount.hasMatch(lower) ||
+        _makeKindCount.hasMatch(lower);
+    final additive =
+        !RegExp(
+          r'\b(?:dhcp|dns|https?|web|aaa|radius|tacacs|ftp|mail|email|ntp|syslog)\b',
+        ).hasMatch(lower) &&
+        (_additiveCountWording.hasMatch(lower) || _anotherKind.hasMatch(lower));
+    if (!structural && !additive) return null;
+    if (correctionTurn && !structural) return null;
+
+    final read = _readInventoryEdit(brief, standing: previous.nodes);
+    if (read.removals.isEmpty &&
+        read.additions.isEmpty &&
+        read.sets.isEmpty &&
+        read.named.isEmpty) {
+      return null;
+    }
+
+    var plan = previous;
+
+    int countOf(NetworkIntent p, String type) =>
+        p.nodes.where((n) => n.type == type).length;
+
+    /// Take [take] devices of one kind off the end of the plan: the newest
+    /// ones, so the remaining PCs stay PC1..PCn.
+    NetworkIntent dropKind(NetworkIntent p, String type, int take) {
+      final ofKind = p.nodes.where((n) => n.type == type).toList();
+      if (ofKind.isEmpty || take <= 0) return p;
+      final from = (ofKind.length - take).clamp(0, ofKind.length);
+      return _dropNodes(p, {
+        for (final node in ofKind.sublist(from)) node.name,
+      });
+    }
+
+    for (final entry in read.removals.entries) {
+      plan = dropKind(plan, entry.key, entry.value);
+    }
+    if (read.named.isNotEmpty) plan = _dropNodes(plan, read.named);
+
+    final growth = <String, int>{};
+    final changed = <String>{};
+    for (final entry in read.sets.entries) {
+      final current = countOf(plan, entry.key);
+      if (entry.value < current) {
+        plan = dropKind(plan, entry.key, current - entry.value);
+        changed.add(entry.key);
+      } else if (entry.value > current) {
+        growth[entry.key] = entry.value;
+        changed.add(entry.key);
+      }
+    }
+    for (final entry in read.additions.entries) {
+      growth[entry.key] = countOf(plan, entry.key) + entry.value;
+      changed.add(entry.key);
+    }
+
+    if (growth.isNotEmpty) {
+      // Adding devices is not just a bigger number: they need names, cables
+      // and addresses. The correction reader already grows a standing lab
+      // from a cued tally and then verifies every count, so it is used here
+      // rather than a second, weaker implementation. The tally pins EVERY
+      // kind, not only the grown ones: the re-read starts from the standing
+      // brief, and a kind left unpinned would come back at its old count and
+      // undo a shrink the same turn asked for.
+      final tally = <String>[
+        for (final kind in _correctionTallyKinds)
+          if (changed.contains(kind) &&
+              (growth[kind] ?? countOf(plan, kind)) > 0)
+            '${growth[kind] ?? countOf(plan, kind)} '
+                '${_correctionKindNoun(kind)}',
+      ];
+      final grown = _mergeCountCorrection(
+        previous: plan,
+        previousBrief: previousBrief,
+        brief: 'actually ${tally.join(' ')}',
+        project: project,
+      );
+      if (grown != null) plan = grown.plan;
+    }
+
+    if (plan.nodes.isEmpty) return null;
+    if (identical(plan, previous) &&
+        read.removals.isEmpty &&
+        read.named.isEmpty &&
+        read.sets.isEmpty &&
+        read.additions.isEmpty) {
+      return null;
+    }
+    return (plan: plan, brief: _pinnedBrief(previousBrief, brief, plan));
+  }
+
+  /// [plan] without the named devices, and without the cables, addresses,
+  /// canvas positions and security references that pointed at them.
+  static NetworkIntent _dropNodes(NetworkIntent plan, Set<String> names) {
+    if (names.isEmpty) return plan;
+    final gone = {for (final name in names) name.toLowerCase()};
+    bool dropped(String name) => gone.contains(name.toLowerCase());
+
+    final security = plan.security.toJson();
+    for (final field in const [
+      'aaaServer',
+      'aaaRouter',
+      'vpnPeerA',
+      'vpnPeerB',
+    ]) {
+      final value = security[field];
+      if (value is String && dropped(value)) security[field] = null;
+    }
+    final layout = Map<String, Offset?>.from(plan.layout)
+      ..removeWhere((name, _) => dropped(name));
+
+    return plan.copyWith(
+      nodes: plan.nodes.where((node) => !dropped(node.name)).toList(),
+      links: plan.links
+          .where((link) => !dropped(link.a) && !dropped(link.b))
+          .toList(),
+      addressing: plan.addressing
+          .where((address) => !dropped(address.node))
+          .toList(),
+      layout: layout,
+      security: SecurityIntent.fromJson(security),
+    );
+  }
+
+  /// The standing brief, the words of the edit, and a trailing tally that pins
+  /// the counts the lab now has.
+  ///
+  /// The tally is the format the parser already reads as a correction
+  /// ("Global totals: actually 2 routers 2 switches 18 pcs"), so the next
+  /// follow-up re-reads this lab instead of the one the edit replaced.
+  static String _pinnedBrief(String base, String edit, NetworkIntent plan) {
+    final strip = RegExp(r'[\s,.;:]+$');
+    final tally = <String>[
+      for (final kind in _correctionTallyKinds)
+        if (plan.nodes.any((node) => node.type == kind))
+          '${plan.nodes.where((node) => node.type == kind).length} '
+              '${_correctionKindNoun(kind)}',
+    ];
+    return [
+      base.replaceAll(strip, '').trim(),
+      edit.replaceAll(strip, '').trim(),
+      if (tally.isNotEmpty) 'Global totals: actually ${tally.join(' ')}',
+    ].where((part) => part.isNotEmpty).join('. ');
   }
 
   /// Wording that asks to ADD to what exists rather than to start again.
@@ -1984,7 +2815,13 @@ class NetworkIntent {
     // "layer 3 switch" is a term, not a stated count: without the lookbehind
     // the parser read "3 switch" as one switch and treated the design
     // question as a specification.
-    r'(?<!layer\s)\b\d{1,3}\s*(?:routers?|switches|switch|pcs?|servers?|'
+    // Exact Packet Tracer inventories often put a model between the count
+    // and kind: `3 Cisco 2911 routers`, `4 Catalyst 2960-24TT switches`, or
+    // `24 PC-PT PCs`. These are still explicit counts and a complete new
+    // specification must replace a standing lab instead of being merged as
+    // an uncounted follow-up.
+    r'(?<!layer\s)\b\d{1,3}\s*(?:(?:[a-z][a-z0-9.-]*|\d[a-z0-9.-]*)\s+){0,3}'
+    r'(?:routers?|switches|switch|pcs?|servers?|'
     r'laptops?|printers?|firewalls?|phones?|tablets?|clouds?|modems?|'
     r'access\s+points?|aps?)\b',
     caseSensitive: false,
@@ -2009,6 +2846,7 @@ class NetworkIntent {
     // An advisory turn (a choice, a size, a comparison or a review) keeps
     // the plan exactly as it is - see [_readsAsAdvice].
     if (_readsAsAdvice(lower)) return true;
+    if (NetworkingHelpReader.matches(brief)) return true;
     final questionShaped =
         lower.endsWith('?') || _questionStart.hasMatch(lower);
     if (!questionShaped) return false;
@@ -2056,12 +2894,8 @@ class NetworkIntent {
     final lower = brief.trim().toLowerCase();
     if (lower.isEmpty) return 'empty';
     if (_socialOnly.hasMatch(lower)) return 'social';
-    // An advisory turn is its own kind: it is answered with a recommendation
-    // and leaves the plan alone. A stated count still wins when the sentence
-    // asks to build - "recommend 2 routers" is a build request - but not
-    // when the count is the subject of a question ("what switch do I need
-    // for 30 PCs?").
     if (_readsAsAdvice(lower)) return 'advice';
+    if (NetworkingHelpReader.matches(brief)) return 'howto';
     final questionShaped =
         lower.endsWith('?') || _questionStart.hasMatch(lower);
     if (questionShaped) {
@@ -2081,7 +2915,10 @@ class NetworkIntent {
       return 'confirm';
     }
     if (_readsAsGrowth(brief)) return 'growth';
-    if (additionWording.hasMatch(lower)) return 'addition';
+    // "Do not add cloud devices or printers" is a constraint in the brief,
+    // not an instruction to append those device kinds to the existing plan.
+    // The same distinction drives followUp so the card and plan agree.
+    if (_readsAsAddition(brief)) return 'addition';
     if (_briefStatesDeviceCounts(lower)) return 'build';
     if (_changeVerb.hasMatch(lower)) return 'change';
     return 'statement';
@@ -2096,6 +2933,25 @@ class NetworkIntent {
   /// sees) while the words of both sentences stay in the brief, because the
   /// roles, VLANs, routing and security come from the text, not from the
   /// counts.
+
+  /// The merged plan's links, with duplicate cables collapsed. Stacked
+  /// follow-up merges re-read the brief with its own earlier wording still
+  /// inside, and two reads of the same "connected over a serial WAN" landed
+  /// the same transit twice - the validator then reported the interface as
+  /// used by 2 links. Endpoint pair + interfaces is the identity; the first
+  /// cable wins.
+  static List<NetLink> dedupeLinks(List<NetLink> links) {
+    final seen = <String>{};
+    final out = <NetLink>[];
+    for (final l in links) {
+      final key = l.a.compareTo(l.b) <= 0
+          ? '${l.a}|${l.aIf.toLowerCase()}|${l.b}|${l.bIf.toLowerCase()}'
+          : '${l.b}|${l.bIf.toLowerCase()}|${l.a}|${l.aIf.toLowerCase()}';
+      if (seen.add(key)) out.add(l);
+    }
+    return out;
+  }
+
   static ({NetworkIntent plan, String brief})? _mergeAddition({
     required NetworkIntent previous,
     required String previousBrief,
@@ -2115,11 +2971,16 @@ class NetworkIntent {
     // profile - and adding that profile's three servers to a four-server lab
     // grew it to eleven. What the user asked for is one more server.
     final additionLower = brief.toLowerCase();
-    final stated =
-        BriefSlotPipeline.extractCounts(additionLower, brief);
+    final stated = BriefSlotPipeline.extractCounts(
+      additionLower,
+      brief,
+      tinyOfficeDefault: false,
+    );
     int mergedCount(String type) {
       final added = stated[type] ?? 0;
-      return added == 0 ? countOf(previous, type) : countOf(previous, type) + added;
+      return added == 0
+          ? countOf(previous, type)
+          : countOf(previous, type) + added;
     }
 
     final kinds = <String, String>{
@@ -2158,7 +3019,10 @@ class NetworkIntent {
     // but it must never shrink the lab: that is the bug this whole path exists
     // to prevent.
     if (merged.nodes.length < previous.nodes.length) return null;
-    return (plan: merged, brief: combined);
+    return (
+      plan: merged.copyWith(links: dedupeLinks(merged.links)),
+      brief: combined,
+    );
   }
 
   /// The original request and the new "we need more than ..." sentence, read
@@ -2208,7 +3072,10 @@ class NetworkIntent {
     // The floor may change configuration (security, routing) but it must
     // never make the lab smaller than it already was.
     if (merged.nodes.length < previous.nodes.length) return null;
-    return (plan: merged, brief: combined);
+    return (
+      plan: merged.copyWith(links: dedupeLinks(merged.links)),
+      brief: combined,
+    );
   }
 
   /// Wording that marks a number as a CORRECTION of something the
@@ -2249,8 +3116,64 @@ class NetworkIntent {
   /// pcs, actually" trails its count as an afterthought about the bound,
   /// and correcting the lab down to the count the cue follows would shrink
   /// the lab on a sentence that never asked for that.
+  /// Public for the chat's file-intent gate: a turn that reads as a count
+  /// correction targets the standing PLAN ("make it 60 PCs" while an
+  /// enterprise lab stands), never the .pkt artifact - "it" in that
+  /// sentence is the lab, not the file.
+  static bool readsAsCountCorrection(String brief) =>
+      _readsAsCountCorrection(brief);
+
+  /// "make it 60 PCs", "make them 8 routers" - the pronoun IS the standing
+  /// lab, and the count that follows corrects one of its kinds. Detected
+  /// separately from the cue words ("actually", "no wait") because this
+  /// natural phrasing carries none - and before this shape existed, the
+  /// file-edit reader claimed the sentence ("it" looked like the .pkt
+  /// artifact) and the correction's fragment replaced an entire enterprise
+  /// lab with sixty orphan PCs.
+  static final RegExp _makeItCountCorrection = RegExp(
+    r'\bmake\s+(?:it|them|the\s+lab|the\s+network)\s+'
+    r'\d{1,4}\s*(?:pcs?|computers?|routers?|switch(?:es)?|servers?|'
+    r'laptops?|printers?|firewalls?|phones?)\b',
+    caseSensitive: false,
+  );
+
+  /// "not 99 servers 3 servers", "not 6 access points but 4" - a rejected
+  /// count followed by the number that replaces it. This is a correction of
+  /// the standing lab's count even though it carries none of the cue words
+  /// ("actually", "no wait"), and without it the message was read as a new
+  /// specification: a 33-device lab plus "not 99 servers 3 servers AAA, dhcp,
+  /// and http" became five devices, the PCs and the second site server gone.
+  static final RegExp _notCountCorrection = RegExp(
+    r'\bnot\s+\d{1,4}\s*(?:[a-z+-]+\s+){0,3}?'
+    r'(?:routers?|switch(?:es)?|pcs?|servers?|laptops?|printers?|firewalls?|'
+    r'phones?|access\s+points?)\b[\s\S]{0,40}?\b\d{1,4}\s*'
+    r'(?:routers?|switch(?:es)?|pcs?|servers?|laptops?|printers?|'
+    r'firewalls?|phones?|access\s+points?)\b',
+    caseSensitive: false,
+  );
+
   static bool _readsAsCountCorrection(String brief) {
     final lower = brief.toLowerCase();
+    if (_notCountCorrection.hasMatch(lower)) {
+      if (_readsAsAddition(brief)) return false;
+      if (_additiveCountWording.hasMatch(lower)) return false;
+      return true;
+    }
+    final makeIt = _makeItCountCorrection.firstMatch(lower);
+    if (makeIt != null) {
+      if (_readsAsAddition(brief)) return false;
+      if (_additiveCountWording.hasMatch(lower)) return false;
+      // ONE kind corrected ("make it 60 pcs") is a correction of the
+      // standing lab. A multi-kind inventory ("make it 2 routers and 4
+      // pcs") is the documented RE-PLAN reading: the user is naming the
+      // whole new lab, not nudging one count.
+      final after = lower.substring(makeIt.end);
+      final secondCount = RegExp(
+        r'\b(?:and|,)\s*\d{1,4}\s*(?:pcs?|computers?|routers?|switch(?:es)?'
+        r'|servers?|laptops?|printers?|firewalls?|phones?)\b',
+      ).hasMatch(after);
+      if (!secondCount) return true;
+    }
     final cue = _countCorrectionCue.firstMatch(lower);
     if (cue == null) return false;
     if (_readsAsAddition(brief)) return false;
@@ -2305,6 +3228,43 @@ class NetworkIntent {
       // correction that names none - the standing lab already has its own.
       tinyOfficeDefault: false,
     );
+    // A count scoped to HQ replaces HQ's count, retaining the other sites.
+    final scoped = RegExp(
+      r'(\d+)\s*(pcs?|routers?|switch(?:es)?|servers?)\s+(?:at|in|for)\s+(hq|headquarters)\b',
+    ).firstMatch(lower);
+    if (scoped != null) {
+      final noun = scoped.group(2)!;
+      final type = noun.startsWith('pc')
+          ? 'pc'
+          : noun.startsWith('router')
+          ? 'router'
+          : noun.startsWith('switch')
+          ? 'switch'
+          : 'server';
+      final sentences = base.split(RegExp(r'(?<=[.;])\s+'));
+      var changed = false;
+      final revised = sentences
+          .map((sentence) {
+            if (!RegExp(
+              r'\b(?:hq|headquarters)\b',
+              caseSensitive: false,
+            ).hasMatch(sentence)) {
+              return sentence;
+            }
+            final quantity = RegExp(
+              '\\b\\d+\\s*${_correctionKindNoun(type)}?\\b',
+              caseSensitive: false,
+            );
+            if (!quantity.hasMatch(sentence)) return sentence;
+            changed = true;
+            return sentence.replaceFirst(
+              quantity,
+              '${scoped.group(1)} ${_correctionKindNoun(type)}',
+            );
+          })
+          .join(' ');
+      if (changed) return (plan: parseSimple(project, revised), brief: revised);
+    }
     final corrected = <String, int>{
       for (final entry in stated.entries)
         if (entry.value > 0) entry.key: entry.value,
@@ -2321,9 +3281,7 @@ class NetworkIntent {
     final tally = <String>[];
     final order = [
       ..._correctionTallyKinds,
-      ...corrected.keys.where(
-        (kind) => !_correctionTallyKinds.contains(kind),
-      ),
+      ...corrected.keys.where((kind) => !_correctionTallyKinds.contains(kind)),
     ];
     for (final kind in order) {
       final n = corrected[kind];
@@ -2341,7 +3299,8 @@ class NetworkIntent {
     final baseClean = base.replaceAll(stripTail, '');
     final briefClean = brief.trim().replaceAll(stripTail, '');
     final combined =
-        '$baseClean, $briefClean, actually ${tally.join(' ')}'.trim();
+        '$baseClean. $briefClean. Global totals: actually ${tally.join(' ')}'
+            .trim();
     final NetworkIntent merged;
     try {
       merged = parseSimple(
@@ -2403,8 +3362,9 @@ class NetworkIntent {
       final parts = kind.keywords.first.split(' ');
       final last = parts.last;
       const esEndings = ['ch', 'sh', 'ss', 's', 'x', 'z'];
-      parts[parts.length - 1] =
-          esEndings.any(last.endsWith) ? '${last}es' : '${last}s';
+      parts[parts.length - 1] = esEndings.any(last.endsWith)
+          ? '${last}es'
+          : '${last}s';
       return parts.join(' ');
     }
     return type.endsWith('s') ? type : '${type}s';
@@ -2420,23 +3380,36 @@ class NetworkIntent {
     int count(NetworkIntent p, String type) =>
         p.nodes.where((n) => n.type == type).length;
     final bits = <String>[];
+    const labels = {
+      'router': 'router',
+      'switch': 'switch',
+      'pc': 'PC',
+      'server': 'server',
+    };
     for (final type in const ['router', 'switch', 'pc', 'server']) {
       final d = count(after, type) - count(before, type);
-      if (d > 0) bits.add('+$d $type(s)');
-      if (d < 0) bits.add('$d $type(s)');
+      if (d != 0) bits.add(HumanLanguage.signedCount(d, labels[type]!));
     }
     if (before.routing != after.routing) {
       bits.add('routing is now ${after.routing} (was ${before.routing})');
     }
-    final addedVlans =
-        after.vlans.where((v) => !before.vlans.contains(v)).toList();
+    final addedVlans = after.vlans
+        .where((v) => !before.vlans.contains(v))
+        .toList();
     if (addedVlans.isNotEmpty) {
-      bits.add('VLAN(s) ${addedVlans.join(', ')} added');
+      bits.add(
+        '${HumanLanguage.count(addedVlans.length, 'VLAN')} added: '
+        '${addedVlans.join(', ')}',
+      );
     }
-    final removedVlans =
-        before.vlans.where((v) => !after.vlans.contains(v)).toList();
+    final removedVlans = before.vlans
+        .where((v) => !after.vlans.contains(v))
+        .toList();
     if (removedVlans.isNotEmpty) {
-      bits.add('VLAN(s) ${removedVlans.join(', ')} removed');
+      bits.add(
+        '${HumanLanguage.count(removedVlans.length, 'VLAN')} removed: '
+        '${removedVlans.join(', ')}',
+      );
     }
     final wasOn = enabledControls(before.security).toSet();
     final nowOn = enabledControls(after.security).toSet();
@@ -2469,14 +3442,15 @@ class NetworkIntent {
     if (s.spanningTree) 'spanning-tree hardening',
     if (s.interVlanRouting) 'inter-VLAN routing',
     if (s.consolePassword) 'a console password',
-    if (s.enableSecret != null && s.enableSecret!.isNotEmpty) 'an enable secret',
+    if (s.enableSecret != null && s.enableSecret!.isNotEmpty)
+      'an enable secret',
   ];
 
   /// "PC7" -> ('pc', 7); a word that is not a numbered label -> null.
   static (String, int)? labelRun(String word) {
-    final m = RegExp(r'^([a-z]+?)(\d{1,3})$').firstMatch(
-      word.toLowerCase().trim(),
-    );
+    final m = RegExp(
+      r'^([a-z]+?)(\d{1,3})$',
+    ).firstMatch(word.toLowerCase().trim());
     if (m == null) return null;
     final number = int.tryParse(m.group(2)!);
     return number == null ? null : (m.group(1)!, number);
@@ -2557,9 +3531,11 @@ class NetworkIntent {
       final lastSlot = int.tryParse(m.group(6) ?? m.group(5)!) ?? 0;
       final portPrefix = '${m.group(2)!}${m.group(3)!}';
       final ports = <String>[];
-      for (var slot = firstSlot;
-          slot <= lastSlot && ports.length < devices.length;
-          slot++) {
+      for (
+        var slot = firstSlot;
+        slot <= lastSlot && ports.length < devices.length;
+        slot++
+      ) {
         ports.add('$portPrefix/$slot');
       }
       if (ports.isEmpty) return m.group(0)!;
@@ -2588,11 +3564,54 @@ class NetworkIntent {
   );
 
   static const Set<String> keyStopWords = {
-    'a', 'an', 'and', 'are', 'as', 'at', 'across', 'b', 'be', 'between',
-    'both', 'by', 'do', 'does', 'each', 'for', 'from', 'i', 'in', 'is', 'it',
-    'its', 'key', 'keys', 'must', 'no', 'not', 'of', 'on', 'or', 'same',
-    'server', 'shared', 'should', 'that', 'the', 'their', 'they', 'this',
-    'to', 'use', 'used', 'using', 'value', 'we', 'will', 'with', 'you',
+    'a',
+    'an',
+    'and',
+    'are',
+    'as',
+    'at',
+    'across',
+    'b',
+    'be',
+    'between',
+    'both',
+    'by',
+    'do',
+    'does',
+    'each',
+    'for',
+    'from',
+    'i',
+    'in',
+    'is',
+    'it',
+    'its',
+    'key',
+    'keys',
+    'must',
+    'no',
+    'not',
+    'of',
+    'on',
+    'or',
+    'same',
+    'server',
+    'shared',
+    'should',
+    'that',
+    'the',
+    'their',
+    'they',
+    'this',
+    'to',
+    'use',
+    'used',
+    'using',
+    'value',
+    'we',
+    'will',
+    'with',
+    'you',
   };
 
   static String? readSharedKey(String text) {
@@ -2648,6 +3667,25 @@ class NetworkIntent {
     caseSensitive: false,
   );
 
+  /// "server name admin password 123", "AAA server named admin with
+  /// password 123".
+  ///
+  /// People label the login with the box it lives on instead of the word
+  /// "username", and the generic labels above do not cover that: the brief
+  /// "1 AAA server name admin password 123" parsed as an AAA server with NO
+  /// account, so the build was held back by a warning that read like the
+  /// user had done something wrong. The label is deliberately tied to
+  /// "server", so a device hostname ("switch name SW1") is never read as a
+  /// login.
+  static final RegExp _serverCredentialPattern = RegExp(
+    r'\b(?:aaa|radius|tacacs\+?)?\s*servers?\s+(?:named|name)\s+'
+    r'([A-Za-z0-9_.-]{1,32})'
+    r'\s*[,;]?\s*(?:(?:with|and|its|their|is|of)\s+)?'
+    r'\b(?:password|pass|pwd|passwd)\b\s*(?:is\s+|[:=]\s*)?'
+    r'([^\s,;.]+)',
+    caseSensitive: false,
+  );
+
   /// Every login the brief states, in the order it says them.
   ///
   /// Both orders are scanned and the earliest match of a given user name
@@ -2678,6 +3716,18 @@ class NetworkIntent {
     // user name group 3.
     for (final m in credentialPatternReversed.allMatches(text)) {
       take(m.group(3)!, m.group(1)!, m.start, m.group(0)!);
+    }
+    for (final m in _serverCredentialPattern.allMatches(text)) {
+      // "server name password 123" (no user name at all) must not become an
+      // account called "password": the pattern's label is the box, and the
+      // word after it is only a name when it is not itself a credential word.
+      if (RegExp(
+        r'^(?:password|pass|pwd|passwd|name|named)$',
+        caseSensitive: false,
+      ).hasMatch(m.group(1)!)) {
+        continue;
+      }
+      take(m.group(1)!, m.group(2)!, m.start, m.group(0)!);
     }
     found.sort((a, b) => a.at.compareTo(b.at));
     return found;
@@ -2790,9 +3840,29 @@ class NetworkIntent {
   /// Group 1 is the keyword, group 2 the separator the user wrote and group 3
   /// the value, so the redaction keeps the brief's own punctuation.
   static final RegExp _secretValue = RegExp(
-    r"""\b((?:pre[\s-]?shared|shared)?[\s-]?key|psk|password|passwd|secret)\b"""
-    r"""(\s*(?:(?:is|are|of)\b\s*)?[:=]?\s*)"""
-    r"""("[^"\n]+"|'[^'\n]+'|[^\s,;]+)""",
+    r"""\b((?:pre[ -]?shared|shared)?[ -]?key|psk|password|passwd|secret)\b(?![\w-])"""
+    r"""([ \t]*(?:(?:is|are|of)\b[ \t]*)?[:=][ \t]*|[ \t]+(?:(?:is|are|of)\b[ \t]+)?)"""
+    r"""("[^"\r\n]+"|'[^'\r\n]+'|[^\s,;]+)""",
+    caseSensitive: false,
+  );
+
+  // IOS encryption/type numbers are syntax, not the secret. Keep those and
+  // command arguments (peer addresses, privilege levels, etc.) intact. Never
+  // allow whitespace in a prefix or value to cross a configuration line.
+  static final RegExp _cliSecretValue = RegExp(
+    r'^(\s*(?:'
+    r'enable[ \t]+(?:secret|password)(?:[ \t]+level[ \t]+\d+)?|'
+    r'username[ \t]+\S+(?:[ \t]+privilege[ \t]+\d+)?[ \t]+(?:secret|password)|'
+    r'password|(?:tacacs|radius)-server(?:[ \t]+host[ \t]+\S+)?[ \t]+key|'
+    r'crypto[ \t]+isakmp[ \t]+key|pre-shared-key(?:[ \t]+(?:local|remote))?|'
+    r'key-string|neighbor[ \t]+\S+[ \t]+password|'
+    r'ip[ \t]+ospf[ \t]+(?:authentication-key|message-digest-key[ \t]+\d+[ \t]+md5)'
+    r')(?:[ \t]+[05789])?[ \t]+)'
+    r'''("[^"\r\n]*"|'[^'\r\n]*'|[^\s]+)''',
+    caseSensitive: false,
+  );
+  static final RegExp _cliCommunity = RegExp(
+    r'^(\s*snmp-server[ \t]+community[ \t]+)([^\s]+)',
     caseSensitive: false,
   );
 
@@ -2806,8 +3876,52 @@ class NetworkIntent {
   /// where the note is written keeps the stored value safe as well as the
   /// exported one; the credential itself still reaches the executor through
   /// [SecurityIntent], which is where it belongs.
-  static String redactSecrets(String text) =>
-      text.replaceAllMapped(_secretValue, (m) {
+  static String redactSecrets(String text) {
+    // Serialized configurations must be decoded first: JSON's escaped newline
+    // is not a CLI line boundary, and rewriting the serialized bytes can eat
+    // the rest of a device config (or invalidate its enclosing document).
+    final trimmed = text.trimLeft();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        dynamic redactValue(dynamic value) {
+          if (value is String) return redactSecrets(value);
+          if (value is List) return value.map(redactValue).toList();
+          if (value is Map) {
+            return value.map((key, value) => MapEntry(key, redactValue(value)));
+          }
+          return value;
+        }
+
+        final decoded = jsonDecode(text);
+        final safe = redactValue(decoded);
+        return jsonEncode(safe) == jsonEncode(decoded)
+            ? text
+            : jsonEncode(safe);
+      } catch (_) {
+        // Not JSON: it is still free text, redacted one physical line at a time.
+      }
+    }
+    return text.replaceAllMapped(RegExp(r'[^\r\n]+'), (lineMatch) {
+      final line = lineMatch.group(0)!;
+      for (final command in [_cliSecretValue, _cliCommunity]) {
+        final match = command.firstMatch(line);
+        if (match != null) {
+          return line.replaceRange(
+            match.start,
+            match.end,
+            '${match.group(1)}$redacted',
+          );
+        }
+      }
+      // These commands manage encryption/keys; they contain no credential.
+      if (RegExp(
+        r'^\s*(?:no[ \t]+)?(?:service[ \t]+password-encryption|'
+        r'crypto[ \t]+key[ \t]+(?:generate|zeroize)\b)',
+        caseSensitive: false,
+      ).hasMatch(line)) {
+        return line;
+      }
+      return line.replaceAllMapped(_secretValue, (m) {
         final value = m.group(3)!;
         final bare = value
             .replaceAll(RegExp(r'''^["']|["']$'''), '')
@@ -2818,6 +3932,8 @@ class NetworkIntent {
         final tail = _trailingPunctuation(value);
         return '${m.group(1)}${m.group(2)}$redacted$tail';
       });
+    });
+  }
 
   /// The ";" and "." a brief puts after a value, which belong to the sentence
   /// rather than to the secret.
@@ -2896,7 +4012,11 @@ class NetworkIntent {
           name: node.name,
           type: node.type,
           model: node.model,
+          exactModel: node.exactModel,
+          modules: node.modules,
+          variantKey: node.variantKey,
           mgmtIp: node.mgmtIp,
+          siteId: node.siteId,
           services: node.services,
           serviceRules: rebuilt,
         ),
@@ -3006,14 +4126,33 @@ class NetworkIntent {
     // Words that carry no device meaning inside a pinned-VLAN phrase:
     // "the guest ACCESS POINTS" names the same kind as "access points".
     const filler = {
-      'the', 'a', 'an', 'our', 'their', 'all', 'guest', 'staff', 'wired',
-      'fixed', 'for', 'in', 'on', 'to', 'of', 'and', 'or', 'with',
-      'devices', 'device', 'kind', 'ones',
+      'the',
+      'a',
+      'an',
+      'our',
+      'their',
+      'all',
+      'guest',
+      'staff',
+      'wired',
+      'fixed',
+      'for',
+      'in',
+      'on',
+      'to',
+      'of',
+      'and',
+      'or',
+      'with',
+      'devices',
+      'device',
+      'kind',
+      'ones',
     };
     String single(String w) =>
         w.length > 2 && w.endsWith('s') && !w.endsWith('ss')
-            ? w.substring(0, w.length - 1)
-            : w;
+        ? w.substring(0, w.length - 1)
+        : w;
 
     // The longest device-kind phrase inside [phrase], if any: n-grams are
     // tried longest first, so "access points" beats a stray inner word.
@@ -3026,7 +4165,8 @@ class NetworkIntent {
       for (var start = 0; start < words.length; start++) {
         for (var end = words.length; end > start; end--) {
           final wordsIn = words.sublist(start, end);
-          final kind = deviceKindFor(wordsIn.join(' ')) ??
+          final kind =
+              deviceKindFor(wordsIn.join(' ')) ??
               deviceKindFor(wordsIn.map(single).join(' '));
           if (kind != null) return kind.type;
         }
@@ -3036,9 +4176,9 @@ class NetworkIntent {
 
     bool valid(int v) => v > 0 && v <= 4094;
     // "pcs in vlan 10", "servers in vlan 10", "access points in vlan 20".
-    for (final m
-        in RegExp(r'\b([\w-]+(?:\s+[\w-]+){0,3}?)\s+in\s+vlan\s*(\d{1,4})\b')
-            .allMatches(lower)) {
+    for (final m in RegExp(
+      r'\b([\w-]+(?:\s+[\w-]+){0,3}?)\s+in\s+vlan\s*(\d{1,4})\b',
+    ).allMatches(lower)) {
       final v = int.parse(m.group(2)!);
       if (!valid(v)) continue;
       final kind = kindIn(m.group(1)!);
@@ -3046,8 +4186,9 @@ class NetworkIntent {
     }
     // "vlan 20 for the guest access points" - the phrase runs to the next
     // clause boundary.
-    for (final m in RegExp(r'\bvlan\s*(\d{1,4})\s+for\s+([^,.;:!?]*)')
-        .allMatches(lower)) {
+    for (final m in RegExp(
+      r'\bvlan\s*(\d{1,4})\s+for\s+([^,.;:!?]*)',
+    ).allMatches(lower)) {
       final v = int.parse(m.group(1)!);
       if (!valid(v)) continue;
       final kind = kindIn(m.group(2)!);
@@ -3132,10 +4273,7 @@ class NetworkIntent {
   /// Record a headcount disagreement on the plan itself: the popup the user
   /// answers, and one assumption in the plan's own words - so the answer and
   /// the built file can never tell two different stories about the count.
-  static NetworkIntent _withHeadcountCheck(
-    String brief,
-    NetworkIntent intent,
-  ) {
+  static NetworkIntent _withHeadcountCheck(String brief, NetworkIntent intent) {
     final prompt = headcountPrompt(brief: brief, nodes: intent.nodes);
     if (prompt == null) return intent;
     return intent.copyWith(
@@ -3149,12 +4287,13 @@ class NetworkIntent {
     );
   }
 
-
   // Thin delegates to the extracted reader. Every caller in the app says
   // `NetworkIntent.bridgeBrief(...)`; Dart has no way to re-export a static
   // member, so these one-liners are what keep the extraction invisible. They
   // are the second half of the seam: the behaviour is in parser.dart.
   static String bridgeBrief(String raw) => brief_reader.bridgeBrief(raw);
+  static NormalizedMessage bridgeBriefWithMapping(String raw) =>
+      brief_reader.bridgeBriefWithMapping(raw);
   static int? siteCount(String text) => brief_reader.siteCount(text);
   static Map<String, int>? perSiteCounts(String text) =>
       brief_reader.perSiteCounts(text);
@@ -3167,14 +4306,20 @@ class NetworkIntent {
   static NetworkIntent parseSimple(String projectName, String rawText) =>
       brief_reader.parseBrief(projectName, rawText);
 
+  static Future<NetworkIntent> parseSimpleAsync(
+    String projectName,
+    String rawText,
+  ) => brief_reader.parseBriefAsync(projectName, rawText);
+
   /// Sizing pass + parse over an already-bridged brief. The phrasing index
   /// is consulted once, at the top of [parseSimple] - never here - so a
   /// replayed rewrite cannot replay itself.
   static NetworkIntent parseBridged(
     String projectName,
     String bridged,
-    String rawText,
-  ) {
+    String rawText, [
+    String? routerModelHint,
+  ]) {
     final lower = bridged.toLowerCase();
     // The sizing pack answers business briefs - "10 employees and two floors"
     // - before the parser proper runs. It is skipped for the two-site
@@ -3197,10 +4342,15 @@ class NetworkIntent {
     if (sized == null) {
       return _withHeadcountCheck(
         bridged,
-        _parseBridgedBrief(projectName, bridged, rawText),
+        _parseBridgedBrief(projectName, bridged, rawText, routerModelHint),
       );
     }
-    final intent = _parseBridgedBrief(projectName, sized.expandedBrief, rawText);
+    final intent = _parseBridgedBrief(
+      projectName,
+      sized.expandedBrief,
+      rawText,
+      routerModelHint,
+    );
     return _withHeadcountCheck(
       bridged,
       intent.copyWith(
@@ -3218,11 +4368,43 @@ class NetworkIntent {
   }
 
   /// The parser itself, over an already-bridged brief.
+  /// The server a role word names when the name comes AFTER it.
+  ///
+  /// "DHCP on SRV1", "DNS is SRV2", "SRV3: http" bind one clause each.
+  /// Only an explicit short connector counts, so prose such as "2 servers
+  /// run DHCP and SRV2 hosts DNS" cannot hand SRV2 the first role.
+  static String? _ownerAfterRole(
+    String fragment,
+    int wordEnd,
+    Map<int, String> nameAt,
+  ) {
+    String? best;
+    var bestGap = 1 << 30;
+    for (final entry in nameAt.entries) {
+      final at = entry.key;
+      if (at < wordEnd) continue;
+      final gap = at - wordEnd;
+      if (gap > 24) continue;
+      final between = fragment.substring(wordEnd, at).trim().toLowerCase();
+      if (!RegExp(
+        r'^(?:on|is|runs?|=|:|at|for|via|to|served by)?$',
+      ).hasMatch(between)) {
+        continue;
+      }
+      if (gap < bestGap) {
+        bestGap = gap;
+        best = entry.value;
+      }
+    }
+    return best;
+  }
+
   static NetworkIntent _parseBridgedBrief(
     String projectName,
     String text,
-    String rawText,
-  ) {
+    String rawText, [
+    String? routerModelHint,
+  ]) {
     final lower = text.toLowerCase();
     if (_looksLikeSecurityBranchLab(lower)) {
       return _parseSecurityBranchLab(projectName, text);
@@ -3264,8 +4446,7 @@ class NetworkIntent {
     // What the brief actually stated, for the confidence below: a plan is
     // only as trustworthy as the details it was built from.
     final statedRouting = resolveRouting(lower) != null;
-    final statedAddresses =
-        RegExp(r'\d{1,3}(?:\.\d{1,3}){3}').hasMatch(text);
+    final statedAddresses = RegExp(r'\d{1,3}(?:\.\d{1,3}){3}').hasMatch(text);
     final statedCounts = deviceKinds.any(
       (kind) => RegExp(
         '(\\d{1,3})\\s*(?:${kind.keywords.map(RegExp.escape).join('|')})'
@@ -3297,7 +4478,13 @@ class NetworkIntent {
         .map((m) => int.tryParse(m.group(1) ?? '') ?? 0)
         .fold(0, (max, value) => value > max ? value : max);
 
-    final routerModel = bestRouterModel(lower);
+    // The hardware clause was stripped from the planner text, so the model
+    // pick here cannot see "(2911)" - the reader passes what the brief named
+    // as the hint, and the layout plans interfaces against THAT model's
+    // real port count.
+    final routerModel = (routerModelHint?.trim().isNotEmpty ?? false)
+        ? routerModelHint!.trim()
+        : bestRouterModel(lower);
     final switchModel = bestSwitchModel(lower);
     for (var i = 1; i <= routerCount; i++) {
       nodes.add(NetNode(name: 'R$i', type: 'router', model: routerModel));
@@ -3331,6 +4518,34 @@ class NetworkIntent {
         nodes.add(
           NetNode(name: '$prefix$i', type: kind.type, model: kind.models.first),
         );
+      }
+    }
+
+    // Carry only site ownership that the source brief explicitly attached to
+    // inventory. Later site-scoped edits can then resolve from saved plan
+    // state without guessing from device names or a stale brief.
+    final explicitSiteCounts = BriefSlotPipeline.siteDeviceCounts(text);
+    final hasMultipleInventorySites = explicitSiteCounts.length > 1;
+    for (final type in deviceKinds.map((kind) => kind.type)) {
+      final owned = nodes.where((node) => node.type == type).toList();
+      var cursor = 0;
+      for (final entry in explicitSiteCounts.entries) {
+        final count = entry.value[type] ?? 0;
+        for (var i = 0; i < count && cursor < owned.length; i++) {
+          final node = owned[cursor++];
+          nodes[nodes.indexOf(node)] = NetNode(
+            name: node.name,
+            type: node.type,
+            model: node.model,
+            exactModel: node.exactModel,
+            modules: node.modules,
+            variantKey: node.variantKey,
+            mgmtIp: node.mgmtIp,
+            siteId: entry.key,
+            services: node.services,
+            serviceRules: node.serviceRules,
+          );
+        }
       }
     }
 
@@ -3462,7 +4677,8 @@ class NetworkIntent {
       r'\bconnects?\s+(?:the\s+)?routers?\s+to\s+each\s+other[^.]*?\b([sfg])\s*(\d+(?:/\d+){0,2})\s+on\s+both(?:\s+sides)?\b',
     ).firstMatch(normText);
     if (unnamedRouterPair != null && routers.length == 2) {
-      final iface = '${unnamedRouterPair.group(1)!}${unnamedRouterPair.group(2)!}';
+      final iface =
+          '${unnamedRouterPair.group(1)!}${unnamedRouterPair.group(2)!}';
       linksExplicit.add(
         NetLink(
           a: routers[0].name,
@@ -3586,14 +4802,15 @@ class NetworkIntent {
     for (var i = 0; i < links.length; i++) {
       final l = links[i];
       if (!l.isSerial) continue;
-      final clocksB = namedDce != null &&
-          namedDce.toLowerCase() == l.b.toLowerCase();
+      final clocksB =
+          namedDce != null && namedDce.toLowerCase() == l.b.toLowerCase();
       links[i] = NetLink(
         a: l.a,
         aIf: l.aIf,
         b: l.b,
         bIf: l.bIf,
         cable: l.cable ?? 'serial',
+        exactPorts: l.exactPorts,
         dce: l.dce ?? (clocksB ? 'b' : 'a'),
       );
     }
@@ -3604,9 +4821,8 @@ class NetworkIntent {
           (l.a == name && routers.any((r) => r.name == l.b)) ||
           (l.b == name && routers.any((r) => r.name == l.a)),
     );
-    bool cabledTogether(String a, String b) => links.any(
-      (l) => (l.a == a && l.b == b) || (l.a == b && l.b == a),
-    );
+    bool cabledTogether(String a, String b) =>
+        links.any((l) => (l.a == a && l.b == b) || (l.a == b && l.b == a));
     // The routers the BRIEF cabled to each other. Only these stop the layout
     // from adding a transit link: a router the layout itself chained earlier
     // must still get its next link, or a three-router plan loses one.
@@ -3643,7 +4859,8 @@ class NetworkIntent {
     // the adapter, the addressing, the DHCP pools - and the layout below,
     // which trunks the switches together instead of giving each one its own
     // router uplink (two uplinks would mean the same VLAN subnet twice).
-    final wantsInterVlan = vlans.isNotEmpty &&
+    final wantsInterVlan =
+        vlans.isNotEmpty &&
         nodes.any((n) => n.type == 'router') &&
         nodes.any((n) => n.type == 'switch') &&
         !lower.contains('flat network');
@@ -3707,12 +4924,13 @@ class NetworkIntent {
         ),
       );
     }
-    // One LAN uplink per switch, spread over the routers in order:
-    // SW1 -> R1, SW2 -> R2, SW3 -> R1, ...  A two-site brief therefore
-    // gets a LAN on each side of the WAN, and each router-switch link is
-    // its own subnet further down.  The port is the first one the router is
-    // not already using, so an uplink the brief cabled itself never has its
-    // interface handed out twice.
+    // One LAN uplink per switch, spread over the routers BY CAPACITY: a
+    // router can only carry as many copper ports as its model has, and the
+    // old round-robin handed a fourth interface to an ISR 4331, which has
+    // three - the build then either remapped the cable onto a wrong-medium
+    // port or refused it. Routers are visited round-robin but a full one is
+    // skipped; a switch that fits nowhere trunks to a cabled sibling, and
+    // the addressing pass puts its endpoints on that sibling's LAN.
     final routerUplinks = <String, int>{};
     String nextRouterIface(String router) {
       final used = <String>{
@@ -3728,22 +4946,76 @@ class NetworkIntent {
       return '${rIf}0/$n';
     }
 
+    // The copper ports of `router` already claimed by a link. Serial WAN
+    // ports count too: a port is a port, whichever family it is.
+    int routerPortsUsed(String router) => links
+        .expand((l) => [MapEntry(l.a, l.aIf), MapEntry(l.b, l.bIf)])
+        .where((e) => e.key == router)
+        .length;
+
+    NetNode? routerWithRoom(int startAt, {String? siteId}) {
+      for (var k = 0; k < routers.length; k++) {
+        final r = routers[(startAt + k) % routers.length];
+        if (siteId != null && r.siteId != siteId) continue;
+        if (routerPortsUsed(r.name) < routerPortCapacity(r.model)) return r;
+      }
+      return null;
+    }
+
+    // switch -> the cabled sibling it trunked to (empty when the switch got
+    // its own router uplink). The addressing pass reads this.
+    final trunkedFrom = <String, String>{};
     for (var i = 0; i < switches.length; i++) {
-      final r = routers.isEmpty ? null : routers[i % routers.length];
-      if (r == null) {
+      final r = routerWithRoom(
+        i,
+        siteId: hasMultipleInventorySites ? switches[i].siteId : null,
+      );
+      if (routers.isEmpty && i == 0) {
         // A plan with switches and no router at all - "two switches and
-        // three pcs" - is one layer-2 network: SW1 feeds the others on its
-        // last ports, so the access ports stay free for the devices.
-        if (i == 0) continue;
-        if (cabledTogether(switches.first.name, switches[i].name)) continue;
-        addLink(
-          NetLink(
-            a: switches.first.name,
-            aIf: 'f0/${25 - i}',
-            b: switches[i].name,
-            bIf: 'f0/24',
-          ),
-        );
+        // three pcs" - is one layer-2 network, and this first switch is its
+        // root: the others trunk to it below, its access ports stay free.
+        continue;
+      }
+      if (r == null) {
+        // Every router port is taken. A daisy-chained access switch keeps
+        // the design alive: its endpoints share the sibling's LAN, and the
+        // assumption below says so instead of leaving a floating device.
+        final name = switches[i].name;
+        String? host;
+        for (final s in switches) {
+          if (s.name == name ||
+              (hasMultipleInventorySites &&
+                  switches[i].siteId != null &&
+                  s.siteId != switches[i].siteId)) {
+            continue;
+          }
+          if (!linkedTo(s.name) &&
+              !trunkedFrom.containsKey(s.name) &&
+              !(routers.isEmpty && s.name == switches.first.name)) {
+            continue;
+          }
+          final capacity = switchPortCapacity(s.model);
+          final taken = {
+            for (final l in links)
+              for (final e in [MapEntry(l.a, l.aIf), MapEntry(l.b, l.bIf)])
+                if (e.key == s.name)
+                  if (RegExp(r'^f0/(\d+)$').hasMatch(e.value.toLowerCase()))
+                    int.parse(
+                      RegExp(
+                        r'^f0/(\d+)$',
+                      ).firstMatch(e.value.toLowerCase())!.group(1)!,
+                    ),
+          };
+          for (var port = capacity; port >= 23; port--) {
+            if (!taken.contains(port)) {
+              host = s.name;
+              trunkedFrom[name] = host;
+              addLink(NetLink(a: host, aIf: 'f0/$port', b: name, bIf: 'f0/24'));
+              break;
+            }
+          }
+          if (host != null) break;
+        }
         continue;
       }
       // A switch the brief already cabled keeps exactly the cable it was
@@ -3782,7 +5054,9 @@ class NetworkIntent {
       for (final device in devices) {
         if (prefix == null) {
           final used = usedPorts.putIfAbsent(host, () => <int>{});
-          var port = used.isEmpty ? 2 : used.reduce((a, b) => a > b ? a : b) + 1;
+          var port = used.isEmpty
+              ? 2
+              : used.reduce((a, b) => a > b ? a : b) + 1;
           while (used.contains(port)) {
             port++;
           }
@@ -3810,18 +5084,56 @@ class NetworkIntent {
     }
 
     if (switches.isNotEmpty) {
+      for (final device in [
+        ...userDevices,
+        ...serverDevices,
+      ].where((n) => hasMultipleInventorySites && n.siteId != null)) {
+        final local = switches.where((s) => s.siteId == device.siteId).toList();
+        if (local.isEmpty) continue;
+        final withRoom = local
+            .where(
+              (s) =>
+                  (usedPorts[s.name]?.length ?? 0) <
+                  switchPortCapacity(s.model) - 1,
+            )
+            .toList();
+        final pool = withRoom.isEmpty ? local : withRoom;
+        pool.sort(
+          (a, b) => (usedPorts[a.name]?.length ?? 0).compareTo(
+            usedPorts[b.name]?.length ?? 0,
+          ),
+        );
+        attach(pool.first.name, [device]);
+      }
+      userDevices.removeWhere((n) => linkedTo(n.name));
+      serverDevices.removeWhere((n) => linkedTo(n.name));
       final per = userDevices.length ~/ switches.length;
       final extra = userDevices.length % switches.length;
       var taken = 0;
       for (var s = 0; s < switches.length; s++) {
         final count = per + (s < extra ? 1 : 0);
-        attach(
-          switches[s].name,
-          userDevices.sublist(taken, taken + count),
-        );
+        attach(switches[s].name, userDevices.sublist(taken, taken + count));
         taken += count;
       }
-      attach(switches.first.name, serverDevices);
+      // Servers fill the first switch's LAN, then overflow to the next
+      // switch with room. Pinning every server to SW1 while SW1 also
+      // carried its share of 30 PCs ran a 2960 past its 24 ports, and the
+      // validator refused the build with one finding per homeless cable.
+      const maxAccessPorts = 22; // f0/2..f0/22: the uplink keeps f0/1
+      var host = 0;
+      for (final srv in serverDevices) {
+        while (host < switches.length &&
+            (usedPorts[switches[host].name]?.length ?? 0) >= maxAccessPorts) {
+          host++;
+        }
+        // Every switch full: the last one takes it anyway, and the
+        // validator reports the port it does not have - inventing a switch
+        // is not this pass's call.
+        attach(
+          switches[host < switches.length ? host : switches.length - 1].name,
+          [srv],
+        );
+      }
     } else if (routers.isNotEmpty) {
       // No switch to hang them off: the routers themselves are the LAN.
       //
@@ -3833,6 +5145,7 @@ class NetworkIntent {
       // one blocking finding per device: "1 router and 3 pcs" could not be
       // built and no reply could clear it.
       final lan = <NetNode>[...userDevices, ...serverDevices];
+
       /// The LAN interfaces a router is modelled with, the same four
       /// [PlanRepairService] hands out.
       const routerLanPorts = 4;
@@ -3888,12 +5201,7 @@ class NetworkIntent {
         nodes.add(sw);
         switches.add(sw);
         addLink(
-          NetLink(
-            a: uplinkHost,
-            aIf: uplinkPort,
-            b: sw.name,
-            bIf: 'f0/1',
-          ),
+          NetLink(a: uplinkHost, aIf: uplinkPort, b: sw.name, bIf: 'f0/1'),
         );
         attach(sw.name, lan);
       } else {
@@ -3927,7 +5235,8 @@ class NetworkIntent {
     // their last ports (f0/23, f0/24 - the classic uplink pair). Hoisted
     // here because the security block below reads the same flag, and the
     // channel-group lines only make sense once the links are real.
-    final wantsEtherChannel = lower.contains('etherchannel') ||
+    final wantsEtherChannel =
+        lower.contains('etherchannel') ||
         lower.contains('ether channel') ||
         lower.contains('port-channel') ||
         lower.contains('port channel') ||
@@ -3961,53 +5270,88 @@ class NetworkIntent {
     // firewall belongs between the LAN and the internet, and a cloud that
     // hangs off nothing is not the device that was asked for.  A device the
     // brief already cabled is left exactly where the brief put it.
+    //
+    // The firewalls CHAIN between that router and the edge device:
+    // R1:<next free> - FW1 g1/1, FW1 g1/2 - FW2 g1/1, ... last - edge. The
+    // old version cabled only the FIRST firewall and hardcoded the router
+    // side to g0/2, which the switch pass had already handed to a switch -
+    // R1 answered "interface used by 2 links" and the second ASA shipped
+    // standing alone.
     final fwNodes = nodes.where((n) => n.type == 'firewall').toList();
     final edgeNodes = nodes
         .where((n) => n.type == 'cloud' || n.type == 'modem')
         .toList();
-    if (routers.isNotEmpty &&
-        fwNodes.isNotEmpty &&
-        !linkedTo(fwNodes.first.name)) {
-      links.add(
-        NetLink(
-          a: routers.first.name,
-          aIf: '${rIf}0/2',
-          b: fwNodes.first.name,
-          bIf: 'g1/1',
-        ),
-      );
-    }
-    if (edgeNodes.isNotEmpty && !linkedTo(edgeNodes.first.name)) {
-      final fwUp = fwNodes.isNotEmpty ? fwNodes.first.name : '';
+    var edgeUpstream = '';
+    var edgeUpstreamIf = '';
+    if (fwNodes.isNotEmpty) {
+      // The chain starts at a router with a free copper port - the edge
+      // competes with switch uplinks for the same ports, and a router the
+      // switch pass filled left the firewalls uncabled. When no router has
+      // room, the first switch takes the chain (the honest fallback the
+      // no-router briefs already used).
+      var prev = '';
+      var prevIf = '';
+      final fwHost = routerWithRoom(0);
+      if (fwHost != null) {
+        prev = fwHost.name;
+        prevIf = nextRouterIface(prev);
+      } else if (switches.isNotEmpty) {
+        prev = switches.first.name;
+        // The switch-only trunk pass already took f0/24, and the endpoint
+        // pass fills f0/2 upward - take the highest port still free.
+        final used = <String>{
+          for (final l in links)
+            for (final e in [MapEntry(l.a, l.aIf), MapEntry(l.b, l.bIf)])
+              if (e.key == prev) e.value.toLowerCase(),
+        };
+        var port = 24;
+        while (port > 2 && used.contains('f0/$port')) {
+          port--;
+        }
+        prevIf = 'f0/$port';
+      }
+      for (final fw in fwNodes) {
+        if (linkedTo(fw.name)) {
+          // The brief cabled this firewall itself: the chain continues from
+          // it, on the outside interface the edge link below already used.
+          prev = fw.name;
+          prevIf = 'g1/2';
+          continue;
+        }
+        if (prev.isEmpty) break;
+        links.add(NetLink(a: prev, aIf: prevIf, b: fw.name, bIf: 'g1/1'));
+        prev = fw.name;
+        prevIf = 'g1/2';
+      }
+      edgeUpstream = prev;
+      edgeUpstreamIf = prevIf;
+    } else if (edgeNodes.isNotEmpty) {
       // A brief that names ONLY an edge device ("should i use ... cloud
       // services?" parses to a Cloud-PT) has nothing to hang it off: this
       // used to call switches.first on an empty list and throw, which the
       // chat swallowed into "no plan". A device the brief never cabled is
       // handled by the uncabled-device pass below, so the link is skipped
       // rather than invented.
-      final upstream = fwUp.isNotEmpty
-          ? fwUp
-          : routers.isNotEmpty
-          ? routers.first.name
-          : switches.isNotEmpty
-          ? switches.first.name
-          : '';
-      if (upstream.isNotEmpty) {
-        final upstreamIf = fwUp.isNotEmpty
-            ? 'g1/2'
-            : routers.isNotEmpty
-            ? '${rIf}0/2'
-            : 'f0/24';
-        final kind = deviceKindOf(edgeNodes.first.type);
-        links.add(
-          NetLink(
-            a: upstream,
-            aIf: upstreamIf,
-            b: edgeNodes.first.name,
-            bIf: (kind != null && kind.port.isNotEmpty) ? kind.port : 'port1',
-          ),
-        );
+      if (routers.isNotEmpty) {
+        edgeUpstream = routers.first.name;
+        edgeUpstreamIf = nextRouterIface(edgeUpstream);
+      } else if (switches.isNotEmpty) {
+        edgeUpstream = switches.first.name;
+        edgeUpstreamIf = 'f0/24';
       }
+    }
+    if (edgeNodes.isNotEmpty &&
+        !linkedTo(edgeNodes.first.name) &&
+        edgeUpstream.isNotEmpty) {
+      final kind = deviceKindOf(edgeNodes.first.type);
+      links.add(
+        NetLink(
+          a: edgeUpstream,
+          aIf: edgeUpstreamIf,
+          b: edgeNodes.first.name,
+          bIf: (kind != null && kind.port.isNotEmpty) ? kind.port : 'port1',
+        ),
+      );
     }
 
     /// The interface an address belongs on for a device the plan never
@@ -4048,7 +5392,26 @@ class NetworkIntent {
     // goes to the remaining LANs in order, exactly as before.
     final siteLanBlock = <int, String>{};
     final siteLanLast = <int, String>{};
-    if (siteRouters.isNotEmpty) {
+    final scopeReader = RequirementScopeReader(text);
+    final siteSubnetQueues = <String, List<String>>{};
+    final vlanSubnetQueues = <String, String>{};
+    for (final match in RegExp(
+      r'(\d+\.\d+\.\d+\.\d+)\s*/\s*(\d+)',
+    ).allMatches(text)) {
+      final cidr = '${match.group(1)}/${match.group(2)}';
+      if ((int.tryParse(match.group(2)!) ?? 24) >= 30) continue;
+      final context = scopeReader.contextAt(match.start, end: match.end);
+      if (context.vlanId != null) {
+        vlanSubnetQueues['${context.siteId ?? ''}|${context.vlanId}'] = cidr;
+        lanQueue.remove(cidr);
+      } else if (context.siteId != null) {
+        (siteSubnetQueues[context.siteId!] ??= []).add(cidr);
+        lanQueue.remove(cidr);
+      }
+    }
+    if (siteSubnetQueues.isEmpty &&
+        vlanSubnetQueues.isEmpty &&
+        siteRouters.isNotEmpty) {
       final qualified = [
         for (final c in statedLan)
           if (brief_reader.subnetSitsAtASite(text, c)) c,
@@ -4057,6 +5420,13 @@ class NetworkIntent {
         siteLanBlock[i] = qualified[i];
         lanQueue.remove(qualified[i]);
       }
+    }
+    if (siteSubnetQueues.isEmpty &&
+        siteLanBlock.isEmpty &&
+        vlanSubnetQueues.isEmpty) {
+      // Keep the established unscoped addressing order; site-specific queues
+      // are relevant only when the brief actually assigns a subnet to a site.
+      siteLanLast.clear();
     }
     final lanBase = statedLan.isNotEmpty ? statedLan.first : base;
 
@@ -4113,6 +5483,14 @@ class NetworkIntent {
     /// of that block for a further LAN at the same site, then whatever the
     /// brief still has, then a derived one.
     String lanSubnetFor(String routerName) {
+      final siteId = routers
+          .where((r) => r.name == routerName)
+          .firstOrNull
+          ?.siteId;
+      final statedAtSite = siteSubnetQueues[siteId];
+      if (statedAtSite != null && statedAtSite.isNotEmpty) {
+        return statedAtSite.removeAt(0);
+      }
       final site = routerSite[routerName];
       if (site != null) {
         final last = siteLanLast[site];
@@ -4143,6 +5521,16 @@ class NetworkIntent {
     }
 
     final addressing = <InterfaceAddr>[];
+
+    // One host cursor per subnet. End devices sharing a subnet keep taking
+    // the next free host even when they hang off DIFFERENT switches: the old
+    // per-switch restart at .10 handed four PCs of "4 switches, 30 PCs, one
+    // VLAN" the same address and the validator blocked the build with a
+    // duplicate-IP finding per collision.
+    final nextHost = <String, int>{};
+    int takeHost(String subnet) =>
+        nextHost.update(subnet, (h) => h + 1, ifAbsent: () => 10);
+
     bool bothRouters(NetLink l) {
       final aNode = nodes.firstWhere((n) => n.name == l.a);
       final bNode = nodes.firstWhere((n) => n.name == l.b);
@@ -4188,6 +5576,21 @@ class NetworkIntent {
       final routerName = aNode.type == 'router' ? l.a : l.b;
       final routerIface = aNode.type == 'router' ? l.aIf : l.bIf;
       final switchName = aNode.type == 'router' ? l.b : l.a;
+      // Switches trunked to this one (the router port budget ran out and
+      // the layout daisy-chained them) share its LAN: their endpoints are
+      // addressed here too, transitively down the daisy chain.
+      final switchAndTrunked = <String>[switchName];
+      var grew = true;
+      while (grew) {
+        grew = false;
+        for (final e in trunkedFrom.entries) {
+          if (switchAndTrunked.contains(e.value) &&
+              !switchAndTrunked.contains(e.key)) {
+            switchAndTrunked.add(e.key);
+            grew = true;
+          }
+        }
+      }
       final endpointsOnSwitch = <(String, String)>[];
       for (final pl in links) {
         final aN = nodes.firstWhere((n) => n.name == pl.a);
@@ -4198,7 +5601,7 @@ class NetworkIntent {
         final epName = aIsEndpoint ? pl.a : pl.b;
         final epIf = aIsEndpoint ? pl.aIf : pl.bIf;
         final otherName = aIsEndpoint ? pl.b : pl.a;
-        if (otherName != switchName) continue;
+        if (!switchAndTrunked.contains(otherName)) continue;
         endpointsOnSwitch.add((epName, epIf));
       }
       if (wantsInterVlan) {
@@ -4208,20 +5611,35 @@ class NetworkIntent {
         // Which VLAN each endpoint joins: a kind the wording pinned lands
         // in that VLAN's subnet; every other endpoint keeps the round-robin
         // spread (e % vlans.length) so no VLAN is left empty.
+        //
+        // Every switch keeps its own router uplink, so a SECOND link
+        // carrying the same VLAN claims the next free /24 for it instead of
+        // repeating 192.168.<v>.0/24 - the repeat put two .1 gateways in
+        // one subnet and blocked the build with a duplicate-IP finding per
+        // collision. The first claim keeps the documentation-space mapping
+        // (VLAN 10 lives in 192.168.10.0/24).
         final endpointVlan = List<int>.filled(endpointsOnSwitch.length, -1);
         for (var e = 0; e < endpointsOnSwitch.length; e++) {
           final type = nodes
               .firstWhere((n) => n.name == endpointsOnSwitch[e].$1)
               .type;
           final pinned = vlanRoles[type];
-          endpointVlan[e] =
-              pinned != null && vlans.contains(pinned)
-                  ? pinned
-                  : vlans[e % vlans.length];
+          endpointVlan[e] = pinned != null && vlans.contains(pinned)
+              ? pinned
+              : vlans[e % vlans.length];
         }
         for (var i = 0; i < vlans.length; i++) {
           final v = vlans[i];
-          final subnet = _vlanSubnet(v);
+          final ownerSite =
+              routers.firstWhere((r) => r.name == routerName).siteId ?? '';
+          final requested =
+              vlanSubnetQueues.remove('$ownerSite|vlan $v') ??
+              vlanSubnetQueues.remove('|vlan $v');
+          final subnet =
+              requested ??
+              (usedSubnets.add(_vlanSubnet(v))
+                  ? _vlanSubnet(v)
+                  : derivedLanSubnet());
           addressing.add(
             InterfaceAddr(
               node: routerName,
@@ -4229,17 +5647,14 @@ class NetworkIntent {
               ipCidr: hostIn(subnet, 1),
             ),
           );
-          final inThisVlan = <int>[
-            for (var e = 0; e < endpointsOnSwitch.length; e++)
-              if (endpointVlan[e] == v) e,
-          ];
-          for (var hostIdx = 0; hostIdx < inThisVlan.length; hostIdx++) {
-            final (epName, epIf) = endpointsOnSwitch[inThisVlan[hostIdx]];
+          for (var e = 0; e < endpointsOnSwitch.length; e++) {
+            if (endpointVlan[e] != v) continue;
+            final (epName, epIf) = endpointsOnSwitch[e];
             addressing.add(
               InterfaceAddr(
                 node: epName,
                 iface: epIf,
-                ipCidr: hostIn(subnet, 10 + hostIdx),
+                ipCidr: hostIn(subnet, takeHost(subnet)),
               ),
             );
           }
@@ -4253,19 +5668,17 @@ class NetworkIntent {
             ipCidr: hostIn(sub, 1),
           ),
         );
-        var hostIdx = 0;
         for (final (epName, epIf) in endpointsOnSwitch) {
           addressing.add(
             InterfaceAddr(
               node: epName,
               iface: epIf,
-              ipCidr: hostIn(sub, 10 + hostIdx),
+              ipCidr: hostIn(sub, takeHost(sub)),
             ),
           );
-          hostIdx++;
         }
       }
-    }    // A router cabled STRAIGHT to an endpoint - a lab with no switch at all -
+    } // A router cabled STRAIGHT to an endpoint - a lab with no switch at all -
     // is a LAN of its own: the router interface takes .1 (the endpoint's
     // default gateway) and the endpoint .10 of that interface's subnet. This
     // is the case the switch-less layout above creates, and without it those
@@ -4292,7 +5705,7 @@ class NetworkIntent {
         InterfaceAddr(
           node: routerIsA ? l.b : l.a,
           iface: routerIsA ? l.bIf : l.aIf,
-          ipCidr: hostIn(sub, 10),
+          ipCidr: hostIn(sub, takeHost(sub)),
         ),
       );
     }
@@ -4381,6 +5794,14 @@ class NetworkIntent {
       for (final a in addressing) {
         if (a.node != router) continue;
         if (a.iface.toLowerCase().startsWith('s')) continue;
+        final transit = links.any(
+          (link) =>
+              ((link.a == router && link.aIf == a.iface) ||
+                  (link.b == router && link.bIf == a.iface)) &&
+              routers.any((r) => r.name == link.a) &&
+              routers.any((r) => r.name == link.b),
+        );
+        if (transit) continue;
         return a.ipCidr;
       }
       return null;
@@ -4411,9 +5832,7 @@ class NetworkIntent {
           ? last.split('.').take(3).join('.')
           : '';
       if (headA.isNotEmpty && headB.isNotEmpty && headA != headB) return [last];
-      return [
-        for (var n = a; n <= b; n++) headA.isEmpty ? '.$n' : '$headA.$n',
-      ];
+      return [for (var n = a; n <= b; n++) headA.isEmpty ? '.$n' : '$headA.$n'];
     }
 
     /// The devices "PC1-PC5" (a numbered run) or "DHCP1-MAIL1" (the servers
@@ -4533,6 +5952,7 @@ class NetworkIntent {
       'aaa': 'aaa',
       'radius': 'aaa',
       'email': 'email',
+      'mail': 'email',
       'mail server': 'email',
       'ftp': 'ftp',
       'ntp': 'ntp',
@@ -4672,9 +6092,8 @@ class NetworkIntent {
     };
     final claimedElsewhere = <String, String>{};
     for (final s in servers) {
-      final role = roleByName[
-        s.name.replaceAll(RegExp(r'\d+$'), '').toUpperCase()
-      ];
+      final role =
+          roleByName[s.name.replaceAll(RegExp(r'\d+$'), '').toUpperCase()];
       if (role != null) claimedElsewhere[role] ??= s.name;
     }
     for (final m in RegExp(
@@ -4694,13 +6113,23 @@ class NetworkIntent {
     }
 
     if (servers.isNotEmpty) {
-      final fragments = text.toLowerCase().split(RegExp(r'[\n.]'));
-      for (final frag in fragments) {
+      for (final fragment in RegExp(
+        r'[^\n.]+',
+      ).allMatches(text.toLowerCase())) {
+        final frag = fragment.group(0)!;
+        final site = scopeReader.siteAt(fragment.start);
+        final siteServers = site == null
+            ? servers
+            : servers.where((s) => s.siteId == site).toList();
+        if (site != null && siteServers.isEmpty) continue;
         // Collect the roles in the order they were *said*, not in map order:
         // "1 server is dhcp and the other is AAA" must give dhcp the first
         // server and AAA the second.
         final hits = <(int, String, String)>[]; // position, word, role
         roleWords.forEach((word, role) {
+          if (role == 'dhcp' && BriefSlotPipeline.routerDhcpRequested(text)) {
+            return;
+          }
           final at = frag.indexOf(word);
           if (at >= 0) hits.add((at, word, role));
         });
@@ -4734,26 +6163,53 @@ class NetworkIntent {
           for (final hit in hits) {
             if (!found.contains(hit.$3)) found.add(hit.$3);
           }
-          final distributes = RegExp(
-            r'\bthe other\b|\banother\b|\bone\b[^.]{0,30}\bother\b|'
-            r'\bserver\s*\d\b|\beach\b',
-            caseSensitive: false,
-          ).hasMatch(frag) ||
+          final distributes =
+              RegExp(
+                r'\bthe other\b|\banother\b|\bone\b[^.]{0,30}\bother\b|'
+                r'\bserver\s*\d\b|\beach\b',
+                caseSensitive: false,
+              ).hasMatch(frag) ||
               // A number in front of a role IS the number of servers that run
               // it, so "3 servers (1 dhcp server and 1 AAA server)" asks for
               // exactly what "the other is AAA" asks for - it just counts it.
               // Without this every role landed on the first server and the
               // second one stayed with an empty Services tab.
-              numbered;
-          final free = servers
+              numbered ||
+              // "Server farm with 8 servers: DHCP, DNS, web..." - a count of
+              // servers followed by a colon, then several roles, reads as
+              // "spread these roles over those servers". Without this the
+              // colon-list shape fell through and every role landed on the
+              // first box, leaving SRV2+ with empty Services tabs.
+              RegExp(
+                r'\b\d{1,3}\s*(?:servers?|server-pt devices?)\s*:',
+                caseSensitive: false,
+              ).hasMatch(frag);
+          final free = siteServers
               .map((s) => s.name)
               .where((name) => !(roles[name]?.isNotEmpty ?? false))
               .toList();
-          if (distributes && found.length > 1 &&
-              free.length >= found.length) {
-            // One role per server, in the order they were said.
+          if (distributes && found.length > 1) {
+            if (free.length >= found.length) {
+              // One role per server, in the order they were said.
+              for (var i = 0; i < found.length; i++) {
+                final target = free[i];
+                roles.putIfAbsent(target, () => []);
+                if (!roles[target]!.contains(found[i])) {
+                  roles[target]!.add(found[i]);
+                }
+              }
+              continue;
+            }
+            // More roles than free servers: spread them round-robin, so
+            // "8 servers: one DHCP, one DNS, one web, one mail, one FTP, one
+            // AAA, one syslog and NTP, one CME" gives every server a role
+            // instead of piling all nine onto the first box (which was the
+            // old reading - the built file then shipped seven empty server
+            // panels and one server doing everything).
             for (var i = 0; i < found.length; i++) {
-              final target = free[i];
+              final target = free.isEmpty
+                  ? siteServers.first.name
+                  : free[i % free.length];
               roles.putIfAbsent(target, () => []);
               if (!roles[target]!.contains(found[i])) {
                 roles[target]!.add(found[i]);
@@ -4796,16 +6252,17 @@ class NetworkIntent {
               // "1 AAA server ... and set up AAA with the client name admin" -
               // and the second mention, in a fragment of its own, used to land
               // on servers.first and put AAA on the DHCP box as well.
-              final holder = servers
+              final holder = siteServers
                   .map((s) => s.name)
                   .where((name) => roles[name]?.contains(role) ?? false)
                   .firstOrNull;
-              target = holder ?? servers.first.name;
+              target = holder ?? siteServers.first.name;
             }
             final owned = roles.putIfAbsent(target, () => []);
             if (!owned.contains(role)) owned.add(role);
           }
-          continue;        }
+          continue;
+        }
         // A named server owns the role words nearest to its own name, which
         // is what makes one service sentence per server work ("DNS1: a
         // record; WEB1: enable HTTP and HTTPS") even when the brief runs the
@@ -4818,20 +6275,26 @@ class NetworkIntent {
             (n) => n <= hit.$1 && n + nameAt[n]!.length > hit.$1,
           );
           if (insideLabel) continue;
-          // The server nearest in front of the word is the one it is about.
+          // The server nearest in front of the word is the one it is about,
+          // unless the sentence names one right after it: "DHCP on SRV1,
+          // DNS on SRV2" is a binding per clause. Reading only backwards
+          // made every clause after the first belong to the previous server,
+          // so a nine-service list arrived rotated by one (SRV1 running DNS,
+          // SRV9 unconfigured) even though every binding was explicit.
           var closest = '';
           for (final n in names) {
             if (n <= hit.$1) closest = nameAt[n]!;
           }
+          final after = _ownerAfterRole(frag, hit.$1 + hit.$2.length, nameAt);
+          if (after != null) closest = after;
           // A role another node owns by name or by address does not also
           // belong to the server nearest this word.
           final owner = claimedElsewhere[hit.$3];
           if (owner != null && closest.isNotEmpty && owner != closest) {
             continue;
           }
-          final target = owner ?? (closest.isNotEmpty
-              ? closest
-              : nameAt[names.first]!);
+          final target =
+              owner ?? (closest.isNotEmpty ? closest : nameAt[names.first]!);
           final owned = roles.putIfAbsent(target, () => []);
           if (!owned.contains(hit.$3)) owned.add(hit.$3);
         }
@@ -4842,14 +6305,12 @@ class NetworkIntent {
       // nothing else still has to configure DNS on DNS1 and HTTP on WEB1,
       // or those devices are placed with an empty Services tab.
       for (final s in servers) {
-        final role = roleByName[
-          s.name.replaceAll(RegExp(r'\d+$'), '').toUpperCase()
-        ];
+        final role =
+            roleByName[s.name.replaceAll(RegExp(r'\d+$'), '').toUpperCase()];
         if (role == null) continue;
         final owned = roles.putIfAbsent(s.name, () => []);
         if (!owned.contains(role)) owned.add(role);
       }
-
 
       // Common service rules are intentionally small and deterministic. They
       // are only extracted when the request supplies the value; the adapter
@@ -4884,9 +6345,10 @@ class NetworkIntent {
       // HTTPS requirement can live, so the word becomes that panel's flag
       // instead of being dropped as an unknown parameter.
       if (RegExp(r'\bhttps\b', caseSensitive: false).hasMatch(text)) {
-        for (final name in servers
-            .where((s) => roles[s.name]?.contains('http') ?? false)
-            .map((s) => s.name)) {
+        for (final name
+            in servers
+                .where((s) => roles[s.name]?.contains('http') ?? false)
+                .map((s) => s.name)) {
           rulesFor(name)['http'] = {
             ...((rulesFor(name)['http'] as Map?) ?? const {}),
             'https': true,
@@ -4986,7 +6448,11 @@ class NetworkIntent {
             name: n.name,
             type: n.type,
             model: n.model,
+            exactModel: n.exactModel,
+            modules: n.modules,
+            variantKey: n.variantKey,
             mgmtIp: n.mgmtIp,
+            siteId: n.siteId,
             services: roles[n.name]!,
             serviceRules: serviceRules[n.name] ?? const {},
           );
@@ -4994,35 +6460,82 @@ class NetworkIntent {
       }
     }
 
+    // Router DHCP owns IOS pools; clients request DHCP rather than receiving
+    // invented static assignments. Pool generation stays in PlanConfigComposer
+    // and derives its subnet/gateway from the router's actual LAN rows.
+    if (BriefSlotPipeline.routerDhcpRequested(text) && routers.isNotEmpty) {
+      final ownerMatch = RegExp(
+        r'\bdhcp\s+(?:server\s+)?(?:on|from|by)\s+(r\d+)\b|'
+        r'\b(r\d+)\s+(?:provides?|serves?|runs?|hosts?)\s+dhcp',
+        caseSensitive: false,
+      ).firstMatch(text);
+      final ownerName = ownerMatch?.group(1) ?? ownerMatch?.group(2);
+      final owners = ownerName == null
+          ? routers
+          : routers.where(
+              (r) => r.name.toLowerCase() == ownerName.toLowerCase(),
+            );
+      for (final owner in owners) {
+        final index = nodes.indexWhere((n) => n.name == owner.name);
+        final current = nodes[index];
+        nodes[index] = NetNode.fromJson({
+          ...current.toJson(),
+          'services': {...current.services, 'dhcp'}.toList(),
+          'serviceRules': {
+            ...current.serviceRules,
+            'dhcp': {
+              ...((current.serviceRules['dhcp'] as Map?) ?? const {}),
+              'mode': 'server',
+            },
+          },
+        });
+      }
+      final clients = nodes
+          .where((n) => const {'pc', 'laptop'}.contains(n.type))
+          .toList();
+      for (final client in clients) {
+        final index = nodes.indexWhere((n) => n.name == client.name);
+        nodes[index] = NetNode.fromJson({
+          ...client.toJson(),
+          'serviceRules': {
+            ...client.serviceRules,
+            'addressing': {'mode': 'dhcp'},
+          },
+        });
+      }
+      final clientNames = clients.map((n) => n.name).toSet();
+      addressing.removeWhere((a) => clientNames.contains(a.node));
+    }
+
     // WIRELESS RULES: "an AP with SSID CORP and WEP key 1234567890" -
     // attach the SSID/WEP/WPA phrase to the first AP or wireless router so
     // the builder can write the wireless ENGINE blocks (pkt_builder's
     // _wireless_elements).
     final wirelessDevices = nodes
-        .where((n) =>
-            n.type == 'wireless' ||
-            n.type == 'wireless-router' ||
-            n.type == 'ap')
+        .where(
+          (n) =>
+              n.type == 'wireless' ||
+              n.type == 'wireless-router' ||
+              n.type == 'ap',
+        )
         .toList();
     if (wirelessDevices.isNotEmpty) {
       final ssidMatch = RegExp(
-        'ssid\\s*(?:name\\s*)?(["\']?)([a-z0-9_. -]{2,32}?)\\1(?=[\\s,.,]|\\s*(?:with|using|and|key|wep|wpa|hidden|\$))',
+        'ssid\\s*(?:name\\s*)?(["\']?)([a-z0-9_. -]{2,32}?)\\1(?=[\\s,.;]|\\s*(?:with|using|and|key|wep|wpa|hidden|\$))',
         caseSensitive: false,
       ).firstMatch(text);
-      final ssid = ssidMatch == null
-          ? null
-          : (ssidMatch.group(2) ?? '').trim();
+      final ssid = ssidMatch == null ? null : (ssidMatch.group(2) ?? '').trim();
       final wepMatch = RegExp(
         'wep(?:\\s+key)?\\s*["\']?([0-9a-f]{5,26})["\']?',
         caseSensitive: false,
       ).firstMatch(text);
-      final wantsWpa2 = lower.contains('wpa2') ||
+      final wantsWpa2 =
+          lower.contains('wpa2') ||
           lower.contains('wpa') ||
           lower.contains('wpa3');
       if (ssidMatch != null || wepMatch != null || wantsWpa2) {
         final rule = <String, dynamic>{
-          if (ssidMatch != null)
-            'ssid': ssid,
+          if (ssidMatch != null) 'ssid': ssid,
           if (wepMatch != null) 'wep': wepMatch.group(1),
           if (wantsWpa2) 'wpa2': true,
           if (lower.contains('hidden') || lower.contains('hide ssid'))
@@ -5035,12 +6548,13 @@ class NetworkIntent {
             name: n.name,
             type: n.type,
             model: n.model,
+            exactModel: n.exactModel,
+            modules: n.modules,
+            variantKey: n.variantKey,
             mgmtIp: n.mgmtIp,
+            siteId: n.siteId,
             services: n.services,
-            serviceRules: {
-              ...n.serviceRules,
-              'wireless': rule,
-            },
+            serviceRules: {...n.serviceRules, 'wireless': rule},
           );
         }
       }
@@ -5090,7 +6604,8 @@ class NetworkIntent {
     // AAA server (radius) and a firewall") also asked for controls - and
     // without this block its AAA stopped at the server tab while the router
     // was never pointed at the server.
-    final hasAaaWord = lower.contains('aaa') ||
+    final hasAaaWord =
+        lower.contains('aaa') ||
         RegExp(r'\btacacs\+?\b').hasMatch(lower) ||
         RegExp(r'\bradius\b').hasMatch(lower);
     final aaaServers = nodes
@@ -5103,26 +6618,37 @@ class NetworkIntent {
       // The role parser above only binds 'aaa' to a server when the wording
       // let it; a brief that names AAA without a server role wins a role on
       // the first server so the control is actually buildable.
-      final first = servers.first;
-      final idx = nodes.indexOf(first);
-      final newServices = [...first.services, if (!first.services.contains('aaa')) 'aaa'];
+      final first = nodes.firstWhere((n) => n.name == servers.first.name);
+      final idx = nodes.indexWhere((n) => n.name == first.name);
+      final newServices = [
+        ...first.services,
+        if (!first.services.contains('aaa')) 'aaa',
+      ];
       nodes[idx] = NetNode(
         name: first.name,
         type: first.type,
         model: first.model,
+        exactModel: first.exactModel,
+        modules: first.modules,
+        variantKey: first.variantKey,
         mgmtIp: first.mgmtIp,
+        siteId: first.siteId,
         services: newServices,
         serviceRules: first.serviceRules,
       );
       aaaServerName = first.name;
     }
-    final wantsPortSecurity = lower.contains('port security') ||
+    final wantsPortSecurity =
+        lower.contains('port security') ||
         lower.contains('port-security') ||
         lower.contains('sticky mac');
-    final wantsSnooping = lower.contains('dhcp snooping') ||
+    final wantsSnooping =
+        lower.contains('dhcp snooping') ||
         lower.contains('rogue dhcp') ||
         lower.contains('fake dhcp');
-    final wantsTelnet = lower.contains('telnet') || lower.contains('vty') ||
+    final wantsTelnet =
+        lower.contains('telnet') ||
+        lower.contains('vty') ||
         hasAaaWord; // AAA without a named purpose is vty/login control
     // "use SSH instead of telnet", "ssh access", "configure ssh" - the
     // secure variant of remote access.
@@ -5130,7 +6656,8 @@ class NetworkIntent {
     final etherProto = lower.contains('pagp') && !lower.contains('lacp')
         ? 'pagp'
         : 'lacp';
-    final wantsHsrp = lower.contains('hsrp') ||
+    final wantsHsrp =
+        lower.contains('hsrp') ||
         lower.contains('vrrp') ||
         lower.contains('glbp') ||
         lower.contains('redundant gateways') ||
@@ -5139,7 +6666,8 @@ class NetworkIntent {
       r'hsrp[^\n.]{0,40}?((?:\d{1,3}\.){3}\d{1,3})',
       caseSensitive: false,
     ).firstMatch(lower)?.group(1);
-    final wantsSpanningTree = lower.contains('spanning-tree') ||
+    final wantsSpanningTree =
+        lower.contains('spanning-tree') ||
         lower.contains('spanning tree') ||
         lower.contains('rapid-pvst') ||
         lower.contains('root bridge') ||
@@ -5149,7 +6677,9 @@ class NetworkIntent {
       r'enable\s+secret\s+([^\s,;.]+)',
       caseSensitive: false,
     ).firstMatch(text)?.group(1);
-    final protocol = RegExp(r'\bradius\b').hasMatch(lower) ? 'radius' : 'tacacs+';
+    final protocol = RegExp(r'\bradius\b').hasMatch(lower)
+        ? 'radius'
+        : 'tacacs+';
     // A tunnel the brief asked for belongs IN the plan even when the brief
     // counted its own devices. "two sites, 2 routers, 2 switches and 8 pcs
     // each, site-to-site ipsec vpn with pre-shared key LabKey1 and ospf"
@@ -5157,7 +6687,8 @@ class NetworkIntent {
     // through this path - and this path never set ipsecVpn at all: the user
     // asked for a VPN and the plan, the config and the checklist said nothing
     // about one.
-    final wantsIpsec = lower.contains('ipsec') ||
+    final wantsIpsec =
+        lower.contains('ipsec') ||
         lower.contains('site-to-site') ||
         lower.contains('site to site') ||
         lower.contains('vpn') ||
@@ -5221,8 +6752,9 @@ class NetworkIntent {
         // is, and the adapters' documented default (cisco) is used for that
         // rather than typing a value the user did not give.
         aaaUsername: aaaAccount?.username,
-        aaaAccountPassword:
-            (aaaAccount?.password.isEmpty ?? true) ? null : aaaAccount!.password,
+        aaaAccountPassword: (aaaAccount?.password.isEmpty ?? true)
+            ? null
+            : aaaAccount!.password,
         // The account and the shared key are different secrets. A brief that
         // names a key but gives no value has left it unsaid - the adapters'
         // documented lab default stands rather than a value the user never
@@ -5230,7 +6762,8 @@ class NetworkIntent {
         // single-secret lab case, where the account password is the secret.
         aaaPassword: resolveAaaKey(text, aaaAccount),
         telnet: wantsTelnet && !wantsSsh,
-        extendedAcl: lower.contains('extended acl') ||
+        extendedAcl:
+            lower.contains('extended acl') ||
             lower.contains('acl') ||
             lower.contains('access-list') ||
             (lower.contains('block') && lower.contains('branch')),
@@ -5283,8 +6816,8 @@ class NetworkIntent {
             'Inter-VLAN routing: ${routers.first.name} routes between the VLANs through one dot1Q trunk interface (router-on-a-stick); PC gateways point at the matching sub-interface address.',
           if (wantsIpsec && tunnel.peerA != null)
             'Site-to-site IPsec between ${tunnel.peerA} and ${tunnel.peerB}, '
-            'protecting ${tunnel.local} and ${tunnel.remote}; '
-            '${_preSharedKeyIn(text) == null ? 'no pre-shared key was stated, so the tunnel is staged and cannot establish until one is given' : 'the stated pre-shared key is used on both ends'}.',
+                'protecting ${tunnel.local} and ${tunnel.remote}; '
+                '${_preSharedKeyIn(text) == null ? 'no pre-shared key was stated, so the tunnel is staged and cannot establish until one is given' : 'the stated pre-shared key is used on both ends'}.',
           if (wantsEtherChannel && switches.length >= 2)
             'EtherChannel: ${switches[0].name} and ${switches[1].name} bundle two ports facing each other with $etherProto (channel-group 1); give them matching member ports so the bundle forms.',
           if (wantsHsrp && hsrpIp == null)
@@ -5347,12 +6880,7 @@ class NetworkIntent {
   /// still describes a real tunnel, and the adapters' crypto block is keyed
   /// on exactly these four values - left null, the validator reported missing
   /// peers for a plan that plainly had both routers and both LANs.
-  static ({
-    String? peerA,
-    String? peerB,
-    String? local,
-    String? remote,
-  })
+  static ({String? peerA, String? peerB, String? local, String? remote})
   _tunnelEnds({
     required List<NetNode> nodes,
     required List<NetLink> links,
@@ -5369,8 +6897,8 @@ class NetworkIntent {
     // router owns is a LAN.
     bool onWan(String node, String iface) {
       for (final l in links) {
-        final mine = (l.a == node && l.aIf == iface) ||
-            (l.b == node && l.bIf == iface);
+        final mine =
+            (l.a == node && l.aIf == iface) || (l.b == node && l.bIf == iface);
         if (!mine) continue;
         if (typeOf(l.a) == 'router' && typeOf(l.b) == 'router') return true;
       }
@@ -5419,13 +6947,9 @@ class NetworkIntent {
         .map((s) => int.tryParse(s) ?? 0)
         .toList();
     if (octets.length != 4) return cidr;
-    var ip = (octets[0] << 24) |
-        (octets[1] << 16) |
-        (octets[2] << 8) |
-        octets[3];
-    final mask = prefix == 0
-        ? 0
-        : (0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF;
+    var ip =
+        (octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3];
+    final mask = prefix == 0 ? 0 : (0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF;
     ip = ip & mask;
     return '${(ip >> 24) & 255}.${(ip >> 16) & 255}.${(ip >> 8) & 255}.'
         '${ip & 255}/$prefix';
@@ -5444,7 +6968,7 @@ class NetworkIntent {
       'Unspecified links use the deterministic local topology layout.',
       'Unspecified router and switch models use the best-fit Packet Tracer models.',
       if (switches.length > 1)
-        'Layout: each switch is uplinked to a router in order (SW1 to R1, SW2 to R2, ...) and the PCs are split evenly across the switches; servers stay on the first switch LAN.',
+        'Layout: switches are uplinked to routers by free copper ports (a router never gets more interfaces than its model has), a switch that fits nowhere trunks to a cabled sibling and shares its LAN, and the PCs are split evenly across the switches; servers stay on the first switch LAN.',
       if (perSite != null)
         'The brief describes $sites sites, so the devices named after "each" were multiplied by $sites.',
       if (wantsSerialWan)
@@ -5490,7 +7014,7 @@ class NetworkIntent {
     if (BriefSlotPipeline.completesMultiSite(lower, text))
       'The brief describes ${siteCount(text)} sites with no per-site '
           'breakdown: each site was given its own router and access '
-          'switch(es), the routers are joined by a WAN link, and the devices '
+          'switches, the routers are joined by a WAN link, and the devices '
           'were split across the sites. Say the counts per site to pin the '
           'layout.',
     ..._quantityCaveats(lower),
@@ -5544,7 +7068,8 @@ class NetworkIntent {
       final kind = _kindAfterCueWord(lower, m.end, m.group(1)!);
       if (kind == null) continue;
       final label = kindPlurals[kind] ?? kind;
-      final question = 'How many $label do you want? Give a number (or a '
+      final question =
+          'How many $label do you want? Give a number (or a '
           'count per site) and I will plan them in.';
       if (!out.contains(question)) out.add(question);
     }
@@ -5570,7 +7095,7 @@ class NetworkIntent {
     if (_concreteSecurityWord.hasMatch(lower)) return const [];
     return const [
       'What should "secure" cover - port security on the access ports, '
-      'SSH-only management, an ACL between the sites, or a VPN?',
+          'SSH-only management, an ACL between the sites, or a VPN?',
     ];
   }
 
@@ -5592,7 +7117,8 @@ class NetworkIntent {
       final kind = _kindAfterCueWord(lower, m.end, m.group(2)!);
       if (kind == null) continue;
       final label = n == 1 ? _kindSingular(kind) : (kindPlurals[kind] ?? kind);
-      final note = 'You said "more than $n $label" - the plan uses '
+      final note =
+          'You said "more than $n $label" - the plan uses '
           '${n + 1} as the minimum that satisfies it. Give the exact count '
           'to pin it.';
       if (!out.contains(note)) out.add(note);

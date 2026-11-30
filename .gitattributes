@@ -1,0 +1,2 @@
+# Packet Tracer exports embed device scripts; preserve their original formatting.
+sidecar/pkt_templates/**/*.xml whitespace=-blank-at-eol,-space-before-tab

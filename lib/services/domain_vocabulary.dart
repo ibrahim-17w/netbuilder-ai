@@ -23,26 +23,46 @@ import '../models/network_intent.dart';
 class DomainVocabulary {
   const DomainVocabulary._();
 
+  // --- what the app calls each service role --------------------------------
+
+  /// The label shown for a service role. ONE table, so the build guide, the
+  /// chat summary and any future surface cannot describe the same server two
+  /// different ways ("email" in one place, "Email" in another).
+  static const Map<String, String> serviceRoleLabels = <String, String>{
+    'dhcp': 'DHCP',
+    'dhcpv6': 'DHCPv6',
+    'dns': 'DNS',
+    'http': 'HTTP',
+    'https': 'HTTPS',
+    'aaa': 'AAA',
+    'email': 'Email',
+    'ftp': 'FTP',
+    'ntp': 'NTP',
+    'tftp': 'TFTP',
+    'syslog': 'Syslog',
+    'iot': 'IoT registration',
+    'snmp': 'SNMP',
+    'vm': 'Voicemail',
+    'cme': 'Call Manager Express',
+    'radiuseap': 'RADIUS EAP',
+    'prp': 'PRP',
+  };
+
+  /// The label for [role], with an upper-cased fallback for a role the table
+  /// has not learned yet.
+  static String serviceRoleLabel(String role) {
+    final key = role.trim().toLowerCase();
+    return serviceRoleLabels[key] ?? key.toUpperCase();
+  }
+
   // --- everyday words that mean a device ------------------------------------
 
   /// Words that stand for a device kind, keyed by the kind they stand for.
   /// Only one-directional aliases live here - `pc` is a device, but the word
   /// `staff` is not a device, it is a group of them (see [_groupWords]).
   static const Map<String, List<String>> _deviceWords = <String, List<String>>{
-    'pc': <String>[
-      'desktop',
-      'workstation',
-      'computer',
-      'pc',
-      'tower',
-      'imac',
-    ],
-    'laptop': <String>[
-      'laptop',
-      'notebook',
-      'macbook',
-      'thinkpad',
-    ],
+    'pc': <String>['desktop', 'workstation', 'computer', 'pc', 'tower', 'imac'],
+    'laptop': <String>['laptop', 'notebook', 'macbook', 'thinkpad'],
     'tablet': <String>['tablet', 'ipad'],
     'phone': <String>[
       'phone',
@@ -282,15 +302,16 @@ class DomainVocabulary {
   static void reset() => _learned.clear();
 
   /// Every learned word, for the screen that shows and clears them.
-  static Map<String, String> get learned => Map<String, String>.unmodifiable(_learned);
+  static Map<String, String> get learned =>
+      Map<String, String>.unmodifiable(_learned);
 
   /// The learned table as one JSON-ready map, for persistence.
   static Map<String, String> snapshot() => Map<String, String>.from(_learned);
 
   /// Put learned words back, dropping anything that no longer makes sense.
-///
-/// Takes a raw map because it comes straight out of storage: a non-string key
-/// or a non-string value is skipped, never coerced.
+  ///
+  /// Takes a raw map because it comes straight out of storage: a non-string key
+  /// or a non-string value is skipped, never coerced.
   static void restore(Map<dynamic, dynamic>? raw) {
     _learned.clear();
     if (raw == null) return;
@@ -304,8 +325,20 @@ class DomainVocabulary {
   /// says "web server", and "switch" means a switch even in a sentence that
   /// also mentions power.
   static const Set<String> _protectedWords = <String>{
-    'server', 'router', 'switch', 'firewall', 'cloud', 'printer', 'tablet',
-    'phone', 'camera', 'pc', 'laptop', 'ap', 'gateway', 'host',
+    'server',
+    'router',
+    'switch',
+    'firewall',
+    'cloud',
+    'printer',
+    'tablet',
+    'phone',
+    'camera',
+    'pc',
+    'laptop',
+    'ap',
+    'gateway',
+    'host',
   };
 
   static String _key(String raw) =>
@@ -433,7 +466,9 @@ class DomainVocabulary {
   }
 
   /// The site kinds named anywhere in [text], in the order they appear.
-  static List<({String word, String kind, int offset})> siteKindsIn(String text) {
+  static List<({String word, String kind, int offset})> siteKindsIn(
+    String text,
+  ) {
     final lower = text.toLowerCase();
     final found = <({String word, String kind, int offset})>[];
     for (final entry in _siteWords.entries) {
@@ -443,7 +478,8 @@ class DomainVocabulary {
       }
     }
     for (final entry in _learned.entries) {
-      final kind = _siteWords.values.contains(entry.value) ||
+      final kind =
+          _siteWords.values.contains(entry.value) ||
               _groupWords.containsKey(entry.key)
           ? entry.value
           : '';

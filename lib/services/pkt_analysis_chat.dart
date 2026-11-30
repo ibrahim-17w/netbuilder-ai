@@ -1,0 +1,824 @@
+import 'dart:convert';
+
+import 'human_language.dart';
+import 'offline_knowledge.dart';
+
+/// A bounded, serializable snapshot of what the offline .pkt audit actually
+/// read. Follow-up questions use this same evidence after a restart.
+class PktAnalysisChat {
+  const PktAnalysisChat._();
+
+  static Map<String, dynamic> snapshot(
+    Map<String, dynamic> report, {
+    required String path,
+    required String name,
+  }) {
+    final devices = <Map<String, dynamic>>[];
+    final findings = <Map<String, dynamic>>[];
+    final interfaces = <Map<String, dynamic>>[];
+    for (final raw in (report['devices'] as List?) ?? const []) {
+      if (raw is! Map) continue;
+      final d = Map<String, dynamic>.from(raw);
+      final device = '${d['name'] ?? ''}'.trim();
+      if (device.isEmpty) continue;
+      devices.add({'name': device, 'type': '${d['type'] ?? ''}'});
+      for (final rawIf in (d['interfaces'] as List?) ?? const []) {
+        if (rawIf is! Map) continue;
+        final row = Map<String, dynamic>.from(rawIf);
+        interfaces.add({
+          'device': device,
+          'name': '${row['name'] ?? ''}',
+          'status': '${row['status'] ?? ''}',
+          'ip': '${row['ip'] ?? ''}',
+        });
+      }
+      for (final rawFinding in (d['findings'] as List?) ?? const []) {
+        if (rawFinding is! Map) continue;
+        findings.add(_finding(rawFinding, device));
+      }
+    }
+    // Report-level rows: the on-device audit reads duplicate addresses and
+    // uncabled devices from the whole file, not from one device block, so its
+    // findings have no per-device home. Without this loop the chat showed a
+    // clean scan for a file the audit had already found faults in.
+    for (final rawFinding in (report['findingRows'] as List?) ?? const []) {
+      if (rawFinding is! Map) continue;
+      findings.add(_finding(rawFinding, ''));
+    }
+    final summary = report['summary'] is Map
+        ? Map<String, dynamic>.from(report['summary'] as Map)
+        : <String, dynamic>{};
+    final links =
+        (report['links'] as List?)
+            ?.whereType<Map>()
+            .take(120)
+            .map((row) => Map<String, dynamic>.from(row))
+            .toList() ??
+        <Map<String, dynamic>>[];
+    return {
+      'version': 1,
+      'name': name,
+      if ('${report['artifactHash'] ?? ''}'.isNotEmpty)
+        'artifactHash': report['artifactHash'],
+      // The local path is retained for a user-requested repair, but omitted
+      // from the model context below.
+      'path': path,
+      'deviceCount':
+          summary['device_count'] ?? summary['devices'] ?? devices.length,
+      'linkCount': report['linkCount'] ?? summary['links'] ?? links.length,
+      'devices': devices.take(80).toList(),
+      'findings': findings.take(50).toList(),
+      'interfaces': interfaces.take(160).toList(),
+      'links': links,
+      'note': '${report['note'] ?? ''}',
+    };
+  }
+
+  /// One finding, normalised for the snapshot. [device] fills in when the
+  /// finding came from a device block and does not repeat its own name.
+  static Map<String, dynamic> _finding(Map f, String device) {
+    final repairs =
+        (f['repairs'] as List?)
+            ?.whereType<Map>()
+            .map((r) => Map<String, dynamic>.from(r))
+            .toList() ??
+        const <Map<String, dynamic>>[];
+    final own = '${f['device'] ?? ''}'.trim();
+    return {
+      'id': '${f['id'] ?? ''}',
+      'device': own.isEmpty ? device : own,
+      'severity': '${f['severity'] ?? 'info'}',
+      'kind': '${f['kind'] ?? ''}',
+      'text': '${f['text'] ?? ''}',
+      'fix_cli':
+          (f['fix_cli'] as List?)?.map((line) => line.toString()).toList() ??
+          const <String>[],
+      'repairs': repairs,
+      'evidence': f['evidence'] is Map
+          ? Map<String, dynamic>.from(f['evidence'] as Map)
+          : const <String, dynamic>{},
+    };
+  }
+
+  static Map<String, dynamic>? decode(String raw) {
+    if (raw.trim().isEmpty) return null;
+    try {
+      final value = jsonDecode(raw);
+      if (value is! Map || value['version'] != 1) return null;
+      return Map<String, dynamic>.from(value);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String reportText(Map<String, dynamic> analysis) {
+    final findings = _findings(analysis);
+    final high = findings.where((f) => _severity(f) == 'high').length;
+    final conditional = findings.where(_isConditional).length;
+    final b = StringBuffer()
+      ..writeln('**Offline review of `${analysis['name'] ?? 'capture'}`**')
+      ..writeln()
+      ..writeln(
+        'The saved file has ${_number(analysis['deviceCount'])} devices and '
+        '${_number(analysis['linkCount'])} links.',
+      );
+    if (findings.isEmpty) {
+      b
+        ..writeln()
+        ..writeln(
+          'Nothing in the saved configuration or topology tripped the checks '
+          'this scan can run.',
+        );
+    } else {
+      b
+        ..writeln(
+          'I found ${HumanLanguage.count(findings.length, 'potential issue')}: '
+          '$high high priority'
+          '${conditional == 0 ? '' : ', $conditional conditional'}.',
+        )
+        ..writeln();
+      for (var i = 0; i < findings.length && i < 12; i++) {
+        final f = findings[i];
+        final label = _isConditional(f)
+            ? 'Check intent'
+            : _severity(f).toUpperCase();
+        b.writeln('${i + 1}. **$label** — ${f['device']}: ${f['text']}');
+      }
+      if (findings.length > 12) {
+        b.writeln('- ${findings.length - 12} more findings are in the scan.');
+      }
+    }
+    b
+      ..writeln()
+      ..writeln(
+        'I only read the saved file; nothing changed and Packet Tracer never '
+        'opened. That means this can\'t confirm live pings, service behavior '
+        'or what you meant each link to do. Ask me to explain a finding, or '
+        'name the change you want prepared.',
+      );
+    return b.toString().trimRight();
+  }
+
+  /// Answer scan-related questions locally. Unrelated questions continue
+  /// through the usual chat path with this snapshot included as context.
+  static PktAnalysisReply? answer(
+    String question,
+    Map<String, dynamic> analysis,
+  ) {
+    final q = question.trim().toLowerCase();
+    if (q.isEmpty) return null;
+    if (q.startsWith('what if ')) return null;
+    final findings = _findings(analysis);
+    final explanatory = _isExplanatory(q);
+    if (_asksForOverview(q)) {
+      return PktAnalysisReply(reportText(analysis));
+    }
+    // A NAMED PAIR IS A REACHABILITY QUESTION, answered by walking THIS
+    // FILE's rows - addresses, interface states, cable path - never the plan
+    // on the table, which may be a different network entirely.
+    final reachability = _reachability(q, analysis);
+    if (reachability != null) return reachability;
+    if (!explanatory && _isExplicitFix(q)) {
+      return _prepareRepair(q, analysis, findings);
+    }
+    if (_mentionsVlanOne(q) && _mentionsShutdown(q)) {
+      return PktAnalysisReply(
+        'VLAN 1 is the switch\'s default management SVI; it is separate from '
+        'the physical switch ports that carry user traffic. In this saved '
+        'file it has no management IP, so leaving it shutdown is normal and '
+        'avoids exposing unused management access. If you intend to manage '
+        'the switch remotely, use a dedicated management VLAN where possible, '
+        'assign its address and enable that SVI. The scan does not count an '
+        'unaddressed VLAN 1 SVI as a fault.',
+      );
+    }
+    if (_mentionsShutdown(q)) {
+      return PktAnalysisReply(_shutdownExplanation(analysis, findings));
+    }
+    if (_containsAny(q, const ['first finding', 'first issue', 'first one']) &&
+        findings.isNotEmpty) {
+      return PktAnalysisReply(_explainFinding(findings.first));
+    }
+    final matching = _matchingFindings(q, findings);
+    if (matching.isNotEmpty &&
+        (_isQuestion(q) || _mentionsFinding(q, matching.first))) {
+      return PktAnalysisReply(_explainFinding(matching.first));
+    }
+    if (_asksForExplanation(q)) {
+      if (findings.length == 1) {
+        return PktAnalysisReply(_explainFinding(findings.first));
+      }
+      return PktAnalysisReply(
+        'I can explain it. This scan has ${findings.length} findings, so '
+        'please name the device or interface (for example, “Router0 '
+        'Serial0/2/1”) or paste the finding text you mean.',
+      );
+    }
+    if (_isQuestion(q)) {
+      final general = OfflineKnowledge.answerFor(question);
+      if (general != null) return PktAnalysisReply(general);
+    }
+    return null;
+  }
+
+  /// "Why can't PC1 ping PC2?", answered from the scan's own rows.
+  ///
+  /// The rungs, first blocker first: an endpoint with no address on any
+  /// interface, an administratively down interface on the cable path, no
+  /// cable path at all - and when the file gives both an address and a path,
+  /// the honest limit: an offline scan cannot prove a live ping, so the
+  /// answer says what to run instead of claiming success.
+  static PktAnalysisReply? _reachability(
+    String q,
+    Map<String, dynamic> analysis,
+  ) {
+    final m = RegExp(
+      "\\b(?:why\\s+)?(?:can(?:not|'t)|won't|doesn't|does\\s+not)\\s+"
+      '([a-z0-9_.-]+)\\s+ping\\s+([a-z0-9_.-]+)',
+    ).firstMatch(q);
+    if (m == null) return null;
+    final devices = [
+      for (final d in (analysis['devices'] as List?) ?? const [])
+        if (d is Map) '${d['name'] ?? ''}'.trim(),
+    ].where((name) => name.isNotEmpty).toList();
+    String? resolve(String word) {
+      final w = word.toLowerCase();
+      for (final name in devices) {
+        if (name.toLowerCase() == w) return name;
+      }
+      // "ping pc2?" - the trailing punctuation was not stripped by the regex.
+      for (final name in devices) {
+        if (name.toLowerCase() == w.replaceAll(RegExp(r'[?!.]+$'), '')) {
+          return name;
+        }
+      }
+      return null;
+    }
+
+    final from = resolve(m.group(1)!);
+    final to = resolve(m.group(2)!);
+    if (from == null || to == null) {
+      // A ping question about something that is not a device in THIS file
+      // ("cannot ping the internet") is somebody else's answer.
+      return null;
+    }
+
+    final interfaces = [
+      for (final row in (analysis['interfaces'] as List?) ?? const [])
+        if (row is Map) Map<String, dynamic>.from(row),
+    ];
+    List<Map<String, dynamic>> rowsOf(String device) => interfaces
+        .where(
+          (r) => '${r['device'] ?? ''}'.toLowerCase() == device.toLowerCase(),
+        )
+        .toList();
+
+    PktAnalysisReply noAddress(String device) {
+      final names = rowsOf(device)
+          .map((r) => '${r['name'] ?? ''}')
+          .where((n) => n.isNotEmpty)
+          .take(3)
+          .join(', ');
+      return PktAnalysisReply(
+        '$device has no configured address on any interface in this file'
+        '${names.isEmpty ? '' : ' (its interfaces: $names)'}. Without an IP '
+        'it has nothing to send a ping from. Give it an address - on a PC '
+        'that is Desktop > IP Configuration, on a router an `ip address` on '
+        'the interface - and read the scan again.',
+      );
+    }
+
+    final fromRows = rowsOf(from);
+    final toRows = rowsOf(to);
+    if (fromRows.isEmpty ||
+        fromRows.every((r) => '${r['ip'] ?? ''}'.trim().isEmpty)) {
+      return noAddress(from);
+    }
+    if (toRows.isEmpty ||
+        toRows.every((r) => '${r['ip'] ?? ''}'.trim().isEmpty)) {
+      return noAddress(to);
+    }
+
+    // The cable path between them, from THIS file's link rows.
+    final links = [
+      for (final row in (analysis['links'] as List?) ?? const [])
+        if (row is Map)
+          (
+            a: '${row['a'] ?? ''}'.trim(),
+            b: '${row['b'] ?? ''}'.trim(),
+            aIf: '${row['aIf'] ?? ''}'.trim(),
+            bIf: '${row['bIf'] ?? ''}'.trim(),
+          ),
+    ];
+    final neighbors = <String, Set<String>>{};
+    for (final l in links) {
+      neighbors.putIfAbsent(l.a.toLowerCase(), () => {}).add(l.b);
+      neighbors.putIfAbsent(l.b.toLowerCase(), () => {}).add(l.a);
+    }
+    final visited = {from.toLowerCase()};
+    final parent = <String, String>{};
+    final queue = [from];
+    while (queue.isNotEmpty) {
+      final current = queue.removeAt(0);
+      if (current.toLowerCase() == to.toLowerCase()) break;
+      for (final next in neighbors[current.toLowerCase()] ?? const {}) {
+        if (visited.contains(next.toLowerCase())) continue;
+        visited.add(next.toLowerCase());
+        parent[next] = current;
+        queue.add(next);
+      }
+    }
+    if (!visited.contains(to.toLowerCase())) {
+      String wiredTo(String device) {
+        final peers = (neighbors[device.toLowerCase()] ?? const {}).toList()
+          ..sort();
+        return peers.isEmpty
+            ? '$device has no cable at all in this file'
+            : '$device is cabled to ${peers.join(', ')}';
+      }
+
+      return PktAnalysisReply(
+        'There is no cable path between $from and $to in this file - a ping '
+        'has no road to travel. ${wiredTo(from)}; ${wiredTo(to)}. Cable a '
+        'path between them (switch to switch, or each to a shared switch) '
+        'and read the scan again.',
+      );
+    }
+
+    // Rebuild the path and check each interface along it for admin-down.
+    final path = <String>[to];
+    while (path.last != from) {
+      path.add(parent[path.last]!);
+    }
+    final ordered = path.reversed.toList();
+    path
+      ..clear()
+      ..addAll(ordered);
+    for (var i = 0; i < path.length - 1; i++) {
+      for (final l in links) {
+        final hop = path[i].toLowerCase();
+        final next = path[i + 1].toLowerCase();
+        final isHop =
+            (l.a.toLowerCase() == hop && l.b.toLowerCase() == next) ||
+            (l.b.toLowerCase() == hop && l.a.toLowerCase() == next);
+        if (!isHop) continue;
+        for (final end in [
+          (device: l.a, iface: l.aIf),
+          (device: l.b, iface: l.bIf),
+        ]) {
+          final row = rowsOf(end.device).firstWhere(
+            (r) =>
+                '${r['name'] ?? ''}'.toLowerCase() == end.iface.toLowerCase(),
+            orElse: () => const {},
+          );
+          if (row.isEmpty) continue;
+          if ('${row['status'] ?? ''}'.contains('down')) {
+            return PktAnalysisReply(
+              '${end.device} ${end.iface} is administratively down in this '
+              'file - the cable is there but the interface is switched off, '
+              'so nothing crosses it. `no shutdown` on that interface and '
+              'the link comes up.',
+            );
+          }
+        }
+      }
+    }
+
+    // Both addressed, a cable path exists, nothing admin-down: the file is
+    // as good as an offline scan can prove. Say the limit and name the run.
+    final fromIp = fromRows
+        .map((r) => '${r['ip'] ?? ''}'.trim())
+        .firstWhere((ip) => ip.isNotEmpty);
+    final toIp = toRows
+        .map((r) => '${r['ip'] ?? ''}'.trim())
+        .firstWhere((ip) => ip.isNotEmpty);
+    return PktAnalysisReply(
+      'In this file, $from ($fromIp) and $to ($toIp) each have an address, '
+      'a cable path exists (VIA ${path.join(' -> ')}), and no '
+      'interface on the path is shut down. An offline scan cannot prove a '
+      'live ping - masks, the default gateway and the routing table are what '
+      'to check next: on each device `show ip interface brief` for the mask, '
+      'on the PCs the Desktop > IP Configuration gateway, and `show ip '
+      'route` for a route to $toIp\'s network. If all of those look right, '
+      'run the ping in Packet Tracer and tell me what it printed.',
+    );
+  }
+
+  static PktAnalysisReply _prepareRepair(
+    String q,
+    Map<String, dynamic> analysis,
+    List<Map<String, dynamic>> findings,
+  ) {
+    final all = _containsAny(q, const ['all', 'every', 'them', 'these']);
+    var candidates = findings.where(_hasSafeRepair).toList();
+    if (!all) candidates = _matchingFindings(q, candidates);
+    if (candidates.isEmpty) {
+      final named = _matchingFindings(q, findings);
+      if (named.isNotEmpty) {
+        return PktAnalysisReply(
+          'I found the item you named, but the saved file does not provide a '
+          'safe, complete repair for it. ${_explainFinding(named.first)} Tell '
+          'me the intended addressing or link behavior and I can narrow down '
+          'a change.',
+        );
+      }
+      return PktAnalysisReply(
+        'I can prepare a repair, but I need the device or interface name so '
+        'I do not change the wrong part of `${analysis['name'] ?? 'the file'}`. '
+        'Ask “what should I fix first?” to review the findings.',
+      );
+    }
+    if (!all && candidates.length > 1) {
+      return PktAnalysisReply(
+        'I found ${candidates.length} repairable matches. Please name one '
+        'device and interface (for example, “fix Router0 Serial0/2/1”), or '
+        'say “fix all supported findings” to prepare them together.',
+      );
+    }
+    final selected = all ? candidates : [candidates.first];
+    final fixes = <Map<String, dynamic>>[];
+    for (final finding in selected) {
+      final related =
+          (finding['repairs'] as List?)
+              ?.whereType<Map>()
+              .map((r) => Map<String, dynamic>.from(r))
+              .where((r) => _commands(r).isNotEmpty)
+              .toList() ??
+          [];
+      if (related.isNotEmpty) {
+        fixes.addAll(
+          related.map(
+            (r) => {
+              ...r,
+              'id': '${finding['id'] ?? r['id'] ?? ''}',
+              'severity': '${finding['severity'] ?? 'medium'}',
+              'text': '${finding['text'] ?? r['text'] ?? ''}',
+            },
+          ),
+        );
+      } else {
+        fixes.add({
+          'id': '${finding['id'] ?? ''}',
+          'device': '${finding['device'] ?? ''}',
+          'severity': '${finding['severity'] ?? 'medium'}',
+          'text': '${finding['text'] ?? ''}',
+          'fix_cli': _commands(finding),
+        });
+      }
+    }
+    final commands = fixes
+        .map((f) => '${f['device']}: ${_commands(f).join(' ; ')}')
+        .join('\n');
+    final summary = all
+        ? 'Prepare ${HumanLanguage.count(fixes.length, 'supported change')} in one new copy'
+        : 'Prepare the requested change in a new copy';
+    return PktAnalysisReply(
+      'I can prepare this change from your request:\n$commands\n\n'
+      'This changes only the named saved configuration. It does not configure '
+      'missing IP addressing or prove end-to-end connectivity. Review the '
+      'commands, then choose **Create fixed copy** to apply them. The original '
+      'file stays untouched.',
+      actionSummary: summary,
+      fixes: fixes,
+      path: '${analysis['path'] ?? ''}',
+      name: '${analysis['name'] ?? 'capture.pkt'}',
+    );
+  }
+
+  static String _shutdownExplanation(
+    Map<String, dynamic> analysis,
+    List<Map<String, dynamic>> findings,
+  ) {
+    final down = findings.where(_isConditional).toList();
+    final b = StringBuffer()
+      ..writeln(
+        '`shutdown` administratively disables an interface, so it '
+        'cannot pass traffic. `no shutdown` enables it.',
+      )
+      ..writeln()
+      ..writeln(
+        'That does not mean every shut interface needs changing. An unused '
+        'spare port should usually stay shut, and VLAN 1 with no management '
+        'address is commonly left disabled. Enabling unused ports can expose '
+        'unneeded access.',
+      );
+    if (down.isNotEmpty) {
+      b
+        ..writeln()
+        ..writeln(
+          'In `${analysis['name'] ?? 'this file'}`, the scan found '
+          '${HumanLanguage.count(down.length, 'cabled link')} with a '
+          'saved-down endpoint:',
+        );
+      for (final f in down.take(8)) {
+        b.writeln('- ${f['text']}');
+      }
+      b.writeln(
+        'If those links should carry traffic, enable the cabled endpoints '
+        'and check their IP addressing; for serial, confirm which end is DCE '
+        'and has a clock rate. If a link is intentionally unused, leave it '
+        'shut. The offline file cannot determine intent or prove live state.',
+      );
+    } else {
+      b
+        ..writeln()
+        ..writeln(
+          'This scan did not find a cabled interface saved down. It does not '
+          'flag unused ports just because they are shutdown.',
+        );
+    }
+    return b.toString().trimRight();
+  }
+
+  static String _explainFinding(Map<String, dynamic> f) {
+    final text = '${f['text'] ?? ''}';
+    final kind = '${f['kind'] ?? ''}';
+    final low = text.toLowerCase();
+    if (kind == 'connected_interface_down') {
+      return 'The audit found this cabled link saved down: $text\n\n'
+          'An enabled physical link still needs correct interface settings. '
+          'For serial, one end may need a clock rate; routing also requires '
+          'addresses and routes. This file alone cannot prove what you intended.';
+    }
+    if (low.contains('ip address') && low.contains('saved port')) {
+      return '$text\n\nThe CLI config and saved interface record disagree. '
+          'Packet Tracer may reopen with the interface missing its address, '
+          'so hosts or routes that depend on it can fail. Confirm the intended '
+          'address and mask before changing it.';
+    }
+    if (low.contains('cable')) {
+      return '$text\n\nCable type affects the physical link before IP or '
+          'routing settings matter. A wrong cable can keep the connected '
+          'ports down and prevent traffic from crossing.';
+    }
+    if (low.contains('gateway') || low.contains('route')) {
+      return '$text\n\nWithout the expected next hop, devices may communicate '
+          'on their local subnet but fail to reach remote networks. Confirm '
+          'the intended subnet and routing design before applying a route.';
+    }
+    if (low.contains('dns')) {
+      return '$text\n\nDNS translates names into IP addresses. If a needed '
+          'record or server is missing, name-based access can fail even when '
+          'a direct IP connection works.';
+    }
+    if (low.contains('dhcp')) {
+      return '$text\n\nDHCP supplies a client address and network settings. '
+          'A saved pool warning does not prove a client obtained a lease; that '
+          'needs a runtime test in Packet Tracer.';
+    }
+    return '$text\n\nThis is evidence from the saved `.pkt` file. It can matter '
+        'if another device, route, or service depends on this setting. The '
+        'offline scan cannot establish live connectivity; tell me the intended '
+        'behavior if you want me to check whether a change is needed.';
+  }
+
+  static List<Map<String, dynamic>> _matchingFindings(
+    String q,
+    List<Map<String, dynamic>> findings,
+  ) {
+    final query = _words(q);
+    final scored = <({int score, Map<String, dynamic> finding})>[];
+    for (final f in findings) {
+      final evidence = f['evidence'] is Map
+          ? (f['evidence'] as Map).values.join(' ')
+          : '';
+      final repairText =
+          (f['repairs'] as List?)
+              ?.whereType<Map>()
+              .map(
+                (r) => '${r['device']} ${(r['fix_cli'] as List?)?.join(' ')}',
+              )
+              .join(' ') ??
+          '';
+      final words = _words('${f['device']} ${f['text']} $evidence $repairText');
+      final score = query
+          .intersection(words)
+          .fold<int>(0, (sum, word) => sum + (word.length >= 5 ? 2 : 1));
+      if (score > 0) scored.add((score: score, finding: f));
+    }
+    scored.sort((a, b) => b.score.compareTo(a.score));
+    if (scored.isEmpty) return const [];
+    final best = scored.first.score;
+    return scored
+        .where((row) => row.score == best)
+        .map((r) => r.finding)
+        .toList();
+  }
+
+  static List<Map<String, dynamic>> _findings(Map<String, dynamic> a) =>
+      ((a['findings'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((f) => Map<String, dynamic>.from(f))
+          .toList();
+
+  static List<String> _commands(Map<String, dynamic> f) =>
+      ((f['fix_cli'] as List?) ?? const [])
+          .map((line) => line.toString().trim())
+          .where((line) => line.isNotEmpty)
+          .toList();
+
+  static bool _hasSafeRepair(Map<String, dynamic> f) =>
+      _commands(f).isNotEmpty ||
+      ((f['repairs'] as List?) ?? const []).any(
+        (r) => r is Map && _commands(Map<String, dynamic>.from(r)).isNotEmpty,
+      );
+
+  static bool _isConditional(Map<String, dynamic> f) =>
+      '${f['kind'] ?? ''}' == 'connected_interface_down';
+
+  static String _severity(Map<String, dynamic> f) =>
+      '${f['severity'] ?? 'info'}'.toLowerCase();
+
+  static int _number(dynamic n) =>
+      n is num ? n.toInt() : int.tryParse('$n') ?? 0;
+
+  static Set<String> _words(String text) {
+    var normalized = text.toLowerCase();
+    for (final p in const [
+      '?',
+      '.',
+      ',',
+      ':',
+      ';',
+      '(',
+      ')',
+      '[',
+      ']',
+      '{',
+      '}',
+      '!',
+      '"',
+      "'",
+    ]) {
+      normalized = normalized.replaceAll(p, ' ');
+    }
+    const stop = {
+      'the',
+      'and',
+      'for',
+      'with',
+      'from',
+      'this',
+      'that',
+      'what',
+      'when',
+      'where',
+      'which',
+      'why',
+      'how',
+      'does',
+      'did',
+      'can',
+      'could',
+      'should',
+      'would',
+      'will',
+      'are',
+      'was',
+      'were',
+      'have',
+      'has',
+      'had',
+      'about',
+      'fix',
+      'repair',
+      'please',
+      'tell',
+      'explain',
+      'important',
+      'issue',
+      'problem',
+      'finding',
+      'findings',
+      'report',
+      'scan',
+      'file',
+      'capture',
+    };
+    return normalized
+        .split(' ')
+        .map((w) => w.trim())
+        .where(
+          (w) =>
+              (w.length > 2 ||
+                  (w.length == 2 &&
+                      w.codeUnits.any((c) => c >= 48 && c <= 57))) &&
+              !stop.contains(w),
+        )
+        .toSet();
+  }
+
+  static bool _containsAny(String text, List<String> values) =>
+      values.any((v) => text.contains(v));
+
+  static bool _mentionsShutdown(String q) =>
+      q.contains('shutdown') ||
+      q.contains('shut down') ||
+      q.contains('no shut');
+
+  static bool _mentionsVlanOne(String q) =>
+      q.contains('vlan 1') || q.contains('vlan1');
+
+  static bool _isQuestion(String q) =>
+      q.contains('?') ||
+      _containsAny(q, const [
+        'why ',
+        'what ',
+        'how ',
+        'when ',
+        'where ',
+        'which ',
+        'explain ',
+        'tell me ',
+        'should i ',
+        'does it ',
+        'is this ',
+      ]);
+
+  static bool _isExplanatory(String q) => _containsAny(q, const [
+    'why ',
+    'what does ',
+    'what is ',
+    'how ',
+    'explain ',
+    'tell me why ',
+    'should i ',
+    'is it ',
+    'does it ',
+    'what should i ',
+    'what do i ',
+    'what to ',
+  ]);
+
+  static bool _isExplicitFix(String q) =>
+      _startsWithAny(q, const [
+        'fix ',
+        'repair ',
+        'correct ',
+        'apply ',
+        'change ',
+        'enable ',
+        'disable ',
+        'configure ',
+      ]) ||
+      _startsWithAny(q, const [
+        'can you fix',
+        'could you fix',
+        'would you fix',
+        'can you repair',
+        'could you repair',
+        'i want you to fix',
+        'go ahead and fix',
+      ]) ||
+      q.contains(', fix ') ||
+      q.contains(' and fix ');
+
+  static bool _startsWithAny(String text, List<String> values) =>
+      values.any(text.startsWith);
+
+  static bool _asksForOverview(String q) => _containsAny(q, const [
+    'what is wrong',
+    'what should i fix',
+    'what do i fix',
+    'what to fix',
+    'fix first',
+    'priority',
+    'priorities',
+    'summarize',
+    'summarise',
+    'overview',
+    'list the issues',
+    'show the findings',
+  ]);
+
+  static bool _asksForExplanation(String q) => _containsAny(q, const [
+    'explain more',
+    'explain this',
+    'tell me more',
+    'what does this mean',
+    'what does it mean',
+    'what does that mean',
+    'why is this an issue',
+    'why is this a problem',
+    'why does this matter',
+  ]);
+
+  static bool _mentionsFinding(String q, Map<String, dynamic> f) =>
+      _words(q).intersection(_words('${f['device']} ${f['text']}')).isNotEmpty;
+}
+
+class PktAnalysisReply {
+  final String text;
+  final String actionSummary;
+  final List<Map<String, dynamic>> fixes;
+  final String path;
+  final String name;
+
+  const PktAnalysisReply(
+    this.text, {
+    this.actionSummary = '',
+    this.fixes = const [],
+    this.path = '',
+    this.name = '',
+  });
+}

@@ -91,22 +91,100 @@ class PlanRepairService {
     '829',
   ];
 
+  /// The deterministic fix kind a finding message maps to, or null when no
+  /// offline repair covers it. Pure: the chat's per-finding "Apply this fix"
+  /// cards decide from this whether a finding can be acted on at all.
+  static String? fixKindFor(String message) {
+    final m = message.toLowerCase();
+    bool has(List<String> words) => words.any(m.contains);
+    if (has(['duplicate ip', 'duplicate address', 'shared address']) ||
+        (m.contains('two interfaces claim') && m.contains('address'))) {
+      return 'duplicate_lan_address';
+    }
+    if (m.contains('no device holds') ||
+        m.contains('0.0.0.0') ||
+        (m.contains('no usable address'))) {
+      return 'missing_ip_config';
+    }
+    if (m.contains('used by 2 links') ||
+        m.contains('already carries another cable') ||
+        m.contains('two cables landing on one') ||
+        m.contains('interface is used by')) {
+      return 'shared_port';
+    }
+    if (m.contains('would ship standing alone') ||
+        m.contains('no link in the plan')) {
+      return 'uncabled_device';
+    }
+    if (m.contains('has only') && m.contains('ports') ||
+        m.contains('is cabled to') && m.contains('devices but')) {
+      return 'switch_overflow';
+    }
+    if (m.contains('has no aaa login yet')) {
+      return 'aaa_account_missing';
+    }
+    if (m.contains('ipsec tunnel with no pre-shared key') ||
+        m.contains('pre-shared key')) {
+      return 'ipsec_psk_missing';
+    }
+    return null;
+  }
+
   static PlanRepair repair(
     NetworkIntent intent, {
     String target = 'packet-tracer',
+    Set<String>? only,
   }) {
+    // When [only] names fix kinds, every other pass stands down: the per-
+    // finding cards each promise ONE change, and a repair that ran everything
+    // behind a single-kind button would be a lie about what the tap did.
+    // An oversized plan still has safe, local repairs. In particular, the
+    // assistant may tell the user that "Fix the plan" will add a documented
+    // placeholder AAA account. Do not make that promise a no-op just because
+    // the independent device-count blocker remains. At the same time, never
+    // auto-cable or re-address hundreds of nodes in a plan that cannot build:
+    // that can inflate the topology, consume memory, and still leave the size
+    // blocker. Restrict oversized plans to local credential completion.
+    final overLimit =
+        ValidatorService.isPacketTracerTarget(target) &&
+        intent.nodes.length > ValidatorService.packetTracerMaxDevices;
+    if (overLimit) {
+      final changes = <String>[];
+      final fixes = <RepairFix>[];
+      final repaired = intent.copyWith(
+        nodes: _repairAccountRows(intent, changes, fixes),
+        security: _repairSecurity(intent, changes, fixes),
+      );
+      return PlanRepair(
+        plan: repaired,
+        changes: changes,
+        fixes: fixes,
+        remaining: ValidatorService.validate(
+          repaired,
+          target: target,
+        ).where((issue) => issue.blocks).toList(),
+      );
+    }
+
     var nodes = [...intent.nodes];
     var links = [...intent.links];
     var addressing = [...intent.addressing];
     final changes = <String>[];
     final fixes = <RepairFix>[];
+    // Per-finding cards each apply ONE class of fix: a kind outside the set
+    // stands down entirely, so a single-kind "Apply" tap can never drag the
+    // other repairs along with it. Null (or empty) means every pass runs -
+    // the whole-lab "fix the plan" reading.
+    bool allowed(String kind) =>
+        only == null || only.isEmpty || only.contains(kind);
 
     // 1. One address per interface: a second row on an interface is a parse
     //    artefact, never a second address a router can hold.
     final slots = <String>{};
+    final dedupeAddresses = allowed('duplicate_interface_address');
     addressing = addressing.where((a) {
       final key = '${a.node.toLowerCase()}|${a.iface.toLowerCase()}';
-      if (slots.add(key)) return true;
+      if (!dedupeAddresses || slots.add(key)) return true;
       changes.add(
         'removed the second address (${a.ipCidr}) from ${a.node} ${a.iface}',
       );
@@ -129,6 +207,7 @@ class PlanRepairService {
         ..add(l.b);
     }
     for (final node in nodes) {
+      if (!allowed('uncabled_device')) break;
       if (linked.contains(node.name)) continue;
       final uplink = _cableablePort(node, nodes, links);
       if (uplink == null) continue;
@@ -159,9 +238,10 @@ class PlanRepairService {
     //     it is a parse artefact - and the interface only holds one, so the
     //     second cable is dropped between the plan and the .pkt. Keep the
     //     first claim and move the rest to a free port on the same device.
+    final sharedPortsAllowed = allowed('shared_port');
     final claimed = <String, Set<String>>{};
     final rewired = <NetLink>[];
-    for (final link in links) {
+    for (final link in sharedPortsAllowed ? links : const <NetLink>[]) {
       var current = link;
       for (final end in [
         MapEntry(current.a, current.aIf),
@@ -174,7 +254,9 @@ class PlanRepairService {
         for (final n in nodes) {
           if (n.name == end.key) node = n;
         }
-        final free = node == null ? null : _freePortOn(node, ports, links: links);
+        final free = node == null
+            ? null
+            : _freePortOn(node, ports, links: links);
         if (free == null) break; // nowhere to move it; leave the finding
         ports.add(free.toLowerCase());
         final moved = _withPort(current, end.key, free) ?? current;
@@ -199,7 +281,11 @@ class PlanRepairService {
     // 2c. A switch cannot hold more cables than it has ports. Move the
     //     overflow to a switch that does have room, and re-address whatever
     //     moved onto the LAN it now sits on.
-    for (final node in nodes.where((n) => n.type == 'switch')) {
+    final overflowAllowed =
+        allowed('switch_overflow') || allowed('stale_address_after_move');
+    for (final node in nodes.where(
+      (n) => n.type == 'switch' && overflowAllowed,
+    )) {
       final capacity = NetworkIntent.switchPortCapacity(node.model);
       final mine = [
         for (var i = 0; i < links.length; i++)
@@ -248,7 +334,8 @@ class PlanRepairService {
           (a) => a.node.toLowerCase() == peer.toLowerCase(),
         );
         final subnet = _lanSubnetFor(peer, nodes, links, addressing);
-        if (stale.isNotEmpty && subnet != null &&
+        if (stale.isNotEmpty &&
+            subnet != null &&
             !_inSubnet(stale.first.ipCidr, subnet)) {
           addressing = [
             for (final a in addressing)
@@ -272,12 +359,15 @@ class PlanRepairService {
 
     // 3. Every device that needs Desktop > IP Configuration gets an address
     //    on the LAN it is plugged into.
+    final ipConfigAllowed = allowed('missing_ip_config');
     final used = <String>{
       for (final a in addressing)
         if (_ip(a.ipCidr).isNotEmpty) _ip(a.ipCidr),
     };
     for (final node in nodes) {
-      if (!(deviceKindOf(node.type)?.ipConfig ?? false)) continue;
+      if (!ipConfigAllowed || !(deviceKindOf(node.type)?.ipConfig ?? false)) {
+        continue;
+      }
       final rows = [
         for (final a in addressing)
           if (a.node.toLowerCase() == node.name.toLowerCase()) a,
@@ -318,14 +408,13 @@ class PlanRepairService {
     // 4. One address, one interface: the later holder moves. This runs LAST,
     //    after the passes above have finished adding addresses.
     final taken = <String>{};
+    final moveDuplicates = allowed('duplicate_lan_address');
     for (var i = 0; i < addressing.length; i++) {
       final a = addressing[i];
       final ip = _ip(a.ipCidr);
-      if (_toInt(ip) == null) continue;
+      if (!moveDuplicates || _toInt(ip) == null) continue;
       if (taken.add(ip)) continue;
-      final isRouter = nodes.any(
-        (n) => n.name == a.node && n.type == 'router',
-      );
+      final isRouter = nodes.any((n) => n.name == a.node && n.type == 'router');
       final moved = _freeAddress(a, taken, router: isRouter);
       if (moved == null) continue;
       addressing[i] = InterfaceAddr(
@@ -349,17 +438,22 @@ class PlanRepairService {
     }
 
     final repaired = intent.copyWith(
-      nodes: _repairAccountRows(intent, changes, fixes),
+      nodes: allowed('account_row_incomplete')
+          ? _repairAccountRows(intent, changes, fixes)
+          : intent.nodes,
       links: links,
       addressing: addressing,
-      security: _repairSecurity(intent, changes, fixes),
+      security: allowed('aaa_account_missing') || allowed('ipsec_psk_missing')
+          ? _repairSecurity(intent, changes, fixes)
+          : intent.security,
     );
     // The same gate the build card uses (`ValidationIssue.blocks`), so this
     // pass can never call a plan clean when the card still refuses it - or
     // report a finding as blocking when the build handles it itself.
-    final remaining = ValidatorService.validate(repaired, target: target)
-        .where((i) => i.blocks)
-        .toList();
+    final remaining = ValidatorService.validate(
+      repaired,
+      target: target,
+    ).where((i) => i.blocks).toList();
     return PlanRepair(
       plan: repaired,
       changes: changes,
@@ -432,7 +526,11 @@ class PlanRepairService {
           name: node.name,
           type: node.type,
           model: node.model,
+          exactModel: node.exactModel,
+          modules: node.modules,
+          variantKey: node.variantKey,
           mgmtIp: node.mgmtIp,
+          siteId: node.siteId,
           services: node.services,
           serviceRules: rebuilt,
         ),
@@ -457,7 +555,7 @@ class PlanRepairService {
   /// These two findings used to be a dead end. "Fix the plan" repaired cables
   /// and addresses but not these, so the answer was "each one needs a choice
   /// only you can make" - and the choice it offered, 'Add one - for example
-  /// "AAA client name admin password 123"', did NOTHING when typed: no phrase
+  /// "username admin password 123"', did NOTHING when typed: no phrase
   /// in the parser turns that sentence into an account. The user pressed Fix
   /// again, and again, and the plan never changed.
   ///
@@ -500,10 +598,9 @@ class PlanRepairService {
         fixes.add(
           const RepairFix(
             'aaa_account_missing',
-            'The AAA server holds no account, so no login can be verified: '
-                'write a placeholder one and say so, rather than leaving a '
-                'finding that only a sentence the parser does not read can '
-                'clear.',
+            'The AAA server has no login yet: write a placeholder account '
+                'and say so, rather than leaving a finding that only a '
+                'sentence the parser does not read can clear.',
           ),
         );
       }
@@ -557,7 +654,9 @@ class PlanRepairService {
     for (final router in nodes.where((n) => n.type == 'router')) {
       if (router.name == node.name) continue;
       final used = _usedPorts(router.name, links);
-      final prefix = _gigRouters.contains(router.model?.trim() ?? '') ? 'g' : 'f';
+      final prefix = _gigRouters.contains(router.model?.trim() ?? '')
+          ? 'g'
+          : 'f';
       for (var port = 0; port <= 3; port++) {
         final name = '${prefix}0/$port';
         if (!used.contains(name)) return (router.name, name);
@@ -583,6 +682,7 @@ class PlanRepairService {
     String port, {
     String? toDevice,
   }) {
+    if (link.exactPorts) return null;
     final name = toDevice ?? device;
     if (link.a == device) {
       return NetLink(
@@ -591,6 +691,7 @@ class PlanRepairService {
         b: link.b,
         bIf: link.bIf,
         cable: link.cable,
+        exactPorts: link.exactPorts,
         dce: link.dce,
       );
     }
@@ -601,6 +702,7 @@ class PlanRepairService {
         b: name,
         bIf: port,
         cable: link.cable,
+        exactPorts: link.exactPorts,
         dce: link.dce,
       );
     }
@@ -619,8 +721,7 @@ class PlanRepairService {
     final claimed = {
       for (final p in taken) p.toLowerCase(),
       for (final l in links)
-        if (_portOn(l, node.name) != null)
-          _portOn(l, node.name)!.toLowerCase(),
+        if (_portOn(l, node.name) != null) _portOn(l, node.name)!.toLowerCase(),
     };
     bool free(String p) => p.isNotEmpty && !claimed.contains(p.toLowerCase());
     if (node.type == 'switch') {
@@ -720,7 +821,10 @@ class PlanRepairService {
         if (other.a != peer && other.b != peer) continue;
         final otherName = other.a == peer ? other.b : other.a;
         if (typeOf(otherName) != 'router') continue;
-        final cidr = addressOn(otherName, other.a == peer ? other.bIf : other.aIf);
+        final cidr = addressOn(
+          otherName,
+          other.a == peer ? other.bIf : other.aIf,
+        );
         if (cidr != null && _ip(cidr) != '0.0.0.0') return cidr;
       }
     }

@@ -1,7 +1,14 @@
 // The engine's own style list is the one source of truth for what a drawing
 // is called: [LayoutRequest.allStyles] aliases it so a style the gallery
 // offers is always a style the note reader accepts back.
-import 'layout_engine.dart' show kLayoutStyles;
+import '../models/network_intent.dart';
+import 'layout_engine.dart'
+    show
+        LayoutSnapshot,
+        LayoutZone,
+        computeLayoutSnapshot,
+        kLayoutStyles,
+        resolveSideNames;
 
 /// One group of devices sent to one edge.
 ///
@@ -23,7 +30,8 @@ class LayoutZoneRequest {
   bool get isEmpty => kinds.isEmpty && names.isEmpty;
 
   @override
-  String toString() => 'LayoutZoneRequest(${kinds.join('+')}|'
+  String toString() =>
+      'LayoutZoneRequest(${kinds.join('+')}|'
       '${names.join('+')}|$edge)';
 }
 
@@ -112,6 +120,10 @@ class LayoutRequest {
     'ring',
     'radial',
     'circle',
+    'spine-leaf',
+    'hub-spoke',
+    'zones',
+    'mesh',
     'grid',
   ];
 
@@ -197,6 +209,16 @@ class LayoutRequest {
       'radial' => 'radial - the core in the middle, endpoints outside',
       'circle' => 'one circle - every device on a single ring',
       'grid' => 'an even grid - a box of devices, topology ignored',
+      'spine-leaf' =>
+        'spine-leaf - spines across the top, leaves below, the data-center '
+            'fabric',
+      'hub-spoke' =>
+        'hub-spoke - the WAN hub up top, each branch a column beneath it',
+      'zones' =>
+        'zones - outside, firewalls, DMZ and inside, each its own block',
+      'mesh' =>
+        'mesh - the meshed core at the centre, switches around it, endpoints '
+            'outside',
       _ => 'site trees - every device under the one it connects to',
     };
   }
@@ -222,6 +244,15 @@ class LayoutRequest {
     'radial' => 'radial - the core in the middle, endpoints outside',
     'circle' => 'one circle - every device on a single ring',
     'grid' => 'an even grid - a box of devices, topology ignored',
+    'spine-leaf' =>
+      'spine-leaf - spines across the top, leaves below, the data-center '
+          'fabric',
+    'hub-spoke' =>
+      'hub-spoke - the WAN hub up top, each branch a column beneath it',
+    'zones' => 'zones - outside, firewalls, DMZ and inside, each its own block',
+    'mesh' =>
+      'mesh - the meshed core at the centre, switches around it, endpoints '
+          'outside',
     _ => 'site trees - every device under the one it connects to',
   };
 
@@ -240,6 +271,10 @@ class LayoutRequest {
     'radial' => 'Draw it as rings around the core',
     'circle' => 'Put every device in one circle',
     'grid' => 'Lay it out as an even grid',
+    'spine-leaf' => 'Draw it as a spine-leaf fabric',
+    'hub-spoke' => 'Draw it as a WAN hub with branches',
+    'zones' => 'Draw it as security zones',
+    'mesh' => 'Draw it as a meshed core',
     _ => 'Draw it as site trees',
   };
 
@@ -282,6 +317,7 @@ class LayoutRequest {
     r'close\s+together|zoom(?:ed)?\s*out|bunch\w*\s+(?:them\s+)?together)\b',
     caseSensitive: false,
   );
+
   /// Note the absence of a bare "apart" or "bigger": both read as distance in
   /// ordinary sentences ("2 subnets apart", "a bigger subnet") and used to
   /// turn networking talk into a drawing request. The phrases a person uses
@@ -338,6 +374,38 @@ class LayoutRequest {
   static final RegExp _namedCampus = RegExp(
     r'\b(campus|two-?\s?tier|three-?\s?tier|multi-?\s?tier|'
     r'distribution\s+(?:layer|switches?))\b',
+    caseSensitive: false,
+  );
+  static final RegExp _campusLayoutCue = RegExp(
+    r'^(?:campus|two-?\s*tier|three-?\s*tier)(?:[.!?])?$|'
+    r'\b(?:draw|redraw|drawing|diagram|layout|arrange|rearrange)\b|'
+    r'\bmake\s+it\s+(?:an?\s+)?(?:campus|two-?\s*tier|three-?\s*tier)\b',
+    caseSensitive: false,
+  );
+  // The universal designs. Each stays narrow enough that an ordinary
+  // networking sentence cannot trip it: "mesh wifi" is a build brief, and
+  // "hub and spoke" stays with `star` (pinned by test), so the WAN map is
+  // reached through its own words.
+  static final RegExp _namedSpineLeaf = RegExp(
+    r'\b(spine-?\s?leaf|leaf-?\s?spine|spines?\s+and\s+leaf|'
+    r'data-?\s?cent(?:er|re)\s+(?:fabric|layout|drawing|design))\b',
+    caseSensitive: false,
+  );
+  static final RegExp _namedHubSpoke = RegExp(
+    r'\b(hub-?\s?spoke\s+(?:wan|map|layout|drawing)|'
+    r'wan\s+(?:map|hub|layout|drawing)|isp\s+(?:map|layout|drawing)|'
+    r'branch\s+(?:map|layout)|hub\s+router\s+(?:up\s+)?top)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _namedZones = RegExp(
+    r'\b(security\s+zones?|zone-?\s?based\s+(?:layout|drawing)|'
+    r'dmz\s+(?:layout|drawing)|outside\s+and\s+dmz|inside\s+and\s+dmz|'
+    r'dmz\s+and\s+inside)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _namedMesh = RegExp(
+    r'\b(full\s+mesh|meshed\s+core|mesh\s+(?:topology|core|layout|drawing)|'
+    r'meshed\s+(?:core|network))\b',
     caseSensitive: false,
   );
   static final RegExp _namedStar = RegExp(
@@ -425,7 +493,7 @@ class LayoutRequest {
   /// servers on one side not near the PCs" the PCs are what the servers are
   /// being moved AWAY from, so everything from this word on is context, not
   /// instructions.
-static final RegExp _separation = RegExp(
+  static final RegExp _separation = RegExp(
     r'\b(?:from|off|near)\b',
     caseSensitive: false,
   );
@@ -508,10 +576,7 @@ static final RegExp _separation = RegExp(
   /// between devices" - the two most ordinary ways to ask for a redraw - were
   /// thrown away before anything looked at them. Only a vague turn falls
   /// through to the topic-and-change gate and the blind cycle.
-  static LayoutRequest? read(
-    String text, {
-    String currentStyle = 'tree',
-  }) {
+  static LayoutRequest? read(String text, {String currentStyle = 'tree'}) {
     final t = text.trim().toLowerCase();
     if (t.isEmpty) return null;
     if (_deviceAddition.hasMatch(t)) return null;
@@ -534,8 +599,16 @@ static final RegExp _separation = RegExp(
       named = 'layered';
     } else if (_namedBackbone.hasMatch(t)) {
       named = 'backbone';
-    } else if (_namedCampus.hasMatch(t)) {
+    } else if (_namedCampus.hasMatch(t) && _campusLayoutCue.hasMatch(t)) {
       named = 'campus';
+    } else if (_namedSpineLeaf.hasMatch(t)) {
+      named = 'spine-leaf';
+    } else if (_namedHubSpoke.hasMatch(t)) {
+      named = 'hub-spoke';
+    } else if (_namedZones.hasMatch(t)) {
+      named = 'zones';
+    } else if (_namedMesh.hasMatch(t)) {
+      named = 'mesh';
     } else if (_namedStar.hasMatch(t)) {
       named = 'star';
     } else if (_namedRing.hasMatch(t)) {
@@ -561,11 +634,7 @@ static final RegExp _separation = RegExp(
     // together" for a request about rows.
     if (named == null && columns != null) named = 'rows';
     if (named != null) {
-      return LayoutRequest(
-        style: named,
-        explicitStyle: true,
-        columns: columns,
-      );
+      return LayoutRequest(style: named, explicitStyle: true, columns: columns);
     }
 
     // Nothing named and nothing else to go on: the request is "not this one".
@@ -638,14 +707,16 @@ static final RegExp _separation = RegExp(
         final upper = m.group(0)!.toUpperCase();
         if (!names.contains(upper)) names.add(upper);
       }
-      parts.add((kinds: _kindsIn(scope), names: names, edge: _rawEdgeIn(clause)));
+      parts.add((
+        kinds: _kindsIn(scope),
+        names: names,
+        edge: _rawEdgeIn(clause),
+      ));
     }
     if (parts.isEmpty) return null;
 
     final zoned = _assembleZones(parts);
-    final guessed = zoned.every(
-      (z) => z.kinds.isEmpty && z.names.isEmpty,
-    );
+    final guessed = zoned.every((z) => z.kinds.isEmpty && z.names.isEmpty);
     if (guessed) {
       return LayoutRequest(
         style: 'grouped',
@@ -659,11 +730,7 @@ static final RegExp _separation = RegExp(
         guessedSide: true,
       );
     }
-    return LayoutRequest(
-      style: 'grouped',
-      explicitStyle: true,
-      zones: zoned,
-    );
+    return LayoutRequest(style: 'grouped', explicitStyle: true, zones: zoned);
   }
 
   /// Turn per-clause destinations into zones.
@@ -759,7 +826,8 @@ static final RegExp _separation = RegExp(
     if (direct != null) return direct;
     for (final suffix in const <String>['es', 's']) {
       if (word.length > suffix.length && word.endsWith(suffix)) {
-        final hit = _kindAliases[word.substring(0, word.length - suffix.length)];
+        final hit =
+            _kindAliases[word.substring(0, word.length - suffix.length)];
         if (hit != null) return hit;
       }
     }
@@ -781,10 +849,12 @@ static final RegExp _separation = RegExp(
   }
 
   /// The drawing a file's note says it was built with ("layout: wide"), so a
-  /// vague request after a restart still changes something.
+  /// vague request after a restart still changes something. Hyphenated style
+  /// names ("layout: spine-leaf") read back whole - a `[a-z]+` there silently
+  /// reverted every hyphenated drawing to the default on the next build.
   static String styleFromNote(String note) {
     final match = RegExp(
-      r'layout:\s*([a-z]+)',
+      r'layout:\s*([a-z][a-z-]*)',
       caseSensitive: false,
     ).firstMatch(note);
     final style = match?.group(1)?.toLowerCase() ?? '';
@@ -808,10 +878,10 @@ static final RegExp _separation = RegExp(
 
   /// The edge a note parked its column at ("edge: right").
   static String sideEdgeFromNote(String note) =>
-      RegExp(r'edge:\s*(left|right)', caseSensitive: false)
-              .firstMatch(note)
-              ?.group(1)
-              ?.toLowerCase() ??
+      RegExp(
+        r'edge:\s*(left|right)',
+        caseSensitive: false,
+      ).firstMatch(note)?.group(1)?.toLowerCase() ??
       'left';
 
   /// The note a chosen drawing is stamped as, read back by all three readers
@@ -832,11 +902,7 @@ static final RegExp _separation = RegExp(
     if (zones.isNotEmpty) {
       parts.add(
         'zones=${[
-          for (final zone in zones)
-            '${[
-              for (final kind in zone.kinds) 'kind:$kind',
-              for (final name in zone.names) 'name:$name',
-            ].join(',')}@${zone.edge}',
+          for (final zone in zones) '${[for (final kind in zone.kinds) 'kind:$kind', for (final name in zone.names) 'name:$name'].join(',')}@${zone.edge}',
         ].join('|')}',
       );
     } else if (sideKinds.isNotEmpty || sideNames.isNotEmpty) {
@@ -884,5 +950,39 @@ static final RegExp _separation = RegExp(
       }
     }
     return out;
+  }
+
+  /// The exact drawing preview represented by a plan's saved layout note.
+  ///
+  /// The review screen and the gallery use the same layout engine as the
+  /// Packet Tracer adapter. Keeping this conversion beside the note reader
+  /// prevents saved grouped layouts from being previewed as the default tree.
+  static LayoutSnapshot? previewFromNotes(NetworkIntent intent) {
+    for (final note in intent.notes) {
+      final style = styleFromNote(note);
+      if (style.isEmpty) continue;
+      final zones = <LayoutZone>[
+        for (final zone in zonesFromNote(note))
+          LayoutZone(
+            resolveSideNames(intent, kinds: zone.kinds, names: zone.names),
+            edge: zone.edge,
+          ),
+      ].where((zone) => zone.side.isNotEmpty).toList();
+      final side = zones.isEmpty
+          ? resolveSideNames(
+              intent,
+              kinds: sideKindsFromNote(note),
+              names: sideNamesFromNote(note),
+            )
+          : const <String>[];
+      return computeLayoutSnapshot(
+        intent,
+        style: style,
+        side: side,
+        sideEdge: sideEdgeFromNote(note),
+        zones: zones,
+      );
+    }
+    return null;
   }
 }

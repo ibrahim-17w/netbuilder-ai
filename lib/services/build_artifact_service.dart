@@ -6,7 +6,9 @@ import 'adapters/cisco_adapter.dart';
 import 'adapters/gns3_adapter.dart';
 import 'adapters/packet_tracer_adapter.dart';
 import 'adapters/terraform_adapter.dart';
+import 'conversation_titles.dart';
 import 'secret_vault.dart';
+import 'stored_privacy.dart';
 
 /// The in-memory representation needed to reopen a saved build.
 ///
@@ -56,7 +58,16 @@ class BuildArtifactService {
       Map<String, dynamic>.from(decoded),
       secrets,
     );
-    return _restoreFromJson(record, merged);
+    final restored = _restoreFromJson(record, merged);
+    final intent = NetworkIntent.recoverRedactedSecrets(
+      restored.intent,
+      secrets['brief'] ?? '',
+    );
+    return RestoredBuild(
+      record: record,
+      intent: intent,
+      configText: renderLocal(intent, record.target),
+    );
   }
 
   static RestoredBuild _restoreFromJson(BuildRecord record, dynamic decoded) {
@@ -104,6 +115,17 @@ class BuildArtifactService {
     }
   }
 
+  /// Portable configuration output. Redact GNS3's data/configuration strings
+  /// before encoding them, never by matching credentials in serialized JSON.
+  static String renderLocalRedacted(NetworkIntent intent, String target) {
+    if (target.trim().toLowerCase() == 'gns3') {
+      return const JsonEncoder.withIndent(
+        '  ',
+      ).convert(StoredPrivacy.redact(Gns3Adapter.projectPayload(intent)));
+    }
+    return NetworkIntent.redactSecrets(renderLocal(intent, target));
+  }
+
   /// A human-meaningful .pkt file name for [plan]: content words from the
   /// brief ("small office with OSPF" saves as `small-office-ospf.pkt`),
   /// because in chat builds [plan]'s projectName is the CONVERSATION key
@@ -119,7 +141,19 @@ class BuildArtifactService {
     String brief = '',
     required Set<String> taken,
   }) {
-    var source = _briefWords(brief);
+    // A NAME THE USER GAVE WINS over both the conversation key and the
+    // descriptive words: a lab asked for as "named release-validation" must
+    // arrive as release-validation.pkt, findable by the name it was asked for.
+    var source = ConversationTitles.requestedNetworkName(brief) ?? '';
+    if (source.isEmpty) {
+      final project = plan.projectName.trim();
+      if (project.isNotEmpty &&
+          project.toLowerCase() != 'chat' &&
+          !_isGenericName(project)) {
+        source = project;
+      }
+    }
+    if (source.isEmpty) source = _briefWords(brief);
     if (source.isEmpty) {
       source = plan.projectName.trim();
       if (_isGenericName(source)) {
@@ -160,10 +194,42 @@ class BuildArtifactService {
   /// at four, so a brief becomes at most four dashes of name.
   static String _briefWords(String brief) {
     const stopwords = {
-      'the', 'a', 'an', 'and', 'or', 'with', 'for', 'of', 'in', 'on', 'at',
-      'to', 'from', 'plus', 'also', 'that', 'this', 'lab', 'network',
-      'build', 'make', 'create', 'plan', 'set', 'up', 'please', 'give',
-      'me', 'i', 'want', 'need', 'have', 'has', 'use', 'using', 'some',
+      'the',
+      'a',
+      'an',
+      'and',
+      'or',
+      'with',
+      'for',
+      'of',
+      'in',
+      'on',
+      'at',
+      'to',
+      'from',
+      'plus',
+      'also',
+      'that',
+      'this',
+      'lab',
+      'network',
+      'build',
+      'make',
+      'create',
+      'plan',
+      'set',
+      'up',
+      'please',
+      'give',
+      'me',
+      'i',
+      'want',
+      'need',
+      'have',
+      'has',
+      'use',
+      'using',
+      'some',
     };
     final words = brief
         .toLowerCase()

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import 'ai_provider.dart';
+import 'context_budget.dart';
 import 'generation_control.dart';
 import 'tool_loop.dart';
 import 'tool_protocol.dart';
@@ -39,6 +40,8 @@ class ToolRuntime {
 
   /// The capture the tools should be answered from (a server-side path).
   String capturePath;
+  int? runtimeWindowTokens;
+  int? outputReserveTokens;
 
   ToolRuntime({
     required this.config,
@@ -102,9 +105,7 @@ class ToolRuntime {
     }
     try {
       final uri = Uri.parse('$base/tools/list');
-      final response = await client
-          .get(uri)
-          .timeout(StreamDeadlines.discovery);
+      final response = await client.get(uri).timeout(StreamDeadlines.discovery);
       if (response.statusCode != 200) {
         _tools = const [];
         return false;
@@ -181,6 +182,14 @@ class ToolRuntime {
     Future<void>? abortTrigger,
     bool Function()? abortProbe,
   }) async {
+    if (runtimeWindowTokens case final window?) {
+      ContextBudget.requirePayloadFits(
+        messages: messages,
+        windowTokens: window,
+        outputReserve: outputReserveTokens,
+        tools: declarations(),
+      );
+    }
     final system = _systemText(messages);
     final response = isGemini
         ? await _post(
@@ -194,6 +203,8 @@ class ToolRuntime {
             },
             body: {
               'contents': _geminiContents(messages),
+              if (outputReserveTokens != null)
+                'generationConfig': {'maxOutputTokens': outputReserveTokens},
               // Gemini takes the system prompt out of band, not as a turn.
               if (system.isNotEmpty)
                 'systemInstruction': {
@@ -212,6 +223,8 @@ class ToolRuntime {
             headers: _openAiHeaders(),
             body: {
               'model': config.model,
+              if (outputReserveTokens != null)
+                'max_tokens': outputReserveTokens,
               'messages': messages,
               'tools': declarations(),
             },
@@ -221,12 +234,14 @@ class ToolRuntime {
           );
 
     if (response.statusCode != 200) {
-      throw Exception(AiErrors.describe(
-        status: response.statusCode,
-        body: response.body,
-        model: config.model,
-        baseUrl: config.effectiveBaseUrl(),
-      ));
+      throw Exception(
+        AiErrors.describe(
+          status: response.statusCode,
+          body: response.body,
+          model: config.model,
+          baseUrl: config.effectiveBaseUrl(),
+        ),
+      );
     }
     return jsonDecode(response.body);
   }
@@ -259,7 +274,9 @@ class ToolRuntime {
     if (decoded is Map && decoded['ok'] == false) {
       throw Exception(decoded['error']?.toString() ?? 'tool failed');
     }
-    if (decoded is Map && decoded.containsKey('result')) return decoded['result'];
+    if (decoded is Map && decoded.containsKey('result')) {
+      return decoded['result'];
+    }
     return decoded;
   }
 
@@ -374,11 +391,15 @@ class ToolRuntime {
   /// told it had been shown a picture and could see nothing.
   static List<Map<String, dynamic>> _geminiParts(Object? content) {
     if (content is String) {
-      return [if (content.isNotEmpty) {'text': content}];
+      return [
+        if (content.isNotEmpty) {'text': content},
+      ];
     }
     if (content is! List) {
       final text = content?.toString() ?? '';
-      return [if (text.isNotEmpty) {'text': text}];
+      return [
+        if (text.isNotEmpty) {'text': text},
+      ];
     }
     final parts = <Map<String, dynamic>>[];
     for (final part in content) {
@@ -420,7 +441,9 @@ class ToolRuntime {
 
   static Map<String, dynamic> _decodeObject(Object? raw) {
     final value = _decodeAny(raw);
-    return value is Map ? Map<String, dynamic>.from(value) : <String, dynamic>{};
+    return value is Map
+        ? Map<String, dynamic>.from(value)
+        : <String, dynamic>{};
   }
 
   static Object? _decodeAny(Object? raw) {

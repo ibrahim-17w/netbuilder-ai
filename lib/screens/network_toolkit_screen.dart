@@ -1,13 +1,18 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/network_intent.dart';
 import '../services/adapters/cisco_adapter.dart';
 import '../services/adapters/gns3_adapter.dart';
 import '../services/adapters/packet_tracer_adapter.dart';
 import '../services/adapters/terraform_adapter.dart';
+import '../services/address_table.dart';
 import '../services/diagnostics_service.dart';
+import '../services/human_language.dart';
+import '../services/ipv6_tools.dart';
 import '../services/network_math.dart';
 import '../services/network_tools.dart';
 import '../services/validator_service.dart';
@@ -22,6 +27,7 @@ import '../widgets/app_dialogs.dart';
 /// first.
 enum ToolkitSection {
   subnet,
+  ipv6,
   vlsm,
   summarize,
   addressing,
@@ -32,6 +38,7 @@ enum ToolkitSection {
 
   String get title => switch (this) {
     ToolkitSection.subnet => 'Subnet calculator',
+    ToolkitSection.ipv6 => 'IPv6 inspector',
     ToolkitSection.vlsm => 'VLSM and splitting',
     ToolkitSection.summarize => 'Summarization and ranges',
     ToolkitSection.addressing => 'Address plan checks',
@@ -44,6 +51,9 @@ enum ToolkitSection {
   String get blurb => switch (this) {
     ToolkitSection.subnet =>
       'Network, mask, wildcard, host range, scope and the binary view.',
+    ToolkitSection.ipv6 =>
+      'Canonical form, address type, EUI-64 from a MAC, solicited-node '
+          'multicast and prefix sizes.',
     ToolkitSection.vlsm =>
       'Allocate a block by host counts, or carve it into equal subnets.',
     ToolkitSection.summarize =>
@@ -62,6 +72,7 @@ enum ToolkitSection {
 
   IconData get icon => switch (this) {
     ToolkitSection.subnet => Icons.calculate_outlined,
+    ToolkitSection.ipv6 => Icons.looks_6_outlined,
     ToolkitSection.vlsm => Icons.call_split,
     ToolkitSection.summarize => Icons.compress,
     ToolkitSection.addressing => Icons.rule_folder_outlined,
@@ -85,10 +96,16 @@ class NetworkToolkitScreen extends StatefulWidget {
   final ToolkitSection initialSection;
   final NetworkIntent? intent;
 
+  /// The existing plan-save path, when the host can version an edit. The
+  /// address table's edits go through it, so a table change is a versioned
+  /// plan edit like any other - never a side channel around history.
+  final FutureOr<void> Function(NetworkIntent)? onSavePlan;
+
   const NetworkToolkitScreen({
     super.key,
     this.initialSection = ToolkitSection.subnet,
     this.intent,
+    this.onSavePlan,
   });
 
   @override
@@ -97,6 +114,7 @@ class NetworkToolkitScreen extends StatefulWidget {
 
 class _NetworkToolkitScreenState extends State<NetworkToolkitScreen> {
   late ToolkitSection _section = widget.initialSection;
+  late NetworkIntent? _intent = widget.intent;
 
   /// The toolkit is opened *at* a section by the hub, so being handed a
   /// different one has to actually move it - a screen that ignores its own
@@ -104,6 +122,7 @@ class _NetworkToolkitScreenState extends State<NetworkToolkitScreen> {
   @override
   void didUpdateWidget(covariant NetworkToolkitScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.intent != widget.intent) _intent = widget.intent;
     if (oldWidget.initialSection != widget.initialSection) {
       setState(() => _section = widget.initialSection);
     }
@@ -234,12 +253,21 @@ class _NetworkToolkitScreenState extends State<NetworkToolkitScreen> {
   }
 
   Widget _sectionBody() {
-    final intent = widget.intent;
+    final intent = _intent;
     return switch (_section) {
       ToolkitSection.subnet => const _SubnetTool(),
+      ToolkitSection.ipv6 => const _Ipv6Tool(),
       ToolkitSection.vlsm => const _VlsmTool(),
       ToolkitSection.summarize => const _SummarizeTool(),
-      ToolkitSection.addressing => _AddressingTool(intent: intent),
+      ToolkitSection.addressing => _AddressingTool(
+        intent: intent,
+        onSavePlan: widget.onSavePlan == null
+            ? null
+            : (updated) async {
+                await widget.onSavePlan!(updated);
+                if (mounted) setState(() => _intent = updated);
+              },
+      ),
       ToolkitSection.acl => const _AclTool(),
       ToolkitSection.diagnostics => const _DiagnosticsTool(),
       ToolkitSection.local => const _LocalTool(),
@@ -378,7 +406,8 @@ class _ProbeLog extends StatelessWidget {
     return AppPanel(
       icon: Icons.checklist_rtl,
       title: 'Results',
-      subtitle: '${entries.length} probe(s) · newest first',
+      subtitle:
+          '${HumanLanguage.count(entries.length, 'probe')} · newest first',
       actions: [
         TextButton.icon(
           onPressed: () =>
@@ -615,6 +644,208 @@ class _SubnetToolState extends State<_SubnetTool> {
 
 // --- VLSM ------------------------------------------------------------------
 
+/// The IPv6 inspector: what an address is, what it is called in its shortest
+/// form, what a host with this MAC gets on this prefix, and how big a prefix
+/// is. Everything is arithmetic ([Ipv6Tools]); nothing here reaches the net.
+class _Ipv6Tool extends StatefulWidget {
+  const _Ipv6Tool();
+
+  @override
+  State<_Ipv6Tool> createState() => _Ipv6ToolState();
+}
+
+class _Ipv6ToolState extends State<_Ipv6Tool> {
+  final _address = TextEditingController(text: '2001:db8:1:2::1');
+  final _mac = TextEditingController();
+  final _prefix = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _address.addListener(_recompute);
+    _mac.addListener(_recompute);
+    _prefix.addListener(_recompute);
+  }
+
+  @override
+  void dispose() {
+    _address.dispose();
+    _mac.dispose();
+    _prefix.dispose();
+    super.dispose();
+  }
+
+  void _recompute() => setState(() {});
+
+  @override
+  Widget build(BuildContext context) {
+    final address = _address.text.trim();
+    final bytes = Ipv6Tools.parse(address);
+    final canonical = bytes == null ? null : Ipv6Tools.compress(address);
+    final kind = bytes == null ? null : Ipv6Tools.classify(address);
+    final mac = _mac.text.trim();
+    final hasMac = mac.isNotEmpty;
+    final eui64 = hasMac ? Ipv6Tools.eui64Address(mac, 'fe80::/64') : null;
+    final linkLocal = hasMac ? Ipv6Tools.linkLocalFromMac(mac) : null;
+    final onPrefix = hasMac && _prefix.text.trim().isNotEmpty
+        ? Ipv6Tools.eui64Address(mac, _prefix.text.trim())
+        : null;
+    final solicited = bytes == null ? null : Ipv6Tools.solicitedNode(address);
+    final prefixInfo = _prefix.text.trim().isEmpty
+        ? null
+        : Ipv6Tools.prefixInfo(_prefix.text.trim());
+    final prefixChildren = _prefix.text.trim().isEmpty
+        ? null
+        : Ipv6Tools.split(
+            _prefix.text.trim(),
+            (int.tryParse(_prefix.text.trim().split('/').last) ?? 0) + 16,
+            count: 4,
+          );
+
+    return _Section(
+      title: ToolkitSection.ipv6.title,
+      blurb: ToolkitSection.ipv6.blurb,
+      children: [
+        _Field(
+          label: 'IPv6 address',
+          controller: _address,
+          hint: '2001:db8::1 or fe80::1%12',
+          helper: 'Compressed, full, embedded IPv4 and zone forms all read.',
+          onChanged: (value) => _recompute(),
+        ),
+        Wrap(
+          spacing: AppTheme.s8,
+          runSpacing: AppTheme.s8,
+          children: [
+            for (final preset in const [
+              '2001:db8::1',
+              'fe80::1',
+              '::1',
+              '::ffff:192.168.1.1',
+              'fd00:ab:cd::7',
+              'ff02::1',
+            ])
+              ActionChip(
+                label: Text(preset),
+                onPressed: () {
+                  _address.text = preset;
+                  _recompute();
+                },
+              ),
+          ],
+        ),
+        const SizedBox(height: AppTheme.s8),
+        if (canonical == null)
+          _Result(
+            title: 'Not a valid IPv6 address',
+            body:
+                '"$address" did not parse. Expected something like '
+                '2001:db8::1.',
+            error: true,
+          )
+        else ...[
+          AppPanel(
+            icon: Icons.looks_6_outlined,
+            title: 'Address facts',
+            children: [
+              AppKeyValue(label: 'Canonical (RFC 5952)', value: canonical),
+              AppKeyValue(
+                label: 'Fully expanded',
+                value: Ipv6Tools.expand(address)!,
+              ),
+              AppKeyValue(label: 'Type', value: kind!),
+              AppKeyValue(label: 'Solicited-node multicast', value: solicited!),
+            ],
+          ),
+          AppPanel(
+            icon: Icons.settings_ethernet_outlined,
+            title: 'Prefix facts',
+            subtitle: 'Leave the prefix empty when only the address matters.',
+            children: [
+              _Field(
+                label: 'Prefix (CIDR)',
+                controller: _prefix,
+                hint: '2001:db8:1::/48',
+                helper: 'Size, first address and the first /64 children.',
+                onChanged: (value) => _recompute(),
+              ),
+              if (prefixInfo == null)
+                Text(
+                  _prefix.text.trim().isEmpty
+                      ? ''
+                      : '"${_prefix.text.trim()}" is not an IPv6 prefix.',
+                  style: TextStyle(
+                    color: AppPalette.danger(Theme.of(context).colorScheme),
+                  ),
+                )
+              else ...[
+                AppKeyValue(label: 'Network', value: prefixInfo['network']!),
+                AppKeyValue(label: 'Prefix', value: prefixInfo['prefix']!),
+                AppKeyValue(
+                  label: 'Host bits',
+                  value: prefixInfo['host bits']!,
+                ),
+                AppKeyValue(
+                  label: 'Total addresses',
+                  value: prefixInfo['total addresses']!,
+                ),
+                AppKeyValue(
+                  label: '/64 subnets inside',
+                  value: prefixInfo['/64 subnets']!,
+                ),
+                if (prefixChildren != null)
+                  AppKeyValue(
+                    label: 'First /64 children',
+                    value: prefixChildren.join('\n'),
+                  ),
+              ],
+            ],
+          ),
+          AppPanel(
+            icon: Icons.settings_input_antenna_outlined,
+            title: 'SLAAC from a MAC (EUI-64)',
+            subtitle:
+                'What a host self-assigns: the MAC spliced with ff:fe and the '
+                'universal bit flipped.',
+            children: [
+              _Field(
+                label: 'MAC address',
+                controller: _mac,
+                hint: '00:1a:2b:3c:4d:5e',
+                helper:
+                    'Shows the link-local, the solicited-node group and the '
+                    'address inside your prefix when it is a /64.',
+                onChanged: (value) => _recompute(),
+              ),
+              if (hasMac && eui64 == null)
+                Text(
+                  '"$mac" is not a 48-bit MAC.',
+                  style: TextStyle(
+                    color: AppPalette.danger(Theme.of(context).colorScheme),
+                  ),
+                )
+              else if (hasMac) ...[
+                AppKeyValue(label: 'Link-local (fe80::/64)', value: linkLocal!),
+                AppKeyValue(
+                  label: 'Solicited-node of the link-local',
+                  value: Ipv6Tools.solicitedNode(linkLocal)!,
+                ),
+                if (_prefix.text.trim().isNotEmpty)
+                  AppKeyValue(
+                    label: 'Inside ${_prefix.text.trim()}',
+                    value:
+                        onPrefix ??
+                        'the prefix is not a /64, so EUI-64 does not apply',
+                  ),
+              ],
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
 class _VlsmTool extends StatefulWidget {
   const _VlsmTool();
 
@@ -788,7 +1019,7 @@ class _VlsmToolState extends State<_VlsmTool> {
                 ? 'All ${used.length} sites fit in ${baseFacts['network']}/${baseFacts['prefix']}.\n'
                       'Unallocated space left: ${1 << (32 - (baseFacts['prefix'] as int))} - '
                       '${used.fold<int>(0, (sum, a) => sum + (1 << (32 - a.prefix)))} addresses.'
-                : '${_plan.length - used.length} site(s) do not fit. '
+                : '${HumanLanguage.count(_plan.length - used.length, 'site')} do not fit. '
                       'Use a bigger block, or split a requirement.',
             error: used.length != _plan.length,
           ),
@@ -796,7 +1027,8 @@ class _VlsmToolState extends State<_VlsmTool> {
             Padding(
               padding: const EdgeInsets.only(top: AppTheme.s12),
               child: Text(
-                '$wasted address(es) of ${baseFacts['totalAddresses']} stay '
+                '${HumanLanguage.count(wasted, 'address')} of '
+                '${baseFacts['totalAddresses']} stay '
                 'unused with this allocation order.',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
@@ -897,7 +1129,7 @@ class _SummarizeToolState extends State<_SummarizeTool> {
         _Result(
           title: range.isEmpty
               ? 'CIDRs'
-              : '${range.length} prefix(es) cover the range',
+              : '${HumanLanguage.count(range.length, 'prefix')} cover the range',
           body: range.join('\n'),
           error: range.isEmpty,
         ),
@@ -924,10 +1156,48 @@ class _SummarizeToolState extends State<_SummarizeTool> {
 
 // --- address plan checks ---------------------------------------------------
 
+/// Per-switch port utilization of the open plan: cables against the ports
+/// the switch model really has, so an overfilled design is visible in the
+/// same breath as the address checks.
+class _PortBudgetPanel extends StatelessWidget {
+  final NetworkIntent intent;
+
+  const _PortBudgetPanel({required this.intent});
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = NetworkTools.portBudget(intent);
+    if (rows.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final over = rows.where((r) => r['overCapacity'] == true).toList();
+    return AppPanel(
+      icon: Icons.settings_ethernet_outlined,
+      title: 'Port budget',
+      tone: over.isEmpty ? AppTone.success : AppTone.warning,
+      filled: over.isNotEmpty,
+      subtitle: over.isEmpty
+          ? 'Every switch is within the ports its model has.'
+          : '${over.length} switch(es) carry more cables than their model '
+                'has ports - the build would skip the extras.',
+      children: [
+        for (final r in rows)
+          AppKeyValue(
+            label:
+                '${r['name']} (${r['model']}${r['known'] == true ? '' : ', '
+                          'unknown model'})',
+            value: "${r['used']} of ${r['total']} ports used",
+          ),
+      ],
+    );
+  }
+}
+
 class _AddressingTool extends StatefulWidget {
   final NetworkIntent? intent;
+  final FutureOr<void> Function(NetworkIntent)? onSavePlan;
 
-  const _AddressingTool({this.intent});
+  const _AddressingTool({this.intent, this.onSavePlan});
 
   @override
   State<_AddressingTool> createState() => _AddressingToolState();
@@ -1000,6 +1270,11 @@ class _AddressingToolState extends State<_AddressingTool> {
                 'routing ${intent.routing}.',
           ),
           const SizedBox(height: AppTheme.s12),
+          _PortBudgetPanel(intent: intent),
+          const SizedBox(height: AppTheme.s12),
+          _AddressTablePanel(intent: intent, onSavePlan: widget.onSavePlan),
+          const SizedBox(height: AppTheme.s12),
+          const SizedBox(height: AppTheme.s12),
           _Result(
             title: duplicates.isEmpty
                 ? 'Duplicate addresses: none'
@@ -1037,10 +1312,10 @@ class _AddressingToolState extends State<_AddressingTool> {
           _Result(
             title: issues.isEmpty
                 ? 'Validator: clean'
-                : 'Validator: ${issues.length} finding(s)',
+                : 'Validator: ${HumanLanguage.count(issues.length, 'finding')}',
             body: [
               for (final issue in issues)
-                '[${issue.severity}] ${issue.message}',
+                HumanLanguage.finding(issue.severity, issue.message),
             ].join('\n'),
             error: issues.any((i) => i.severity == 'error'),
           ),
@@ -1059,7 +1334,7 @@ class _AddressingToolState extends State<_AddressingTool> {
         _Result(
           title: manualOverlaps.isEmpty
               ? 'No overlaps in this list'
-              : '${manualOverlaps.length} overlap(s) found',
+              : '${HumanLanguage.count(manualOverlaps.length, 'overlap')} found',
           body: manualOverlaps.isEmpty
               ? ''
               : [
@@ -1578,7 +1853,8 @@ class _ExporterTool extends StatelessWidget {
           ),
           _ExportTile(
             title: 'Terraform (AWS VPC)',
-            description: 'The cloud equivalent of the same topology.',
+            description:
+                'A minimal AWS VPC example; device topology and network policies require additional cloud resources.',
             icon: Icons.cloud_outlined,
             render: () => TerraformAdapter.renderAwsVpc(plan),
           ),
@@ -1671,6 +1947,255 @@ class _ExportTile extends StatelessWidget {
               label: const Text('Generate'),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+// --- project address table --------------------------------------------------
+
+/// The plan's addresses in one editable table: device, interface, IPv4,
+/// IPv6 and the VLAN a dot1Q sub-interface carries. Filter as you type,
+/// export the filtered rows as CSV, and edit an address in place - the edit
+/// goes through the host's plan-save path when one is wired, so history
+/// sees a versioned plan change and the validator re-runs on it.
+class _AddressTablePanel extends StatefulWidget {
+  final NetworkIntent intent;
+  final FutureOr<void> Function(NetworkIntent)? onSavePlan;
+
+  const _AddressTablePanel({required this.intent, this.onSavePlan});
+
+  @override
+  State<_AddressTablePanel> createState() => _AddressTablePanelState();
+}
+
+class _AddressTablePanelState extends State<_AddressTablePanel> {
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final all = AddressTable.rows(widget.intent);
+    final rows = AddressTable.filter(all, _query);
+    return Container(
+      padding: const EdgeInsets.all(AppTheme.s12),
+      decoration: BoxDecoration(
+        color: AppPalette.panelAlt(theme.colorScheme),
+        borderRadius: BorderRadius.circular(AppTheme.rMd),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  decoration: const InputDecoration(
+                    hintText: 'Filter: device, interface, address, VLAN',
+                    prefixIcon: Icon(Icons.search, size: 18),
+                    isDense: true,
+                  ),
+                  onChanged: (value) => setState(() => _query = value),
+                ),
+              ),
+              const SizedBox(width: AppTheme.s8),
+              OutlinedButton.icon(
+                onPressed: rows.isEmpty
+                    ? null
+                    : () async {
+                        final csv = AddressTable.toCsv(rows);
+                        await Clipboard.setData(ClipboardData(text: csv));
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              '${HumanLanguage.count(rows.length, 'row')} copied as CSV - paste '
+                              'into any spreadsheet.',
+                            ),
+                          ),
+                        );
+                      },
+                icon: const Icon(Icons.table_view, size: 17),
+                label: const Text('Copy CSV'),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppTheme.s8),
+          if (all.isEmpty)
+            Text(
+              'No addresses in this plan yet. Address the devices in the '
+              'brief ("PCs in 192.168.1.0/24 with gateway .1") and the table '
+              'fills.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            )
+          else if (rows.isEmpty)
+            Text(
+              'Nothing matches "$_query".',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            )
+          else
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: DataTable(
+                columnSpacing: AppTheme.s16,
+                headingRowHeight: 34,
+                dataRowMinHeight: 34,
+                dataRowMaxHeight: 40,
+                columns: const [
+                  DataColumn(label: Text('Device')),
+                  DataColumn(label: Text('Interface')),
+                  DataColumn(label: Text('IPv4')),
+                  DataColumn(label: Text('IPv6')),
+                  DataColumn(label: Text('VLAN')),
+                ],
+                rows: [
+                  for (final row in rows)
+                    DataRow(
+                      onSelectChanged: widget.onSavePlan == null
+                          ? null
+                          : (_) => _edit(row),
+                      cells: [
+                        DataCell(Text(row.device)),
+                        DataCell(Text(row.iface)),
+                        DataCell(Text(row.ipv4)),
+                        DataCell(
+                          Text(
+                            row.ipv6.isEmpty ? '-' : row.ipv6,
+                            style: TextStyle(
+                              color: row.ipv6.isEmpty
+                                  ? theme.colorScheme.onSurfaceVariant
+                                  : null,
+                            ),
+                          ),
+                        ),
+                        DataCell(
+                          Text(
+                            row.vlan.isEmpty ? '-' : row.vlan,
+                            style: TextStyle(
+                              color: row.vlan.isEmpty
+                                  ? theme.colorScheme.onSurfaceVariant
+                                  : null,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          if (all.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: AppTheme.s8),
+              child: Text(
+                widget.onSavePlan == null
+                    ? 'Open the toolkit from a project to save address edits.'
+                    : 'Tap a row to edit its addresses - the change is saved '
+                          'as a new plan version and re-validated.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _edit(AddressRow row) async {
+    final v4 = TextEditingController(text: row.ipv4);
+    final v6 = TextEditingController(text: row.ipv6);
+    String? v4Error;
+    String? v6Error;
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: Text('${row.device} ${row.iface}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: v4,
+                decoration: InputDecoration(
+                  labelText: 'IPv4 address/prefix',
+                  errorText: v4Error,
+                  hintText: '192.168.1.10/24',
+                ),
+                onChanged: (_) => setDialogState(() => v4Error = null),
+              ),
+              const SizedBox(height: AppTheme.s8),
+              TextField(
+                controller: v6,
+                decoration: InputDecoration(
+                  labelText: 'IPv6 address/prefix (optional)',
+                  errorText: v6Error,
+                  hintText: '2001:db8:1::10/64',
+                ),
+                onChanged: (_) => setDialogState(() => v6Error = null),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final v4Bad = AddressTable.validateAddress(
+                  v4.text,
+                  isV6: false,
+                );
+                final v6Bad = AddressTable.validateAddress(v6.text, isV6: true);
+                setDialogState(() {
+                  v4Error = v4Bad;
+                  v6Error = v6Bad;
+                });
+                if (v4Bad != null || v6Bad != null) return;
+                Navigator.of(dialogContext).pop(true);
+              },
+              child: const Text('Apply'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved != true) return;
+    final updated = AddressTable.applyEdit(
+      widget.intent,
+      row.device,
+      row.iface,
+      ipv4: v4.text,
+      ipv6: v6.text,
+    );
+    if (updated == null) return;
+    // The host must persist the edit before the displayed plan changes, so
+    // history, validation and the build gate all see the same saved plan.
+    try {
+      await widget.onSavePlan?.call(updated);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('The address change could not be saved.'),
+          ),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          widget.onSavePlan == null
+              ? '${row.device} ${row.iface} updated on the open plan.'
+              : '${row.device} ${row.iface} updated and saved as a new plan '
+                    'version.',
         ),
       ),
     );

@@ -37,15 +37,37 @@ class SkillCatalog {
     Skill(
       command: '/scan ',
       title: 'Read a .pkt',
-      detail: 'Decrypt and audit a Packet Tracer save offline - no '
+      detail:
+          'Decrypt and audit a Packet Tracer save offline - no '
           'Packet Tracer needed.',
       category: 'Packet Tracer: read',
       send: '/scan ',
     ),
     Skill(
+      command: '/cases',
+      title: 'Reopen a saved case',
+      detail:
+          'List saved Packet Tracer troubleshooting cases by name and '
+          'last-updated date; `/case <number>` binds this chat to both file '
+          'revisions.',
+      category: 'Packet Tracer: read',
+      send: '/cases',
+      sendNow: true,
+    ),
+    Skill(
+      command: '/troubleshoot dhcp vlan ',
+      title: 'Troubleshoot DHCP',
+      detail:
+          'Check VLAN trunks, relay and address pools in the selected '
+          'Packet Tracer save.',
+      category: 'Packet Tracer: read',
+      send: '/troubleshoot dhcp vlan ',
+    ),
+    Skill(
       command: '',
       title: 'Audit and fix a .pkt',
-      detail: 'Propose repairs for the capture on the table; each fix is '
+      detail:
+          'Propose repairs for the capture on the table; each fix is '
           'approved before anything changes.',
       category: 'Packet Tracer: read',
       send: 'fix the plan',
@@ -54,7 +76,8 @@ class SkillCatalog {
     Skill(
       command: '/build',
       title: 'Write a .pkt',
-      detail: 'Compile the current plan into a real, openable .pkt file - '
+      detail:
+          'Compile the current plan into a real, openable .pkt file - '
           'offline, with or without a key.',
       category: 'Packet Tracer: write',
       send: '/build',
@@ -63,7 +86,8 @@ class SkillCatalog {
     Skill(
       command: '',
       title: 'Edit the .pkt',
-      detail: 'Change a file this conversation built; a backup is kept '
+      detail:
+          'Change a file this conversation built; a backup is kept '
           'before anything is rewritten.',
       category: 'Packet Tracer: write',
       send: 'edit the file and ',
@@ -78,7 +102,8 @@ class SkillCatalog {
     Skill(
       command: '',
       title: 'Show the drawing',
-      detail: 'See the layout the plan would be built with, before it is '
+      detail:
+          'See the layout the plan would be built with, before it is '
           'built.',
       category: 'Packet Tracer: write',
       send: 'show the drawing',
@@ -95,7 +120,8 @@ class SkillCatalog {
     Skill(
       command: '/target packet-tracer',
       title: 'Drive the real Packet Tracer',
-      detail: 'Target the Packet Tracer window the autopilot clicks and '
+      detail:
+          'Target the Packet Tracer window the autopilot clicks and '
           'verifies.',
       category: 'Targets: GNS3, real gear, AWS',
       send: '/target packet-tracer',
@@ -104,7 +130,8 @@ class SkillCatalog {
     Skill(
       command: '/target cisco-ssh',
       title: 'Real Cisco gear over SSH',
-      detail: 'Target a real switch or router over SSH instead of a '
+      detail:
+          'Target a real switch or router over SSH instead of a '
           'simulator.',
       category: 'Targets: GNS3, real gear, AWS',
       send: '/target cisco-ssh',
@@ -122,7 +149,8 @@ class SkillCatalog {
     Skill(
       command: '',
       title: 'Which router / firewall should I use?',
-      detail: 'An offline recommendation with options, trade-offs and '
+      detail:
+          'An offline recommendation with options, trade-offs and '
           'reasons grounded in your numbers.',
       category: 'Design advice',
       send: 'what router should I use in this case?',
@@ -130,7 +158,8 @@ class SkillCatalog {
     Skill(
       command: '',
       title: 'Review my design',
-      detail: 'A layered review of the plan on the table: edge, '
+      detail:
+          'A layered review of the plan on the table: edge, '
           'addressing, services, security, wireless.',
       category: 'Design advice',
       send: 'review my design for a small office',
@@ -146,7 +175,8 @@ class SkillCatalog {
     Skill(
       command: '',
       title: 'Subnet facts',
-      detail: 'Broadcast, hosts, wildcard and network of any prefix - '
+      detail:
+          'Broadcast, hosts, wildcard and network of any prefix - '
           'computed, not recited.',
       category: 'Addressing',
       send: 'how many hosts does a /26 subnet support?',
@@ -177,7 +207,8 @@ class SkillCatalog {
     Skill(
       command: '',
       title: 'Explain a concept',
-      detail: 'VLANs, OSPF, DHCP, ACLs, STP and the rest of the corpus, '
+      detail:
+          'VLANs, OSPF, DHCP, ACLs, STP and the rest of the corpus, '
           'answered offline.',
       category: 'Learn',
       send: 'explain what a VLAN is',
@@ -210,7 +241,8 @@ class SkillCatalog {
     Skill(
       command: '/models',
       title: 'Detect available models',
-      detail: 'Ask the key which models it can use, and pick the '
+      detail:
+          'Ask the key which models it can use, and pick the '
           'recommendation.',
       category: 'App',
       send: '/models',
@@ -236,6 +268,27 @@ class SkillCatalog {
       detail: 'Where the .pkt engine runs, for phones or another machine.',
       category: 'App',
       send: '/pc ',
+    ),
+    // --- Networking help ------------------------------------------------------
+    // Listed last on purpose: the "/" menu shows the first eight matches, and
+    // the Packet Tracer skills above are the ones a returning user reaches
+    // for first.
+    Skill(
+      command: '/guide',
+      title: 'Show build instructions',
+      detail:
+          'Step-by-step guidance for the current plan without writing a file.',
+      category: 'Networking help',
+      send: '/guide',
+      sendNow: true,
+    ),
+    Skill(
+      command: '',
+      title: 'Explain a networking topic',
+      detail:
+          'Learn concepts and configuration steps without a topology or .pkt.',
+      category: 'Networking help',
+      send: 'Explain VLANs',
     ),
   ];
 

@@ -42,6 +42,7 @@ from __future__ import annotations
 import base64
 import json
 import hashlib
+import hmac
 import os
 import re
 import shutil
@@ -51,6 +52,7 @@ import threading
 import time
 import zipfile
 from dataclasses import dataclass, field
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 try:
@@ -62,6 +64,11 @@ try:
 except Exception as exc:  # sidecar still serves /health without RPA deps
     HAS_RPA = False
     RPA_IMPORT_ERROR = str(exc)
+
+try:
+    import path_guard
+except ImportError:  # pragma: no cover - package import fallback
+    from . import path_guard
 
 try:
     from learning_controller import SessionLearningController, StrategyStore
@@ -81,10 +88,34 @@ except ImportError:  # pragma: no cover - package import fallback
                                   normalize_signature, parse_promotion,
                                   promotion_ref, taxonomy_snapshot)
 try:
+    from redaction import redact_credentials
+except ImportError:  # pragma: no cover - package import fallback
+    from .redaction import redact_credentials
+
+try:
+    from catalog import (AP_MODELS, CLOUD_MODELS, DEVICE_PALETTE,
+                         FIREWALL_MODELS, IOT_MODELS, LAPTOP_MODELS,
+                         MODEM_MODELS, OFFLINE_ONLY_DEVICE_KINDS, PC_MODELS,
+                         PHONE_MODELS, PRINTER_MODELS, ROUTER_MODELS,
+                         SERVER_MODELS, SMARTPHONE_MODELS, SWITCH_MODELS,
+                         TABLET_MODELS, TV_MODELS, UNSUPPORTED_DEVICE_KINDS,
+                         WIRELESS_ROUTER_MODELS, WLC_MODELS, ordered_models)
+except ImportError:  # pragma: no cover - package import fallback
+    from .catalog import (AP_MODELS, CLOUD_MODELS, DEVICE_PALETTE,
+                          FIREWALL_MODELS, IOT_MODELS, LAPTOP_MODELS,
+                          MODEM_MODELS, OFFLINE_ONLY_DEVICE_KINDS, PC_MODELS,
+                          PHONE_MODELS, PRINTER_MODELS, ROUTER_MODELS,
+                          SERVER_MODELS, SMARTPHONE_MODELS, SWITCH_MODELS,
+                          TABLET_MODELS, TV_MODELS, UNSUPPORTED_DEVICE_KINDS,
+                          WIRELESS_ROUTER_MODELS, WLC_MODELS,
+                          ordered_models)
+
+try:
     import pkt_builder
     import pkt_template_build
+    import pt_verify
 except ImportError:  # pragma: no cover - package import fallback
-    from . import pkt_builder, pkt_template_build
+    from . import pkt_builder, pkt_template_build, pt_verify
 
 try:
     import pkt_learning
@@ -111,8 +142,50 @@ try:
 except ImportError:  # pragma: no cover - package import fallback
     from . import net_tools
 
+try:
+    import model_gateway
+except ImportError:  # pragma: no cover - package import fallback
+    from . import model_gateway
+
 HOST = "127.0.0.1"
 PORT = 5005
+
+# ---------------------------------------------------------------------------
+# Request guard: loopback is not the same thing as trusted.
+#
+# Any page in the user's browser can send a request to 127.0.0.1, and a page
+# on a rebinding domain can even read the answer. This handler drives the
+# mouse and keyboard for Packet Tracer, so an unauthenticated POST is a way to
+# click inside the app, or to point the LLM config at another server. Three
+# cheap checks close that class of request before any handler runs:
+#
+#   * a request carrying an Origin header did not come from this app (the
+#     native client never sends one), so it is refused;
+#   * Host must name this loopback interface, which defeats DNS rebinding;
+#   * a POST body has a ceiling, so a caller cannot make the process read
+#     arbitrary bytes into memory.
+#
+# NETBUILDER_SIDECAR_TOKEN additionally requires a bearer token on every
+# route but /health. It stays opt-in: the client has to send it, and a
+# hand-started engine has to keep working without one.
+MAX_BODY_BYTES = 32 * 1024 * 1024
+VERIFY_BODY_BYTES = 2 * 1024 * 1024
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _host_name(value: str) -> str:
+    """The host part of a Host header, without its port."""
+    text = str(value or "").strip().lower()
+    if text.startswith("["):            # [::1]:5005
+        end = text.find("]")
+        return text[1:end] if end > 0 else text
+    if text.count(":") == 1:            # 127.0.0.1:5005
+        return text.split(":", 1)[0]
+    return text                          # bare IPv6, no brackets
+
+
+def _sidecar_token() -> str:
+    return str(os.environ.get("NETBUILDER_SIDECAR_TOKEN") or "").strip()
 SHOTS = os.path.join(os.path.dirname(__file__), "shots")
 
 # GLOBAL HOTKEYS: off unless the operator asks for them.
@@ -240,7 +313,22 @@ def _run_hidden(command, **kwargs):
 # Bump on every behaviour change. Served on /health so a stale process
 # (old code, old port-holder, double instance) is detectable remotely
 # instead of producing "nothing changed" mystery runs.
-VERSION = "2026-09-29-tier-tree-layout-threaded-server"
+VERSION = "2026-11-23-physical-workspace-gate-v1"
+
+# The /health contract. Bump only for an incompatible route/shape change; the
+# app blocks an engine whose schema it does not speak, so a mixed installer
+# fails with an update message instead of silently misreading responses.
+API_SCHEMA_VERSION = 1
+
+
+def _capabilities() -> list:
+    """What this engine can actually do, for the app's handshake."""
+    caps = ["health", "status", "pkt_build", "pkt_audit", "dry_run", "memory"]
+    if HAS_RPA:
+        caps.append("pt_autopilot")
+    if TESSERACT_CMD:
+        caps.append("ocr")
+    return caps
 
 
 def _engine_identity() -> dict:
@@ -707,7 +795,7 @@ def _promote_teach_override(store: str, key: str, dev: str,
         PC_LEARNED[scoped] = {"fx": round(float(fx), 4),
                               "fy": round(float(fy), 4), **meta}
         try:
-            with open(PC_LEARNED_FILE, "w") as f:
+            with path_guard.open_state(PC_LEARNED_FILE, "w") as f:
                 json.dump(PC_LEARNED, f, indent=2)
         except Exception as e:
             log(f"pc_tiles save failed on promotion: {e}")
@@ -787,7 +875,7 @@ def _undo_promotion(row: dict) -> dict:
         removed = PC_LEARNED.pop(key, None) is not None
         if removed:
             try:
-                with open(PC_LEARNED_FILE, "w") as f:
+                with path_guard.open_state(PC_LEARNED_FILE, "w") as f:
                     json.dump(PC_LEARNED, f, indent=2)
             except Exception as exc:
                 log(f"pc_tiles save failed on revert: {exc}")
@@ -920,7 +1008,7 @@ def save_cal():
                for k, v in CAL.items()}
         if CAL_GEOM:
             out["geom"] = CAL_GEOM
-        with open(CAL_FILE, "w") as f:
+        with path_guard.open_state(CAL_FILE, "w") as f:
             json.dump(out, f, indent=2)
     except Exception as e:
         log(f"cal save failed: {e}")
@@ -992,7 +1080,7 @@ except Exception as e:
 
 def save_dev_mem():
     try:
-        with open(DEV_MEM_FILE, "w") as f:
+        with path_guard.open_state(DEV_MEM_FILE, "w") as f:
             json.dump(DEV_MEM, f, indent=2)
     except Exception as e:
         log(f"device memory save failed: {e}")
@@ -1077,7 +1165,7 @@ except Exception as e:
 
 def save_cfg_mem():
     try:
-        with open(CFG_MEM_FILE, "w") as f:
+        with path_guard.open_state(CFG_MEM_FILE, "w") as f:
             json.dump(CFG_MEM, f, indent=2)
     except Exception as e:
         log(f"config memory save failed: {e}")
@@ -1146,7 +1234,7 @@ except Exception as e:
 
 def save_cmd_mem():
     try:
-        with open(CMD_MEM_FILE, "w") as f:
+        with path_guard.open_state(CMD_MEM_FILE, "w") as f:
             json.dump(BAD_CMD_MEM, f, indent=2)
     except Exception as e:
         log(f"command memory save failed: {e}")
@@ -1186,6 +1274,10 @@ LLM = {
     "calls": 0,
     "applied": 0,
     "rejected": 0,
+    "provider": "gemini",
+    "baseUrl": "",
+    "extraHeaders": {},
+    "configRevision": 0,
 }
 LLM_MAX_CALLS_PER_RUN = 5
 LLM_MAX_CALLS_PER_DEVICE = 2
@@ -1240,7 +1332,6 @@ LLM_PER_DEVICE: dict = {}       # device -> calls used this run
 # `key <secret>` / `password <secret>` / `secret <secret>` / `md5 <secret>`
 LLM_SECRET_RE = re.compile(r"(?i)\b(key|password|secret|md5)\s+\S+")
 
-
 def llm_reset_run():
     """Clear the per-run LLM budget. The credential itself is left alone."""
     LLM["calls"] = 0
@@ -1275,7 +1366,10 @@ def auto_learn_config(enabled=None, suggest_after_run=None, auto_teach=None,
 
 
 def llm_configure(api_key=None, model: str = "",
-                  enabled: bool = False) -> dict:
+                  enabled: bool = False, provider: str = "gemini",
+                  base_url: str = "", extra_headers=None, revision=None,
+                  auto_learn=None, auto_suggest=None, auto_teach=None,
+                  off_device=False) -> dict:
     """Accept (or clear) the app-supplied credential. Memory only.
 
     ``api_key=None`` keeps whatever is already configured (the app may send a
@@ -1283,12 +1377,35 @@ def llm_configure(api_key=None, model: str = "",
     key can never leave the loop enabled.  The key is never persisted and
     never logged.
     """
-    if api_key is not None:
-        LLM["apiKey"] = str(api_key or "").strip()
-    if str(model or "").strip():
-        LLM["model"] = str(model).strip()
-    LLM["enabled"] = bool(enabled) and bool(LLM["apiKey"])
-    return llm_status()
+    from urllib.parse import urlparse
+    with LOCK:
+        stale = revision is not None and int(revision) <= LLM.get("configRevision", 0)
+        if not stale:
+            LLM["configRevision"] = int(revision) if revision is not None else LLM.get("configRevision", 0) + 1
+            if api_key is not None:
+                LLM["apiKey"] = str(api_key or "").strip()
+            if str(model or "").strip():
+                LLM["model"] = str(model).strip()
+            LLM["provider"] = "openai" if provider == "openai" else "gemini"
+            LLM["baseUrl"] = str(base_url or "").rstrip("/")
+            LLM["extraHeaders"] = dict(extra_headers or {}) if enabled else {}
+            host = (urlparse(LLM["baseUrl"]).hostname or "").lower()
+            local = host in {"localhost", "127.0.0.1", "::1", "10.0.2.2"}
+            credential = bool(LLM["apiKey"]) or (provider == "openai" and local)
+            LLM["enabled"] = bool(enabled) and credential
+            for name, value in (("enabled", auto_learn),
+                                ("suggestAfterRun", auto_suggest),
+                                ("autoTeach", auto_teach)):
+                if value is not None:
+                    AUTO_LEARN[name] = bool(value)
+            if off_device:
+                AUTO_LEARN["autoTeach"] = False
+    state = llm_status()
+    if not state["enabled"]:
+        # Privacy mode, or a key cleared by the app: drop the gateway that was
+        # built with the old credential rather than leave it in memory.
+        model_gateway.reset()
+    return state
 
 
 def llm_status() -> dict:
@@ -1296,24 +1413,28 @@ def llm_status() -> dict:
         auto = dict(AUTO_LEARN)
     auto["effective"] = bool(auto.get("enabled"))
     return {
-        "configured": bool(LLM["apiKey"]),
+        "configured": bool(LLM["apiKey"]) or bool(LLM["enabled"]),
         "enabled": bool(LLM["enabled"]),
         "model": LLM["model"],
         "calls": LLM["calls"],
         "applied": LLM["applied"],
         "rejected": LLM["rejected"],
+        # Where the last answer would come from: the in-process gateway, or the
+        # direct request when the wheel is missing or the config needs headers.
+        "transport": "gateway" if model_gateway.available() else "direct",
         "autoLearn": auto,
     }
 
 
 def llm_redact(text: str) -> str:
     """Hide obvious secrets before anything leaves the machine."""
-    return LLM_SECRET_RE.sub(lambda m: f"{m.group(1)} <redacted>",
-                             str(text or ""))
+    return redact_credentials(
+        LLM_SECRET_RE.sub(lambda m: f"{m.group(1)} <redacted>",
+                          str(text or "")))
 
 
 def llm_available(device: str = "") -> bool:
-    if not (LLM["enabled"] and str(LLM["apiKey"]).strip()):
+    if not LLM["enabled"]:
         return False
     if LLM["calls"] >= LLM_MAX_CALLS_PER_RUN:
         return False
@@ -1347,21 +1468,104 @@ def _llm_parse_commands(answer: str) -> list:
     return out
 
 
+def _llm_gateway_ready(config: dict) -> bool:
+    """Whether this configuration can be carried by the in-process gateway.
+
+    A provider with extra headers keeps the direct request: the gateway's
+    provider config takes one credential (a key, or one auth header), and
+    thinning the user's headers out to force the gateway would be worse than
+    the extra path.
+    """
+    if not model_gateway.available() or config.get("extraHeaders"):
+        return False
+    if config.get("provider") == "openai":
+        return bool(str(config.get("baseUrl") or "").strip())
+    return True
+
+
+def _llm_revision_changed(config: dict) -> bool:
+    """True when the app pushed new AI settings while a call was in flight."""
+    with LOCK:
+        return (not LLM["enabled"]
+                or LLM.get("configRevision") != config.get("configRevision"))
+
+
 def _llm_request(prompt: str) -> str:
-    """POST one prompt to Gemini and return the text; raises on failure."""
+    """Ask the selected model provider, through the local gateway.
+
+    The gateway is the normal path: one OpenAI chat shape for both provider
+    kinds, with the vendor chosen by the config [model_gateway.config_for]
+    builds.  [_llm_request_direct] stays the fallback for an install without
+    the wheel, and for a configuration the gateway cannot express.
+    """
+    with LOCK:
+        config = dict(LLM)
+    if not config["enabled"]:
+        raise RuntimeError("AI requests are disabled")
+    text = llm_redact(prompt)
+    if _llm_revision_changed(config):
+        raise RuntimeError("AI request cancelled because settings changed")
+    if _llm_gateway_ready(config):
+        try:
+            answer = model_gateway.complete(
+                text,
+                provider=config.get("provider", "gemini"),
+                model=config.get("model", ""),
+                base_url=config.get("baseUrl", ""),
+                api_key=config.get("apiKey", ""),
+                timeout=LLM_TIMEOUT_S)
+        except model_gateway.GatewayUnavailable as exc:
+            # Private mode arriving mid-call closes the gateway on purpose:
+            # falling back would re-send the prompt the user just cut off.
+            if _llm_revision_changed(config):
+                raise RuntimeError("AI request cancelled because settings changed")
+            # Otherwise worth a line in the log: a gateway that cannot carry
+            # the call is a fact about this install, and the direct request
+            # still answers.
+            log(f"Model gateway unavailable ({str(exc)[:90]}); "
+                "asking the provider directly")
+            answer = _llm_request_direct(config, text)
+    else:
+        answer = _llm_request_direct(config, text)
+    if _llm_revision_changed(config):
+        raise RuntimeError("AI request cancelled because settings changed")
+    return answer
+
+
+def _llm_request_direct(config: dict, text: str) -> str:
+    """The request as the engine built it before the gateway: one urllib POST.
+
+    ``text`` is already redacted.  Kept so an install that cannot load the
+    gateway wheel - or a provider that needs extra headers - behaves exactly
+    as it did before.
+    """
     import urllib.request
-    url = ("https://generativelanguage.googleapis.com/v1beta/models/"
-           + str(LLM["model"]).strip() + ":generateContent")
-    payload = json.dumps({
-        "contents": [{"parts": [{"text": prompt}]}],
-    }).encode("utf-8")
+    openai = config.get("provider") == "openai"
+    if openai:
+        from urllib.parse import urlparse
+        base = config.get("baseUrl", "")
+        if urlparse(base).scheme not in {"http", "https"} or not urlparse(base).hostname:
+            raise RuntimeError("Invalid model provider address")
+        url = base + "/chat/completions"
+        content = {"model": config["model"], "messages": [{"role": "user", "content": text}], "stream": False}
+        headers = {"Content-Type": "application/json", **config.get("extraHeaders", {})}
+        if config["apiKey"]:
+            headers["Authorization"] = "Bearer " + config["apiKey"]
+    else:
+        url = ("https://generativelanguage.googleapis.com/v1beta/models/"
+               + str(config["model"]).strip() + ":generateContent")
+        content = {"contents": [{"parts": [{"text": text}]}]}
+        headers = {"Content-Type": "application/json", "x-goog-api-key": config["apiKey"]}
+    payload = json.dumps(content).encode("utf-8")
     req = urllib.request.Request(
         url, data=payload, method="POST",
-        headers={"Content-Type": "application/json",
-                 "x-goog-api-key": str(LLM["apiKey"])},
+        headers=headers,
     )
     with urllib.request.urlopen(req, timeout=LLM_TIMEOUT_S) as resp:
         data = json.loads(resp.read().decode("utf-8"))
+    if openai:
+        choices = data.get("choices") or []
+        return str(((choices[0] if choices else {}).get("message") or {}).get("content") or "").strip()
     candidates = data.get("candidates") or []
     parts = ((candidates[0] if candidates else {}).get("content") or {}) \
         .get("parts") or []
@@ -1877,7 +2081,7 @@ def ai_suggest_fixes(project: str = "") -> dict:
     """
     if AI_SUGGEST.get("running"):
         return {"ok": False, "error": "already running"}
-    if not (LLM["enabled"] and str(LLM["apiKey"]).strip()):
+    if not LLM["enabled"]:
         return {"ok": False,
                 "error": "no Gemini key - add one in Settings first"}
     project = str(project or _last_project() or "default")
@@ -2598,6 +2802,9 @@ def end_activity(kind: str):
 
 
 def log(msg: str):
+    # Every line that reaches /status or a copied report passes here. Redact
+    # at the choke point so a future caller cannot accidentally log a key.
+    msg = redact_credentials(msg)
     with LOCK:
         JOB.log.append(f"{time.strftime('%H:%M:%S')} {msg}")
         JOB.log[:] = JOB.log[-300:]
@@ -2966,8 +3173,8 @@ def _journal_agg_trim_locked():
 def _journal_agg_save_locked():
     """Persist the aggregate (best-effort; a miss just forces a rebuild)."""
     try:
-        temp = JOURNAL_AGG_FILE + ".tmp"
-        with open(temp, "w", encoding="utf-8") as stream:
+        temp = path_guard.ensure_no_traversal(JOURNAL_AGG_FILE) + ".tmp"
+        with path_guard.open_state(temp, "w", encoding="utf-8") as stream:
             json.dump(JOURNAL_AGG, stream, separators=(",", ":"))
         os.replace(temp, JOURNAL_AGG_FILE)
     except Exception:
@@ -3219,8 +3426,8 @@ def _trim_experience_entries():
         if len(lines) <= EXPERIENCE_MAX_ENTRIES:
             return
         keep = lines[-EXPERIENCE_MAX_ENTRIES:]
-        temp = EXPERIENCE_FILE + ".tmp"
-        with open(temp, "w", encoding="utf-8") as f:
+        temp = path_guard.ensure_no_traversal(EXPERIENCE_FILE) + ".tmp"
+        with path_guard.open_state(temp, "w", encoding="utf-8") as f:
             f.writelines(keep)
         os.replace(temp, EXPERIENCE_FILE)
         with LOCK:
@@ -3238,6 +3445,7 @@ def _run_reset():
               "errors_unrecovered", "setup_no", "saves_retried",
               "model_autotunes", "links_red", "admin_heals",
               "pcs_configured", "pings_ok", "pings_failed",
+              "pings_partial",
               "srv_configured", "srv_failed", "devices_reused",
               "srv_rules_unverified",
               "srv_rules_verified",
@@ -3594,14 +3802,7 @@ DIAGNOSTICS_DIR = os.path.join(os.path.dirname(__file__), "diagnostics")
 
 def _diagnostics_redact(value) -> str:
     """Remove obvious credentials before a tester export is created."""
-    text = str(value or "")
-    patterns = (
-        r"(?i)(api[_ -]?key|password|passwd|secret|token|community)"
-        r"(\s*[:=]\s*|\s+)[^\s,;]+",
-    )
-    for pattern in patterns:
-        text = re.sub(pattern, r"\1=<redacted>", text)
-    return text[:500]
+    return redact_credentials(value)[:500]
 
 
 def _diagnostics_event(row: dict) -> dict:
@@ -3625,7 +3826,8 @@ def _diagnostics_experience(row: dict) -> dict:
     }
 
 
-def diagnostics_export(include_screenshots: bool = False) -> dict:
+def diagnostics_export(include_screenshots: bool = False,
+                       app_log: str = "") -> dict:
     """Create an opt-in, redacted tester bundle without raw configs."""
     os.makedirs(DIAGNOSTICS_DIR, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -3658,7 +3860,18 @@ def diagnostics_export(include_screenshots: bool = False) -> dict:
     }
     files = ["diagnostics.json"]
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("diagnostics.json", json.dumps(payload, indent=2))
+        archive.writestr(
+            "diagnostics.json",
+            redact_credentials(json.dumps(payload, indent=2)),
+        )
+        # The app already redacts its log before sending it. Run it through
+        # the same choke point again in case a future caller sends raw text.
+        if app_log:
+            archive.writestr(
+                "app.log",
+                redact_credentials(str(app_log)[:300 * 1024]),
+            )
+            files.append("app.log")
         if include_screenshots and os.path.isdir(SHOTS):
             shot_paths = sorted(
                 (os.path.join(SHOTS, name) for name in os.listdir(SHOTS)),
@@ -4767,87 +4980,6 @@ def click_frac_checked(rect, fx, fy, what: str, dev: str = "",
             "retried": attempts > 1, "attempts": attempts}
 
 
-# Common PT model names per type (tried via UIA before coordinate fallback).
-ROUTER_MODELS = ["2911", "1941", "4331", "4321", "2901", "829", "1240",
-                 "PT-Empty", "PT-Router", "ISR"]
-SWITCH_MODELS = ["2960", "2960-24", "2950", "3560", "PT-Switch", "Switch-PT"]
-PC_MODELS = ["PC-PT", "PC", "Laptop", "Server-PT"]
-SERVER_MODELS = ["Server-PT", "Server", "PC", "Laptop"]
-LAPTOP_MODELS = ["Laptop-PT", "Laptop"]
-PRINTER_MODELS = ["Printer-PT", "Printer"]
-PHONE_MODELS = ["7960", "7961", "7962", "IP Phone"]
-TABLET_MODELS = ["Tablet-PT", "Tablet"]
-SMARTPHONE_MODELS = ["Smartphone-PT", "Smartphone"]
-TV_MODELS = ["TV-PT", "TV"]
-FIREWALL_MODELS = ["5506", "5505", "ASA5505", "ASA", "Firewall-PT"]
-AP_MODELS = ["AccessPoint-PT", "AccessPoint-PT-A", "AccessPoint-PT-N"]
-WIRELESS_ROUTER_MODELS = ["Wireless Router-PT", "Wireless Router"]
-WLC_MODELS = ["2504", "WLC-PT", "Wireless LAN Controller"]
-CLOUD_MODELS = ["Cloud-PT", "Cloud"]
-MODEM_MODELS = ["DSL Modem-PT", "Cable Modem-PT", "Modem-PT", "Modem"]
-IOT_MODELS = ["Home Gateway-PT", "MCU-PT", "IoT Server-PT", "SBC-PT"]
-
-# Palette path per device kind: the PT category group, the sub-list (empty
-# when the category opens straight onto its model row, as Security does), the
-# acceptable model names in priority order, the strip column used by the CAL
-# fallback, and the taught category anchor for that group.  One table instead
-# of the if/elif ladder it replaces, so a type the planner can emit is a type
-# the executor can place.
-DEVICE_PALETTE = {
-    "router": (("Network Devices", "Network Device"),
-               ("Routers", "Router"), ROUTER_MODELS, 5, "pal_router"),
-    "switch": (("Network Devices", "Network Device"),
-               ("Switches", "Switch"), SWITCH_MODELS, 1, "pal_switch"),
-    "pc": (("End Devices", "End Device"), ("PC", "Computer"),
-           PC_MODELS, 0, "pal_pc"),
-    "server": (("End Devices", "End Device"), ("Server", "Server-PT"),
-               SERVER_MODELS, 2, "pal_pc"),
-    "laptop": (("End Devices", "End Device"), ("Laptop", "Laptop-PT"),
-               LAPTOP_MODELS, 0, "pal_pc"),
-    "printer": (("End Devices", "End Device"), ("Printer",), PRINTER_MODELS,
-                0, "pal_pc"),
-    "phone": (("End Devices", "End Device"),
-              ("IP Phone", "IPPhones", "Phone"), PHONE_MODELS, 0, "pal_pc"),
-    "tablet": (("End Devices", "End Device"), ("Tablet",), TABLET_MODELS,
-               0, "pal_pc"),
-    "smartphone": (("End Devices", "End Device"),
-                   ("Smartphone", "Smart Phone"), SMARTPHONE_MODELS, 0,
-                   "pal_pc"),
-    "tv": (("End Devices", "End Device"), ("TV", "Television"), TV_MODELS,
-           0, "pal_pc"),
-    "firewall": (("Security", "Firewalls", "Firewall"), (),
-                 FIREWALL_MODELS, 0, "pal_security"),
-    "wireless": (("Network Devices", "Network Device"),
-                 ("Wireless Devices", "Wireless"), AP_MODELS, 0,
-                 "pal_wireless"),
-    "wireless-router": (("Network Devices", "Network Device"),
-                        ("Wireless Devices", "Wireless"),
-                        WIRELESS_ROUTER_MODELS, 1, "pal_wireless"),
-    "wlc": (("Network Devices", "Network Device"),
-            ("Wireless Devices", "Wireless"), WLC_MODELS, 2,
-            "pal_wireless"),
-    "cloud": (("Network Devices", "Network Device"),
-              ("WAN Emulation", "WAN", "WanEmulation"), CLOUD_MODELS, 0,
-              "pal_wan"),
-    "modem": (("Network Devices", "Network Device"),
-              ("WAN Emulation", "WAN", "WanEmulation"), MODEM_MODELS, 1,
-              "pal_wan"),
-    "iot": (("Network Devices", "Network Device"),
-            ("IoT Devices", "IoT", "Home Gateway"), IOT_MODELS, 0,
-            "pal_wireless"),
-}
-
-
-def ordered_models(requested: str, catalog: list) -> list:
-    """Requested node model (from instruction) first, then catalog order."""
-    req = (requested or "").strip()
-    if req and req in catalog:
-        return [req] + [m for m in catalog if m != req]
-    if req:
-        return [req] + catalog
-    return catalog
-
-
 def _shot_region(rect, fx0, fy0, fx1, fy1, name: str) -> str:
     """Screenshot one region of the PT window; returns path or ''."""
     try:
@@ -5173,6 +5305,30 @@ def place_nodes(rect, nodes, project: str = "default"):
         # placement path (Server-PT lives next to the PCs; an ASA lives under
         # Security; an AP/phone/cloud has its own port vocabulary but its
         # palette path is still an ordinary name click).
+        if ntype in OFFLINE_ONLY_DEVICE_KINDS:
+            # The offline compiler writes this device from a real template,
+            # but there is no taught palette path for a live run. Never place
+            # a different shape and call it done.
+            log(f"{name}: device type '{ntype}' is built into offline .pkt "
+                "files, but the live Packet Tracer executor cannot place it "
+                "yet; skipping instead of substituting another device")
+            RUN["node_outcomes"][name] = "offline_only"
+            record_event("device_offline_only",
+                         f"{ntype} is offline-buildable only; no substitute "
+                         "was made", device=name, recovered=False)
+            continue
+        if ntype in UNSUPPORTED_DEVICE_KINDS:
+            # The planner recognizes this kind, so the user can see and
+            # correct it - but PT has no palette path yet. Never place a
+            # different device shape and call it done.
+            log(f"{name}: device type '{ntype}' is not supported by the "
+                "Packet Tracer executor yet; skipping instead of "
+                "substituting another device")
+            RUN["node_outcomes"][name] = "unsupported"
+            record_event("device_unsupported",
+                         f"Packet Tracer cannot place {ntype} yet; no "
+                         "substitute was made", device=name, recovered=False)
+            continue
         spec = DEVICE_PALETTE.get(ntype)
         if spec is None:
             # An unknown type must not silently place a ROUTER and call the
@@ -5629,7 +5785,7 @@ except Exception as e:
 
 def save_hw_mem():
     try:
-        with open(HW_MEM_FILE, "w") as f:
+        with path_guard.open_state(HW_MEM_FILE, "w") as f:
             json.dump(HW_MEM, f, indent=2)
     except Exception as e:
         log(f"hardware memory save failed: {e}")
@@ -6364,11 +6520,44 @@ def _tesseract_run(img, psm: int) -> str:
         img.save(tmp, compress_level=1)
         out = _run_hidden(
             [TESSERACT_CMD, tmp, "stdout", "--psm", flag],
-            capture_output=True, text=True, timeout=10)
-        return out.stdout or ""
+            capture_output=True, timeout=10)
+        # File input makes Tesseract emit UTF-8 (see the docstring). Decoding
+        # with `text=True` instead would use the console locale, so the same
+        # crop read as mojibake on a cp1252 machine and clean text under
+        # PYTHONUTF8=1 - the golden baseline then depended on the shell that
+        # recorded it. Decode as bytes, always UTF-8, and keep the LF-only
+        # line endings `text=True` used to normalize.
+        return ((out.stdout or b"")
+                .decode("utf-8", errors="replace")
+                .replace("\r\n", "\n"))
     except Exception as e:
         log(f"tesseract temp-file read failed: {e}")
         return ""
+
+
+def ocr_image_data(image_b64: str) -> tuple[str, str]:
+    """OCR a caller-supplied image (base64 PNG/JPEG) with this engine's own
+    Tesseract: the keyless chat's eyes for an attached screenshot.
+
+    Returns ``(text, "")`` or ``("", reason)``. Pure read: no window is
+    opened, nothing is typed anywhere, and the image never touches disk
+    (the temp file ``_tesseract_run`` writes is the evidence copy it always
+    keeps, overwritten per call).
+    """
+    if not TESSERACT_CMD:
+        return "", "tesseract is not installed on this machine"
+    try:
+        import base64
+        import io
+        from PIL import Image
+        raw = base64.b64decode(image_b64 or "", validate=False)
+        img = Image.open(io.BytesIO(raw))
+        img.load()
+    except Exception as exc:  # noqa: BLE001 - a bad upload is a reply, not a crash
+        return "", f"unreadable image: {exc}"
+    # psm 6 (uniform block): a screenshot of a terminal or a device panel is
+    # exactly that shape; the live reader's second pass buys little here.
+    return _tesseract_run(img, 6), ""
 
 
 def _ocr_region(win, fy0: float = 0.40, fy1: float = 0.94,
@@ -9907,7 +10096,7 @@ except Exception as e:
 # _resolve_pc_field_rows) and only exact label rows are ever learned.
 if isinstance(PC_LEARNED.pop("fields", None), dict):
     try:
-        with open(PC_LEARNED_FILE, "w") as f:
+        with path_guard.open_state(PC_LEARNED_FILE, "w") as f:
             json.dump(PC_LEARNED, f, indent=2)
     except Exception as e:
         print(f"pc_tiles migration save failed: {e}")
@@ -9924,7 +10113,7 @@ if not PC_LEARNED.get("tile_spots_reset_v2"):
         PC_LEARNED.pop(k, None)
     PC_LEARNED["tile_spots_reset_v2"] = True
     try:
-        with open(PC_LEARNED_FILE, "w") as f:
+        with path_guard.open_state(PC_LEARNED_FILE, "w") as f:
             json.dump(PC_LEARNED, f, indent=2)
     except Exception as e:
         print(f"pc_tiles migration save failed: {e}")
@@ -9942,7 +10131,7 @@ if not PC_LEARNED.get("field_rows_reset_v3"):
         print("pc_tiles migration: dropped width-biased field_rows")
     PC_LEARNED["field_rows_reset_v3"] = True
     try:
-        with open(PC_LEARNED_FILE, "w") as f:
+        with path_guard.open_state(PC_LEARNED_FILE, "w") as f:
             json.dump(PC_LEARNED, f, indent=2)
     except Exception as e:
         print(f"pc_tiles migration save failed: {e}")
@@ -9958,7 +10147,7 @@ if not PC_LEARNED.get("tile_spots_scoped_v4"):
         PC_LEARNED.pop(_stale, None)
     PC_LEARNED["tile_spots_scoped_v4"] = True
     try:
-        with open(PC_LEARNED_FILE, "w") as f:
+        with path_guard.open_state(PC_LEARNED_FILE, "w") as f:
             json.dump(PC_LEARNED, f, indent=2)
     except Exception as e:
         print(f"pc_tiles scope migration save failed: {e}")
@@ -10016,7 +10205,7 @@ def _learn_spot(key: str, fx: float, fy: float, dev: str = ""):  # noqa: C901
     old = PC_LEARNED.get(scoped)
     PC_LEARNED[scoped] = {"fx": round(fx, 4), "fy": round(fy, 4)}
     try:
-        with open(PC_LEARNED_FILE, "w") as f:
+        with path_guard.open_state(PC_LEARNED_FILE, "w") as f:
             json.dump(PC_LEARNED, f, indent=2)
     except Exception as e:
         log(f"pc_tiles save failed: {e}")
@@ -10286,7 +10475,7 @@ def _pc_open_desktop_app(win, dev: str, tile_key: str, tile_names: list,
             # future run. The working strategy below re-learns.
             if PC_LEARNED.pop(tile_key, None) is not None:
                 try:
-                    with open(PC_LEARNED_FILE, "w") as f:
+                    with path_guard.open_state(PC_LEARNED_FILE, "w") as f:
                         json.dump(PC_LEARNED, f, indent=2)
                 except Exception as e:
                     log(f"pc_tiles evict save failed: {e}")
@@ -10386,7 +10575,7 @@ def _learn_field_rows(rows: dict, dev: str = ""):
     PC_LEARNED.pop("fields", None)  # drop legacy poisoned data
     PC_LEARNED["field_rows"] = {k: round(v, 4) for k, v in rows.items()}
     try:
-        with open(PC_LEARNED_FILE, "w") as f:
+        with path_guard.open_state(PC_LEARNED_FILE, "w") as f:
             json.dump(PC_LEARNED, f, indent=2)
     except Exception as e:
         log(f"pc_rows save failed: {e}")
@@ -10772,7 +10961,7 @@ def _config_pc_desktop(rect, dev: str, slot: int, ipcfg: dict,
                 # the next run re-detects instead of repeating the miss.
                 PC_LEARNED.pop("field_rows", None)
                 try:
-                    with open(PC_LEARNED_FILE, "w") as f:
+                    with path_guard.open_state(PC_LEARNED_FILE, "w") as f:
                         json.dump(PC_LEARNED, f, indent=2)
                 except Exception as e:
                     log(f"pc_rows evict save failed: {e}")
@@ -10797,8 +10986,13 @@ def _pc_ping(rect, dev: str, slot: int, targets: list,
 
     Fixes: clicks the console BODY first (keystrokes were going nowhere
     - the user's screenshot showed an empty C:\>), and verifies each
-    ping by OCR (the 'Pinging x.x.x.x' echo / 'Reply from') with one
-    re-click + retype retry.
+    ping by OCR with one re-click + retype retry.
+
+    Verification uses :func:`pt_verify.parse_ping_output`: only an echo
+    reply from the requested address inside the current attempt counts.
+    The command echo, the header, a router's "destination host
+    unreachable" line and stale screen output never count.  Partial loss
+    is reported on the row instead of being flattened to a timeout.
     """
     targets = [str(target).strip() for target in (targets or []) if str(target).strip()]
     if count_run:
@@ -10809,6 +11003,7 @@ def _pc_ping(rect, dev: str, slot: int, targets: list,
             RUN["pings_failed"] = RUN.get("pings_failed", 0) + len(targets)
         for target in targets:
             row = {"source": dev, "target": target, "ok": False,
+                   "available": False, "status": "skipped",
                    "attempts": 0, "evidence": reason}
             if results is not None:
                 results.append(row)
@@ -10839,51 +11034,155 @@ def _pc_ping(rect, dev: str, slot: int, targets: list,
 
         click_body()
         for t in targets:
-            ok = False
-            tail = ""
+            if stopped():
+                break
+            parsed = pt_verify.parse_ping_output("", t)
+            attempt = 0
             for attempt in (1, 2):
+                if stopped():
+                    break
+                _OCR_CACHE.clear()
+                before = (_ocr_region(win, 0.10, 0.92) or "").lower()
                 typed = _type_line(f"ping {t}", 25, win=win, dev=dev)
                 _interruptible_sleep(3.5)  # let the 4 echo requests finish
                 _OCR_CACHE.clear()
                 txt = (_ocr_region(win, 0.10, 0.92) or "").lower() \
                     if typed else ""
-                tail = txt[txt.rfind("pinging"):] if "pinging" in txt \
-                    else txt[-600:]
-                tdig = _digits(t)
-                got = (typed and "reply from" in tail and
-                       tdig in _digits(tail) and
-                       ("ttl" in tail or "bytes" in tail) and
-                       "request timed out" not in tail)
-                # A typed command or echoed IP is not reachability evidence;
-                # require a real reply line from the current ping output.
-                if got:
-                    ok = True
-                    log(f"{dev}: ping {t} -> SUCCESS (attempt {attempt})")
+                # Slice from this attempt's command echo.  The parser rejects a
+                # missing or repeated echo, so older output cannot be credited.
+                starts = [m.start() for m in re.finditer(
+                    rf"ping\s+{re.escape(str(t))}", txt)]
+                tail = txt[starts[-1]:] if starts else txt[-600:]
+                stale = bool(typed and before and
+                             txt.strip() == before.strip())
+                parsed = pt_verify.parse_ping_output(tail, t, stale=stale)
+                if parsed.get("ok"):
+                    log(f"{dev}: ping {t} -> SUCCESS "
+                        f"({parsed.get('note')}, attempt {attempt})")
                     break
-                log(f"{dev}: ping {t} no result (attempt {attempt}) - "
+                log(f"{dev}: ping {t} {parsed.get('status')} "
+                    f"({parsed.get('note')}, attempt {attempt}) - "
                     f"re-clicking console and retrying")
                 click_body()
+            ok = bool(parsed.get("ok"))
+            if stopped() and not ok:
+                parsed["status"] = "cancelled"
+                parsed["note"] = parsed.get("note") or "Ping cancelled."
             if ok:
                 successes += 1
             if count_run:
                 RUN["pings_ok" if ok else "pings_failed"] = \
                     RUN.get("pings_ok" if ok else "pings_failed", 0) + 1
+                if parsed.get("partial"):
+                    RUN["pings_partial"] = RUN.get("pings_partial", 0) + 1
             if results is not None:
-                results.append({
+                row = {
                     "source": dev,
                     "target": t,
                     "ok": ok,
+                    "status": parsed.get("status") or "inconclusive",
                     "attempts": attempt,
-                    "evidence": tail[-260:],
-                })
+                    "evidence": (parsed.get("evidence") or tail)[-260:],
+                    "note": parsed.get("note") or "",
+                    "sent": parsed.get("sent"),
+                    "received": parsed.get("received"),
+                    "lost": parsed.get("lost"),
+                    "lossPercent": parsed.get("lossPercent"),
+                    "echoReplies": parsed.get("echoReplies", 0),
+                    "partial": bool(parsed.get("partial")),
+                    # Full readable tail for the run record; consumers use
+                    # evidence/note and may ignore this field.
+                    "rawOutput": (parsed.get("evidence") or tail)[-4000:],
+                }
+                results.append(row)
             record_event("ping_test" if count_run else "audit_ping",
-                         f"ping {t} from {dev}",
+                         f"ping {t} from {dev}: {parsed.get('status')}",
                          device=dev, recovered=ok)
     except Exception as e:
         log(f"{dev}: ping stage failed: {e}")
     finally:
         _close_device_window(win, dev)
     return successes
+
+
+def _pc_dns_lookups(rect, dev: str, slot: int, tests: list,
+                    project: str, results: list) -> None:
+    """Resolve planned DNS records from a Packet Tracer PC and capture output.
+
+    This is intentionally separate from ping: a server can answer ICMP while
+    the client's resolver or the server's DNS records are still wrong.
+    """
+    tests = [t for t in (tests or []) if t.get("query") and t.get("expectedIp")]
+    if not tests:
+        return
+
+    def unavailable(reason: str) -> None:
+        for test in tests:
+            query = str(test.get("query") or "")
+            results.append({"source": dev, "target": query, "ok": False,
+                            "available": False, "attempts": 0,
+                            "evidence": reason})
+
+    win = _open_device_window(rect, dev, slot, project)
+    if win is None:
+        unavailable("client device window unavailable")
+        return
+    try:
+        if not _pc_open_desktop_app(win, dev, "cmd", ["Command Prompt"],
+                                    ["prompt", "command"],
+                                    ["command prompt", "command line", "c:"]):
+            unavailable("Command Prompt panel unavailable")
+            return
+        _interruptible_sleep(0.8)
+
+        def click_body():
+            r = win.rectangle()
+            _safe_click(r.left + int((r.right - r.left) * 0.5),
+                        r.top + int((r.bottom - r.top) * 0.45))
+            _interruptible_sleep(0.3)
+
+        click_body()
+        for test in tests:
+            if stopped():
+                break
+            query = str(test["query"]).strip()
+            expected = str(test["expectedIp"]).strip().split("/")[0]
+            import native_verify
+            if not native_verify.safe_dns_name(query) or not native_verify.safe_probe_ip(expected):
+                unavailable("Invalid DNS probe input; no command was typed.")
+                continue
+            ok = False
+            tail = ""
+            attempt = 0
+            for attempt in (1, 2):
+                typed = _type_line(f"nslookup {query}", 25, win=win, dev=dev)
+                _interruptible_sleep(2.5)
+                _OCR_CACHE.clear()
+                output = (_ocr_region(win, 0.10, 0.92) or "") if typed else ""
+                lower = output.lower()
+                query_at = lower.rfind(query.lower())
+                tail = output[query_at:] if query_at >= 0 else output[-600:]
+                addresses = re.findall(r"(?:\d{1,3}\.){3}\d{1,3}", tail)
+                got = bool(typed and query_at >= 0 and expected in addresses)
+                if got:
+                    ok = True
+                    break
+                click_body()
+            evidence = tail[-260:] or "No DNS response was readable from the client."
+            results.append({"source": dev, "target": query, "ok": ok,
+                            "available": True, "attempts": attempt,
+                            "status": "cancelled" if stopped() else "passed" if ok else
+                                      "timeout" if "timed out" in evidence.lower() else "failed",
+                            "evidence": evidence})
+            record_event("dns_test", f"nslookup {query} from {dev}",
+                         device=dev, recovered=ok)
+            log(f"VERIFY: nslookup {query} from {dev} -> "
+                f"{'SUCCESS' if ok else 'no matching address'}")
+    except Exception as e:
+        log(f"{dev}: DNS check failed: {e}")
+        unavailable(f"DNS check could not run: {e}")
+    finally:
+        _close_device_window(win, dev)
 
 
 def _audit_reachability(rect, devices: list, names: list, project: str) -> dict:
@@ -10935,15 +11234,18 @@ def _audit_reachability(rect, devices: list, names: list, project: str) -> dict:
         _pc_ping(rect, source, slot, targets, project,
                  results=results, count_run=False)
     passed = sum(1 for result in results if result.get("ok"))
+    inconclusive = sum(1 for result in results
+                       if result.get("status") == "inconclusive")
     failed = len(results) - passed
     return {
         "enabled": True,
         "attempted": len(results),
         "passed": passed,
         "failed": failed,
+        "inconclusive": inconclusive,
         "skipped": skipped,
         "results": results,
-        "note": "Ping results are live Packet Tracer evidence; a skipped test means the endpoint IP/gateway or slot was unreadable.",
+        "note": "Ping results are live Packet Tracer evidence; a skipped test means the endpoint IP/gateway or slot was unreadable, and an inconclusive result means the console never proved a reply from the requested host.",
     }
 
 
@@ -10953,24 +11255,208 @@ _SVC_TITLES = {"dhcp": "dhcp", "dns": "dns", "http": "http",
                "ntp": "ntp", "tftp": "tftp", "syslog": "syslog",
                "dhcpv6": "dhcpv6", "iot": "iot", "prp": "prp"}
 
-# Post-build verification state (one at a time; the PT UI is single-owner).
-VERIFY_STATE: dict = {"running": False, "report": None}
+# Post-build verification state and bounded run-specific history. Never return
+# the newest report in response to a different runId.
+VERIFY_STATE: dict = {"running": False, "runId": None, "report": None}
+VERIFY_REPORTS: dict = {}
+VERIFY_LOCK = threading.Lock()
+_VERIFY_HISTORY_LIMIT = 40
 
 
-def _verify_run_async(plan: dict) -> None:
-    """Thread body for /verify/run: keep VERIFY_STATE fresh, never crash."""
+def _verify_report_payload(run_id=None) -> tuple[dict, int]:
+    import copy
+    import native_verify
+    if run_id is not None:
+        try:
+            native_verify.validate_run_id(run_id)
+        except ValueError as exc:
+            return {"ok": False, "running": False, "runId": run_id,
+                    "report": None, "error": str(exc)}, 400
+    with VERIFY_LOCK:
+        selected = run_id if run_id is not None else VERIFY_STATE.get("runId")
+        report = VERIFY_REPORTS.get(selected) if selected else VERIFY_STATE.get("report")
+        if run_id is not None and report is None:
+            return {"ok": False, "running": False, "runId": run_id,
+                    "report": None, "error": "unknown or expired verification runId"}, 404
+        history = copy.deepcopy(report)
+        if run_id is None and history:
+            # Compatibility retrieval is history, never identity-bound proof.
+            history.update(opened=False, hashBinding="", historyOnly=True)
+        return {"ok": True, "running": bool(report and report.get("state") == "running"),
+                "runId": selected, "report": history}, 200
+
+
+def _verify_start(req: dict) -> tuple[dict, int]:
+    """Validate before acquiring the UI; reserve ownership before responding."""
+    import native_verify
     try:
-        VERIFY_STATE["report"] = verify_plan_live(plan)
-    except Exception as e:  # noqa: BLE001 - report, don't kill the thread
-        import pt_verify
-        log(f"VERIFY thread failed: {e}")
-        VERIFY_STATE["report"] = {"ok": False, "error": str(e),
-                                  **pt_verify.summarize([]), "tests": []}
+        plan, context = native_verify.validate_request(req)
+    except (ValueError, OSError, TypeError, AttributeError, KeyError) as exc:
+        return {"ok": False, "error": str(exc)}, 400
+    with VERIFY_LOCK:
+        if VERIFY_STATE.get("running"):
+            return {"ok": False, "error": "verification already running",
+                    "runId": VERIFY_STATE.get("runId")}, 409
+        acquired, busy = begin_activity("audit")
+        if not acquired:
+            return {"ok": False, "error": f"busy - {busy} active",
+                    "activity": activity_snapshot()}, 409
+        run_id = context["runId"]
+        report = native_verify.normalize_report(context)
+        VERIFY_STATE.update(running=True, runId=run_id, report=report)
+        VERIFY_REPORTS[run_id] = report
+        while len(VERIFY_REPORTS) > _VERIFY_HISTORY_LIMIT:
+            del VERIFY_REPORTS[next(iter(VERIFY_REPORTS))]
+    try:
+        threading.Thread(target=_verify_run_async, args=(plan, context, True),
+                         daemon=True).start()
+    except Exception as exc:
+        report = native_verify.normalize_report(context, state="failed", error=str(exc))
+        with VERIFY_LOCK:
+            VERIFY_REPORTS[run_id] = report
+            VERIFY_STATE.update(running=False, report=report)
+            end_activity("audit")
+        return {"ok": False, "runId": run_id, "error": str(exc)}, 500
+    return {"ok": True, "running": True, "runId": run_id,
+            "msg": "verification running - poll /verify/report?runId=" + run_id}, 200
+
+
+def _verify_run_async(plan: dict, context: dict | None = None,
+                      activity_owned: bool = False) -> None:
+    """Run under one UI owner and publish only to this exact immutable runId."""
+    import native_verify
+    if context is None:  # legacy internal call; never a bound badge
+        _, context = native_verify.validate_request({"plan": plan})
+    raw, before, after = {}, "", ""
+    state = "completed"
+    try:
+        path = context.get("artifactPath")
+        if path:
+            _, before = native_verify.artifact_snapshot(path)
+            if before != context["artifactHash"]:
+                raise ValueError("Artifact bytes changed before native verification started.")
+        raw = verify_plan_live(plan, activity_owned=activity_owned,
+                               native_context=context)
+        state = "cancelled" if stopped() or raw.get("cancelled") else \
+            "failed" if raw.get("errorKind") in ("exception", "timeout") else "completed"
+    except Exception as exc:  # noqa: BLE001 - settle every admitted run
+        log(f"VERIFY thread failed: {exc}")
+        state = "cancelled" if stopped() else "failed"
+        raw = {"error": str(exc), "errorKind": "cancelled" if state == "cancelled" else
+               "timeout" if isinstance(exc, TimeoutError) else "exception"}
     finally:
-        VERIFY_STATE["running"] = False
+        if context.get("artifactPath"):
+            try:
+                _, after = native_verify.artifact_snapshot(context["artifactPath"])
+                if after != context["artifactHash"]:
+                    state = "failed" if state != "cancelled" else state
+                    raw["error"] = "Artifact bytes changed during native verification."
+                    raw["errorKind"] = "artifact-changed"
+            except Exception as exc:
+                state = "failed" if state != "cancelled" else state
+                raw["error"] = f"Artifact read-back failed: {exc}"
+                raw["errorKind"] = "artifact-changed"
+        report = native_verify.normalize_report(context, raw, state=state,
+                                                hash_before=before, hash_after=after)
+        with VERIFY_LOCK:
+            VERIFY_REPORTS[context["runId"]] = report
+            if VERIFY_STATE.get("runId") == context["runId"]:
+                VERIFY_STATE.update(running=False, report=report)
+            if activity_owned:
+                end_activity("audit")
 
 
-def verify_plan_live(plan: dict) -> dict:
+def _verify_native_observations(path: str, plan: dict, window, rect) -> dict:
+    """Fresh read-only observations. Canvas labels are NOT full topology proof.
+
+    Neither the companion manifest nor DEV_MEM identifies the loaded document.
+    Until PT exposes authoritative live model/port/link read-back, don't infer
+    topologyMatches from a window, labels, old coordinates, or decoded bytes.
+    """
+    import native_verify
+    handle = _ui_window_handle(window)
+    title = _win32_window_title(handle)
+    if not title:
+        try:
+            title = window.window_text()
+        except Exception:
+            title = ""
+    process = _win32_process_path(_win32_window_pid(handle))
+    version = _verify_observed_version(process)
+    normalized_title = title.replace("\\", "/").casefold()
+    normalized_path = path.replace("\\", "/").casefold()
+    path_at = normalized_title.find(normalized_path)
+    path_end = path_at + len(normalized_path)
+    loaded = bool(path_at >= 0 and
+                  (path_end == len(normalized_title) or normalized_title[path_end] in " ]\"')")
+                  and "*" not in title)
+    words = _canvas_ocr_words(rect)
+    observed = sorted({str(word.get("text") or "") for word in words})
+    expected = sorted(str(node.get("name") or "") for node in plan.get("nodes", []))
+    evidence = {"observedAt": native_verify.utc_now(), "windowTitle": title,
+                "windowHandle": handle, "processPath": process,
+                "loadedFileMatches": loaded, "topologyMatches": False,
+                "observedLabels": observed, "expectedNodes": expected,
+                "labelsMatch": bool(expected and all(name in observed for name in expected)),
+                "topologyObservationComplete": False,
+                "versionSource": "running-process-file-version" if version else "unavailable",
+                "reason": "Full live device model/port/link identity is not observable; canvas labels alone are unverified."}
+    # Reuse the saved topology decoder and safe XML reader without audit writes
+    # or executing any RUNNINGCONFIG, steps, scripts or service definitions.
+    try:
+        import xml_guard
+        data, digest = native_verify.artifact_snapshot(path)
+        xml = pkt_builder.pkt_codec.decrypt_pkt(data)
+        root = xml_guard.fromstring(xml)
+        if root.tag != "PACKETTRACER5":
+            raise ValueError("Artifact is not a Packet Tracer topology document.")
+        nodes = pkt_audit.devices(xml)
+        links = pkt_audit.links(xml)
+        evidence["savedTopology"] = {
+            "artifactHash": digest,
+            "devices": [{"name": node["name"], "kind": node["kind"], "model": node["model"]} for node in nodes],
+            "links": links,
+            "source": "saved-artifact-only-not-live-proof",
+        }
+    except Exception as exc:
+        evidence["savedTopologyError"] = str(exc)[:240]
+    return {"packetTracerVersion": version, "openEvidence": evidence}
+
+
+def _verify_observed_version(process_path: str) -> str:
+    """Read the version resource of the executable owning the observed window."""
+    if os.name != "nt" or not process_path or os.path.basename(process_path).lower() not in _PT_PROCESS_NAMES:
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        version = ctypes.WinDLL("version", use_last_error=True)
+        version.GetFileVersionInfoSizeW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.DWORD)]
+        version.GetFileVersionInfoSizeW.restype = wintypes.DWORD
+        version.GetFileVersionInfoW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p]
+        version.VerQueryValueW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.UINT)]
+        unused = wintypes.DWORD()
+        size = version.GetFileVersionInfoSizeW(process_path, ctypes.byref(unused))
+        if not size:
+            return ""
+        data = ctypes.create_string_buffer(size)
+        if not version.GetFileVersionInfoW(process_path, 0, size, data):
+            return ""
+        pointer, length = ctypes.c_void_p(), wintypes.UINT()
+        if not version.VerQueryValueW(data, "\\", ctypes.byref(pointer), ctypes.byref(length)) or length.value < 52:
+            return ""
+        values = ctypes.cast(pointer, ctypes.POINTER(wintypes.DWORD))
+        if values[0] != 0xFEEF04BD:
+            return ""
+        major_minor, patch_build = values[2], values[3]
+        return ".".join(str(part) for part in (major_minor >> 16, major_minor & 0xFFFF,
+                                               patch_build >> 16, patch_build & 0xFFFF))
+    except Exception:
+        return ""
+
+
+def verify_plan_live(plan: dict, *, activity_owned: bool = False,
+                     native_context: dict | None = None) -> dict:
     """Post-build verification: run the plan's derived test list against the
     live Packet Tracer canvas and report pass/fail per test.
 
@@ -10978,22 +11464,50 @@ def verify_plan_live(plan: dict) -> dict:
     result carries real screen evidence.  Never mutates configuration.
     """
     import pt_verify
+    import native_verify
 
+    plan = native_verify.validate_plan(plan)
     tests = pt_verify.derive_tests(plan)
     if not tests:
-        return {"ok": False,
-                "error": "no testable devices: the plan has no PCs or laptops",
-                **pt_verify.summarize([]), "tests": []}
+        return {"error": "no testable devices: the plan has no PCs or laptops",
+                "errorKind": "no-tests", **pt_verify.summarize([]), "tests": []}
+    if not any(t.get("kind") not in ("custom", "manual") for t in tests):
+        manual = pt_verify.shape_results([], tests)
+        return {"project": str(plan.get("project") or plan.get("projectName") or "default"),
+                "errorKind": "manual-only", **pt_verify.summarize(manual), "tests": manual}
 
-    acquired, busy = begin_activity("audit")
-    if not acquired:
-        return {"ok": False, "error": f"busy - {busy} active",
-                "activity": activity_snapshot(), **pt_verify.summarize([]),
-                "tests": []}
+    if not activity_owned:
+        acquired, busy = begin_activity("audit")
+        if not acquired:
+            return {"error": f"busy - {busy} active", "errorKind": "busy",
+                    "activity": activity_snapshot(), **pt_verify.summarize([]), "tests": []}
     project = str(plan.get("project") or plan.get("projectName") or "default")
+    observations = {}
     try:
+        if stopped():
+            return {"cancelled": True, "error": "Verification cancelled.",
+                    "tests": pt_verify.shape_results([], tests)}
+        path = (native_context or {}).get("artifactPath")
+        if path:
+            _pkt_open(path, make_backup=False)
+            if not _interruptible_sleep(1.0):
+                return {"cancelled": True, "error": "Verification cancelled while opening artifact.",
+                        "tests": pt_verify.shape_results([], tests)}
         w = focus_pt()
         rect = rect_of(w)
+        if path:
+            observations = _verify_native_observations(path, plan, w, rect)
+            proof = observations["openEvidence"]
+            if (proof.get("loadedFileMatches") is not True
+                    or proof.get("topologyMatches") is not True
+                    or not observations.get("packetTracerVersion")):
+                shaped = pt_verify.shape_results([], tests)
+                for row in shaped:
+                    if row["kind"] not in ("manual", "custom"):
+                        row["evidence"] = "Not run: the requested loaded artifact/version/topology identity is unverified."
+                return {**observations, "project": project, "errorKind": "unverified",
+                        "error": "Requested loaded file/version/topology could not be independently observed; no opened badge.",
+                        **pt_verify.summarize(shaped), "tests": shaped}
         log(f"VERIFY: {len(tests)} test(s) on '{project}'")
         devs = DEV_MEM.get(project, {})
         names = sorted(devs) if devs else \
@@ -11003,13 +11517,17 @@ def verify_plan_live(plan: dict) -> dict:
         # group tests by source device; targets resolved to IPs from the plan
         ips = pt_verify.ip_index(plan)
         by_src: dict[str, list] = {}
+        dns_by_src: dict[str, list] = {}
         for t in tests:
-            if t.get("kind") == "custom" or not t.get("src"):
+            if t.get("kind") in ("custom", "manual") or not t.get("src"):
                 continue
-            by_src.setdefault(str(t["src"]), []).append(t)
+            if t.get("kind") == "dns":
+                dns_by_src.setdefault(str(t["src"]), []).append(t)
+            else:
+                by_src.setdefault(str(t["src"]), []).append(t)
 
         rows: list = []
-        for src in sorted(by_src):
+        for src in sorted(set(by_src) | set(dns_by_src)):
             if stopped():
                 break
             slot = names.index(src) if src in names else -1
@@ -11017,23 +11535,47 @@ def verify_plan_live(plan: dict) -> dict:
                 log(f"VERIFY: {src} not on canvas - skipped")
                 continue
             targets = []
-            for t in by_src[src]:
+            for t in by_src.get(src, []):
                 dst = str(t.get("dst") or "")
                 if t.get("kind") == "gateway":
                     ip = pt_verify.gateway_ip_for(plan, src, dst)
                 else:
                     ip = ips.get(dst)
-                t["_dstIp"] = ip or dst
-                targets.append(t["_dstIp"])
+                t["_dstIp"] = ip or ""
+                # Native probes type only validated IP literals. A plan name
+                # (including newline/config injection) is never a command target.
+                if native_verify.safe_probe_ip(t["_dstIp"]):
+                    targets.append(t["_dstIp"])
             targets = [t for i, t in enumerate(targets)
                        if t and targets.index(t) == i][:6]
-            log(f"VERIFY: {src} -> {targets}")
-            _pc_ping(rect, src, slot, targets, project,
-                     results=rows, count_run=False)
+            if targets:
+                log(f"VERIFY: {src} -> {targets}")
+                _pc_ping(rect, src, slot, targets, project,
+                         results=rows, count_run=False)
+            if dns_by_src.get(src):
+                _pc_dns_lookups(rect, src, slot, dns_by_src[src], project, rows)
 
+        if path and not stopped():
+            # Observe the document again after probes. A different document
+            # switched into the same PT window must invalidate earlier results.
+            final_window = focus_pt()
+            final_observation = _verify_native_observations(path, plan, final_window, rect_of(final_window))
+            old_proof = observations.get("openEvidence") or {}
+            new_proof = final_observation.get("openEvidence") or {}
+            unchanged = all(old_proof.get(key) == new_proof.get(key)
+                            for key in ("windowHandle", "processPath"))
+            final_observation["openEvidence"]["initialObservation"] = old_proof
+            if (not unchanged or new_proof.get("loadedFileMatches") is not True
+                    or new_proof.get("topologyMatches") is not True
+                    or observations.get("packetTracerVersion") != final_observation.get("packetTracerVersion")):
+                final_observation["openEvidence"]["topologyMatches"] = False
+                for row in rows:
+                    row.update(ok=False, status="skipped", evidence="Loaded document identity changed or became unverified during native probes.")
+            observations = final_observation
         shaped = pt_verify.shape_results(rows, tests, ips=ips)
-        report = {"ok": True, "project": project,
-                  **pt_verify.summarize(shaped), "tests": shaped}
+        report = {**observations, "project": project,
+                  **pt_verify.summarize(shaped), "tests": shaped,
+                  "cancelled": stopped()}
         # ledger: one compact verification row per run
         try:
             RUN_LEDGER.record(project, ok=report["ok"] and not report["failed"],
@@ -11046,10 +11588,12 @@ def verify_plan_live(plan: dict) -> dict:
         return report
     except Exception as e:  # noqa: BLE001 - report, don't crash the sidecar
         log(f"VERIFY failed: {e}")
-        return {"ok": False, "error": str(e), **pt_verify.summarize([]),
-                "tests": []}
+        return {**observations, "error": str(e),
+                "errorKind": "timeout" if isinstance(e, TimeoutError) else "exception",
+                **pt_verify.summarize([]), "ok": False, "tests": []}
     finally:
-        end_activity("audit")
+        if not activity_owned:
+            end_activity("audit")
 
 
 def _win_words(win, psm: int = 6) -> tuple:
@@ -11498,7 +12042,7 @@ except Exception as e:
 
 def _save_srv_mem():
     try:
-        with open(SRV_MEM_FILE, "w") as f:
+        with path_guard.open_state(SRV_MEM_FILE, "w") as f:
             json.dump(SRV_MEM, f, indent=2)
     except Exception as e:
         log(f"srv memory save failed: {e}")
@@ -13216,8 +13760,19 @@ PKT_BACKUP_DIR = os.path.join(os.path.dirname(__file__), "pkt_backups")
 
 
 def _pkt_path(raw: str, must_exist: bool = True) -> str:
-    """Resolve a user-selected .pkt path without changing the file."""
-    value = os.path.abspath(os.path.expanduser(str(raw or "").strip()))
+    """Resolve a user-selected .pkt path without changing the file.
+
+    The path arrives over HTTP when the engine serves another device, so a
+    plain `..` segment is rejected even after normalization: a legitimate
+    client always names a real file outright, and one that games the
+    resolver is probing, not auditing.
+    """
+    raw_value = str(raw or "").strip()
+    # The raw check comes first: abspath collapses `..` before the parts
+    # ever see it, so only the caller's own segments prove the probe.
+    if ".." in Path(raw_value.replace("\\", "/")).parts:
+        raise ValueError("The path must not contain '..' segments.")
+    value = os.path.abspath(os.path.expanduser(raw_value))
     if not value.lower().endswith(".pkt"):
         raise ValueError("Only Packet Tracer .pkt files are supported here.")
     if must_exist and not os.path.isfile(value):
@@ -13272,7 +13827,7 @@ def _pkt_manifest(path: str) -> dict | None:
     if not os.path.isfile(companion):
         return None
     try:
-        with open(companion, encoding="utf-8") as stream:
+        with path_guard.open_state(companion, encoding="utf-8") as stream:
             value = json.load(stream)
         return value if isinstance(value, dict) else None
     except Exception as exc:
@@ -13286,7 +13841,7 @@ def _pkt_write_manifest(path: str, manifest: dict) -> str:
     payload["schema"] = 1
     payload["pkt"] = _pkt_info(path)
     payload["generated"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    temp = companion + ".tmp"
+    temp = path_guard.ensure_no_traversal(companion) + ".tmp"
     with open(temp, "w", encoding="utf-8") as stream:
         json.dump(payload, stream, indent=2)
     os.replace(temp, companion)
@@ -13665,9 +14220,22 @@ def pkt_generate(plan: dict, project: str = "", filename: str = "",
     plan with no steps and BuildError/FileExistsError like generate_pkt_file.
     """
     plan = plan if isinstance(plan, dict) else {}
-    if not [step for step in (plan.get("steps") or [])
-            if isinstance(step, dict)]:
+    steps = [step for step in (plan.get("steps") or [])
+             if isinstance(step, dict)]
+    if not steps:
         raise ValueError("plan has no steps to build")
+    unsupported = sorted({
+        str(node.get("type") or "")
+        for step in steps
+        for node in (step.get("nodes") or [])
+        if isinstance(node, dict)
+    } & UNSUPPORTED_DEVICE_KINDS)
+    if unsupported:
+        raise pkt_builder.BuildError(
+            "Packet Tracer cannot build a plan containing "
+            f"{', '.join(unsupported)}. Supported device types: "
+            f"{', '.join(sorted(DEVICE_PALETTE))}. "
+            "No substitute device was placed.")
     project = (str(project or plan.get("project") or "default").strip()
                or "default")
     requested = os.path.basename(str(filename or "").strip())
@@ -13777,6 +14345,8 @@ def _pkt_interface_facts(block: bytes) -> dict:
             "power": val(port, "POWER").lower() == "true",
             "ip": val(port, "IP"),
             "subnet": val(port, "SUBNET"),
+            "ip_observed": bool(re.search(rb"<IP(?:\s[^>]*)?\s*(?:>|/>)", port)),
+            "mask_observed": bool(re.search(rb"<SUBNET(?:\s[^>]*)?\s*(?:>|/>)", port)),
         })
     by_family: dict[str, list[dict]] = {}
     for port in ports:
@@ -13799,11 +14369,18 @@ def _pkt_interface_facts(block: bytes) -> dict:
         family = pkt_builder._family_from_request(
             pkt_builder.normalize_port_name(name))
         siblings = by_family.get(family, [])
-        # nth interface of this family in the config -> nth port element
-        ordinal = sum(1 for known in facts
-                      if pkt_builder._family_from_request(
-                          pkt_builder.normalize_port_name(known)) == family)
-        port = siblings[ordinal] if ordinal < len(siblings) else None
+        # A sub-interface/virtual interface is config, not another physical
+        # PORT. Pair only complete one-to-one physical families; an incomplete
+        # config must not attribute a different raw port's IP to this name.
+        physical = [known for known in blocks
+                    if "." not in known and pkt_builder._family_from_request(
+                        pkt_builder.normalize_port_name(known)) == family]
+        ordinal = physical.index(name) if name in physical else -1
+        port = (siblings[ordinal] if family and ordinal >= 0
+                and len(physical) == len(siblings) else None)
+        # Preserve the existing advisory power/clock diagnostics. The added
+        # address proof flags below are stricter and never use this fallback.
+        advisory_port = siblings[ordinal] if 0 <= ordinal < len(siblings) else None
         clock = ""
         for text in sub:
             m = re.match(r"^clock rate\s+(\d+)$", text, re.I)
@@ -13812,9 +14389,11 @@ def _pkt_interface_facts(block: bytes) -> dict:
         facts[name] = {
             "family": family,
             "index": ordinal,
-            "power": port["power"] if port else None,
+            "power": advisory_port["power"] if advisory_port else None,
             "ip": port["ip"] if port else "",
             "subnet": port["subnet"] if port else "",
+            "ip_observed": port["ip_observed"] if port else False,
+            "mask_observed": port["mask_observed"] if port else False,
             "clock": clock,
             "shutdown": "shutdown" in lowered and "no shutdown" not in lowered,
             "no_shutdown": "no shutdown" in lowered,
@@ -13829,6 +14408,40 @@ def _cli_kind(kind: str) -> bool:
                                                "multilayer switch")
 
 
+def _pkt_saved_service_states(block: bytes) -> dict:
+    """Only actual saved enabled flags; missing is unknown, never off.
+
+    Kept separate from the older service/detail inventory, which intentionally
+    omitted several disabled panels and is still used by the audit UI.
+    """
+    panels = {
+        "dhcp": "DHCP_SERVER", "dns": "DNS_SERVER", "http": "HTTP_SERVER",
+        "https": "HTTPS_SERVER", "aaa": "ACS_SERVER", "ftp": "FTP_SERVER",
+        "email": "EMAIL_SERVER", "syslog": "SYSLOG_SERVER", "ntp": "NTP_SERVER",
+        "tftp": "TFTP_SERVER", "dhcpv6": "DHCPV6_SERVER", "snmp": "SNMP_MANAGER",
+        "iot": "REGISTRATION_SEVER", "vm": "IOX_VM_MANAGER",
+    }
+    states = {}
+    for role, tag in panels.items():
+        bodies = re.findall(rb"<" + tag.encode() + rb"(?:\s[^>]*)?>(.*?)</" + tag.encode() + rb">", block, re.S)
+        if not bodies:
+            continue
+        flag_tag = b"SMTP_ENABLED" if role == "email" else b"ENABLED"
+        flags = []
+        for body in bodies:
+            match = re.search(rb"<" + flag_tag + rb">\s*([^<]*)\s*</" + flag_tag + rb">", body)
+            value = match.group(1).strip().lower() if match else b""
+            flags.append(True if value in (b"1", b"true") else False if value in (b"0", b"false") else None)
+        states[role] = True if True in flags else False if all(flag is False for flag in flags) else None
+    if "https" not in states:
+        http = re.search(rb"<HTTP_SERVER(?:\s[^>]*)?>(.*?)</HTTP_SERVER>", block, re.S)
+        match = re.search(rb"<HTTPSENABLED>\s*([^<]*)</HTTPSENABLED>", http.group(1)) if http else None
+        if match:
+            value = match.group(1).strip().lower()
+            states["https"] = True if value in (b"1", b"true") else False if value in (b"0", b"false") else None
+    return states
+
+
 def pkt_audit_network(path: str, project: str = "") -> dict:
     """Audit a saved .pkt OFFLINE: no Packet Tracer, no window, no clicks.
 
@@ -13841,7 +14454,19 @@ def pkt_audit_network(path: str, project: str = "") -> dict:
     """
     path = _pkt_path(path, must_exist=True)
     project = (project or "default").strip() or "default"
-    xml = pkt_builder.decode_pkt_file(path)
+    # One read supplies BOTH the decoder and digest. A path may be replaced
+    # while the audit runs; a second independent hash read could bind old
+    # observations to new bytes and falsely refresh an old success.
+    with open(path, "rb") as stream:
+        saved_bytes = stream.read()
+    xml = pkt_builder.pkt_codec.decrypt_pkt(saved_bytes)
+    artifact_hash = hashlib.sha256(saved_bytes).hexdigest()
+    inventory_complete = bool(
+        re.search(rb"<PACKETTRACER5(?:\s[^>]*)?>", xml)
+        and b"</PACKETTRACER5>" in xml
+        and len(re.findall(rb"<DEVICE(?:\s[^>]*)?>", xml))
+        == len(re.findall(rb"<DEVICE>.*?</DEVICE>", xml, re.S))
+        == len(re.findall(rb"</DEVICE\s*>", xml)))
     # FINDINGS THIS PROJECT HAS ALREADY FIXED.  The read side of the repair
     # loop: a class a re-audit once proved cleared is reported as proven, so
     # the answer to "have we seen this before?" comes from what actually
@@ -13851,19 +14476,32 @@ def pkt_audit_network(path: str, project: str = "") -> dict:
     except Exception:  # noqa: BLE001 - never fail an audit over memory
         proven_repairs = {}
     devices_report = []
+    interface_facts_by_device: dict[str, dict] = {}
+    config_lines_by_device: dict[str, list[str]] = {}
     for block in re.findall(rb"<DEVICE>.*?</DEVICE>", xml, re.S):
         name_match = re.search(
             rb'<NAME translate="true">([^<]*)</NAME>', block)
         name = name_match.group(1).decode("utf-8", "replace") \
             if name_match else ""
-        type_match = re.search(
-            rb'<TYPE customModel="[^"]*" model="([^"]*)">([^<]*)<', block)
-        model = type_match.group(1).decode("utf-8", "replace") \
-            if type_match else ""
-        kind = type_match.group(2).decode("utf-8", "replace") \
-            if type_match else ""
+        type_match = re.search(rb"<TYPE ([^>]*)>([^<]*)<", block)
+        model = ""
+        kind = ""
+        if type_match:
+            attrs = type_match.group(1)
+            kind = type_match.group(2).decode("utf-8", "replace")
+            # The attributes come in either order depending on the version
+            # that saved the file.
+            attr = re.search(rb'(?<![A-Za-z])model="([^"]*)"', attrs)
+            if attr:
+                model = attr.group(1).decode("utf-8", "replace")
+            if not model:
+                attr = re.search(rb'customModel="([^"]*)"', attrs)
+                if attr:
+                    model = attr.group(1).decode("utf-8", "replace")
         config_lines = _pkt_config_lines(block)
+        config_lines_by_device[name] = config_lines
         facts = _pkt_interface_facts(block)
+        interface_facts_by_device[name] = facts
         interfaces = []
         findings = []
         counter = {"n": 0}
@@ -13890,19 +14528,14 @@ def pkt_audit_network(path: str, project: str = "") -> dict:
             status = ("up" if power else "administratively down") \
                 if power is not None else "unknown"
             interfaces.append({"name": ifname, "status": status,
-                               "ip": fact["ip"],
+                               "ip": fact["ip"], "mask": fact["subnet"],
+                               "ipObserved": fact["ip_observed"],
+                               "maskObserved": fact["mask_observed"],
+                               "source": "saved-port",
                                "clock": fact["clock"]})
             if not _cli_kind(kind):
                 continue
-            if fact["shutdown"]:
-                add("high", f"{ifname} is shut down in the saved config",
-                    fix_cli=[f"interface {ifname}", "no shutdown"])
-            elif fact["no_shutdown"] and power is False:
-                add("high", f"{ifname} should be up ('no shutdown') but its "
-                            "saved port state is down - the file was saved "
-                            "with the interface off; it will open down",
-                    fix_cli=[f"interface {ifname}", "no shutdown"])
-            if fact["ip_in_config"] and not fact["ip"]:
+            if fact["ip_in_config"] and fact["ip_observed"] and not fact["ip"]:
                 match = re.search(
                     rf"interface\s+{re.escape(ifname)}.*?ip address\s+(\S+)\s+(\S+)",
                     "\n".join(config_lines), re.I | re.S)
@@ -13917,14 +14550,29 @@ def pkt_audit_network(path: str, project: str = "") -> dict:
                 add("info", f"{ifname} carries saved IP {fact['ip']} but the "
                             "running config has no 'ip address' for it")
 
+        logical = re.search(rb"<LOGICAL(?:\s[^>]*)?>(.*?)</LOGICAL>", block, re.S)
+        position = {}
+        if logical:
+            for axis in ("x", "y"):
+                value = re.search(rb"<" + axis.upper().encode() + rb">([^<]+)</" + axis.upper().encode() + rb">", logical.group(1))
+                if value:
+                    try:
+                        coordinate = float(value.group(1))
+                        if coordinate == coordinate and abs(coordinate) != float("inf"):
+                            position[axis] = coordinate
+                    except ValueError:
+                        pass
         devices_report.append({
             "name": name,
             "type": kind or "device",
             "model": model,
             "interfaces": interfaces,
+            "interfacesComplete": bool(interfaces) and all(f["ipObserved"] for f in interfaces),
             "config_lines": len(config_lines),
             "findings": findings,
             "services": [],
+            "serviceStates": _pkt_saved_service_states(block),
+            **({"position": position} if len(position) == 2 else {}),
             "probes": [],
             "ipcfg": {},
         })
@@ -13937,7 +14585,241 @@ def pkt_audit_network(path: str, project: str = "") -> dict:
     # is attached to the first device of the pair so the existing audit card
     # (which renders per-device findings) shows it without a schema change.
     device_by_name = {d["name"]: d for d in devices_report}
+
+    def add_diagnostic(device_name: str, kind: str, severity: str,
+                       text: str, evidence: dict | None = None) -> None:
+        owner = device_by_name.get(device_name)
+        if owner is None:
+            return
+        index = len(owner["findings"]) + 1
+        owner["findings"].append({
+            "id": f"{device_name}:offline:{kind}:{index}",
+            "kind": kind,
+            "category": kind.split("_")[0],
+            "severity": severity,
+            "text": text,
+            "evidence": dict(evidence or {}),
+            "fix_cli": [],
+            "fix_pc": False,
+            "offline_advice": True,
+        })
+
+    # Read the saved Services panels directly from the file. Pool/record counts
+    # are useful evidence, but an empty panel is only flagged when the service
+    # is enabled and explicitly reports no configured content.
+    service_inventory = pkt_audit.server_services(xml)
+    for device in devices_report:
+        name = device["name"]
+        rows = service_inventory.get(name, [])
+        device["services"] = rows
+        for row in rows:
+            service = str(row.get("service") or "").lower()
+            detail = str(row.get("detail") or "")
+            if not row.get("enabled"):
+                continue
+            if service == "dhcp" and re.search(r"\b0 pool", detail, re.I):
+                add_diagnostic(
+                    name, "dhcp_empty_pools", "medium",
+                    "DHCP is enabled, but the saved server has no configured "
+                    "address pool. Clients cannot receive leases from this "
+                    "server until a pool is added.",
+                    {"service": service, "detail": detail},
+                )
+            elif service == "dns" and re.search(r"\b0 record", detail, re.I):
+                add_diagnostic(
+                    name, "dns_empty_records", "medium",
+                    "DNS is enabled, but the saved server has no host records. "
+                    "Name lookups need records and a client configured to use "
+                    "this server.",
+                    {"service": service, "detail": detail},
+                )
+
+    # Parse only the configuration facts the save proves. These checks never
+    # infer the intended VLAN or security policy, so they report evidence and
+    # leave repair selection to the user.
+    switch_configs: dict[str, dict] = {}
+    defined_vlans: dict[str, set[int]] = {}
+    acl_definitions: dict[str, set[str]] = {}
+    acl_references: dict[str, list[tuple[str, str]]] = {}
+    for device in devices_report:
+        name = device["name"]
+        kind = str(device.get("type") or "").strip().lower()
+        lines = config_lines_by_device.get(name, [])
+        vlan_ids: set[int] = {1}
+        interfaces: dict[str, dict] = {}
+        current = ""
+        definitions: set[str] = set()
+        references: list[tuple[str, str]] = []
+        for raw_line in lines:
+            line = raw_line.strip()
+            low = line.lower()
+            vlan_match = re.match(r"^vlan\s+(\d+)\b", line, re.I)
+            if vlan_match:
+                vlan_ids.add(int(vlan_match.group(1)))
+            if low.startswith("interface "):
+                current = line.split(None, 1)[1].strip()
+                interfaces.setdefault(current, {"mode": "", "access": None,
+                                                 "allowed": None})
+                continue
+            if current:
+                entry = interfaces[current]
+                mode = re.match(r"^switchport\s+mode\s+(access|trunk)\b", line, re.I)
+                if mode:
+                    entry["mode"] = mode.group(1).lower()
+                access = re.match(r"^switchport\s+access\s+vlan\s+(\d+)\b", line, re.I)
+                if access:
+                    entry["access"] = int(access.group(1))
+                allowed = re.match(r"^switchport\s+trunk\s+allowed\s+vlan\s+(.+)$", line, re.I)
+                if allowed and not re.match(r"^(?:add|remove|except)\b", allowed.group(1), re.I):
+                    values: set[int] = set()
+                    valid = True
+                    for part in allowed.group(1).split(","):
+                        range_match = re.fullmatch(r"\s*(\d+)(?:\s*-\s*(\d+))?\s*", part)
+                        if not range_match:
+                            valid = False
+                            break
+                        first = int(range_match.group(1))
+                        last = int(range_match.group(2) or first)
+                        if first < 1 or last > 4094 or first > last:
+                            valid = False
+                            break
+                        values.update(range(first, last + 1))
+                    if valid:
+                        entry["allowed"] = values
+            access_list = re.match(r"^access-list\s+(\S+)\b", line, re.I)
+            if access_list:
+                definitions.add(access_list.group(1).lower())
+            named_acl = re.match(r"^ip\s+access-list\s+(?:standard|extended)\s+(\S+)\b", line, re.I)
+            if named_acl:
+                definitions.add(named_acl.group(1).lower())
+            applied = re.match(r"^ip\s+access-group\s+(\S+)\s+(?:in|out)\b", line, re.I)
+            if applied:
+                references.append((applied.group(1), current))
+
+        defined_vlans[name] = vlan_ids
+        acl_definitions[name] = definitions
+        acl_references[name] = references
+        if kind in ("switch", "multilayer switch", "layer3switch"):
+            switch_configs[name] = interfaces
+            for iface, entry in interfaces.items():
+                access_vlan = entry.get("access")
+                if access_vlan is not None and access_vlan not in vlan_ids:
+                    add_diagnostic(
+                        name, "vlan_undefined_access", "medium",
+                        f"{iface} assigns access VLAN {access_vlan}, but that "
+                        "VLAN is not defined in this saved switch configuration.",
+                        {"interface": iface, "vlan": access_vlan,
+                         "definedVlans": sorted(vlan_ids)},
+                    )
+        for acl_name, iface in references:
+            if acl_name.lower() not in definitions:
+                add_diagnostic(
+                    name, "acl_reference_missing", "high",
+                    f"{iface or 'A device interface'} applies ACL "
+                    f"'{acl_name}', but no matching access-list definition "
+                    "was found in this device's saved configuration.",
+                    {"interface": iface, "acl": acl_name},
+                )
+
+    # Compare the two saved switch-port configs on each switch-to-switch
+    # cable. A mismatch is a likely fault, but the report does not choose a
+    # side to rewrite because the intended access/trunk design is unknown.
+    switch_types = {"switch", "multilayer switch", "layer3switch", "bridge"}
+    for link_index, row in enumerate(pkt_audit.links(xml), start=1):
+        a, b = str(row.get("a") or ""), str(row.get("b") or "")
+        a_if, b_if = str(row.get("aIf") or ""), str(row.get("bIf") or "")
+        if not all((a, b, a_if, b_if)):
+            continue
+        if (str(device_by_name.get(a, {}).get("type") or "").lower() not in switch_types or
+                str(device_by_name.get(b, {}).get("type") or "").lower() not in switch_types):
+            continue
+        left = switch_configs.get(a, {}).get(a_if, {})
+        right = switch_configs.get(b, {}).get(b_if, {})
+        left_mode, right_mode = left.get("mode"), right.get("mode")
+        mismatch = ""
+        if {left_mode, right_mode} == {"access", "trunk"}:
+            mismatch = "one endpoint is configured as access and the other as trunk"
+        elif left_mode == right_mode == "access":
+            left_vlan, right_vlan = left.get("access"), right.get("access")
+            if left_vlan is not None and right_vlan is not None and left_vlan != right_vlan:
+                mismatch = f"access VLANs differ ({left_vlan} vs {right_vlan})"
+        elif left_mode == right_mode == "trunk":
+            left_allowed, right_allowed = left.get("allowed"), right.get("allowed")
+            if left_allowed is not None and right_allowed is not None and not (left_allowed & right_allowed):
+                mismatch = "the explicitly allowed VLAN lists have no overlap"
+        if mismatch:
+            add_diagnostic(
+                a, "vlan_trunk_mismatch", "medium",
+                f"Switch link {a} {a_if} <-> {b} {b_if}: {mismatch}. "
+                "Confirm the intended VLAN design on both ends.",
+                {"a": a, "aIf": a_if, "b": b, "bIf": b_if,
+                 "leftMode": left_mode, "rightMode": right_mode,
+                 "leftAccessVlan": left.get("access"),
+                 "rightAccessVlan": right.get("access")},
+            )
+
     cable_rows = pkt_audit.links(xml)
+    # A shutdown on an unused port is expected and often safer than leaving
+    # the port open.  VLAN 1 is also commonly shutdown when it has no
+    # management address.  Only report a saved-down state when the interface
+    # is actually attached to a cable, and report it once per link rather
+    # than once per endpoint.
+    for link_index, row in enumerate(cable_rows, start=1):
+        a, b = str(row.get("a") or ""), str(row.get("b") or "")
+        a_if, b_if = str(row.get("aIf") or ""), str(row.get("bIf") or "")
+        if not all((a, b, a_if, b_if)):
+            continue
+        a_fact = interface_facts_by_device.get(a, {}).get(a_if, {})
+        b_fact = interface_facts_by_device.get(b, {}).get(b_if, {})
+        endpoints = [(a, a_if, a_fact), (b, b_if, b_fact)]
+        down = []
+        repairs = []
+        for device, iface, fact in endpoints:
+            if fact.get("shutdown"):
+                down.append(f"{device} {iface} is administratively shut down")
+                repairs.append({
+                    # All endpoint commands clear this one link-level finding.
+                    "id": f"{a}:offline:link:{link_index}",
+                    "device": device,
+                    "severity": "medium",
+                    "text": f"Enable the cabled interface {iface}",
+                    "fix_cli": [f"interface {iface}", "no shutdown"],
+                })
+            elif fact.get("no_shutdown") and fact.get("power") is False:
+                down.append(f"{device} {iface} is saved down despite 'no shutdown'")
+        if not down:
+            continue
+        owner = device_by_name.get(a)
+        if owner is None:
+            continue
+        text = (
+            f"Cabled link {a} {a_if} <-> {b} {b_if} has a saved-down "
+            f"endpoint: {'; '.join(down)}. If this link is meant to carry "
+            "traffic, check that both interfaces are enabled and configured; "
+            "for serial links also check the DCE clock. If it is unused, "
+            "leaving it down is normal. This offline save cannot prove live "
+            "link state or user intent."
+        )
+        finding_class = pkt_learning.finding_class({
+            "severity": "medium", "text": text})
+        proven = (proven_repairs.get(finding_class) or {}) \
+            if finding_class else {}
+        owner["findings"].append({
+            "id": f"{a}:offline:link:{link_index}",
+            "severity": "medium",
+            "kind": "connected_interface_down",
+            "device": f"{a} <-> {b}",
+            "text": text,
+            "fix_cli": [],
+            "repairs": repairs,
+            "evidence": {
+                "a": a, "aIf": a_if, "b": b, "bIf": b_if,
+                "downEndpoints": down,
+            },
+            "fixedBefore": int(proven.get("count", 0)),
+            "fix_pc": False,
+            "offline_advice": True,
+        })
     for row in pkt_audit.cable_findings(
             cable_rows,
             [{"name": d["name"], "kind": d["type"]} for d in devices_report]):
@@ -13957,6 +14839,11 @@ def pkt_audit_network(path: str, project: str = "") -> dict:
     summary = _audit_summary(devices_report, red_indicators)
     return {
         "mode": "offline",
+        "artifactHash": artifact_hash,
+        "hashBinding": "saved-bytes-v1",
+        "inventoryComplete": inventory_complete and (
+            len(re.findall(rb"<LINK(?:\s[^>]*)?>", xml))
+            == len(cable_rows) == len(re.findall(rb"</LINK\s*>", xml))),
         "generated": time.strftime("%Y-%m-%d %H:%M:%S"),
         "path": path,
         "project": project,
@@ -13971,11 +14858,11 @@ def pkt_audit_network(path: str, project: str = "") -> dict:
         "red_dots": 0,
         "reachability": {},
         "scope": [f"offline read of {os.path.basename(path)}"],
-        "note": "Offline audit: read from the saved file - no Packet "
-                "Tracer was opened. Service panels (DHCP/DNS/...), pings "
-                "and canvas indicators are runtime state and are NOT "
-                "visible here. Findings are advice only; run a live audit "
-                "and apply fixes from it to change the real devices.",
+        "note": "Offline audit of the saved file - Packet Tracer was not "
+                "opened. Service panels (DHCP/DNS/...), pings and canvas "
+                "indicators are runtime state and are not visible here. "
+                "No change was made. An explicitly approved repair creates "
+                "a separate .pkt copy and leaves the original untouched.",
     }
 
 
@@ -16183,6 +17070,35 @@ class H(BaseHTTPRequestHandler):
     # read turns both into one timed-out request.
     timeout = 30
 
+    def _guard(self, *, allow_without_token: bool = False) -> bool:
+        """Refuse a request this app could not have sent. True = keep going.
+
+        Runs before every handler, because the handlers click and type. The
+        checks are intentionally blunt: the only client that needs to talk to
+        this server is the Flutter app on this machine, and it sends no
+        Origin header at all.
+        """
+        if self.headers.get("Origin") is not None:
+            self._json({"ok": False,
+                        "error": "Cross-origin requests are not accepted."},
+                       403)
+            return False
+        host = self.headers.get("Host")
+        if host and _host_name(host) not in _LOOPBACK_HOSTS:
+            self._json({"ok": False,
+                        "error": "This engine only answers on the loopback "
+                                 "interface."}, 403)
+            return False
+        token = _sidecar_token()
+        if token and not allow_without_token:
+            supplied = (self.headers.get("Authorization") or "").strip()
+            if not hmac.compare_digest(supplied.encode(),
+                                       ("Bearer " + token).encode()):
+                self._json({"ok": False,
+                            "error": "Missing or invalid engine token."}, 401)
+                return False
+        return True
+
     def _json(self, obj, code=200):
         b = json.dumps(obj).encode()
         self.send_response(code)
@@ -16192,9 +17108,16 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def do_GET(self):
+        if not self._guard(allow_without_token=(self.path == "/health")):
+            return
         if self.path == "/health":
             self._json({"ok": True, "rpa": HAS_RPA,
                         "ocr": bool(TESSERACT_CMD), "version": VERSION,
+                        "sidecarVersion": VERSION,
+                        "apiSchemaVersion": API_SCHEMA_VERSION,
+                        "appVersion": os.environ.get(
+                            "NETBUILDER_APP_VERSION", ""),
+                        "capabilities": _capabilities(),
                         "engine": dict(ENGINE_IDENTITY),
                         "emergencyEsc": dict(HOTKEY_STATE),
                         "activity": activity_snapshot()})
@@ -16324,6 +17247,19 @@ class H(BaseHTTPRequestHandler):
                 self._json({"ok": True, "running": AUDIT["running"],
                             "activity": _active_activity_locked() or None,
                             "report": AUDIT["report"]})
+        elif self.path.split("?", 1)[0] == "/verify/report":
+            from urllib.parse import urlparse, parse_qs
+            try:
+                query = parse_qs(urlparse(self.path).query, keep_blank_values=True, max_num_fields=8)
+            except ValueError:
+                self._json({"ok": False, "error": "Too many report query fields."}, 400)
+                return
+            ids = query.get("runId")
+            if ids is not None and len(ids) != 1:
+                self._json({"ok": False, "error": "Specify one runId."}, 400)
+                return
+            payload, code = _verify_report_payload(ids[0] if ids else None)
+            self._json(payload, code)
         elif self.path == "/pkt/status":
             with LOCK:
                 self._json({"ok": True, **dict(PKT_STATE),
@@ -16341,8 +17277,48 @@ class H(BaseHTTPRequestHandler):
             self._json({"error": "not found"}, 404)
 
     def do_POST(self):
-        n = int(self.headers.get("Content-Length", 0))
+        if not self._guard():
+            return
+        if _sidecar_token():
+            # Enforced only alongside the token: a browser cannot set this
+            # header cross-origin without a CORS preflight, so it is part of
+            # the same defence. Left off for a hand-started engine so a plain
+            # urllib caller (and the tests) still work.
+            supplied = (self.headers.get("Content-Type") or "")
+            if supplied.split(";", 1)[0].strip().lower() != "application/json":
+                self._json({"ok": False,
+                            "error": "POST bodies must be application/json."},
+                           415)
+                return
+        native_route = self.path.split("?", 1)[0] in ("/verify/run", "/verify/report", "/verify/derive")
+        try:
+            n = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            self._json({"ok": False, "error": "Invalid Content-Length."}, 400)
+            return
+        limit = VERIFY_BODY_BYTES if native_route else MAX_BODY_BYTES
+        if n < 0 or n > limit:
+            self._json({"ok": False, "error": (
+                "Verification payload exceeds the 2 MiB limit."
+                if native_route else
+                "Request body exceeds the 32 MiB limit.")}, 413)
+            return
         body = self.rfile.read(n) if n else b"{}"
+        if self.path == "/ocr":
+            # Read an attached image with the engine's own Tesseract - no
+            # Packet Tracer, no window, nothing typed. The reply is evidence
+            # for the chat, not a claim about any device.
+            try:
+                req = json.loads(body.decode() or "{}")
+            except Exception as exc:
+                self._json({"ok": False, "error": f"bad json: {exc}"}, 400)
+                return
+            text, err = ocr_image_data(str(req.get("image") or ""))
+            if err:
+                self._json({"ok": False, "error": err}, 503)
+                return
+            self._json({"ok": True, "text": text})
+            return
         if self.path == "/pkt/save_verified":
             # Save the live topology as a .pkt with its companion manifest,
             # optionally reopening it to prove the file loads.  The path is
@@ -16908,18 +17884,18 @@ class H(BaseHTTPRequestHandler):
             state = llm_configure(
                 api_key=str(req.get("apiKey", "")),
                 model=str(req.get("model", "")),
-                enabled=bool(req.get("enabled", False)))
-            # Auto-learning switches travel with the key so one POST configures
-            # the whole behaviour.  Any field the app omits keeps its value.
-            auto_learn_config(
-                enabled=(None if "autoLearn" not in req
+                enabled=bool(req.get("enabled", False)),
+                provider=str(req.get("provider", "gemini")),
+                base_url=str(req.get("baseUrl", "")),
+                extra_headers=req.get("extraHeaders"),
+                revision=req.get("configRevision"),
+                auto_learn=(None if "autoLearn" not in req
                          else bool(req.get("autoLearn"))),
-                suggest_after_run=(None if "autoSuggest" not in req
+                auto_suggest=(None if "autoSuggest" not in req
                                    else bool(req.get("autoSuggest"))),
                 auto_teach=(None if "autoTeach" not in req
                             else bool(req.get("autoTeach"))),
                 off_device=bool(req.get("offDevice", False)))
-            state = llm_status()
             log("LLM config updated: enabled=%s model=%s key=%s"
                 % (state["enabled"], state["model"],
                    "<set>" if state["configured"] else "<none>"))
@@ -16931,8 +17907,12 @@ class H(BaseHTTPRequestHandler):
                 self._json({"ok": False, "error": f"bad json: {e}"}, 400)
                 return
             try:
+                app_log = req.get("appLog") or ""
+                if not isinstance(app_log, str):
+                    app_log = str(app_log)
                 result = diagnostics_export(
-                    include_screenshots=bool(req.get("includeScreenshots")))
+                    include_screenshots=bool(req.get("includeScreenshots")),
+                    app_log=app_log)
                 self._json({"ok": True, **result})
             except Exception as e:
                 log(f"diagnostics export ERROR: {e}")
@@ -17035,7 +18015,11 @@ class H(BaseHTTPRequestHandler):
             finally:
                 end_activity("calibration")
             return
-        elif self.path == "/teach":
+        elif self.path == "/calibration/teach":
+            # Hover-calibration for one named spot. This used to be spelled
+            # "/teach" too, but the corrections handler above claims
+            # "/teach" and returns on every path, so this branch was
+            # unreachable dead code. Calibration gets its own name.
             try:
                 req = json.loads(body.decode() or "{}")
             except Exception as e:
@@ -17116,32 +18100,35 @@ class H(BaseHTTPRequestHandler):
             self._json({"ok": True, "tests": tests,
                         **pt_verify.summarize([])})
         elif self.path == "/verify/run":
-            # LIVE post-build verification: pings every derived test through
-            # Packet Tracer and reports pass/fail evidence. Runs in a thread
-            # (it drives the GUI); the app polls /verify/report.
+            # Optional native binding: artifactPath, artifactHash and complete
+            # BuildActionIdentity. Claims the existing audit owner atomically.
             try:
                 req = json.loads(body.decode() or "{}")
-            except Exception as e:
-                self._json({"ok": False, "error": f"bad json: {e}"}, 400)
+            except Exception as exc:
+                self._json({"ok": False, "error": f"bad json: {exc}"}, 400)
                 return
-            plan = req.get("plan") if isinstance(req.get("plan"), dict) else req
-            if not isinstance(plan, dict) or not plan:
-                self._json({"ok": False, "error": "missing plan"}, 400)
+            payload, code = _verify_start(req)
+            self._json(payload, code)
+        elif self.path.split("?", 1)[0] == "/verify/report":
+            # Keep POST/no-id retrieval for historical clients; it cannot
+            # accidentally substitute history for a runId-specific request.
+            from urllib.parse import urlparse, parse_qs
+            try:
+                req = json.loads(body.decode() or "{}")
+                if not isinstance(req, dict):
+                    raise ValueError("Report request must be a JSON object.")
+                query = parse_qs(urlparse(self.path).query, keep_blank_values=True, max_num_fields=8)
+                ids = query.get("runId")
+                if ids is not None and len(ids) != 1:
+                    raise ValueError("Specify one runId.")
+                run_id = ids[0] if ids else req.get("runId")
+                if ids and "runId" in req and req["runId"] != run_id:
+                    raise ValueError("Conflicting runId in query and body.")
+            except (ValueError, TypeError) as exc:
+                self._json({"ok": False, "error": str(exc)}, 400)
                 return
-            if VERIFY_STATE.get("running"):
-                self._json({"ok": False, "error": "verification already running"},
-                           409)
-                return
-            VERIFY_STATE["running"] = True
-            VERIFY_STATE["report"] = None
-            threading.Thread(target=_verify_run_async, args=(plan,),
-                             daemon=True).start()
-            self._json({"ok": True, "msg": "verification running - poll "
-                        "/verify/report"})
-        elif self.path == "/verify/report":
-            rep = VERIFY_STATE.get("report")
-            self._json({"ok": True, "running": bool(VERIFY_STATE.get("running")),
-                        "report": rep})
+            payload, code = _verify_report_payload(run_id)
+            self._json(payload, code)
         elif self.path == "/dry_run":
             # Walk the plan WITHOUT Packet Tracer: pure logic, instant, no
             # focus steal - the chat shows what a live run would do and the

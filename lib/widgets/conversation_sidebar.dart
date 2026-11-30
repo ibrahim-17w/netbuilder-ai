@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/conversation_titles.dart';
+import '../services/human_language.dart';
 import '../theme/app_theme.dart';
 
 /// The conversations, as a real chat app lists them.
@@ -29,7 +30,6 @@ class ConversationSidebar extends StatefulWidget {
   final ValueChanged<String> onSearch;
   final String query;
 
-  final VoidCallback onSettings;
   final VoidCallback onCollapse;
 
   const ConversationSidebar({
@@ -41,7 +41,6 @@ class ConversationSidebar extends StatefulWidget {
     required this.onDelete,
     required this.onRename,
     required this.onSearch,
-    required this.onSettings,
     required this.onCollapse,
     this.query = '',
     this.busy = false,
@@ -84,83 +83,39 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
           ),
         ),
         child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppTheme.s10,
-              AppTheme.s10,
-              AppTheme.s6,
-              AppTheme.s6,
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: FilledButton.tonalIcon(
-                    onPressed: widget.busy ? null : widget.onNewChat,
-                    icon: const Icon(Icons.add_comment_outlined, size: 18),
-                    label: const Text('New chat'),
-                    style: FilledButton.styleFrom(
-                      alignment: Alignment.centerLeft,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppTheme.s12,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppTheme.s10,
+                AppTheme.s10,
+                AppTheme.s6,
+                AppTheme.s6,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      onPressed: widget.busy ? null : widget.onNewChat,
+                      icon: const Icon(Icons.add_comment_outlined, size: 18),
+                      label: const Text('New chat'),
+                      style: FilledButton.styleFrom(
+                        alignment: Alignment.centerLeft,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppTheme.s12,
+                        ),
                       ),
                     ),
                   ),
-                ),
-                IconButton(
-                  tooltip: 'Hide the conversation list',
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.chevron_left, size: 18),
-                  onPressed: widget.onCollapse,
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppTheme.s12,
-              0,
-              AppTheme.s12,
-              AppTheme.s8,
-            ),
-            child: _searching
-                ? TextField(
-                    controller: _search,
-                    autofocus: true,
-                    onChanged: widget.onSearch,
-                    decoration: InputDecoration(
-                      isDense: true,
-                      hintText: 'Search conversations',
-                      prefixIcon: const Icon(Icons.search, size: 18),
-                      suffixIcon: IconButton(
-                        tooltip: 'Close search',
-                        icon: const Icon(Icons.close, size: 16),
-                        onPressed: () {
-                          _search.clear();
-                          widget.onSearch('');
-                          setState(() => _searching = false);
-                        },
-                      ),
-                      border: const OutlineInputBorder(),
-                    ),
-                  )
-                : OutlinedButton.icon(
-                    onPressed: () => setState(() => _searching = true),
-                    icon: const Icon(Icons.search, size: 18),
-                    label: const Text('Search'),
-                    style: OutlinedButton.styleFrom(
-                      alignment: Alignment.centerLeft,
-                      minimumSize: const Size.fromHeight(38),
-                    ),
+                  IconButton(
+                    tooltip: 'Hide the conversation list',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.chevron_left, size: 18),
+                    onPressed: widget.onCollapse,
                   ),
-          ),
-          // The current network chip only names REAL projects: a raw
-          // storage id ("chat 15:2653") is not a network anyone knows, and
-          // the pane header already says "New conversation".
-          if (widget.project.trim().isNotEmpty &&
-              widget.project.trim() != 'default' &&
-              !ConversationTitles.isRawId(widget.project))
+                ],
+              ),
+            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(
                 AppTheme.s12,
@@ -168,53 +123,80 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
                 AppTheme.s12,
                 AppTheme.s8,
               ),
-              child: _NetworkChip(project: widget.project),
-            ),
-          const Divider(height: 1),
-          Expanded(
-            child: groups.isEmpty
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(AppTheme.s16),
-                      child: Text(
-                        widget.query.trim().isEmpty
-                            ? 'No conversations yet.\nAsk something to start one.'
-                            : 'Nothing matched "${widget.query.trim()}".',
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
+              child: _searching
+                  ? TextField(
+                      controller: _search,
+                      autofocus: true,
+                      onChanged: widget.onSearch,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: 'Search conversations',
+                        prefixIcon: const Icon(Icons.search, size: 18),
+                        suffixIcon: IconButton(
+                          tooltip: 'Close search',
+                          icon: const Icon(Icons.close, size: 16),
+                          onPressed: () {
+                            _search.clear();
+                            widget.onSearch('');
+                            setState(() => _searching = false);
+                          },
                         ),
+                        border: const OutlineInputBorder(),
+                      ),
+                    )
+                  : OutlinedButton.icon(
+                      onPressed: () => setState(() => _searching = true),
+                      icon: const Icon(Icons.search, size: 18),
+                      label: const Text('Search'),
+                      style: OutlinedButton.styleFrom(
+                        alignment: Alignment.centerLeft,
+                        minimumSize: const Size.fromHeight(38),
                       ),
                     ),
-                  )
-                : ListView(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: AppTheme.s6,
+            ),
+            // The current network chip only names REAL projects: a raw
+            // storage id ("chat 15:2653") is not a network anyone knows, and
+            // the pane header already says "New conversation".
+            if (widget.project.trim().isNotEmpty &&
+                widget.project.trim() != 'default' &&
+                !ConversationTitles.isRawId(widget.project))
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppTheme.s12,
+                  0,
+                  AppTheme.s12,
+                  AppTheme.s8,
+                ),
+                child: _NetworkChip(project: widget.project),
+              ),
+            const Divider(height: 1),
+            Expanded(
+              child: groups.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(AppTheme.s16),
+                        child: Text(
+                          widget.query.trim().isEmpty
+                              ? 'No conversations yet.\nAsk something to start one.'
+                              : 'Nothing matched "${widget.query.trim()}".',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    )
+                  : ListView(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: AppTheme.s6,
+                      ),
+                      children: [
+                        for (final group in groups)
+                          ..._groupTiles(group, theme),
+                      ],
                     ),
-                    children: [
-                      for (final group in groups) ..._groupTiles(group, theme),
-                    ],
-                  ),
-          ),
-          const Divider(height: 1),
-          // Settings: the ONE app-level entry point. Theme and the rest live
-          // inside the drawer - a second row of app chrome here read as a
-          // second settings tab.
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppTheme.s8,
-              AppTheme.s4,
-              AppTheme.s8,
-              AppTheme.s10,
             ),
-            child: ListTile(
-              dense: true,
-              visualDensity: VisualDensity.compact,
-              leading: const Icon(Icons.settings_outlined, size: 18),
-              title: const Text('Settings'),
-              onTap: widget.onSettings,
-            ),
-          ),
+            const Divider(height: 1),
           ],
         ),
       ),
@@ -301,9 +283,7 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
     };
     for (final chat in chats) {
       final ms = (chat['at'] as num?)?.toInt() ?? 0;
-      final at = ms == 0
-          ? null
-          : DateTime.fromMillisecondsSinceEpoch(ms);
+      final at = ms == 0 ? null : DateTime.fromMillisecondsSinceEpoch(ms);
       final day = at == null ? null : DateTime(at.year, at.month, at.day);
       final label = day == null
           ? 'Older'
@@ -320,8 +300,7 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
     }
     return [
       for (final entry in buckets.entries)
-        if (entry.value.isNotEmpty)
-          _ConversationGroup(entry.key, entry.value),
+        if (entry.value.isNotEmpty) _ConversationGroup(entry.key, entry.value),
     ];
   }
 }
@@ -394,11 +373,13 @@ class _ConversationTile extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodySmall?.copyWith(
-                          fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                          fontWeight: selected
+                              ? FontWeight.w600
+                              : FontWeight.w400,
                         ),
                       ),
                       Text(
-                        '$messages message(s)',
+                        HumanLanguage.count(messages, 'message'),
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: scheme.onSurfaceVariant.withValues(alpha: 0.8),
                         ),
@@ -431,18 +412,16 @@ class _ConversationTile extends StatelessWidget {
   }
 }
 
-/// The collapsed sidebar: New chat, search and settings stay one click away
+/// The collapsed sidebar: New chat and search stay one click away
 /// while the conversation gets the width.
 class CollapsedConversationRail extends StatelessWidget {
   final VoidCallback onExpand;
   final VoidCallback onNewChat;
-  final VoidCallback onSettings;
 
   const CollapsedConversationRail({
     super.key,
     required this.onExpand,
     required this.onNewChat,
-    required this.onSettings,
   });
 
   @override
@@ -453,7 +432,9 @@ class CollapsedConversationRail extends StatelessWidget {
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLowest,
         border: Border(
-          right: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.6)),
+          right: BorderSide(
+            color: scheme.outlineVariant.withValues(alpha: 0.6),
+          ),
         ),
       ),
       child: Column(
@@ -470,11 +451,6 @@ class CollapsedConversationRail extends StatelessWidget {
             onPressed: onNewChat,
           ),
           const Spacer(),
-          IconButton(
-            tooltip: 'Settings',
-            icon: const Icon(Icons.settings_outlined, size: 18),
-            onPressed: onSettings,
-          ),
           const SizedBox(height: AppTheme.s8),
         ],
       ),
@@ -548,13 +524,84 @@ class ChatWelcome extends StatelessWidget {
     this.embedded = false,
   });
 
+  /// The five fixed openers. The TITLE is what tapping sends (it is a real
+  /// prompt the offline assistant answers), so the titles stay put; the
+  /// SUBTITLE is display only, and says what the app will do with the answer
+  /// rather than restating the title in different words.
   static const suggestions = <(IconData, String, String)>[
-    (Icons.search, 'Analyze a network', 'Audit a .pkt for real problems'),
-    (Icons.wifi_tethering_error, 'Troubleshoot connectivity', 'Why can\'t PC1 reach Server0?'),
-    (Icons.folder_open_outlined, 'Open a .pkt project', 'Work on a saved network'),
-    (Icons.fact_check_outlined, 'Check a configuration', 'Review the CLI for mistakes'),
-    (Icons.add_road_outlined, 'Create a network', 'Describe a lab and build it'),
+    (
+      Icons.search,
+      'Analyze a network',
+      'Find what is actually wrong in a .pkt',
+    ),
+    (
+      Icons.wifi_tethering_error,
+      'Troubleshoot connectivity',
+      'Why can\'t PC1 reach Server0?',
+    ),
+    (
+      Icons.folder_open_outlined,
+      'Open a .pkt project',
+      'Pick a saved lab up where you left it',
+    ),
+    (
+      Icons.fact_check_outlined,
+      'Check a configuration',
+      'Paste a config and I will read it back',
+    ),
+    (
+      Icons.add_road_outlined,
+      'Create a network',
+      'Describe the lab, then build the .pkt',
+    ),
   ];
+
+  /// The day-rotating openers. Two of these four join the fixed five on any
+  /// given day, so a returning user does not read the same welcome twice -
+  /// while the fixed five stay put, because they are the app's front door
+  /// and tests (and habits) rely on finding them. Each title is a question
+  /// the offline assistant answers VERBATIM (they are drawn from the same
+  /// verified set as the chat's near-miss topics), so tapping one is never
+  /// a dead end.
+  static const rotatingSuggestions = <(IconData, String, String)>[
+    (
+      Icons.calculate_outlined,
+      'How many hosts does a /28 subnet support',
+      'The subnet math, worked out',
+    ),
+    (
+      Icons.vpn_key_outlined,
+      'What is the wildcard mask for /27',
+      'One line you can paste into an ACL',
+    ),
+    (
+      Icons.security_outlined,
+      'How do I enable port security on a switch',
+      'Lock the user ports to known MACs',
+    ),
+    (
+      Icons.device_hub_outlined,
+      'What is router-on-a-stick',
+      'VLANs without a second router',
+    ),
+  ];
+
+  /// The two rotating openers for [day]: the list walks one step per day
+  /// of the year, so the same day is the same welcome everywhere - tests
+  /// included - and tomorrow is visibly different from today.
+  static List<(IconData, String, String)> rotatingFor(DateTime day) {
+    final start = _dayOfYear(day) % rotatingSuggestions.length;
+    return [
+      rotatingSuggestions[start],
+      rotatingSuggestions[(start + 1) % rotatingSuggestions.length],
+    ];
+  }
+
+  static int _dayOfYear(DateTime day) => DateTime.utc(
+    day.year,
+    day.month,
+    day.day,
+  ).difference(DateTime.utc(day.year)).inDays;
 
   @override
   Widget build(BuildContext context) {
@@ -641,6 +688,16 @@ class ChatWelcome extends StatelessWidget {
             runSpacing: AppTheme.s8,
             children: [
               for (final (icon, title, subtitle) in suggestions)
+                _SuggestionChip(
+                  icon: icon,
+                  title: title,
+                  subtitle: subtitle,
+                  onTap: () => onSuggestion(title),
+                ),
+              // Two openers that change with the day, after the fixed
+              // five: the front door stays where it is, and a returning
+              // user still finds one new thing to tap.
+              for (final (icon, title, subtitle) in rotatingFor(DateTime.now()))
                 _SuggestionChip(
                   icon: icon,
                   title: title,

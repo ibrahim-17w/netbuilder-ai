@@ -57,6 +57,14 @@ class PacketTracerLocator {
     return _cached!;
   }
 
+  /// Forget the cached answer and detect again. Used by the readiness panel's
+  /// Recheck button after the user installs Packet Tracer while the app is
+  /// open; the normal path still computes the answer once.
+  Future<bool> refresh() {
+    _cached = null;
+    return isInstalled();
+  }
+
   /// The test seam: forget the cached answer (call between scenarios).
   void resetForTest() => _cached = null;
 
@@ -152,8 +160,8 @@ class PacketTracerLocator {
   }
 
   /// The default existence check, injected out of the way in tests.
-  static bool defaultExists(String path) => FileSystemEntity.typeSync(path) !=
-      FileSystemEntityType.notFound;
+  static bool defaultExists(String path) =>
+      FileSystemEntity.typeSync(path) != FileSystemEntityType.notFound;
 
   /// One subprocess, never throwing: a missing `reg` or a shell that will
   /// not start is "not found", not a crash.

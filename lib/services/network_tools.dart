@@ -1,5 +1,8 @@
 import 'dart:convert';
 
+import '../models/network_intent.dart';
+import 'packet_tracer/catalog.dart';
+
 /// Deterministic networking facts. Spec §5: the app decides the technical
 /// truth, the model only decides what to look at.
 ///
@@ -132,7 +135,10 @@ class NetworkTools {
     final info = subnet(hostCidr);
     final gw = ipToInt(gateway);
     if (info == null) {
-      return {'ok': false, 'reason': 'the host address `$hostCidr` is not valid'};
+      return {
+        'ok': false,
+        'reason': 'the host address `$hostCidr` is not valid',
+      };
     }
     if (gw == null) {
       return {'ok': false, 'reason': 'the gateway `$gateway` is not valid'};
@@ -153,8 +159,13 @@ class NetworkTools {
     if (gateway == hostCidr.split('/').first) {
       return {'ok': false, 'reason': 'the gateway is the host itself'};
     }
-    return {'ok': true, 'reason': '$gateway is usable inside '
-        '${info.network}/${info.prefix}', 'subnet': info.toJson()};
+    return {
+      'ok': true,
+      'reason':
+          '$gateway is usable inside '
+          '${info.network}/${info.prefix}',
+      'subnet': info.toJson(),
+    };
   }
 
   /// Any address that appears twice on the same subnet is a real fault.
@@ -166,9 +177,9 @@ class NetworkTools {
       final cidr = (entry['ipCidr'] ?? '').toString();
       final ip = cidr.split('/').first;
       if (ip.isEmpty) continue;
-      seen.putIfAbsent(ip, () => []).add(
-        '${entry['node'] ?? '?'} ${entry['iface'] ?? ''}'.trim(),
-      );
+      seen
+          .putIfAbsent(ip, () => [])
+          .add('${entry['node'] ?? '?'} ${entry['iface'] ?? ''}'.trim());
     }
     return [
       for (final entry in seen.entries)
@@ -179,6 +190,49 @@ class NetworkTools {
 
   /// Spec §6: one clean representation for the model - never raw .pkt bytes.
   /// [maxChars] keeps a huge capture from flooding the context window.
+
+  /// Per-switch port utilization for the open plan: how many cables each
+  /// switch carries against the ports its Packet Tracer model actually has.
+  ///
+  /// This is the arithmetic the planner's capacity pass enforces while laying
+  /// out cables, shown after the fact so a plan edited by hand (or imported)
+  /// gets the same scrutiny.
+  static List<Map<String, dynamic>> portBudget(NetworkIntent intent) {
+    final used = <String, int>{};
+    for (final l in intent.links) {
+      used.update(l.a, (v) => v + 1, ifAbsent: () => 1);
+      used.update(l.b, (v) => v + 1, ifAbsent: () => 1);
+    }
+    final rows = <Map<String, dynamic>>[];
+    for (final n in intent.nodes) {
+      if (n.type != 'switch') continue;
+      final device = PacketTracerCatalog.instance.device(n.model ?? '2960');
+      // The planner cables switch access on FastEthernet only (f0/x, uplink on
+      // f0/1), so the budget counts THAT family - a 2960-24TT also carries two
+      // Gigabit uplink slots the planner never uses, and counting them would
+      // call an overfilled switch "within budget".
+      final ports = device == null
+          ? 0
+          : (n.variantKey == null
+                    ? device.ports
+                    : device.variants
+                          .where((v) => v.key == n.variantKey)
+                          .expand((v) => v.ports))
+                .where((p) => p.family == 'fastethernet')
+                .length;
+      final cables = used[n.name] ?? 0;
+      rows.add({
+        'name': n.name,
+        'model': n.model ?? '2960',
+        'used': cables,
+        'total': ports,
+        'known': ports > 0,
+        'overCapacity': ports > 0 && cables > ports,
+      });
+    }
+    return rows;
+  }
+
   static Map<String, dynamic> buildContext(
     Map<String, dynamic> audit, {
     int maxChars = 12000,

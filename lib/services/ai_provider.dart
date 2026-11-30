@@ -9,6 +9,8 @@
 /// path: they all come from [AiProviderConfig].
 enum AiProviderKind { gemini, openai }
 
+enum StructuredOutputCapability { schema, jsonOnly, unsupported }
+
 class AiProviderConfig {
   final AiProviderKind kind;
 
@@ -23,6 +25,13 @@ class AiProviderConfig {
   /// Optional OpenAI org / project fields; harmless when unused.
   final String organization;
   final String project;
+  final StructuredOutputCapability? structuredOutput;
+
+  StructuredOutputCapability get interpretationCapability =>
+      structuredOutput ??
+      (kind == AiProviderKind.gemini
+          ? StructuredOutputCapability.schema
+          : StructuredOutputCapability.jsonOnly);
 
   const AiProviderConfig({
     required this.kind,
@@ -31,6 +40,7 @@ class AiProviderConfig {
     this.extraHeaders = const {},
     this.organization = '',
     this.project = '',
+    this.structuredOutput,
   });
 
   String get label =>
@@ -302,11 +312,13 @@ class AiErrors {
 
   static String network(Object error) {
     final text = error.toString();
-    if (text.contains('TimeoutException') || text.toLowerCase().contains('timeout')) {
+    if (text.contains('TimeoutException') ||
+        text.toLowerCase().contains('timeout')) {
       return 'The request timed out. The endpoint may be slow, blocked by a '
           'firewall, or unreachable - test the connection again.';
     }
-    if (text.contains('SocketException') || text.contains('Failed host lookup')) {
+    if (text.contains('SocketException') ||
+        text.contains('Failed host lookup')) {
       return 'Could not reach that address. Check the base URL, your internet '
           'connection, and any proxy.';
     }
@@ -323,9 +335,7 @@ class AiErrors {
       return 'No base URL set. An OpenAI-compatible endpoint needs one, e.g. '
           '`https://api.groq.com/openai/v1`.';
     }
-    final uri = Uri.tryParse(
-      value.contains('://') ? value : 'https://$value',
-    );
+    final uri = Uri.tryParse(value.contains('://') ? value : 'https://$value');
     if (uri == null || uri.host.isEmpty) {
       return 'That base URL is not a valid address: `$value`.';
     }

@@ -11,6 +11,11 @@
 /// .pkt?"), a deferral ("don't build it yet"), or a request that adds
 /// devices ("build the .pkt for 2 routers") must be answered - not executed
 /// against a plan they are trying to change.
+///
+/// It also requires an object that names a file: `pkt`, `packet tracer`,
+/// `file` or `topology`. "Build the lab" is a request for a plan or a build
+/// guide, not an instruction to compile one; the user has to say the file
+/// word when they want the file.
 class BuildRequestReader {
   /// Words a pure build request may contain. Anything else - a question
   /// word ("how", "why"), a refusal ("don't", "never"), or new devices
@@ -38,26 +43,66 @@ class BuildRequestReader {
   };
 
   static const _verbs = <String>{
-    'build', 'builds', 'building', 'built',
-    'compile', 'compiles', 'compiling', 'compiled',
-    'generate', 'generates', 'generating', 'generated',
-    'make', 'makes', 'making', 'made',
-    'create', 'creates', 'creating', 'created',
-    'write', 'writes', 'writing', 'written',
-    'save', 'saves', 'saving', 'saved',
-    'export', 'exports', 'exporting', 'exported',
+    'build',
+    'builds',
+    'building',
+    'built',
+    'compile',
+    'compiles',
+    'compiling',
+    'compiled',
+    'generate',
+    'generates',
+    'generating',
+    'generated',
+    'make',
+    'makes',
+    'making',
+    'made',
+    'create',
+    'creates',
+    'creating',
+    'created',
+    'write',
+    'writes',
+    'writing',
+    'written',
+    'save',
+    'saves',
+    'saving',
+    'saved',
+    'export',
+    'exports',
+    'exporting',
+    'exported',
   };
 
   static const _nouns = <String>{
-    'pkt', '.pkt', 'packet', 'tracer', 'lab', 'project', 'projects',
-    'file', 'files', 'topology',
+    'pkt',
+    '.pkt',
+    'packet',
+    'tracer',
+    'file',
+    'files',
+    'topology',
   };
 
   /// Leading politeness, stripped in a loop so "please can you build" works.
   static const _prefixes = <String>[
-    'please ', 'pls ', 'kindly ', 'just ', 'go ahead and ',
-    'can you ', 'could you ', 'will you ', 'would you ',
-    'can we ', 'could we ', "let's ", 'lets ', 'hey ',
+    'please ',
+    'pls ',
+    'kindly ',
+    'just ',
+    'go ahead and ',
+    'can you ',
+    'could you ',
+    'will you ',
+    'would you ',
+    'can we ',
+    'could we ',
+    "let's ",
+    'lets ',
+    'hey ',
   ];
 
   /// Surrounding punctuation a typed word may carry - quotes, brackets,

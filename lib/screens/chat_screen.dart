@@ -14,16 +14,47 @@ import '../models/chat_message.dart';
 import '../models/design_brief.dart';
 import '../models/environment_profile.dart';
 import '../models/network_intent.dart';
+import '../models/request_interpretation.dart';
+import '../models/request_requirement.dart';
+import '../models/plan_operation.dart';
+import '../services/request_understanding/coverage_checker.dart';
+import '../services/request_understanding/requirement_merger.dart';
+import '../services/request_understanding/build_readiness.dart';
+import '../services/request_understanding/build_action_identity.dart';
+import '../services/request_understanding/artifact_evidence_service.dart';
+import '../services/request_understanding/normalizer.dart';
+import '../services/request_understanding/response_presentation.dart';
+import '../services/request_understanding/attachment_grounding.dart';
+import '../services/request_understanding/attachment_intent.dart';
+import '../services/request_understanding/model_proposal_service.dart';
 import '../services/adapters/packet_tracer_adapter.dart';
 import '../services/advisor_service.dart' show AdviceAnswer;
 import '../services/ai_provider.dart';
+import '../services/app_diagnostics.dart';
+import '../services/dhcp_troubleshooter.dart';
+import '../services/labs/graded_lab_catalog.dart';
+import '../services/labs/lab_grading.dart' show LabGrade;
+import '../services/labs/lab_evidence.dart';
+import '../services/labs/practice_exam.dart';
+import '../services/labs/saved_lab_case.dart';
+import 'lab_file_workspace.dart';
+import '../services/assistant_voice.dart';
 import '../services/autopilot_service.dart';
+import '../services/attachment_ocr.dart';
+import '../services/chat_export_service.dart';
+import '../services/bidi_text.dart';
+import '../services/build_guide.dart';
 import '../services/build_preflight.dart';
 import '../services/build_request_reader.dart';
 import '../services/casual_english.dart';
+import '../services/config_explainer.dart';
 import '../services/clarification_service.dart';
 import '../services/design_brief_service.dart';
 import '../services/environment_profile_service.dart';
+import '../services/guide_request_reader.dart';
+import '../services/human_language.dart';
+import '../services/networking_help_reader.dart';
+import '../services/concept_knowledge.dart';
 import '../services/learned_answers_service.dart';
 import '../services/chat_service.dart';
 import '../services/file_edit_intent.dart';
@@ -32,21 +63,31 @@ import '../services/layout_engine.dart';
 import '../services/layout_intent.dart';
 import '../screens/layout_gallery_screen.dart';
 import '../screens/pkt_viewer_screen.dart';
+import '../screens/settings_screen.dart';
 import '../services/packet_tracer_locator.dart';
+import '../services/packet_tracer/model_compatibility.dart';
 import '../services/provider_chat_service.dart';
 import '../services/context_budget.dart';
 import '../services/context_report.dart';
 import '../services/conversation_titles.dart';
 import '../services/design_library.dart';
 import '../services/pkt/on_device_pkt_builder.dart';
+import '../services/pkt/pkt_capture_analysis.dart';
+import '../services/pkt_build_job_service.dart';
 import '../services/pkt/pkt_export_service.dart';
+import '../services/pkt_analysis_chat.dart';
+import '../services/pkt_import_request.dart';
+import '../services/pkt_plan_import_service.dart';
+import '../services/pkt_scan_diff.dart';
+import '../services/lab_catalog.dart';
+import '../services/lab_progress_service.dart';
+import '../services/plan_version_service.dart';
+import '../services/lab_report.dart';
 import '../services/pkt/template_library.dart' show PktBuildFailure;
 import '../services/design_memory.dart';
 import '../services/design_review.dart';
 import '../services/engine_status.dart';
 import '../services/memory_service.dart';
-import '../services/message_understanding.dart';
-import '../services/misparse_ledger.dart';
 import '../services/phrasing_memory_service.dart';
 import '../services/runtime_window.dart';
 import '../services/scope_gate.dart';
@@ -57,9 +98,12 @@ import '../services/offline_assistant_service.dart';
 import '../services/plan_repair_service.dart';
 import '../services/build_artifact_service.dart';
 import '../services/planner_memory_service.dart';
+import '../services/request_understanding/request_coordinator.dart';
+import '../services/request_understanding/request_route_selector.dart';
 import '../services/planner_suggestions_service.dart';
 import '../services/rule_packs_service.dart';
 import '../services/settings_service.dart';
+import '../services/secret_vault.dart';
 import '../services/validator_service.dart';
 import '../services/gemini_model_catalog.dart';
 import '../services/tool_runtime.dart';
@@ -68,10 +112,23 @@ import '../theme/app_palette.dart';
 import 'package:path_provider/path_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/chat_activity.dart';
+import '../widgets/chat_composer.dart';
 import '../widgets/advice_card.dart';
 import '../widgets/brief_card.dart';
 import '../widgets/conversation_sidebar.dart';
+import '../widgets/chat_presence.dart';
 import '../widgets/gemini_model_picker.dart';
+import '../widgets/rule_dialog.dart';
+import '../widgets/slot_fix_dialog.dart';
+import '../widgets/conversation_search.dart';
+import '../widgets/readiness_panel.dart';
+import '../widgets/request_outcome_card.dart';
+
+/// Chooses the destination for an automatically requested configuration
+/// export. The regular app uses the system file picker; tests can return a
+/// controlled destination while still exercising the real write path.
+typedef ConfigurationExportPathChooser =
+    Future<String?> Function({required String fileName});
 
 /// A real conversation with the model, with screenshots attached.
 ///
@@ -87,21 +144,59 @@ import '../widgets/gemini_model_picker.dart';
 /// * Anything the user approves that is worth reusing (a rule, a preference)
 ///   is written to the same memory the planner reads, so a correction given
 ///   in the chat actually changes the next plan.
+/// A committed/restored chat plan, not a speculative parser candidate.
+class ChatActiveContext {
+  final String conversationId;
+  final String title;
+  final NetworkIntent? intent;
+  final String brief;
+  final String target;
+
+  const ChatActiveContext({
+    required this.conversationId,
+    required this.title,
+    required this.intent,
+    required this.brief,
+    required this.target,
+  });
+}
+
 class ChatScreen extends StatefulWidget {
   final String initialProject;
   final void Function(String project)? onOpenProject;
+  final ValueChanged<ChatActiveContext>? onActiveContextChanged;
+
+  /// A shell edit to the same committed conversation. Never a new plan from
+  /// another conversation and never applied over an in-flight chat candidate.
+  final ChatActiveContext? activeContext;
+
+  /// Optional provider facade for deterministic embeddings and integration
+  /// checks. Production screens use the provider built from Settings.
+  final ProviderChatService? providerChatServiceOverride;
+
+  /// Optional destination chooser for deterministic export workflow checks.
+  @visibleForTesting
+  final ConfigurationExportPathChooser? configurationExportPathChooserOverride;
 
   /// Text the composer opens with. The capability hub uses it to send the
   /// user here with the question already written - "explain the plan",
   /// "what is wrong?" - so a button in the hub ends in a sent message
   /// instead of an empty box.
   final String initialDraft;
+  final Map<String, dynamic>? initialFileAnalysis;
+  final VoidCallback? onOpenSettings;
 
   const ChatScreen({
     super.key,
     this.initialProject = 'default',
     this.onOpenProject,
+    this.onActiveContextChanged,
+    this.activeContext,
+    this.providerChatServiceOverride,
+    this.configurationExportPathChooserOverride,
     this.initialDraft = '',
+    this.initialFileAnalysis,
+    this.onOpenSettings,
   });
 
   /// HH:mm in the device's local time, or '' when [createdAt] does not parse.
@@ -172,8 +267,83 @@ const int kRevealChunk = 48;
 const Duration kRevealTick = Duration(milliseconds: 30);
 
 class _ChatScreenState extends State<ChatScreen> {
+  NetworkIntent? _committedIntent;
+  int _activeContextEpoch = 0;
+
+  void _publishActiveContext({String? conversationId}) {
+    if (!mounted ||
+        (conversationId != null && _conversation != conversationId)) {
+      return;
+    }
+    _committedIntent = _lastIntent;
+    final plan = _committedIntent;
+    final snapshot = ChatActiveContext(
+      conversationId: _conversation,
+      title: plan?.projectName ?? ConversationTitles.display(_conversation),
+      intent: plan,
+      brief: _lastBrief,
+      target: _target,
+    );
+    final epoch = ++_activeContextEpoch;
+    // Restores/resets may run inside setState. Notify the shell outside its
+    // build, and drop an old restore after a newer conversation/commit.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          epoch != _activeContextEpoch ||
+          _conversation != snapshot.conversationId) {
+        return;
+      }
+      widget.onActiveContextChanged?.call(snapshot);
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant ChatScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final incoming = widget.activeContext;
+    if (_busy ||
+        incoming == null ||
+        identical(incoming, oldWidget.activeContext) ||
+        incoming.conversationId != _conversation ||
+        incoming.intent == null ||
+        incoming.intent!.revision == _committedIntent?.revision) {
+      return;
+    }
+    _lastIntent = incoming.intent;
+    _committedIntent = incoming.intent;
+    _lastBrief = incoming.brief;
+    _previousIntent = incoming.intent;
+    _previousBrief = incoming.brief;
+    _state
+        .withIntentJson(
+          jsonEncode(incoming.intent!.toJson(includeSecrets: false)),
+        )
+        .withLastBrief(incoming.brief);
+  }
+
+  void _openSettings() {
+    final open = widget.onOpenSettings;
+    if (open != null) {
+      open();
+    } else {
+      // Standalone/embedded chat still opens the same settings page as the
+      // app shell; there is no second drawer-based settings surface.
+      Navigator.of(
+        context,
+      ).push(MaterialPageRoute<void>(builder: (_) => const SettingsScreen()));
+    }
+  }
+
   final _input = TextEditingController();
   final _project = TextEditingController();
+
+  /// Unsent text, kept with the conversation it was typed in.
+  ///
+  /// The composer used to keep whatever was last typed across a conversation
+  /// switch: a half-written message followed the user into another chat, and
+  /// coming back to the first one found an empty box. Drafts are remembered
+  /// in memory for the session; sending or clearing the box removes the entry.
+  final Map<String, String> _drafts = <String, String>{};
   final _scroll = ScrollController();
 
   /// Named so "Edit and resend" can put the caret back in the composer where
@@ -213,6 +383,7 @@ class _ChatScreenState extends State<ChatScreen> {
   /// The conversation list for the sidebar.
   List<Map<String, dynamic>> _conversations = const [];
   String _conversationQuery = '';
+  bool _conversationNavigationStarted = false;
 
   /// The list opens by itself the first time there is width for it, and never
   /// squeezes the conversation on a narrow window (where it slides over the
@@ -231,6 +402,11 @@ class _ChatScreenState extends State<ChatScreen> {
   List<ActivityEntry> _activity = const [];
   bool _activityOpen = true;
 
+  /// The user closed the to-do bar: it stays hidden until the NEXT turn
+  /// starts, then reappears with that turn's steps. Closing a list of done
+  /// work must not hide the list of work about to happen.
+  bool _activityDismissed = false;
+
   /// The text of a message that could not be answered, kept so the user
   /// can retry without typing it again.
   String? _failedText;
@@ -247,6 +423,10 @@ class _ChatScreenState extends State<ChatScreen> {
   List<ChatMessage> _messages = [];
   List<ChatImage> _pending = [];
   bool _busy = false;
+  bool _exportingChats = false;
+  bool _buildInFlight = false;
+  int? _editingMessageIndex;
+  ChatMessage? _editingMessage;
 
   /// The structured plan from the user's own words. It is what the
   /// `.pkt` builder compiles, so generation does not depend on the model.
@@ -255,11 +435,8 @@ class _ChatScreenState extends State<ChatScreen> {
   /// Set when the user's latest message named one of the catalog designs and
   /// it was applied to the standing plan. Reported as a system line so the
   /// change to their design is visible rather than silent.
-  ({
-    NetworkDesign design,
-    List<String> added,
-    List<String> skipped,
-  })? _appliedDesign;
+  ({NetworkDesign design, List<String> added, List<String> skipped})?
+  _appliedDesign;
 
   /// Whether [_lastIntent] was parsed from the LATEST user turn (rather
   /// than left over from an older one or a failed parse). The "Understood"
@@ -299,6 +476,9 @@ class _ChatScreenState extends State<ChatScreen> {
   String _artifactPath = '';
   String _artifactName = '';
   String _artifactUpdatedAt = '';
+  StreamSubscription<FileSystemEvent>? _artifactWatch;
+  String _watchedArtifact = '';
+  Future<void>? _artifactRefresh;
 
   /// The drawing this conversation builds with (see [LayoutRequest]). Devices
   /// are placed by the engine from this, so it is part of the build request,
@@ -318,6 +498,7 @@ class _ChatScreenState extends State<ChatScreen> {
   /// when a build card is offered, so a describing conversation is a
   /// conversation until it is actually ready to build.
   DesignBrief _brief = const DesignBrief();
+  DesignBrief _previousDesignBrief = const DesignBrief();
 
   /// The scale this conversation has settled, as a number, or null.
   ///
@@ -337,6 +518,18 @@ class _ChatScreenState extends State<ChatScreen> {
   /// lab is read together with this, which is how "add an AAA server as well"
   /// keeps the 13 devices it was said about.
   String _lastBrief = '';
+
+  /// One shared request decision is reused by the provider and local fallback
+  /// for the in-flight turn, so a provider failure cannot re-parse and apply a
+  /// different plan.
+  RequestCoordinatorOutcome? _activeRequestOutcome;
+  String _activeRequestText = '';
+  int? _activeRequestToken;
+  bool _activeRequestSnapshotStarted = false;
+  int? _activeRequestSnapshotPendingToken;
+  String _activePriorRequestOutcomeJson = '';
+  String _activePriorOutcomeTurnCreatedAt = '';
+  bool _activeBriefChanged = false;
 
   /// .pkt names handed out this session, so a second build of the same lab
   /// gets `-2` instead of silently overwriting the first.
@@ -391,6 +584,14 @@ class _ChatScreenState extends State<ChatScreen> {
   /// configuration the user has already changed again.
   int _settingsEpoch = 0;
 
+  /// The app now paints before startup finishes. These remember the one
+  /// transition from "not ready" to "ready" so the open conversation reloads
+  /// its transcript and model settings as soon as they exist, instead of
+  /// staying empty for the rest of the session.
+  MemoryService? _memoryRef;
+  bool _memoryReadyHandled = false;
+  bool _settingsReadyHandled = false;
+
   /// The request report this conversation's last turn produced. The global log
   /// is not used for this: switching chats used to leave the previous
   /// conversation's context breakdown under the new one's composer.
@@ -402,11 +603,16 @@ class _ChatScreenState extends State<ChatScreen> {
     _project.text = widget.initialProject.trim().isEmpty
         ? 'default'
         : widget.initialProject.trim();
+    _useInitialFileAnalysis();
     if (widget.initialDraft.trim().isNotEmpty) {
       _input.text = widget.initialDraft;
     }
     _scroll.addListener(_onScroll);
     _input.addListener(_onComposerChanged);
+    _input.addListener(_rememberDraft);
+    // The constructor may have put a prefill in the box before the listener
+    // existed; keep it with this conversation too.
+    _rememberDraft();
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
     // Find out whether the .pkt engine answers before the user tries
     // anything, so an unreachable address is stated up front with a way
@@ -416,7 +622,15 @@ class _ChatScreenState extends State<ChatScreen> {
     EngineStatus.instance.addListener(_onEngineStatus);
     // Settings is a ChangeNotifier: provider, model, key, target, context
     // budget and private mode all change it, and the open chat has to follow.
-    _settings?.addListener(_onSettingsChanged);
+    final settings = _settings;
+    settings?.addListener(_onSettingsChanged);
+    _settingsReadyHandled = settings?.loaded ?? false;
+    // Memory opens in the background after the shell paints. A conversation
+    // that mounted before the store was ready must reload when it opens.
+    final memory = _memory;
+    _memoryRef = memory;
+    _memoryReadyHandled = memory?.ready ?? false;
+    memory?.addListener(_onMemoryChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkEngine());
     _detectPacketTracer();
   }
@@ -437,6 +651,18 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
+  void _recheckPacketTracer() {
+    if (!_canOpenFiles) return;
+    setState(() {
+      _ptDetectStarted = true;
+      _ptInstalled = null;
+    });
+    PacketTracerLocator.instance.refresh().then((installed) {
+      if (!mounted) return;
+      setState(() => _ptInstalled = installed);
+    });
+  }
+
   /// Everything a conversation owns, and nothing else.
   ///
   /// Switching, starting a new chat, clearing and deleting must all leave the
@@ -445,6 +671,9 @@ class _ChatScreenState extends State<ChatScreen> {
   /// screenshots, change log and context report: "build it" compiled the wrong
   /// lab, and a screenshot attached in one chat was sent into the next.
   void _resetConversationState() {
+    _artifactWatch?.cancel();
+    _artifactWatch = null;
+    _watchedArtifact = '';
     // A reveal still writing into the old transcript is finished and stored
     // first, so its answer is not lost when the screen changes underneath it.
     _revealFinish?.call();
@@ -454,6 +683,8 @@ class _ChatScreenState extends State<ChatScreen> {
     _revealPersist = null;
     _messages = [];
     _pending = [];
+    _editingMessage = null;
+    _editingMessageIndex = null;
     _lastIntent = null;
     _previousIntent = null;
     _appliedDesign = null;
@@ -469,6 +700,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _planPrompt = null;
     _activity = const [];
     _activityOpen = false;
+    _activityDismissed = false;
     _failedText = null;
     _memories = '';
     _storedSummary = '';
@@ -478,6 +710,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _requestReport = null;
     _status = '';
     _chat?.lastPlan = null;
+    _publishActiveContext();
   }
 
   /// What the model backend can honestly be said to be doing right now,
@@ -501,6 +734,7 @@ class _ChatScreenState extends State<ChatScreen> {
   /// Keep the banner honest while the engine is coming up (or has just
   /// died). Busy states are ignored: "still trying" is not "unreachable".
   void _onEngineStatus() {
+    if (SettingsService.isMobile) return;
     final status = EngineStatus.instance;
     if (status.phase == EngineState.checking ||
         status.phase == EngineState.starting ||
@@ -520,11 +754,14 @@ class _ChatScreenState extends State<ChatScreen> {
     _revealPersist?.call();
     _reveal?.cancel();
     // Nothing this screen started may keep running after it is gone.
+    _artifactWatch?.cancel();
     _generation.cancel();
     _settings?.removeListener(_onSettingsChanged);
+    _memoryRef?.removeListener(_onMemoryChanged);
     EngineStatus.instance.removeListener(_onEngineStatus);
     _scroll.removeListener(_onScroll);
     _input.removeListener(_onComposerChanged);
+    _input.removeListener(_rememberDraft);
     _composerFocus.dispose();
     _input.dispose();
     _project.dispose();
@@ -566,11 +803,6 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  /// The teaching hook used when memory is not available (a widget test
-  /// booting the shell, or memory not opened yet): the lesson is dropped,
-  /// never thrown - learning must not break a send.
-  static Future<void> _noopTeach(String key, String rewrite) async {}
-
   /// Rules/preferences the user taught the app, so the keyless answer
   /// evolves the same way the build screen's plan does. Journal advice the
   /// autopilot filed for review is deliberately excluded.
@@ -604,15 +836,26 @@ class _ChatScreenState extends State<ChatScreen> {
     final epoch = ++_loadEpoch;
     final settings = _settings;
     final mem = _memory;
+    if (settings != null && settings.loaded) _settingsReadyHandled = true;
+    if (mem != null && mem.ready) _memoryReadyHandled = true;
     if (settings != null) {
       _geminiKey = await settings.getApiKey() ?? '';
       _openAiKey = await settings.getOpenAiKey() ?? '';
       if (epoch != _loadEpoch) return;
       // Reopen the conversation the user was last in, BEFORE the runtime
       // probe and the transcript load, because both are keyed on it.
-      if (widget.initialProject.trim().isEmpty &&
+      if (!_conversationNavigationStarted &&
+          widget.initialProject.trim().isEmpty &&
           settings.lastProject.isNotEmpty) {
+        final draftOwner = _conversation;
         _project.text = settings.lastProject;
+        // A prefill supplied with the screen belongs to the conversation
+        // that is actually opening, not the placeholder it started under.
+        if (_input.text.isNotEmpty && draftOwner != _conversation) {
+          _drafts
+            ..remove(draftOwner)
+            ..[_conversation] = _input.text;
+        }
       }
       // WHAT THE RUNTIME REALLY HOLDS. Probed once per load, then the request
       // is fitted to it. Without this the app planned against the Settings
@@ -641,6 +884,10 @@ class _ChatScreenState extends State<ChatScreen> {
       _checkEngine();
     }
     await _refreshConversations();
+    // The stored voice ("Shorter answers" / "Less formal") reaches the
+    // offline answers through the cache below; the model path reads the
+    // same keys from its prompt.
+    await _refreshStoredStyle();
     if (epoch != _loadEpoch) return;
     if (mem == null || !mem.ready) return;
     try {
@@ -675,6 +922,9 @@ class _ChatScreenState extends State<ChatScreen> {
             _state.observe(message);
           }
           _state.withChanges(changes);
+          _useInitialFileAnalysis();
+          _capturePath = _state.capturePath;
+          if (_chat != null) _chat = _withTools(_chat!);
           // The file this conversation produced, and the plan it came from:
           // without these, "edit it" after a restart has nothing to point at
           // and quietly builds a second file instead.
@@ -687,10 +937,8 @@ class _ChatScreenState extends State<ChatScreen> {
               final decoded = jsonDecode(saved);
               if (decoded is Map) {
                 // The saved plan is redacted, so an account it names comes
-                // back without its password. The transcript still holds the
-                // brief the user typed, so the withheld value is recovered
-                // from there instead of being reported as a credential they
-                // never gave - which left the build withheld for good.
+                // back without its password. Credentials come from the OS
+                // keychain; transcripts on disk remain redacted.
                 _lastIntent = NetworkIntent.recoverRedactedSecrets(
                   NetworkIntent.fromJson(Map<String, dynamic>.from(decoded)),
                   history
@@ -705,6 +953,23 @@ class _ChatScreenState extends State<ChatScreen> {
               // A plan that will not decode is a plan to rebuild, not a crash.
             }
           }
+          // The standing plan's own words travel with the state: a count
+          // correction or addition on a REOPENED conversation merges against
+          // this brief. Without it the merge declines (nothing to re-read)
+          // and the correction's fragment replaced the whole lab.
+          _previousIntent = _lastIntent;
+          _previousBrief = _state.lastBrief;
+          if (_previousBrief.isEmpty && _lastIntent != null) {
+            // Older states: the plan's first note carries the brief it was
+            // parsed from (redacted, which is what merges read anyway).
+            for (final note in _lastIntent!.notes) {
+              if (note.startsWith('parsed offline from: ')) {
+                _previousBrief = note.substring('parsed offline from: '.length);
+                break;
+              }
+            }
+          }
+          _lastBrief = _previousBrief;
           // The brief travels with the state: a reopened conversation still
           // knows what was settled and what is still open.
           final savedBrief = _state.briefJson.trim();
@@ -721,8 +986,43 @@ class _ChatScreenState extends State<ChatScreen> {
             }
           }
         });
+        _publishActiveContext(conversationId: conversation);
+        await _refreshArtifactClaims();
+        // Restore the file and conversation immediately. A slow/unavailable
+        // keychain must not leave "edit it" pointing at an empty session.
+        final loadedIntent = _lastIntent;
+        if (loadedIntent != null) {
+          final credentials = await SecretVault.load(conversation);
+          if (!mounted ||
+              epoch != _loadEpoch ||
+              !identical(_lastIntent, loadedIntent)) {
+            return;
+          }
+          if (credentials.isNotEmpty) {
+            setState(() {
+              _lastIntent = NetworkIntent.recoverRedactedSecrets(
+                NetworkIntent.fromJson(
+                  SecretVault.inject(loadedIntent.toJson(), credentials),
+                ),
+                credentials['brief'] ?? '',
+              );
+            });
+            _publishActiveContext(conversationId: conversation);
+          }
+        }
       } catch (_) {}
     } catch (_) {}
+  }
+
+  void _useInitialFileAnalysis() {
+    final analysis = widget.initialFileAnalysis;
+    if (analysis == null || _conversation != widget.initialProject) return;
+    _capturePath = '${analysis['path'] ?? ''}';
+    _state.withCaptureAnalysis(
+      path: _capturePath,
+      name: '${analysis['name'] ?? ''}',
+      analysisJson: jsonEncode(analysis),
+    );
   }
 
   /// What a window belongs to: the endpoint that serves it, the model loaded
@@ -783,17 +1083,56 @@ class _ChatScreenState extends State<ChatScreen> {
   /// The provider facade, carrying the runtime window so the planner fits the
   /// request to what the model will really hold.
   ProviderChatService _buildChat(SettingsService settings) => _withTools(
-    ProviderChatService(
-      config: settings.providerConfig,
-      geminiKey: _geminiKey,
-      openaiKey: _openAiKey,
-      contextTokens: _contextTokens,
-      runtimeWindowTokens: _window.tokens,
-      runtimeWindowSource: _window.source,
-      runtimeWindowAssumed: _window.isAssumed,
-      logRequests: settings.contextDebug,
-    ),
+    widget.providerChatServiceOverride ??
+        ProviderChatService(
+          config: settings.providerConfig,
+          geminiKey: _geminiKey,
+          openaiKey: _openAiKey,
+          contextTokens: _contextTokens,
+          runtimeWindowTokens: _window.tokens,
+          runtimeWindowSource: _window.source,
+          runtimeWindowAssumed: _window.isAssumed,
+          logRequests: settings.contextDebug,
+        ),
   );
+
+  /// The memory store opened after this screen mounted. Reload once so the
+  /// stored transcript and conversation state appear without a manual switch.
+  void _onMemoryChanged() {
+    // The stored style ("Shorter answers" / "Less formal") may have changed
+    // - from the Settings panel or the per-message feedback menu. Refresh
+    // the cache the offline path reads on every turn; the one-shot readiness
+    // handling below stays untouched.
+    unawaited(_refreshStoredStyle());
+    if (_memoryReadyHandled) return;
+    final memory = _memoryRef;
+    if (memory == null || !memory.ready || !mounted) return;
+    _memoryReadyHandled = true;
+    unawaited(_load());
+  }
+
+  /// The user's stored style, cached for the offline path. The model path
+  /// reads these keys fresh from the prompt builder every turn; the offline
+  /// answers below are synchronous, so they read the cache instead, and the
+  /// cache is refreshed on load and whenever the memory store notifies.
+  String _styleTone = '';
+  String _styleLength = '';
+
+  Future<void> _refreshStoredStyle() async {
+    final mem = _memory;
+    if (mem == null || !mem.ready) return;
+    try {
+      final tone = await mem.readPref(AssistantVoice.toneKey);
+      final length = await mem.readPref(AssistantVoice.lengthKey);
+      if (!mounted) return;
+      setState(() {
+        _styleTone = tone ?? '';
+        _styleLength = length ?? '';
+      });
+    } catch (_) {
+      // The default voice is what an unreadable store gets.
+    }
+  }
 
   /// Settings changed while this chat was open: the provider, model, key,
   /// target, context budget or private mode may all be different now.
@@ -804,6 +1143,14 @@ class _ChatScreenState extends State<ChatScreen> {
   void _onSettingsChanged() {
     final settings = _settings;
     if (settings == null || !mounted) return;
+    // The first notification is settings.load() finishing. Until then the
+    // facade used the defaults; reload once so the saved provider, key,
+    // target and window are applied to the conversation.
+    if (settings.loaded && !_settingsReadyHandled) {
+      _settingsReadyHandled = true;
+      unawaited(_load());
+      return;
+    }
     final epoch = ++_settingsEpoch;
     // Private mode is a promise that nothing leaves the device: an answer that
     // is already streaming has to stop now rather than finish.
@@ -860,7 +1207,7 @@ class _ChatScreenState extends State<ChatScreen> {
       }
       _scroll.animateTo(
         target,
-        duration: const Duration(milliseconds: 220),
+        duration: AppTheme.motionMedium,
         curve: Curves.easeOut,
       );
     });
@@ -892,6 +1239,7 @@ class _ChatScreenState extends State<ChatScreen> {
     MemoryService? mem,
     String userText,
   ) async {
+    await _refreshArtifactClaims();
     var rules = <String>[];
     var prefs = <String, String>{};
     EnvironmentProfile? envProfile;
@@ -903,9 +1251,18 @@ class _ChatScreenState extends State<ChatScreen> {
       } catch (_) {}
     }
     final svc = _engine();
-    final blockers = await svc.blockerLines(project: _project.text.trim());
-    final unsupported = await svc.provenUnsupported();
-    final live = _liveContext ? await _liveState(svc) : '';
+    // An engine's findings are worth asking for only when an engine answered.
+    // The chat already shows the engine's state, and the routes below each
+    // carry their own ten-second budget: with nothing listening, every turn
+    // waited through those timeouts before the answer could even start.
+    final engineUp = EngineStatus.instance.isUp;
+    final blockers = engineUp
+        ? await svc.blockerLines(project: _project.text.trim())
+        : const <String>[];
+    final unsupported = engineUp
+        ? await svc.provenUnsupported()
+        : const <String>[];
+    final live = engineUp && _liveContext ? await _liveState(svc) : '';
 
     // The live run state is the network context; the app's instructions stay
     // in the system prompt where they belong (first, so they are instructions
@@ -942,8 +1299,8 @@ class _ChatScreenState extends State<ChatScreen> {
     if (intent != null) {
       network.writeln(
         '- plan on the table (rev ${intent.revision}): '
-        '${intent.nodes.length} device(s), '
-        '${intent.links.length} link(s), routing ${intent.routing.isEmpty ? 'none' : intent.routing}',
+        '${HumanLanguage.count(intent.nodes.length, 'device')}, '
+        '${HumanLanguage.count(intent.links.length, 'link')}, routing ${intent.routing.isEmpty ? 'none' : intent.routing}',
       );
       final devices = intent.nodes
           .take(14)
@@ -985,15 +1342,8 @@ class _ChatScreenState extends State<ChatScreen> {
     }
 
     return _ContextParts(
-      system: ChatService.systemContext(
-        target: _target,
-        rulePacks: _rulePackBlock(),
-        learnedRules: rules,
-        preferences: prefs,
-        knownBlockers: blockers,
-        unsupportedCapabilities: unsupported,
-        liveState: '',
-      ),
+      system:
+          '${ChatService.systemContext(target: _target, rulePacks: _rulePackBlock(), learnedRules: rules, preferences: prefs, knownBlockers: blockers, unsupportedCapabilities: unsupported, liveState: '')}\n\n${ResponsePresentation.instruction(_recordedOutcome?.interpretation.responsePreferences ?? ResponsePreferenceReader.read(userText))}',
       network: network.toString(),
       session: _state.promptBlock(userText: userText),
       memories: await _relevantMemories(mem, userText),
@@ -1123,9 +1473,10 @@ class _ChatScreenState extends State<ChatScreen> {
 
   // --- sending -----------------------------------------------------------
 
-  /// The offline engine for THIS build: the local sidecar on a
-  /// desktop, or the PC running that sidecar when the app is on a
-  /// phone (set it with /pc - the device has no Python of its own).
+  /// The offline engine for THIS build: the local sidecar on a desktop. A
+  /// phone builds with its bundled templates and does not connect to a PC
+  /// engine. Remote addresses remain visible for diagnostics but are
+  /// unsupported and never receive provider credentials.
   AutopilotService _engine() =>
       AutopilotService(base: _settings?.engineBase ?? 'http://127.0.0.1:5005');
 
@@ -1133,12 +1484,106 @@ class _ChatScreenState extends State<ChatScreen> {
   /// screen any more, so the key, model and budget are set here.
   Future<bool> _handleCommand(String text) async {
     final lower = text.trim().toLowerCase();
+    if (_pending.isEmpty && await _handleSavedCaseCommand(text)) return true;
+    if (_pending.isEmpty && ExamReviewRequest.isComparison(text)) {
+      if (await _answerFromSavedCase(text)) return true;
+      if (_state.examFile.isNotEmpty || _state.captureAnalysisJson.isNotEmpty) {
+        final conversation = _conversation;
+        final user = await _commitUserTurn(_makeUserTurn(text, const []));
+        if (!mounted || conversation != _conversation) return true;
+        _state.observe(user);
+        await _appendOfflineAnswer(
+          _state.fileComparison.isNotEmpty
+              ? _state.fileComparison
+              : 'Open the reviewed file above, then select the repaired .pkt to compare revisions. The saved file alone cannot confirm that a repair worked.',
+        );
+        return true;
+      }
+    }
+    final examReview = _pending.isEmpty
+        ? ExamReviewRequest.read(text, _messages)
+        : null;
+    if (examReview != null) {
+      final conversation = _conversation;
+      PracticeExamAttempt? attempt;
+      var target = examReview.target;
+      final memory = _memory;
+      if (memory != null && memory.ready) {
+        try {
+          final found = await PracticeExamStore(memory).forReview(examReview);
+          attempt = found.attempt;
+          target = found.target;
+        } catch (_) {
+          // An unreadable local attempt is unavailable to chat.
+        }
+      }
+      if (!mounted || conversation != _conversation) return true;
+      if (ExamReviewRequest.isExplicit(text) ||
+          examReview.reviewedHashes != null ||
+          attempt?.finished == true) {
+        final user = await _commitUserTurn(_makeUserTurn(text, const []));
+        if (!mounted || conversation != _conversation) return true;
+        _state.observe(user);
+        final grades = attempt?.finished == true
+            ? attempt!.grades
+            : const <String, LabGrade>{};
+        final direct = grades[target.toLowerCase()];
+        final candidates = grades.values.where(
+          (grade) => grade.results.any(
+            (row) =>
+                !row.earned &&
+                row.objective.title.toLowerCase().contains(
+                  target.toLowerCase(),
+                ),
+          ),
+        );
+        final grade =
+            direct ??
+            (grades.length == 1 && target.isEmpty
+                ? grades.values.single
+                : candidates.length == 1
+                ? candidates.single
+                : null);
+        if (grade != null && attempt != null) {
+          if (_state.examFile['hash'] != grade.fileHash) {
+            _state.fileComparison = '';
+            _state.clearLabCase();
+          }
+          _state.examFile = {
+            'lab': grade.labId,
+            'hash': grade.fileHash,
+            'name': grade.fileName,
+            'attempt': attempt.id,
+          };
+        }
+        await _appendOfflineAnswer(
+          attempt?.review(
+                target,
+                arabic: examReview.arabic,
+                reviewedHashes: examReview.reviewedHashes,
+              ) ??
+              (examReview.arabic
+                  ? 'لا توجد محاولة اختبار CCNA محفوظة.'
+                  : 'There is no saved CCNA practice exam attempt.'),
+        );
+        return true;
+      }
+    }
     if (lower == '/help' || lower == 'help me') {
       _appendSystem(
         'Things you can do right here:\n'
+        '- Ask for networking explanations, configuration examples, design '
+        'advice, or troubleshooting. No .pkt file is required.\n'
+        '- `/guide` or `/steps` - copyable instructions for the current plan; '
+        'does not write a file.\n'
         '- Attach a Packet Tracer save (.pkt) with the router button, or '
         'type `/scan C:\\path\\to\\lab.pkt` - I decrypt and audit it '
         'offline, with no Packet Tracer involved.\n'
+        '- `/troubleshoot dhcp vlan 20` - diagnose a DHCP issue from the '
+        'selected save or a pasted switch configuration.\n'
+        '- `/cases` - saved Packet Tracer troubleshooting cases. '
+        '`/case <number>` binds this chat to both file revisions, so '
+        '"Did that work?" cites their saved comparison.\n'
         '- Approve, Reject or Modify each proposed fix; approved fixes are '
         'edited into a NEW .pkt and encrypted again.\n'
         '- `/build` - compile the plan into a real .pkt offline, with no\n'
@@ -1170,6 +1615,13 @@ class _ChatScreenState extends State<ChatScreen> {
     // The assistant's own suggestion chip says "Build the .pkt", so that exact
     // wording has to be understood: a suggestion the app cannot act on is
     // worse than no suggestion.
+    if (lower == '/guide' ||
+        lower == '/steps' ||
+        ((_lastIntent?.nodes.isNotEmpty ?? false) &&
+            GuideRequestReader.matches(text))) {
+      await _guideCurrentPlan();
+      return true;
+    }
     if (lower == '/build' ||
         lower == '/generate' ||
         BuildRequestReader.matches(text)) {
@@ -1190,15 +1642,22 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     if (lower.startsWith('/pc')) {
       final settings = _settings;
-      final arg = text.trim().length > 3 ? text.trim().substring(3).trim() : '';
       if (settings == null) return true;
+      if (SettingsService.isMobile) {
+        _appendSystem(
+          'Remote engine control is not supported on this phone. .pkt files '
+          'are built on-device with the bundled templates; live Packet '
+          'Tracer control needs the desktop app.',
+        );
+        return true;
+      }
+      final arg = text.trim().length > 3 ? text.trim().substring(3).trim() : '';
       if (arg.isEmpty || arg.toLowerCase() == 'status') {
         _appendSystem(
-          'Offline engine: `${settings.engineBase}`.\n'
-          'On a phone the .pkt work runs on a PC: start the sidecar '
-          'there (`python pt_autopilot.py`) and point the app at it, '
-          'e.g. `/pc 192.168.1.20:5005`. On an Android emulator the '
-          'host is `/pc 10.0.2.2:5005`.',
+          'Engine: `${settings.engineBase}`.\n'
+          'Remote engine addresses are experimental and unsupported. The app '
+          'never sends provider keys to another host; run the engine on this '
+          'PC for credential handoff and full control.',
         );
         return true;
       }
@@ -1207,11 +1666,12 @@ class _ChatScreenState extends State<ChatScreen> {
       final up = await svc.healthy;
       _appendSystem(
         up
-            ? 'Engine set to `${settings.engineBase}` and it answered. '
-                  'Attach a .pkt or `/scan <path>`.'
-            : 'Engine set to `${settings.engineBase}`, but nothing '
-                  'answered there yet. Start the sidecar on that '
-                  'machine and try again.',
+            ? 'Engine set to `${settings.engineBase}` and it answered. Remote '
+                  'control is unsupported and this engine owns its own LLM '
+                  'credentials. Attach a .pkt or `/scan <path>`.'
+            : 'Engine set to `${settings.engineBase}`, but nothing answered '
+                  'there. Remote engines are unsupported; run the engine on '
+                  'this PC instead.',
       );
       return true;
     }
@@ -1285,8 +1745,8 @@ class _ChatScreenState extends State<ChatScreen> {
         final best = GeminiModelCatalog.recommend(models);
         final lines = StringBuffer()
           ..writeln(
-            '**${models.length} chat model(s) available to this '
-            'key**, best first:',
+            '**${HumanLanguage.count(models.length, 'chat model')} available '
+            'to this key**, best first:',
           )
           ..writeln();
         for (final m in models.take(12)) {
@@ -1373,6 +1833,299 @@ class _ChatScreenState extends State<ChatScreen> {
     return false;
   }
 
+  /// Answer from the saved case the conversation is bound to.
+  ///
+  /// The case id AND both revision hashes must still match. A newer scan of a
+  /// different file is named and refused rather than being allowed to reuse an
+  /// older comparison.
+  Future<bool> _answerFromSavedCase(String text) async {
+    final caseId = _state.labCaseId.trim();
+    if (caseId.isEmpty) return false;
+    final conversation = _conversation;
+    final originalHash = _state.labCaseOriginalHash;
+    final repairedHash = _state.labCaseRepairedHash;
+    final memory = _memory;
+    final store = memory != null && memory.ready
+        ? SavedLabCaseStore(memory)
+        : null;
+    bool stillBound() =>
+        mounted &&
+        conversation == _conversation &&
+        caseId == _state.labCaseId &&
+        originalHash == _state.labCaseOriginalHash &&
+        repairedHash == _state.labCaseRepairedHash;
+
+    SavedLabCase? loaded;
+    var readFailed = false;
+    try {
+      loaded = await store?.byId(caseId);
+    } on Object {
+      readFailed = true;
+    }
+    final record = loaded;
+    if (!stillBound()) return true;
+    final user = await _commitUserTurn(_makeUserTurn(text, const []));
+    if (!stillBound()) return true;
+    _state.observe(user);
+    if (store == null || readFailed) {
+      await _appendOfflineAnswer(
+        'Local case storage is unavailable. Reopen the saved case when '
+        'storage is ready to check both revisions.',
+      );
+      return true;
+    }
+    if (record == null) {
+      _state
+        ..clearLabCase()
+        ..examFile = const {};
+      await _appendOfflineAnswer(
+        'That saved case is no longer in local storage, so there is no '
+        'comparison to reuse. Open Practice Labs → Packet Tracer file '
+        'workspace and save the case again.',
+      );
+      return true;
+    }
+    if (record.originalHash != originalHash ||
+        record.repairedHash != repairedHash) {
+      await _appendOfflineAnswer(
+        'The revisions stored for “${record.name}” have changed. Open the '
+        'case again with `/case` before comparing the new revisions.',
+      );
+      return true;
+    }
+
+    final scanName = _state.examFile['name'] ?? _state.captureName;
+    final captureHash =
+        PktAnalysisChat.decode(
+          _state.captureAnalysisJson,
+        )?['artifactHash']?.toString() ??
+        '';
+    final scanHashes = <String>{
+      (_state.examFile['hash'] ?? '').trim(),
+      captureHash.trim(),
+    }..removeWhere((hash) => hash.isEmpty);
+    final conflicting = scanHashes.where(
+      (hash) => hash != record.originalHash && hash != record.repairedHash,
+    );
+    if (conflicting.isNotEmpty) {
+      final short = conflicting.first.length >= 12
+          ? conflicting.first.substring(0, 12)
+          : conflicting.first;
+      final answer = [
+        'This chat is bound to “${record.name}”, which compared exactly:',
+        '- Original · `${record.original.name}` · `${record.original.shortHash}`',
+        '- Repaired · `${record.repaired.name}` · `${record.repaired.shortHash}`',
+        '',
+        'The scan currently in this chat is different'
+            '${scanName.trim().isEmpty ? '' : ' (`$scanName`)'}'
+            ' · `$short`.',
+        'I will not reuse the older comparison for a different file. '
+            'Open the saved case again with `/case` so both revisions are '
+            'checked before I answer.',
+      ].join('\n');
+      await _appendOfflineAnswer(answer);
+      return true;
+    }
+
+    final restored = await store.restore(record);
+    if (!stillBound()) return true;
+    final answer = _savedCaseAnswer(restored);
+    _state.fileComparison = '';
+    await _appendOfflineAnswer(answer);
+    return true;
+  }
+
+  String _savedCaseAnswer(LabCaseRestore restored) {
+    if (restored.complete) return restored.record.chatAnswer();
+    return [
+      'Both revisions are needed to recheck this comparison. '
+          'Open the saved case above to locate the matching .pkt files.',
+      ...restored.notes,
+      restored.record.chatAnswer(recordedOnly: true),
+    ].join('\n\n');
+  }
+
+  /// `/cases` lists saved cases; `/case <number|name|id>` opens one and binds
+  /// this conversation to its id and both hashes.
+  Future<bool> _handleSavedCaseCommand(String text) async {
+    final trimmed = text.trim();
+    final lower = trimmed.toLowerCase();
+    final isCases = lower == '/cases';
+    final isCase = lower == '/case' || lower.startsWith('/case ');
+    if (!isCases && !isCase) return false;
+    final conversation = _conversation;
+    final memory = _memory;
+    if (memory == null || !memory.ready) {
+      _appendSystem(
+        'Local case storage is not ready yet. Try again in a moment.',
+      );
+      return true;
+    }
+    final store = SavedLabCaseStore(memory);
+    List<SavedLabCase> cases;
+    try {
+      cases = await store.load();
+    } catch (_) {
+      if (mounted && conversation == _conversation) {
+        _appendSystem('I could not read the saved cases on this device.');
+      }
+      return true;
+    }
+    if (!mounted || conversation != _conversation) return true;
+    if (cases.isEmpty) {
+      _appendSystem(
+        'There are no saved troubleshooting cases yet. Open Practice Labs → '
+        'Packet Tracer file workspace, generate or open the original, create '
+        'the verified repair copy, then choose Save case.',
+      );
+      return true;
+    }
+    final arg = trimmed.length > 6 ? trimmed.substring(6).trim() : '';
+    if (arg.isEmpty) {
+      final list = StringBuffer('Saved troubleshooting cases:\n');
+      for (final (index, record) in cases.indexed) {
+        list.writeln(
+          '${index + 1}. ${record.name} · '
+          '${_savedCaseWhen(record.updatedAt)} · '
+          '${record.original.shortHash} → ${record.repaired.shortHash}',
+        );
+      }
+      list.writeln(
+        '\nOpen one with `/case <number>`; the chat is then bound to that '
+        'case id and both revision hashes. Ask “Did that work?” for the '
+        'comparison.',
+      );
+      _appendSystem(list.toString());
+      return true;
+    }
+    SavedLabCase? record;
+    final index = int.tryParse(arg);
+    if (index != null && index >= 1 && index <= cases.length) {
+      record = cases[index - 1];
+    } else {
+      final matches = cases
+          .where(
+            (candidate) =>
+                candidate.id == arg ||
+                candidate.name.toLowerCase() == arg.toLowerCase(),
+          )
+          .toList();
+      if (matches.length > 1) {
+        _appendSystem(
+          'More than one case is named “$arg”. Use `/cases` to choose '
+          'a case by number and revision hashes.',
+        );
+        return true;
+      }
+      record = matches.firstOrNull;
+    }
+    if (record == null) {
+      _appendSystem(
+        'I could not find “$arg” in the saved cases. Use `/cases` to see the '
+        'names and numbers.',
+      );
+      return true;
+    }
+    final restored = await store.restore(record);
+    if (!mounted || conversation != _conversation) return true;
+    final user = await _commitUserTurn(_makeUserTurn(text, const []));
+    if (!mounted || conversation != _conversation) return true;
+    _capturePath = '';
+    _state
+        .observe(user)
+        .withLabCase(
+          caseId: record.id,
+          originalHash: record.originalHash,
+          repairedHash: record.repairedHash,
+        );
+    _state.examFile = {
+      'lab': record.labId,
+      'hash': record.originalHash,
+      'name': record.original.name,
+    };
+    await _appendOfflineAnswer(
+      'Opened “${record.name}”.\n\n'
+      '${_savedCaseAnswer(restored)}\n\n'
+      'Ask “Did that work?” to check the comparison again.',
+    );
+    return true;
+  }
+
+  String _savedCaseWhen(String iso) {
+    final parsed = DateTime.tryParse(iso);
+    if (parsed == null) return iso;
+    final local = parsed.toLocal();
+    String two(int value) => value.toString().padLeft(2, '0');
+    return '${local.year}-${two(local.month)}-${two(local.day)} '
+        '${two(local.hour)}:${two(local.minute)}';
+  }
+
+  Widget _reviewedFileBar() {
+    final caseId = _state.labCaseId;
+    final caseOriginalHash = _state.labCaseOriginalHash;
+    final caseRepairedHash = _state.labCaseRepairedHash;
+    final exam = _state.examFile;
+    final snapshot = PktAnalysisChat.decode(_state.captureAnalysisJson);
+    final name = exam['name'] ?? '${snapshot?['name'] ?? ''}';
+    if (name.isEmpty) return const SizedBox.shrink();
+    final hash = exam['hash'] ?? '${snapshot?['artifactHash'] ?? ''}';
+    final version = hash.length >= 12 ? ' · ${hash.substring(0, 12)}' : '';
+    final conversation = _conversation;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 1, 12, 6),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: ActionChip(
+          avatar: const Icon(Icons.find_in_page_outlined, size: 16),
+          tooltip: caseId.isNotEmpty
+              ? 'Open saved troubleshooting case'
+              : 'Open this saved file in the Packet Tracer workspace',
+          label: Text(
+            caseId.isNotEmpty ? 'Saved case · $name$version' : '$name$version',
+            overflow: TextOverflow.ellipsis,
+          ),
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => caseId.isNotEmpty
+                  ? LabFileWorkspace(
+                      initialCaseId: caseId,
+                      initialCaseOriginalHash: caseOriginalHash,
+                      initialCaseRepairedHash: caseRepairedHash,
+                    )
+                  : LabFileWorkspace(
+                      lab: GradedLabCatalog.byId(exam['lab'] ?? ''),
+                      initialPath: exam.isNotEmpty
+                          ? null
+                          : '${snapshot?['path'] ?? ''}',
+                      initialHash: hash,
+                      initialName: name,
+                      onComparison: (summary) {
+                        if (!mounted || _conversation != conversation) return;
+                        final currentScan = PktAnalysisChat.decode(
+                          _state.captureAnalysisJson,
+                        );
+                        final currentHash =
+                            _state.examFile['hash'] ??
+                            '${currentScan?['artifactHash'] ?? ''}';
+                        if (currentHash != hash) return;
+                        final store = _memory;
+                        setState(() => _state.fileComparison = summary);
+                        if (store != null && store.ready) {
+                          unawaited(
+                            store
+                                .setSessionState(conversation, _state.encode())
+                                .catchError((Object _) {}),
+                          );
+                        }
+                      },
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _appendSystem(String text) {
     final turn = ChatMessage(
       role: 'model',
@@ -1382,6 +2135,20 @@ class _ChatScreenState extends State<ChatScreen> {
     if (!mounted) return;
     setState(() => _messages = [..._messages, turn]);
     _jumpToEnd();
+  }
+
+  /// Keep the unsent text with the conversation it belongs to.
+  ///
+  /// Called on every edit, so switching chats cannot carry a draft into the
+  /// wrong transcript, and reopening a chat restores what was typed there.
+  /// Sending (which clears the box) or deleting the chat removes the entry.
+  void _rememberDraft() {
+    final conversation = _conversation;
+    if (_input.text.isEmpty) {
+      _drafts.remove(conversation);
+    } else {
+      _drafts[conversation] = _input.text;
+    }
   }
 
   /// The "/" menu follows the composer: a leading "/token" with no space
@@ -1543,7 +2310,10 @@ class _ChatScreenState extends State<ChatScreen> {
   /// up for itself: read tools answer from the engine, and any change it
   /// proposes still goes through the Approve/Reject gate (spec §8).
   ProviderChatService _withTools(ProviderChatService chat) {
-    if (_capturePath.trim().isEmpty) return chat;
+    if (_capturePath.trim().isEmpty) {
+      chat.toolRuntime = null;
+      return chat;
+    }
     chat.toolRuntime = ToolRuntime(
       config: chat.config,
       sidecarBase: _settings?.engineBase ?? 'http://127.0.0.1:5005',
@@ -1584,7 +2354,9 @@ class _ChatScreenState extends State<ChatScreen> {
     );
     final intent = _lastIntent;
     if (intent != null) {
-      _state.withIntentJson(jsonEncode(intent.toJson(includeSecrets: false)));
+      _state
+          .withLastBrief(_lastBrief)
+          .withIntentJson(jsonEncode(intent.toJson(includeSecrets: false)));
     }
   }
 
@@ -1631,19 +2403,170 @@ class _ChatScreenState extends State<ChatScreen> {
   /// [_compilePkt] refuses to build over, computed in one place so the build
   /// card, the chat summary and the build itself cannot disagree about whether
   /// a plan is buildable.
+  List<Requirement> get _currentRequirements =>
+      RequestCoordinator.requirementsFromSession(_state.requestOutcomeJson);
+
+  BuildReadinessResult _readiness(NetworkIntent? plan) =>
+      BuildReadiness.evaluate(
+        plan: plan,
+        target: 'packet-tracer',
+        offlineBuild: true,
+        requirements: _currentRequirements,
+        interpretation: _recordedOutcome?.interpretation,
+        base: _previousIntent,
+      );
+
   List<ValidationIssue> _blockingFindings(NetworkIntent? plan) => plan == null
       ? const <ValidationIssue>[]
-      : ValidatorService.validateCached(
-          plan,
-          target: _target,
-        ).where((i) => i.blocks).toList();
+      : [
+          for (final blocker in _readiness(plan).blockers)
+            ValidationIssue(
+              'error',
+              blocker.reason +
+                  (blocker.alternatives.isEmpty
+                      ? ''
+                      : ' Alternatives: ${blocker.alternatives.join('; ')}'),
+            ),
+        ];
+
+  BuildActionIdentity _actionIdentity(
+    NetworkIntent plan, {
+    String output = 'pkt',
+  }) => BuildActionIdentity.forPlan(
+    plan: plan,
+    requirements: _currentRequirements,
+    target: output == 'pkt' ? 'packet-tracer' : _target,
+    projectId: _conversation,
+    output: output,
+    outputOptions: {'selectedTarget': _target},
+  );
+
+  bool _actionIsCurrent(BuildActionIdentity identity) =>
+      mounted &&
+      _lastIntent != null &&
+      _actionIdentity(_lastIntent!).key == identity.key;
+
+  Future<void> _recordArtifactEvidence(ArtifactEvidenceResult evidence) async {
+    if (!_actionIsCurrent(evidence.action)) return;
+    final outcome = _recordedOutcome;
+    if (outcome == null) return;
+    final updated = RequestOutcome(
+      interpretation: outcome.interpretation,
+      candidatePlan: outcome.candidatePlan,
+      changeSet: outcome.changeSet,
+      coverage: evidence.coverage,
+      clarifications: outcome.clarifications,
+      requestedActions: outcome.requestedActions,
+      disposition: outcome.disposition,
+    );
+    final next = SessionState.decode(_state.encode())
+      ..requestOutcomeJson = jsonEncode(updated.toJson());
+    final store = _memory;
+    if (store != null && store.ready) {
+      try {
+        await store.setSessionState(evidence.action.projectId, next.encode());
+      } catch (_) {
+        if (_actionIsCurrent(evidence.action)) {
+          _appendSystem(
+            'The file was read, but its verification result could not be saved. Re-audit it after reopening.',
+          );
+        }
+        return;
+      }
+    }
+    if (_actionIsCurrent(evidence.action)) {
+      setState(() => _state = next);
+      _watchArtifact();
+    }
+  }
+
+  void _watchArtifact() {
+    if (_watchedArtifact == _artifactPath) return;
+    _artifactWatch?.cancel();
+    _artifactWatch = null;
+    _watchedArtifact = _artifactPath;
+    if (_artifactPath.isEmpty) return;
+    final watchedPath = _artifactPath;
+    try {
+      final file = File(watchedPath).absolute;
+      _artifactWatch = file.parent.watch().listen(
+        (event) {
+          if (!mounted || _artifactPath != watchedPath) return;
+          if (File(event.path).absolute.path.toLowerCase() ==
+                  file.path.toLowerCase() ||
+              event is FileSystemMoveEvent) {
+            unawaited(_refreshArtifactClaims());
+          }
+        },
+        onError: (Object _) {
+          if (mounted && _artifactPath == watchedPath) {
+            unawaited(_refreshArtifactClaims());
+          }
+        },
+      );
+    } on FileSystemException {
+      // Sandboxed providers may not support watching. Every send still checks
+      // the content hash before using previously recorded artifact claims.
+    }
+  }
+
+  Future<void> _refreshArtifactClaims() {
+    final active = _artifactRefresh;
+    if (active != null) return active;
+    final pending = _refreshArtifactClaimsOnce();
+    _artifactRefresh = pending;
+    return pending.whenComplete(() {
+      if (identical(_artifactRefresh, pending)) _artifactRefresh = null;
+    });
+  }
+
+  Future<void> _refreshArtifactClaimsOnce() async {
+    _watchArtifact();
+    final outcome = _recordedOutcome;
+    final plan = _lastIntent;
+    if (outcome?.coverage == null ||
+        plan == null ||
+        _artifactPath.isEmpty ||
+        !outcome!.coverage!.requirements.any(
+          (row) => row.evidence.any((item) => item.artifactHash.isNotEmpty),
+        )) {
+      return;
+    }
+    final identity = _actionIdentity(plan);
+    final savedPath = _artifactPath;
+    final refreshed = await ArtifactEvidenceService.refreshFile(
+      coverage: outcome.coverage!,
+      currentAction: identity,
+      file: File(savedPath),
+    );
+    if (_artifactPath != savedPath ||
+        !_actionIsCurrent(identity) ||
+        _recordedOutcome?.interpretation.turnId !=
+            outcome.interpretation.turnId) {
+      return;
+    }
+    if (jsonEncode(refreshed.toJson()) ==
+        jsonEncode(outcome.coverage!.toJson())) {
+      return;
+    }
+    final updated = RequestOutcome(
+      interpretation: outcome.interpretation,
+      candidatePlan: outcome.candidatePlan,
+      changeSet: outcome.changeSet,
+      coverage: refreshed,
+      clarifications: outcome.clarifications,
+      requestedActions: outcome.requestedActions,
+      disposition: outcome.disposition,
+    );
+    setState(() => _state.requestOutcomeJson = jsonEncode(updated.toJson()));
+  }
 
   /// The build card for ONE plan version.
   ///
-  /// The counts, the revision and the blocking-finding count are stamped into
-  /// the payload at the moment the card is written. The card renders from the
-  /// payload and its button refuses to run once the standing plan has moved
-  /// on, so a build can never advertise one network and compile another.
+  /// The counts, semantic/build revisions and blocking-finding count are
+  /// stamped into the payload when the card is written. The card renders from
+  /// that snapshot and refuses to run once the plan or its drawing has moved
+  /// on, so a build cannot advertise one artifact and compile another.
   ChatAction _buildCardFor(NetworkIntent plan, {String mode = 'new'}) {
     final blocking = _blockingFindings(plan);
     return ChatAction(
@@ -1651,14 +2574,49 @@ class _ChatScreenState extends State<ChatScreen> {
       summary: 'Build a .pkt from this plan (offline, no Packet Tracer)',
       payload: <String, dynamic>{
         'revision': plan.revision,
+        'buildRevision': plan.buildRevision,
         'project': plan.projectName,
+        'actionIdentity': _actionIdentity(plan).toJson(),
         'devices': plan.nodes.length,
         'links': plan.links.length,
         'blocking': blocking.length,
         'mode': mode,
+        // Each blocking finding with the deterministic fix kind it maps to
+        // (null when the finding has no offline repair), so the card can
+        // offer one approval-gated "Apply this fix" per finding instead of
+        // only the wholesale repair.
+        'findings': [
+          for (final issue in blocking)
+            {
+              'message': issue.message,
+              'fixKind': PlanRepairService.fixKindFor(issue.message),
+            },
+        ],
       },
     );
   }
+
+  /// The same plan, as instructions rather than a file.
+  ///
+  /// Carries the revision for the same reason the build card does: a guide
+  /// opened later must describe the plan the user actually tapped, never a
+  /// newer plan the conversation has moved on to.
+  ChatAction _guideCardFor(NetworkIntent plan) => ChatAction(
+    kind: 'build_guide',
+    summary: 'Show step-by-step build instructions (no .pkt)',
+    payload: <String, dynamic>{
+      'revision': plan.revision,
+      'project': plan.projectName,
+      'devices': plan.nodes.length,
+      'links': plan.links.length,
+    },
+  );
+
+  /// Both ways to act on a finished plan: read the steps, or compile the file.
+  List<ChatAction> _planActions(NetworkIntent plan, {String mode = 'new'}) => [
+    _guideCardFor(plan),
+    _buildCardFor(plan, mode: mode),
+  ];
 
   /// Why this build card must not run right now, or null when it can.
   ///
@@ -1681,25 +2639,65 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     final stamped = (action.payload['revision'] ?? '').toString();
     if (stamped.isEmpty) {
-      return 'Not built: this card never recorded which plan it was written '
-          'for, so there is nothing to trust it against. Ask me to build the '
-          'current plan and I will write a fresh card for it '
-          '(rev ${plan.revision}: ${plan.nodes.length} device(s), '
-          '${plan.links.length} link(s)).';
+      return 'I didn\'t build it: this card never recorded which plan it was '
+          'written for, so there\'s nothing to trust it against. Ask me to '
+          'build the current plan and I\'ll write a fresh card for it '
+          '(right now it\'s ${HumanLanguage.list([HumanLanguage.count(plan.nodes.length, 'device'), HumanLanguage.count(plan.links.length, 'link')])}).';
     }
     if (stamped != plan.revision) {
-      return 'Not built: this card was written for plan rev $stamped, but the '
-          'plan has moved on (rev ${plan.revision} - ${plan.nodes.length} '
-          'device(s), ${plan.links.length} link(s)). Ask me to build the '
-          'current plan instead of clicking this card.';
+      return 'I didn\'t build it: this card was written for an earlier version '
+          'of the plan, '
+          'and the network has changed since. It now has '
+          '${HumanLanguage.list([HumanLanguage.count(plan.nodes.length, 'device'), HumanLanguage.count(plan.links.length, 'link')])}. Ask me to build the current plan instead of clicking this card.';
+    }
+    final stampedBuildRevision = (action.payload['buildRevision'] ?? '')
+        .toString();
+    if (stampedBuildRevision.isEmpty) {
+      return 'Not built: this older card does not record the drawing and '
+          'positions it was written for. Ask me to build the current plan '
+          'for a fresh card.';
+    }
+    if (stampedBuildRevision != plan.buildRevision) {
+      return 'Not built: the drawing or device positions changed after this '
+          'card was written. Ask me to build the current plan instead.';
+    }
+    final rawIdentity = action.payload['actionIdentity'];
+    if (rawIdentity != null) {
+      try {
+        if (BuildActionIdentity.fromJson(rawIdentity) !=
+            _actionIdentity(plan)) {
+          return 'Not built: the project, requirements, target or output changed after this card was written. Ask for a fresh build.';
+        }
+      } on FormatException {
+        return 'Not built: this card has an invalid action identity. Ask for a fresh build.';
+      }
+    } else if (_currentRequirements.isNotEmpty) {
+      return 'Not built: this older card does not record the current requirements. Ask for a fresh build.';
+    }
+    if (!_hasChosenNetworkDesign(plan)) {
+      return 'Choose a network design before continuing.';
     }
     final blocking = _blockingFindings(plan);
     if (blocking.isNotEmpty) {
-      return 'Not built: the plan still has ${blocking.length} finding(s) '
-          'that would be baked into the .pkt. Fix these first (the list is in '
-          'the card), then ask me to build it.';
+      return 'I didn\'t build it: the plan still has '
+          '${HumanLanguage.count(blocking.length, 'problem')} that would be '
+          'baked into the .pkt. Fix these first, then ask me to build it.\n\n'
+          '${blocking.map((issue) => HumanLanguage.findingLine(issue.severity, issue.message)).join('\n')}';
     }
     return null;
+  }
+
+  bool _hasChosenNetworkDesign(NetworkIntent? plan) =>
+      plan != null &&
+      plan.notes.any((note) => LayoutRequest.styleFromNote(note).isNotEmpty);
+
+  String _chosenNetworkDesign(NetworkIntent? plan) {
+    if (plan == null) return '';
+    for (final note in plan.notes) {
+      final style = LayoutRequest.styleFromNote(note);
+      if (style.isNotEmpty) return style;
+    }
+    return '';
   }
 
   /// Would a repair run actually change the standing plan?
@@ -1845,25 +2843,46 @@ class _ChatScreenState extends State<ChatScreen> {
       return;
     }
     if (target.trim().isEmpty) {
-      // Nothing to redraw yet: remember the choice so the build this turn
-      // produces is drawn that way.
+      // Nothing to redraw yet: persist the drawing choice on the current plan
+      // and finish this request here. Sending it through the generic planner
+      // again would discard the layout note or offer a build for a layout-only
+      // request.
+      final previousIntent = _lastIntent;
+      final previousIntentJson = _state.intentJson;
+      final previousLastBrief = _state.lastBrief;
+      final previousBriefJson = _state.briefJson;
+      final previousOutcomeJson = _state.requestOutcomeJson;
+      final previousLayout = Map<String, dynamic>.from(_layout);
       _rememberLayout(request, parked);
-      final turn = ChatMessage(
-        role: 'model',
-        text:
-            'There is no .pkt yet, so there is nothing to redraw. I have '
-            'noted it: the next file I build will use '
-            '**${request.style}** — ${request.describe()}.',
-        createdAt: DateTime.now().toIso8601String(),
-        source: AiStatus.plannerSource,
+      final mem = _memory;
+      if (mem != null && mem.ready) {
+        try {
+          await mem.setSessionState(_conversation, _state.encode());
+        } catch (_) {
+          _lastIntent = previousIntent;
+          _layout = previousLayout;
+          _state
+            ..intentJson = previousIntentJson
+            ..lastBrief = previousLastBrief
+            ..briefJson = previousBriefJson
+            ..requestOutcomeJson = previousOutcomeJson;
+          await _appendOfflineAnswer(
+            'I could not save that drawing choice, so the previous plan was kept.',
+          );
+          return;
+        }
+      }
+      final temporaryNote = mem == null || !mem.ready
+          ? '\n\nThis conversation is temporary because local storage is unavailable.'
+          : '';
+      await _appendOfflineAnswer(
+        'There is no .pkt yet, so nothing was redrawn. I have noted the '
+        'drawing as **${request.style}** — ${request.describe()}; the next '
+        'file you build will use it.$temporaryNote',
       );
-      setState(() {
-        _messages = [..._messages, turn];
-        _busy = false;
-        _status = '';
-        _quickReplies = _layoutQuickReplies(request.style);
-      });
-      _jumpToEnd();
+      if (mounted) {
+        setState(() => _quickReplies = _layoutQuickReplies(request.style));
+      }
       return;
     }
     setState(() {
@@ -1871,6 +2890,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _status = 'Redrawing $name (${request.style})...';
     });
     _jumpToEnd();
+    _rememberLayout(request, parked);
     final edited = _lastIntent;
     final result = await _compilePkt(
       inPlacePath: target,
@@ -1922,19 +2942,6 @@ class _ChatScreenState extends State<ChatScreen> {
       _quickReplies = _layoutQuickReplies(request.style);
     });
     _jumpToEnd();
-  }
-
-  /// Stamp the drawing the engine reported onto the plan itself, so the choice
-  /// survives the next build from any screen rather than living only in this
-  /// screen's memory until the app is closed.
-  void _persistLayoutNoteOnIntent() {
-    final intent = _lastIntent;
-    if (intent == null) return;
-    final cleaned = [
-      for (final n in intent.notes)
-        if (!n.toLowerCase().startsWith('layout:')) n,
-    ];
-    _lastIntent = intent.copyWith(notes: [...cleaned, _layoutNote()]);
   }
 
   /// The devices a request named, in the user's own words, for a message that
@@ -2001,6 +3008,7 @@ class _ChatScreenState extends State<ChatScreen> {
         if (!n.toLowerCase().startsWith('layout:')) n,
     ];
     _lastIntent = intent.copyWith(
+      layout: const <String, Offset?>{},
       notes: <String>[
         ...cleaned,
         if (parked.isEmpty)
@@ -2015,6 +3023,9 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
       ],
     );
+    _state
+        .withLastBrief(_lastBrief)
+        .withIntentJson(jsonEncode(_lastIntent!.toJson(includeSecrets: false)));
   }
 
   /// The chips under a redraw answer: the other drawings, plus a way to SEE
@@ -2040,7 +3051,89 @@ class _ChatScreenState extends State<ChatScreen> {
     caseSensitive: false,
   );
 
-  bool get _isPreviewRequest => _wantsPreview.hasMatch(_input.text.trim());
+  /// Opens only the design picker. Build requests use this path so selecting
+  /// a drawing never creates or rewrites a file as a side effect.
+  Future<bool> _chooseNetworkDesignOnly() async {
+    final intent = _lastIntent;
+    if (intent == null || intent.nodes.isEmpty) return false;
+    if (PacketTracerModelCompatibility.unsupportedExactModels(
+      intent,
+    ).isNotEmpty) {
+      final group = PacketTracerModelCompatibility.unsupportedExactModels(
+        intent,
+      ).first;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(PacketTracerModelCompatibility.question(group))),
+      );
+      return false;
+    }
+    final chosen = _chosenNetworkDesign(intent);
+    final current = chosen.isEmpty ? '${_layout['style'] ?? 'tree'}' : chosen;
+    final effective = PacketTracerAdapter.resolveLayoutForEngine(
+      intent,
+      _layout.isEmpty
+          ? PacketTracerAdapter.intentLayoutFromNotes(intent)
+          : _layout,
+    );
+    final zones = <LayoutZone>[
+      for (final zone in (effective['zones'] as List? ?? const []))
+        if (zone is Map)
+          LayoutZone(
+            (zone['side'] as List? ?? const []).map((e) => '$e').toList(),
+            edge: '${zone['edge'] ?? zone['sideEdge'] ?? 'left'}',
+          ),
+    ];
+    final side = (effective['side'] as List? ?? const <dynamic>[])
+        .map((e) => '$e')
+        .toList();
+    if (zones.isEmpty && side.isNotEmpty) {
+      zones.add(LayoutZone(side, edge: '${effective['sideEdge'] ?? 'left'}'));
+    }
+    final picked = await LayoutGalleryScreen.show(
+      context,
+      intent: intent,
+      currentStyle: LayoutRequest.allStyles.contains(current)
+          ? current
+          : 'tree',
+      side: side.isEmpty ? const <String>['server'] : side,
+      zones: zones,
+    );
+    if (!mounted || picked == null) return false;
+    final parked = picked == 'grouped'
+        ? zones.isEmpty
+              ? <LayoutZone>[
+                  const LayoutZone(['server'], edge: 'left'),
+                ]
+              : zones
+        : <LayoutZone>[];
+    setState(() {
+      _rememberLayout(
+        LayoutRequest(style: picked, explicitStyle: true),
+        parked
+            .map(
+              (zone) => LayoutZone(
+                resolveSideNames(intent, kinds: zone.side, names: zone.side),
+                edge: zone.edge,
+              ),
+            )
+            .toList(),
+      );
+    });
+    final mem = _memory;
+    if (mem != null && mem.ready) {
+      try {
+        await mem.setSessionState(_conversation, _state.encode());
+      } catch (_) {}
+    }
+    if (!mounted) return false;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text('Design selected: $picked.'),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+    return true;
+  }
 
   /// Opens the gallery on the drawing the plan would be built with, seeded
   /// with the style this conversation is on. Returns false when there is no
@@ -2052,30 +3145,70 @@ class _ChatScreenState extends State<ChatScreen> {
         .map((e) => '$e')
         .where((e) => e.trim().isNotEmpty)
         .toList();
-    final current = style.isEmpty ? '${_layout['style'] ?? 'tree'}' : style;
+    final current = style.isEmpty
+        ? '${_layout['style'] ?? PacketTracerAdapter.intentLayoutFromNotes(intent)['style'] ?? 'tree'}'
+        : style;
+    final effective = PacketTracerAdapter.resolveLayoutForEngine(
+      intent,
+      _layout.isEmpty
+          ? PacketTracerAdapter.intentLayoutFromNotes(intent)
+          : _layout,
+    );
+    final zones = <LayoutZone>[
+      for (final zone in (effective['zones'] as List? ?? const []))
+        if (zone is Map)
+          LayoutZone(
+            (zone['side'] as List? ?? const []).map((e) => '$e').toList(),
+            edge: '${zone['edge'] ?? zone['sideEdge'] ?? 'left'}',
+          ),
+    ];
+    final side = (effective['side'] as List? ?? parked)
+        .map((e) => '$e')
+        .toList();
+    if (zones.isEmpty && side.isNotEmpty) {
+      zones.add(LayoutZone(side, edge: '${effective['sideEdge'] ?? 'left'}'));
+    }
     final picked = await LayoutGalleryScreen.show(
       context,
       intent: intent,
       currentStyle: LayoutRequest.allStyles.contains(current)
           ? current
           : 'tree',
-      side: parked.isEmpty ? const <String>['server'] : parked,
+      side: side.isEmpty ? const <String>['server'] : side,
+      zones: zones,
     );
+    if (!mounted) return true;
     // The pick is the choice: whatever style came back from the gallery is
     // what the next build draws. Dropping the return value here used to
     // mean a preview pick silently changed nothing - the user picked a
     // design and the build ignored them.
-    if (picked == null || picked == current) return true;
+    if (picked == null) return true;
     final parkedForPick = picked == 'grouped'
-        ? (parked.isEmpty ? const <String>['server'] : parked)
-        : <String>[];
+        ? (zones.isEmpty
+              ? <LayoutZone>[
+                  const LayoutZone(['server'], edge: 'left'),
+                ]
+              : zones)
+        : <LayoutZone>[];
     setState(() {
-      _layout = {
-        'style': picked,
-        if (parkedForPick.isNotEmpty) 'side': parkedForPick,
-      };
+      _rememberLayout(
+        LayoutRequest(style: picked, explicitStyle: true),
+        parkedForPick
+            .map(
+              (zone) => LayoutZone(
+                resolveSideNames(intent, kinds: zone.side, names: zone.side),
+                edge: zone.edge,
+              ),
+            )
+            .toList(),
+      );
     });
-    _persistLayoutNoteOnIntent();
+    final mem = _memory;
+    if (mem != null && mem.ready) {
+      try {
+        await mem.setSessionState(_conversation, _state.encode());
+      } catch (_) {}
+    }
     if (!mounted) return true;
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
@@ -2162,7 +3295,334 @@ class _ChatScreenState extends State<ChatScreen> {
   /// command, the Capture sheet). The card is minted for the plan that stands
   /// right now, so the same version check and the same blocking-finding check
   /// run - the quick paths do not bypass the gate.
-  Future<void> _buildCurrentPlan() async {
+  /// Give the standing plan as instructions, not a file.
+  /// Review a pasted running-config: plain-English sections and the classic
+  /// mistakes, each with its reason. Deterministic and offline, so the same
+  /// paste gets the same review with or without a key - and the standing
+  /// plan is never touched by interface lines the parser would have counted
+  /// as devices.
+  Future<void> _reviewConfigPaste(String text) async {
+    final ask = _makeUserTurn(text, const []);
+    _state.observe(ask).withIntent(_lastIntent);
+    await _commitUserTurn(ask);
+    final review = ConfigExplainer.explain(text);
+    final closing = review.findings.isEmpty
+        ? 'Ask about any line you do not understand, or say "build a lab like '
+              'this" and I will plan it.'
+        : 'Ask about any finding, or say "build a lab like this" and I will '
+              'plan the corrected version.';
+    if (!mounted) return;
+    setState(() {
+      _messages = [
+        ..._messages,
+        ChatMessage(
+          role: 'model',
+          text: '',
+          createdAt: DateTime.now().toIso8601String(),
+          source: AiStatus.plannerSource,
+        ),
+      ];
+    });
+    _jumpToEnd();
+    final answer = ChatMessage(
+      role: 'model',
+      text: '${review.toMarkdown()}\n\n$closing',
+      createdAt: DateTime.now().toIso8601String(),
+      source: AiStatus.plannerSource,
+    );
+    _state.observe(answer);
+    _revealAnswer(
+      _messages.last,
+      answer.text,
+      onDone: () async {
+        final mem = _memory;
+        if (mem == null || !mem.ready) return;
+        try {
+          await mem.logChat(answer, conversation: _conversation);
+          await mem.setSessionState(_conversation, _state.encode());
+        } catch (_) {}
+      },
+    );
+  }
+
+  Future<void> _guideCurrentPlan() async {
+    final plan = _lastIntent;
+    if (plan == null || plan.nodes.isEmpty) {
+      _appendSystem(
+        'There is no plan to explain yet. Describe the network first - for '
+        'example "2 routers, 3 switches and 12 PCs" - and then ask for the '
+        'build steps.',
+      );
+      return;
+    }
+    await _openBuildGuide(plan);
+  }
+
+  /// Open the guide card's plan, refusing a card written for another revision.
+  Future<String> _showBuildGuide(ChatAction action) async {
+    final plan = _lastIntent;
+    if (plan == null || plan.nodes.isEmpty) {
+      return 'There is no plan to explain yet.';
+    }
+    final stamped = (action.payload['revision'] ?? '').toString();
+    if (stamped.isNotEmpty && stamped != plan.revision) {
+      return 'The plan has changed since this card was written, so the guide '
+          'would describe a different network. Ask for the build steps again.';
+    }
+    await _openBuildGuide(plan);
+    return 'Build guide shown.';
+  }
+
+  /// Write the guide to the documents folder as Markdown, and return the
+  /// path - or null when writing failed. The dialog closes either way: the
+  /// copy path never depended on a file existing.
+  ///
+  /// The name follows the same network naming the .pkt builds use, so a
+  /// guide and its compiled file sort together in the folder.
+  Future<String?> _saveGuideFile(NetworkIntent plan, String guide) async {
+    try {
+      // networkFileName answers the .pkt NAME (extension included); the
+      // guide borrows the stem only, so the pair still sorts together.
+      final base = BuildArtifactService.networkFileName(
+        plan: plan,
+        brief: _lastBrief,
+        taken: {for (final a in _state.knownArtifacts) a.name, ..._builtNames},
+      ).replaceAll(RegExp(r'\.pkt$'), '');
+      final dir = await getApplicationDocumentsDirectory();
+      final outDir = Directory('${dir.path}${Platform.pathSeparator}output');
+      await outDir.create(recursive: true);
+      var path = '${outDir.path}${Platform.pathSeparator}guide-$base.md';
+      var n = 2;
+      while (File(path).existsSync()) {
+        path = '${outDir.path}${Platform.pathSeparator}guide-$base-$n.md';
+        n++;
+      }
+      await File(path).writeAsString(guide, flush: true);
+      return path;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Export the lab report: plan, design review, builds with their
+  /// verification notes, the offline scan, and the build guide, as one
+  /// Markdown file beside the .pkt files. The report invents nothing -
+  /// every section comes from a generator that already ran for the user.
+  Future<void> _exportLabReport() async {
+    const askText = 'export a lab report';
+    final ask = _makeUserTurn(askText, const []);
+    _state.observe(ask).withIntent(_lastIntent);
+    await _commitUserTurn(ask);
+    if (!mounted) return;
+    final plan = _lastIntent;
+    if (plan == null || plan.nodes.isEmpty) {
+      _appendSystem(
+        'There is no plan to report on yet. Describe the network first - '
+        'the report assembles the plan, its review, the builds and the '
+        'scan, so there has to be one.',
+      );
+      return;
+    }
+    String body;
+    try {
+      body = LabReport.markdown(
+        intent: plan,
+        target: _target,
+        artifacts: [
+          for (final f in _state.knownArtifacts) (name: f.name, note: f.note),
+        ],
+        scanAnalysis: PktAnalysisChat.decode(_state.captureAnalysisJson),
+      );
+    } catch (e) {
+      _appendSystem('Could not compose the report: $e');
+      return;
+    }
+    final path = await _saveReportFile(plan, body);
+    _appendSystem(
+      path == null
+          ? 'The report was composed but could not be saved as a file. '
+                'Nothing was lost - ask again after freeing disk space.'
+          : '**Lab report saved: `$path`**\n\nIt carries the plan, the '
+                'design review, every build with its verification note, the '
+                'offline scan findings, and the full build guide - the one '
+                'file to hand in or share.',
+    );
+  }
+
+  /// Write the report under the documents output folder, named for the
+  /// network the same way the .pkt and the guide are.
+  Future<String?> _saveReportFile(NetworkIntent plan, String body) async {
+    try {
+      final base = BuildArtifactService.networkFileName(
+        plan: plan,
+        brief: _lastBrief,
+        taken: {for (final a in _state.knownArtifacts) a.name, ..._builtNames},
+      ).replaceAll(RegExp(r'\.pkt$'), '');
+      final dir = await getApplicationDocumentsDirectory();
+      final outDir = Directory('${dir.path}${Platform.pathSeparator}output');
+      await outDir.create(recursive: true);
+      var path = '${outDir.path}${Platform.pathSeparator}report-$base.md';
+      var n = 2;
+      while (File(path).existsSync()) {
+        path = '${outDir.path}${Platform.pathSeparator}report-$base-$n.md';
+        n++;
+      }
+      await File(path).writeAsString(body, flush: true);
+      return path;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Render the guide in a copyable dialog: read it, tick steps off the
+  /// verification checklist, copy it, or save it as a Markdown file. No
+  /// .pkt is ever written by this path.
+  ///
+  /// The checklist ticks persist per plan revision in the session state, so
+  /// a long build can be put down and picked up; the text copied or saved
+  /// always reflects the ticks, because the markdown stays the one truth.
+  Future<void> _openBuildGuide(NetworkIntent plan) async {
+    final guide = BuildGuide.markdown(plan, target: _target);
+    final checks = _guideChecksFor(plan.revision);
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) {
+          // The text reflects the ticks: what is copied or saved carries
+          // exactly the progress the user recorded.
+          final rendered = BuildGuide.applyChecks(guide, checks);
+          final items = BuildGuide.checklistItems(guide);
+          return AlertDialog(
+            title: Text(
+              'Build guide - ${plan.projectName.trim().isEmpty ? 'network' : plan.projectName}',
+            ),
+            content: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SelectableText(
+                      rendered,
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12.5,
+                        height: 1.45,
+                      ),
+                    ),
+                    if (items.isNotEmpty) ...[
+                      const SizedBox(height: AppTheme.s8),
+                      Text(
+                        'Progress (saved with this conversation):',
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                      for (final item in items)
+                        CheckboxListTile(
+                          dense: true,
+                          controlAffinity: ListTileControlAffinity.leading,
+                          contentPadding: EdgeInsets.zero,
+                          value: checks.contains(item),
+                          title: Text(
+                            item,
+                            style: TextStyle(
+                              decoration: checks.contains(item)
+                                  ? TextDecoration.lineThrough
+                                  : null,
+                            ),
+                          ),
+                          onChanged: (ticked) {
+                            setDialogState(() {
+                              ticked == true
+                                  ? checks.add(item)
+                                  : checks.remove(item);
+                            });
+                            _persistGuideChecks(plan.revision, checks);
+                          },
+                        ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton.icon(
+                onPressed: () => _copyMessage(rendered),
+                icon: const Icon(Icons.copy_all_outlined, size: 18),
+                label: const Text('Copy guide'),
+              ),
+              TextButton.icon(
+                onPressed: () async {
+                  final path = await _saveGuideFile(plan, rendered);
+                  if (!dialogContext.mounted) return;
+                  Navigator.of(dialogContext).pop();
+                  _appendSystem(
+                    path == null
+                        ? 'The guide could not be saved as a file. The Copy '
+                              'button still puts the whole thing on the '
+                              'clipboard.'
+                        : 'Guide saved as `$path` - it sits beside your .pkt '
+                              'files and opens in any text editor.',
+                  );
+                },
+                icon: const Icon(Icons.save_outlined, size: 18),
+                label: const Text('Save to file'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Done'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  /// The checked checklist steps for one plan revision, or a fresh set.
+  /// The set is LIVE: the dialog mutates it and [_persistGuideChecks]
+  /// writes it back, so a tick survives a reopen.
+  Set<String> _guideChecksFor(String revision) {
+    if (_state.guideChecksJson.trim().isEmpty) return <String>{};
+    try {
+      final v = jsonDecode(_state.guideChecksJson);
+      if (v is Map) {
+        final list = (v[revision] as List?) ?? const [];
+        return {for (final item in list) '$item'};
+      }
+    } catch (_) {}
+    return <String>{};
+  }
+
+  /// Write the ticks back into the session state (and the store), keyed by
+  /// the plan revision the guide was written for.
+  Future<void> _persistGuideChecks(String revision, Set<String> checks) async {
+    Map<String, dynamic> all = {};
+    if (_state.guideChecksJson.trim().isNotEmpty) {
+      try {
+        final v = jsonDecode(_state.guideChecksJson);
+        if (v is Map) all = Map<String, dynamic>.from(v);
+      } catch (_) {}
+    }
+    if (checks.isEmpty) {
+      all.remove(revision);
+    } else {
+      all[revision] = checks.toList();
+    }
+    _state.guideChecksJson = all.isEmpty ? '' : jsonEncode(all);
+    final mem = _memory;
+    if (mem != null && mem.ready) {
+      try {
+        await mem.setSessionState(_conversation, _state.encode());
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _buildCurrentPlan({
+    bool keepBusy = false,
+    String expectedRevision = '',
+    bool continueAfterDesignSelection = false,
+  }) async {
     final plan = _lastIntent;
     if (plan == null || plan.nodes.isEmpty) {
       _appendSystem(
@@ -2172,21 +3632,69 @@ class _ChatScreenState extends State<ChatScreen> {
       );
       return;
     }
-    await _buildPktFromPlan(_buildCardFor(plan));
+    if (expectedRevision.isNotEmpty && plan.revision != expectedRevision) {
+      _appendSystem(
+        'The requested build was skipped because the plan changed before it started.',
+      );
+      return;
+    }
+    if (!_hasChosenNetworkDesign(plan)) {
+      await _chooseNetworkDesignOnly();
+      if (!mounted) return;
+      final chosen = _lastIntent;
+      final style = _chosenNetworkDesign(chosen);
+      if (chosen != null && style.isNotEmpty) {
+        if (continueAfterDesignSelection) {
+          await _buildPktFromPlan(_buildCardFor(chosen), keepBusy: keepBusy);
+          return;
+        }
+        setState(() {
+          _messages = [
+            ..._messages,
+            ChatMessage(
+              role: 'model',
+              text:
+                  'Design selected. The build action is ready for **$style**.',
+              createdAt: DateTime.now().toIso8601String(),
+              actions: _planActions(chosen),
+              source: AiStatus.plannerSource,
+            ),
+          ];
+        });
+      } else {
+        _appendSystem(
+          'Choose a network design to continue. Nothing was built.',
+        );
+      }
+      _jumpToEnd();
+      return;
+    }
+    await _buildPktFromPlan(_buildCardFor(plan), keepBusy: keepBusy);
   }
 
   /// Compile the plan a build card was written for.
   ///
-  /// The card carries the revision it was created against, and the build
-  /// refuses when the standing plan is no longer that revision: clicking an
-  /// old card must never quietly compile a different (or smaller) network
-  /// than the card described.
-  Future<void> _buildPktFromPlan(ChatAction action) async {
+  /// The card carries both the semantic revision and drawing revision it was
+  /// created against. The build refuses when either is stale: clicking an old
+  /// card must never quietly compile a different network or layout than the
+  /// card described.
+  Future<void> _buildPktFromPlan(
+    ChatAction action, {
+    bool keepBusy = false,
+  }) async {
     if (!mounted) return;
+    if (_buildInFlight) {
+      _appendSystem(
+        'A build is already running for this plan. Wait for it to finish, '
+        'then start another build if you still need one.',
+      );
+      return;
+    }
     final blocked = _buildBlockReason(action);
     if (blocked != null) {
       setState(() {
-        _busy = false;
+        if (!keepBusy) _busy = false;
+        _status = keepBusy ? 'Preparing requested outputs...' : '';
         _messages = [
           ..._messages,
           ChatMessage(
@@ -2199,30 +3707,48 @@ class _ChatScreenState extends State<ChatScreen> {
       _jumpToEnd();
       return;
     }
-    setState(() {
-      _busy = true;
-      _status = 'Compiling the plan into a .pkt (no Packet Tracer)...';
-    });
-    _jumpToEnd();
-    final result = await _compilePkt(
-      expectedRevision: (action.payload['revision'] ?? '').toString(),
-    );
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _status = '';
-      _messages = [
-        ..._messages,
-        ChatMessage(
-          role: 'model',
-          text: result.text,
-          createdAt: DateTime.now().toIso8601String(),
-          actions: result.actions,
-          source: AiStatus.plannerSource,
-        ),
-      ];
-    });
-    _jumpToEnd();
+    final buildIdentity = _actionIdentity(_lastIntent!);
+    _buildInFlight = true;
+    try {
+      setState(() {
+        _busy = true;
+        _status = 'Compiling the plan into a .pkt (no Packet Tracer)...';
+      });
+      _jumpToEnd();
+      final result = await _compilePkt(
+        expectedRevision: (action.payload['revision'] ?? '').toString(),
+        expectedBuildRevision: (action.payload['buildRevision'] ?? '')
+            .toString(),
+      );
+      if (!_actionIsCurrent(buildIdentity)) return;
+      setState(() {
+        if (!keepBusy) _busy = false;
+        _status = keepBusy ? 'Preparing requested outputs...' : '';
+        _messages = [
+          ..._messages,
+          ChatMessage(
+            role: 'model',
+            text: result.text,
+            createdAt: DateTime.now().toIso8601String(),
+            actions: result.actions,
+            source: AiStatus.plannerSource,
+          ),
+        ];
+        // A failed build must leave the user holding fix suggestions they can
+        // tap - the error alone was a dead end ("Fix the plan" existed as a
+        // button only on the blocked-build card, never on an engine failure).
+        if (result.text.startsWith('I could not build')) {
+          _quickReplies = [
+            'fix the plan',
+            'add a router',
+            'add another switch',
+          ];
+        }
+      });
+      _jumpToEnd();
+    } finally {
+      _buildInFlight = false;
+    }
   }
 
   /// The work behind [_buildPktFromPlan]: returns what to say and which
@@ -2235,6 +3761,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<({String text, List<ChatAction> actions})> _compilePkt({
     String inPlacePath = '',
     String expectedRevision = '',
+    String expectedBuildRevision = '',
     Map<String, dynamic>? layout,
   }) async {
     // The drawing this conversation is using. Sticky on purpose: a user who
@@ -2268,18 +3795,30 @@ class _ChatScreenState extends State<ChatScreen> {
         actions: const <ChatAction>[],
       );
     }
+    final buildIdentity = _actionIdentity(intent);
+    final buildRequirements = _currentRequirements;
+    final buildOutcome = _recordedOutcome;
     // The card the user pressed names the plan version it was written for.
     // Compiling a different one would mean the file, the counts on the card
     // and the plan on the table all describe different networks.
     if (expectedRevision.isNotEmpty && expectedRevision != intent.revision) {
       return (
         text:
-            'I did not build this. The card you pressed was written for plan '
-            'rev $expectedRevision; the plan on the table is now rev '
-            '${intent.revision} (${intent.nodes.length} device(s), '
-            '${intent.links.length} link(s)). Ask me to build the current '
-            'plan and I will compile exactly that - I will not compile a '
-            'different network than the card promised.',
+            'I didn\'t build this. The card you pressed was written for plan '
+            'rev $expectedRevision; the plan is now rev ${intent.revision} '
+            '(${HumanLanguage.list([HumanLanguage.count(intent.nodes.length, 'device'), HumanLanguage.count(intent.links.length, 'link')])}). Ask me to build the current plan and I\'ll compile exactly '
+            'that - I won\'t compile a different network than the card '
+            'promised.',
+        actions: const <ChatAction>[],
+      );
+    }
+    if (expectedBuildRevision.isNotEmpty &&
+        expectedBuildRevision != intent.buildRevision) {
+      return (
+        text:
+            'I did not build this. The drawing or device positions changed '
+            'after this card was written. Ask me to build the current plan '
+            'and I will compile that snapshot.',
         actions: const <ChatAction>[],
       );
     }
@@ -2298,19 +3837,17 @@ class _ChatScreenState extends State<ChatScreen> {
           .toList();
       return (
         text:
-            'I did not build this yet: the plan still has '
-            '${blocking.length} finding(s) that would be baked into the .pkt.\n\n'
+            'I didn\'t build it yet: the plan still has '
+            '${HumanLanguage.count(blocking.length, 'finding')} that would end '
+            'up in the .pkt.\n\n'
             '${errors.isEmpty ? '' : '**Errors**\n${errors.join('\n')}\n\n'}'
             '${warnings.isEmpty ? '' : '**Warnings**\n${warnings.join('\n')}\n\n'}'
-            'Fix these in the brief (or in the network inspector) and ask me to '
-            'build it again.',
+            'Fix these in the brief (or in the network inspector) and ask me '
+            'to build it again.',
         actions: const <ChatAction>[],
       );
     }
     final svc = _engine();
-    // One health answer per compile: probing twice would make a phone with
-    // no engine wait twice for a timeout that answers the same way.
-    final engineHealthy = await svc.healthy;
     // A phone builds with the bundled template library by default (see
     // SettingsService.preferOnDevicePkt); a desktop keeps the engine first,
     // because its builds also drive the Packet Tracer window. When the
@@ -2319,6 +3856,17 @@ class _ChatScreenState extends State<ChatScreen> {
     // in below.
     final preferOnDevice =
         _settings?.preferOnDevicePkt ?? SettingsService.isMobile;
+    // A normal phone build needs no PC request at all. Avoid waiting for a
+    // sidecar timeout before doing work the phone can finish locally.
+    final engineHealthy = SettingsService.isMobile && preferOnDevice
+        ? false
+        : await svc.healthy;
+    if (!_actionIsCurrent(buildIdentity)) {
+      return (
+        text: 'Build stopped because the project or request changed.',
+        actions: const <ChatAction>[],
+      );
+    }
     if (preferOnDevice || !engineHealthy) {
       final onDevice = await _compilePktOnDevice(
         intent: intent,
@@ -2335,28 +3883,66 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     try {
       final plan = PacketTracerAdapter.autopilotPlan(intent, layout: drawing);
-      final preflight = BuildPreflight.lines(intent: intent, target: _target);
+      final preflight = BuildPreflight.lines(
+        intent: intent,
+        target: 'packet-tracer',
+      );
       // An in-place edit writes over the file the user already has; the
       // sidecar keeps a timestamped backup of what was there before.
       final editing = inPlacePath.trim().isNotEmpty;
-      final res = await svc.pktGenerate(
-        plan,
-        filename: editing
-            ? inPlacePath.split(RegExp(r'[\\/]')).last
-            // THE FILE IS NAMED FOR THE NETWORK, not for the clock: a name
-            // the user picked (or the brief's own words) is findable in a
-            // folder full of labs; a timestamp is not.
-            : BuildArtifactService.networkFileName(
-                plan: intent,
-                brief: _lastBrief,
-                taken: {
-                  for (final a in _state.knownArtifacts) a.name,
-                  ..._builtNames,
-                },
-              ),
-        project: _project.text.trim(),
-        replace: editing,
-      );
+      var filename = editing
+          ? inPlacePath.split(RegExp(r'[\\/]')).last
+          // THE FILE IS NAMED FOR THE NETWORK, not for the clock: a name
+          // the user picked (or the brief's own words) is findable in a
+          // folder full of labs; a timestamp is not.
+          : BuildArtifactService.networkFileName(
+              plan: intent,
+              brief: _lastBrief,
+              taken: {
+                for (final a in _state.knownArtifacts) a.name,
+                ..._builtNames,
+              },
+            );
+      // The session's own name memory is per conversation - a build from
+      // BEFORE an app restart (another conversation, same output folder)
+      // is not in it, and the engine refuses to overwrite. Retry on that
+      // refusal with the next free -N suffix instead of dead-ending.
+      Object? lastError;
+      String? engineJobId;
+      final jobs = PktBuildJobService.instance;
+      Map<String, dynamic> res = {};
+      for (var attempt = 0; attempt < 6 && res.isEmpty; attempt++) {
+        try {
+          final generated = jobs.runExclusive(
+            identity: buildIdentity,
+            build: () => svc.pktGenerate(
+              plan,
+              filename: filename,
+              project: buildIdentity.projectId,
+              replace: editing,
+            ),
+          );
+          engineJobId = jobs.currentJobId;
+          res = await generated;
+        } catch (e) {
+          lastError = e;
+          final message = e.toString().toLowerCase();
+          final existing = RegExp(
+            r'refusing to overwrite an existing file: .*[\\/](.+\.pkt)',
+          ).firstMatch(message);
+          if (existing == null) rethrow;
+          final taken = existing.group(1)!;
+          final base = taken.endsWith('.pkt')
+              ? taken.substring(0, taken.length - 4)
+              : taken;
+          final suffix = RegExp(r'-(\d+)$').firstMatch(base);
+          final next = suffix == null
+              ? '$base-2'
+              : '${base.substring(0, suffix.start)}-${int.parse(suffix.group(1)!) + 1}';
+          filename = '$next.pkt';
+        }
+      }
+      if (res.isEmpty && lastError != null) throw lastError;
       final path = '${res['path'] ?? ''}';
       if (path.isEmpty) {
         return (
@@ -2366,15 +3952,11 @@ class _ChatScreenState extends State<ChatScreen> {
           actions: const <ChatAction>[],
         );
       }
-      // The tool layer may now read this capture, and the model may be asked
-      // about it.
-      _capturePath = path;
-      // Verification evidence: read the file we just wrote back through the
-      // engine's audit BEFORE claiming the build matches the plan. No audit
-      // collected means the message below says "unverified", not "done".
+      // Saved-file verification is collected for the captured action identity.
+      // A late result may remain in history, but cannot update the current chat.
       Map<String, dynamic>? audit;
       try {
-        final a = await svc.pktAudit(path, project: _project.text.trim());
+        final a = await svc.pktAudit(path, project: buildIdentity.projectId);
         if (a['devices'] is List) audit = a;
       } catch (_) {
         // Not collected; the build message must say so.
@@ -2386,6 +3968,46 @@ class _ChatScreenState extends State<ChatScreen> {
               audit: audit,
               builtDevices: (res['devices'] as List?) ?? const [],
             );
+      final evidence = ArtifactEvidenceService.completeAudit(
+        action: buildIdentity,
+        requirements: buildRequirements,
+        audit: audit ?? const {},
+        planning: CoverageChecker.check(
+          plan: intent,
+          requirements: buildRequirements,
+          target: buildIdentity.target,
+        ),
+        previousCoverage: buildOutcome?.coverage,
+      );
+      PktBuildJobService.instance.recordGeneratedFile(
+        sourceRecordId: await PlanVersionService.captureBuildPlan(
+          memory: _memory,
+          intent: intent,
+          target: buildIdentity.target,
+          instruction: _lastBrief,
+          requestOutcome: buildOutcome,
+          actionIdentity: buildIdentity,
+        ),
+        project: intent.projectName,
+        filePath: path,
+        deviceCount: (res['deviceCount'] as num?)?.toInt() ?? 0,
+        linkCount: (res['linkCount'] as num?)?.toInt() ?? 0,
+        planRevision: intent.revision,
+        planJson: jsonEncode(intent.toPlannerJson()),
+        actionIdentity: buildIdentity,
+        artifactHash: evidence.artifactHash,
+        coverage: evidence.coverage,
+        expectedJobId: engineJobId,
+      );
+      if (!_actionIsCurrent(buildIdentity) ||
+          jobs.currentJobId != engineJobId) {
+        return (
+          text:
+              'The earlier build produced $path; it is not a result for the current project or request.',
+          actions: const <ChatAction>[],
+        );
+      }
+      _capturePath = path;
       final backup = '${res['backupName'] ?? res['backupPath'] ?? ''}';
       final warnings = (res['warnings'] as List?) ?? const [];
       final body = StringBuffer();
@@ -2400,7 +4022,7 @@ class _ChatScreenState extends State<ChatScreen> {
           ..writeln('- File: `$path`')
           ..writeln(
             '- Devices: ${res['deviceCount'] ?? '?'}, '
-            'links: ${res['linkCount'] ?? '?'}',
+            'Cables: ${res['linkCount'] ?? '?'}',
           );
         body.writeln(
           backup.isEmpty
@@ -2408,6 +4030,7 @@ class _ChatScreenState extends State<ChatScreen> {
               : '- Your previous build is kept as `$backup`, so this edit is '
                     'reversible.',
         );
+        _writeExportStatus(body, res);
         _writeVerification(body, check);
       } else {
         body
@@ -2420,10 +4043,12 @@ class _ChatScreenState extends State<ChatScreen> {
           ..writeln('- File: `$path`')
           ..writeln(
             '- Devices: ${res['deviceCount'] ?? '?'}, '
-            'links: ${res['linkCount'] ?? '?'}',
+            'Cables: ${res['linkCount'] ?? '?'}',
           );
+        _writeExportStatus(body, res);
         _writeVerification(body, check);
       }
+      body.writeln(evidence.lines.join('\n'));
       // Every build is read back and judged against the design rubric, and only
       // the ones that hold together are remembered. This runs after the file
       // exists, so what is reviewed is exactly what was built - not an
@@ -2466,10 +4091,10 @@ class _ChatScreenState extends State<ChatScreen> {
       _rememberArtifact(
         path,
         note:
-            '${check == null ? 'verification not collected' : (check.verified ? 'build verified against the file' : 'verification found differences')}'
-            '; ${_layoutNote()}',
+            '${evidence.verified ? 'requested artifact properties verified' : 'artifact requirements not fully verified'}'
+            '; ${_layoutNote()}${_exportNote(res)}',
       );
-      _persistLayoutNoteOnIntent();
+      await _recordArtifactEvidence(evidence);
       return (
         text: body.toString(),
         actions: [
@@ -2486,7 +4111,11 @@ class _ChatScreenState extends State<ChatScreen> {
               summary: _ptInstalled == false
                   ? 'View the network (no Packet Tracer found)'
                   : 'Open in Packet Tracer',
-              payload: {'path': path, 'name': path.split(RegExp(r'[\\/]')).last},
+              payload: {
+                'path': path,
+                'name': path.split(RegExp(r'[\\/]')).last,
+                if (warnings.isNotEmpty) 'warnings': warnings,
+              },
             ),
           ChatAction(
             kind: 'pkt_scan',
@@ -2496,13 +4125,54 @@ class _ChatScreenState extends State<ChatScreen> {
         ],
       );
     } catch (e) {
+      final error = e.toString().replaceFirst('Exception: ', '');
+      final fixes = _buildFailureFixes(error);
       return (
         text:
-            'I could not build the .pkt: '
-            '${e.toString().replaceFirst('Exception: ', '')}',
+            'I could not build the .pkt: $error\n\n'
+            '${fixes.isEmpty ? '' : 'Fixes you can ask me for - each one '
+                      'waits for your approval before anything changes:\n'
+                      '${fixes.map((f) => '- $f').join('\n')}'}',
         actions: const <ChatAction>[],
       );
     }
+  }
+
+  /// What a failed build means in words a fix can act on. Every suggestion
+  /// is a sentence the user can type or tap; nothing here changes the plan
+  /// by itself.
+  static List<String> _buildFailureFixes(String error) {
+    final e = error.toLowerCase();
+    if (e.contains('incompatible with these connector types') ||
+        e.contains('not usable on') ||
+        e.contains('no port for')) {
+      return [
+        'say "add a router" and rebuild - the failing link lands on a '
+            'router with a free port',
+        'say "use 2911 routers" (or another model) if the brief pinned a '
+            'router with too few ports',
+        'say "fix the plan" and I re-run the layout and repairs, then offer '
+            'the build again',
+      ];
+    }
+    if (e.contains('has only') && e.contains('ports')) {
+      return [
+        'say "add another switch" and rebuild - the endpoints spread over '
+            'the extra ports',
+        'say "fix the plan" and I re-run the layout, then offer the build '
+            'again',
+      ];
+    }
+    if (e.contains('duplicate') || e.contains('overlap')) {
+      return [
+        'say "fix the plan" - the repair re-assigns the clashing addresses '
+            'and reports what it changed',
+      ];
+    }
+    return [
+      'say "fix the plan" and I re-run the layout and repairs, then offer '
+          'the build again',
+    ];
   }
 
   /// The phone's route: compile the plan with the bundled template library,
@@ -2518,8 +4188,14 @@ class _ChatScreenState extends State<ChatScreen> {
     required Map<String, dynamic>? drawing,
     required bool engineHealthy,
   }) async {
+    final buildIdentity = _actionIdentity(intent);
+    final buildRequirements = _currentRequirements;
+    final buildOutcome = _recordedOutcome;
     final plan = PacketTracerAdapter.autopilotPlan(intent, layout: drawing);
-    final preflight = BuildPreflight.lines(intent: intent, target: _target);
+    final preflight = BuildPreflight.lines(
+      intent: intent,
+      target: 'packet-tracer',
+    );
     // THE FILE IS NAMED FOR THE NETWORK (small-office-ospf.pkt), and the
     // name is checked against the destination folder on disk, so a second
     // build of a different lab never clobbers the first. On-device this is
@@ -2528,10 +4204,7 @@ class _ChatScreenState extends State<ChatScreen> {
     var filename = BuildArtifactService.networkFileName(
       plan: intent,
       brief: _lastBrief,
-      taken: {
-        ..._builtNames,
-        for (final a in _state.knownArtifacts) a.name,
-      },
+      taken: {..._builtNames, for (final a in _state.knownArtifacts) a.name},
     );
     // WHERE THE FILE GOES. The folder chosen in Settings is the destination
     // when it is one the app can really write to; otherwise the lab is built
@@ -2548,7 +4221,13 @@ class _ChatScreenState extends State<ChatScreen> {
       why: 'no folder has been set yet',
     );
     try {
-      folder = await PktExportService.resolveFolder(_settings?.outputDir ?? '');
+      // Android's SAF directory result is not a writable dart:io path. Keep
+      // the generated file private until the user exports it through the
+      // system save dialog, which writes via the content resolver.
+      final outputDir = SettingsService.isMobile
+          ? ''
+          : (_settings?.outputDir ?? '');
+      folder = await PktExportService.resolveFolder(outputDir);
       // The folder is real: names already ON DISK count as taken too.
       if (folder.dir != null) {
         final onDisk = folder.dir!
@@ -2563,23 +4242,44 @@ class _ChatScreenState extends State<ChatScreen> {
           n += 1;
         }
       }
-      final built = await OnDevicePktBuilder.buildFromPlan(
-        plan: plan,
-        appDir: getApplicationDocumentsDirectory,
-        filename: filename,
-        project: _project.text.trim(),
-        outDir: folder.dir == null ? null : () async => folder.dir!,
+      final jobs = PktBuildJobService.instance;
+      final projectName = _project.text.trim();
+      final buildFuture = jobs.start(
+        sourceRecordId: await PlanVersionService.captureBuildPlan(
+          memory: _memory,
+          intent: intent,
+          target: buildIdentity.target,
+          instruction: _lastBrief,
+          requestOutcome: buildOutcome,
+          actionIdentity: buildIdentity,
+        ),
+        project: intent.projectName,
+        planRevision: intent.revision,
+        planJson: jsonEncode(intent.toPlannerJson()),
+        actionIdentity: buildIdentity,
+        build: (reportProgress) => OnDevicePktBuilder.buildFromPlan(
+          plan: plan,
+          appDir: getApplicationDocumentsDirectory,
+          filename: filename,
+          project: projectName,
+          outDir: folder.dir == null ? null : () async => folder.dir!,
+          onProgress: reportProgress,
+          isCancelled: () => jobs.cancelRequested,
+        ),
       );
+      final jobId = jobs.currentJobId;
+      final built = await buildFuture;
       if (built == null) {
         return (
-          text:
-              'That plan has no devices in it, so there is nothing to '
-              'build.',
+          text: jobs.status == PktBuildJobStatus.cancelled
+              ? 'The phone build was cancelled. You can retry it from the build notice.'
+              : jobs.error.isNotEmpty
+              ? 'The phone build could not finish: ${jobs.error}'
+              : 'That plan has no devices in it, so there is nothing to build.',
           actions: const <ChatAction>[],
         );
       }
       final path = built.file.path;
-      _capturePath = path;
       final report = built.report ?? const <String, dynamic>{};
       // Verification evidence: read the file we just wrote back through the
       // on-device audit BEFORE claiming the build matches the plan. No
@@ -2587,10 +4287,10 @@ class _ChatScreenState extends State<ChatScreen> {
       // "done".
       Map<String, dynamic>? audit;
       try {
-        final a = OnDevicePktBuilder.auditReport(
-          built.file.readAsBytesSync(),
+        final a = await OnDevicePktBuilder.auditReportInBackground(
+          await built.file.readAsBytes(),
           path: path,
-          project: _project.text.trim(),
+          project: buildIdentity.projectId,
         );
         if (a['devices'] is List) audit = a;
       } catch (_) {
@@ -2603,6 +4303,31 @@ class _ChatScreenState extends State<ChatScreen> {
               audit: audit,
               builtDevices: (report['devices'] as List?) ?? const [],
             );
+      final evidence = ArtifactEvidenceService.completeAudit(
+        action: buildIdentity,
+        requirements: buildRequirements,
+        audit: audit ?? const {},
+        planning: CoverageChecker.check(
+          plan: intent,
+          requirements: buildRequirements,
+          target: buildIdentity.target,
+        ),
+        previousCoverage: buildOutcome?.coverage,
+      );
+      if (!_actionIsCurrent(buildIdentity)) {
+        return (
+          text:
+              'The earlier build produced $path; it was not applied to the current project or request.',
+          actions: const <ChatAction>[],
+        );
+      }
+      jobs.updateEvidence(
+        actionIdentity: buildIdentity,
+        artifactHash: evidence.artifactHash,
+        coverage: evidence.coverage,
+        jobId: jobId,
+      );
+      _capturePath = path;
       final warnings = (report['warnings'] as List?) ?? built.warnings;
       final body = StringBuffer()
         ..writeln('**Preflight (checked before compiling)**')
@@ -2614,13 +4339,15 @@ class _ChatScreenState extends State<ChatScreen> {
         ..writeln('- File: `$path`')
         ..writeln(
           '- Devices: ${report['deviceCount'] ?? '?'}, '
-          'links: ${report['linkCount'] ?? '?'}',
+          'Cables: ${report['linkCount'] ?? '?'}',
         )
         ..writeln(
           '- Compiled on this device: no Packet Tracer, no PC, nothing '
           'left it.',
         );
+      _writeExportStatus(body, report);
       _writeVerification(body, check);
+      body.writeln(evidence.lines.join('\n'));
       // Same design review the engine build records, so a phone-built lab
       // is held to the same rubric and remembered the same way.
       final review = DesignReviewer.review(intent);
@@ -2651,20 +4378,20 @@ class _ChatScreenState extends State<ChatScreen> {
         ..writeln(
           folder.dir == null
               ? 'This device has no folder set for .pkt files '
-                  '(${folder.why}), so the lab was written into the app\'s own '
-                  'storage. Tap "Save it to a folder" below to put a copy '
-                  'somewhere you can browse, or set a folder in Settings - '
-                  'Tools - Settings.'
+                    '(${folder.why}), so the lab was written into the app\'s own '
+                    'storage. Tap "Save it to a folder" below to put a copy '
+                    'somewhere you can browse, or set a folder in Settings - '
+                    'Tools - Settings.'
               : 'It is in the folder you chose, next to your other labs.',
         )
         ..writeln();
       _rememberArtifact(
         path,
         note:
-            'built on-device; ${check == null ? 'verification not collected' : (check.verified ? 'build verified against the file' : 'verification found differences')}'
-            '; ${_layoutNote()}',
+            'built on-device; ${evidence.verified ? 'requested artifact properties verified' : 'artifact requirements not fully verified'}'
+            '; ${_layoutNote()}${_exportNote(report)}',
       );
-      _persistLayoutNoteOnIntent();
+      await _recordArtifactEvidence(evidence);
       return (
         text: body.toString(),
         actions: [
@@ -2674,7 +4401,11 @@ class _ChatScreenState extends State<ChatScreen> {
               summary: _ptInstalled == false
                   ? 'View the network (no Packet Tracer found)'
                   : 'Open in Packet Tracer',
-              payload: {'path': path, 'name': filename},
+              payload: {
+                'path': path,
+                'name': filename,
+                if (warnings.isNotEmpty) 'warnings': warnings,
+              },
             ),
           ChatAction(
             kind: 'pkt_scan',
@@ -2695,7 +4426,7 @@ class _ChatScreenState extends State<ChatScreen> {
         text:
             '${e.message}\n\nThe engine is not answering either, so this '
             'build needs one of the two: import a seed .pkt in Tools, or '
-            'start the engine on your PC and set its address.',
+            'start the local engine on a desktop.',
         actions: const <ChatAction>[],
       );
     } on PktBuildFailure catch (e) {
@@ -2714,6 +4445,13 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// Decrypt and audit a .pkt completely offline: no Packet Tracer, no
   /// window, no clicks. Findings come back as Approve/Reject cards.
+  ///
+  /// Two readers, chosen by what this platform actually has. A desktop with
+  /// the engine answering uses it first, because its report is the one the
+  /// repair cards were written against. A phone - and a desktop with no
+  /// engine - reads the file here with the same codec that wrote it. The
+  /// old flow asked the engine unconditionally, so a phone refused a file it
+  /// could decrypt itself, with an error about live Packet Tracer control.
   Future<void> _scanPkt(String path, String name) async {
     final ask = ChatMessage(
       role: 'user',
@@ -2728,148 +4466,664 @@ class _ChatScreenState extends State<ChatScreen> {
     _jumpToEnd();
     try {
       final svc = _engine();
-      // Say plainly what the file is before trying to read it: a .pcap
-      // gets an explanation, not a decode error.
-      final ident = await svc.pktIdentify(path);
-      if (ident['isPkt'] != true) {
+      final preferOnDevice =
+          _settings?.preferOnDevicePkt ?? SettingsService.isMobile;
+      // Never wait on a sidecar this platform cannot run: a phone build does
+      // its work locally, and an analysis should not cost a timeout first.
+      final engineHealthy = SettingsService.isMobile && preferOnDevice
+          ? false
+          : await svc.healthy;
+      Map<String, dynamic>? ident;
+      Map<String, dynamic>? report;
+      if (!preferOnDevice && engineHealthy) {
+        try {
+          // Say plainly what the file is before trying to read it: a .pcap
+          // gets an explanation, not a decode error.
+          ident = await svc.pktIdentify(path);
+          if (ident['isPkt'] == true) {
+            report = await svc.pktAudit(path, project: _project.text.trim());
+          }
+        } catch (_) {
+          // The engine stopped mid-request. Its error is not the file's
+          // fault, so fall through to this device's own reader.
+          report = null;
+        }
+      }
+      final what = ident ?? await PktCaptureAnalysis.identify(path, name: name);
+      if (what['isPkt'] != true) {
         if (!mounted) return;
         setState(() {
           _busy = false;
           _status = '';
         });
-        _appendSystem('${ident['message'] ?? 'That file is not a .pkt save.'}');
+        _appendSystem('${what['message'] ?? 'That file is not a .pkt save.'}');
         return;
       }
-      // From here on the model may investigate this capture with the
-      // engine's read-only tools (spec §2/§3).
+      final audited =
+          report ??
+          await PktCaptureAnalysis.audit(path, project: _project.text.trim());
+      // Keep a bounded snapshot of what the offline scan actually read so
+      // follow-up questions can use the same evidence after a restart.
       _capturePath = path;
-      final report = await svc.pktAudit(path, project: _project.text.trim());
+      // Tools talk to the engine. Handing them to the model on a phone, or
+      // against a dead sidecar, would only produce failed calls.
+      if (_chat != null && engineHealthy) _chat = _withTools(_chat!);
+      final analysis = PktAnalysisChat.snapshot(
+        audited,
+        path: path,
+        name: name,
+      );
+      final analysisJson = jsonEncode(analysis);
       final turn = ChatMessage(
         role: 'model',
-        text: _auditText(report, name, path),
-        actions: _fixActions(report, path, name),
+        text: _auditText(audited, name, path),
         createdAt: DateTime.now().toIso8601String(),
+        // The scan is a report; this card turns it into the lab. The whole
+        // guide/build/edit machinery only works on a standing plan, and the
+        // import service can make one from exactly this file.
+        actions: [
+          ChatAction(
+            kind: 'pkt_import_plan',
+            summary: 'Make this file the lab this conversation edits',
+            payload: {'path': path, 'name': name},
+          ),
+        ],
       );
       if (!mounted) return;
+      _state
+          .withCaptureAnalysis(
+            path: path,
+            name: name,
+            analysisJson: analysisJson,
+          )
+          .observe(ask)
+          .observe(turn);
       setState(() {
         _busy = false;
         _status = '';
         _messages = [..._messages, turn];
+        _quickReplies = [
+          'Troubleshoot DHCP',
+          'Why does shutdown matter here?',
+          'What should I fix first?',
+        ];
       });
       _jumpToEnd();
+      final mem = _memory;
+      if (mem != null && mem.ready) {
+        try {
+          await mem.ensureConversation(
+            _conversation,
+            project: _project.text.trim(),
+          );
+          await mem.logChat(ask, conversation: _conversation);
+          await mem.logChat(turn, conversation: _conversation);
+          await mem.setSessionState(_conversation, _state.encode());
+        } catch (_) {}
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _status =
-            'Could not read that capture: '
-            '${e.toString().replaceFirst('Exception: ', '')}';
+        _status = '';
       });
+      _appendSystem(
+        'Could not read $name: '
+        '${e.toString().replaceFirst('Exception: ', '')}.\n\n'
+        'The file may be truncated or saved in a format this reader does not '
+        'know. Open it in Packet Tracer once and use File > Save As to write '
+        'a fresh .pkt, then pick that.',
+      );
     }
   }
 
   String _auditText(Map<String, dynamic> report, String name, String path) {
-    final devices = (report['devices'] as List?) ?? const [];
-    final findings = <Map<String, dynamic>>[];
-    for (final d in devices) {
-      for (final f in (((d as Map)['findings'] as List?) ?? const [])) {
-        findings.add(Map<String, dynamic>.from(f as Map));
+    return PktAnalysisChat.reportText(
+      PktAnalysisChat.snapshot(report, path: path, name: name),
+    );
+  }
+
+  Future<void> _runDhcpTroubleshooting(
+    String text,
+    DhcpTroubleshooter request,
+  ) async {
+    final conversation = _conversation;
+    final generation = _generation.begin();
+    final capture = PktAnalysisChat.decode(_state.captureAnalysisJson);
+    final path = (capture?['path'] as String? ?? '').trim();
+    final name = (capture?['name'] as String? ?? '').trim();
+    // The diagnosis uses the paste locally, without keeping its raw device
+    // configuration in the transcript or in future model context.
+    final userText = request.configPaste.isEmpty
+        ? text
+        : '${text.split('\n').first}\n\n'
+              '${request.arabic ? 'فُحص النص الملصق على هذا الجهاز.' : 'Reviewed pasted evidence on this device.'}';
+    final user = _makeUserTurn(NetworkIntent.redactSecrets(userText), const []);
+    setState(() {
+      _busy = true;
+      _status = request.arabic
+          ? 'جارٍ فحص إعداد DHCP…'
+          : 'Checking DHCP evidence…';
+    });
+    await _commitUserTurn(user);
+    if (!mounted ||
+        conversation != _conversation ||
+        !_generation.isCurrent(generation)) {
+      return;
+    }
+    _state.observe(user);
+
+    var answer = request.missingEvidence;
+    if (request.configPaste.isNotEmpty) {
+      answer = request.reviewPaste();
+    } else if (path.isNotEmpty) {
+      try {
+        // Audit the exact saved bytes locally. The sidecar's general scan
+        // doesn't include all the interface configuration DHCP needs.
+        final audit = await PktCaptureAnalysis.audit(
+          path,
+          includeConfigs: true,
+        );
+        answer = request.review(
+          LabEvidence.fromAudit(audit),
+          fileName: name.isEmpty ? 'Packet Tracer save' : name,
+          readAt: audit['generated'] as String? ?? '',
+        );
+      } catch (_) {
+        answer = request.arabic
+            ? 'تعذّرت قراءة ملف Packet Tracer المحفوظ. أرفقه مجدداً ثم أعد فحص DHCP.'
+            : 'I couldn’t read the selected Packet Tracer save. Attach it again '
+                  'and rerun the DHCP check.';
       }
     }
-    final high = findings
-        .where((f) => '${f['severity']}'.toLowerCase() == 'high')
-        .length;
-    final b = StringBuffer()
-      ..writeln(
-        '**Capture decrypted and audited offline.** Packet Tracer '
-        'was not opened.',
-      )
-      ..writeln()
-      ..writeln('- File: `$name`')
-      ..writeln('- Path: `$path`')
-      ..writeln(
-        '- Devices: ${devices.length}, links: ${_linkCount(report)}, '
-        'findings: ${findings.length} ($high high)',
-      )
-      ..writeln(
-        '- Key: the save container was decrypted with the built-in '
-        'Packet Tracer codec; no credential of yours is involved or shown.',
+    if (!mounted ||
+        conversation != _conversation ||
+        !_generation.isCurrent(generation)) {
+      return;
+    }
+    await _appendOfflineAnswer(answer);
+  }
+
+  /// Commit a computed answer as a normal assistant turn: appended to the
+  /// transcript, observed, persisted. The caller has already committed the
+  /// user's turn and set/cleared [_busy] around its own work.
+  Future<void> _appendOfflineAnswer(
+    String body, {
+    List<ChatAction> actions = const [],
+  }) async {
+    if (!mounted) return;
+    final conversationId = _conversation;
+    final turn = ChatMessage(
+      role: 'model',
+      text: body,
+      actions: actions,
+      createdAt: DateTime.now().toIso8601String(),
+      source: AiStatus.plannerSource,
+    );
+    setState(() {
+      _messages = [..._messages, turn];
+      _busy = false;
+      _status = '';
+    });
+    _state.observe(turn);
+    final savedStateJson = _state.encode();
+    _jumpToEnd();
+    final mem = _memory;
+    if (mem != null && mem.ready) {
+      Object? transcriptSaveError;
+      Object? stateSaveError;
+      try {
+        await mem.logChat(turn, conversation: conversationId);
+      } catch (error) {
+        transcriptSaveError = error;
+      }
+      try {
+        await mem.setSessionState(conversationId, savedStateJson);
+      } catch (error) {
+        stateSaveError = error;
+      }
+      if (transcriptSaveError != null || stateSaveError != null) {
+        final notice = transcriptSaveError != null && stateSaveError != null
+            ? 'The answer is visible, but it and the conversation state could not be saved.'
+            : transcriptSaveError != null
+            ? 'The answer is visible, but it could not be saved in the transcript. It may be missing when you reopen this chat.'
+            : 'The answer is visible, but its final conversation state could not be saved.';
+        _reportConversationPersistenceIssue(
+          conversationId: conversationId,
+          turnCreatedAt: turn.createdAt,
+          message: notice,
+        );
+      }
+    }
+  }
+
+  /// Perform the ordered deterministic outputs recorded by the coordinator.
+  /// The caller reaches this only after the candidate plan envelope has been
+  /// saved, so builders and exporters always use the committed snapshot.
+  Future<String> _runRequestedActions(
+    RequestCoordinatorOutcome outcome,
+    int generationToken,
+  ) async {
+    final actions = outcome.interpretation.requestedActions;
+    final results = <String>[];
+    final conversationId = outcome.interpretation.conversationId;
+    final candidatePlan = outcome.candidate;
+    if (candidatePlan == null) {
+      return 'The requested outputs were not run because there is no valid plan.';
+    }
+    var actionPlan = candidatePlan;
+    var expectedRevision = actionPlan.revision;
+
+    for (final action in actions) {
+      if (!mounted || !_generation.isCurrent(generationToken)) {
+        results.add('Stopped before completing every requested output.');
+        break;
+      }
+      if (_conversation != conversationId ||
+          _lastIntent?.buildRevision != actionPlan.buildRevision ||
+          _lastIntent?.revision != expectedRevision) {
+        results.add(
+          'Skipped the remaining outputs because the conversation or plan revision changed.',
+        );
+        break;
+      }
+
+      switch (action.kind) {
+        case RequestedActionKind.build:
+        case RequestedActionKind.exportPacketTracer:
+          final pathsBefore = {
+            for (final artifact in _state.knownArtifacts) artifact.path,
+          };
+          final captureBefore = _capturePath;
+          try {
+            await _buildCurrentPlan(
+              keepBusy: true,
+              expectedRevision: expectedRevision,
+              continueAfterDesignSelection: true,
+            );
+            final built =
+                _state.knownArtifacts.any(
+                  (artifact) => !pathsBefore.contains(artifact.path),
+                ) ||
+                (_capturePath.isNotEmpty && _capturePath != captureBefore);
+            final jobs = PktBuildJobService.instance;
+            // The reason, not just the outcome: the user already saw the card
+            // above, and "not completed" alone never says what to change.
+            final failure = jobs.error.trim();
+            results.add(
+              built
+                  ? 'Packet Tracer file: built; see the build result above.'
+                  : failure.isNotEmpty
+                  ? 'Packet Tracer file: not built - $failure'
+                  : jobs.status == PktBuildJobStatus.cancelled
+                  ? 'Packet Tracer file: the build was cancelled.'
+                  : 'Packet Tracer file: not completed; see the build status above.',
+            );
+            final currentPlan = _lastIntent;
+            if (currentPlan != null) {
+              // The build flow may collect the requested drawing style. It is
+              // the only local plan update allowed while this action sequence
+              // owns the turn; bind later outputs to that resulting revision.
+              actionPlan = currentPlan;
+              expectedRevision = currentPlan.revision;
+            }
+          } catch (error) {
+            results.add('Packet Tracer file: build failed ($error).');
+          }
+          break;
+        case RequestedActionKind.exportConfiguration:
+          results.add(
+            await _exportCurrentConfigurations(
+              plan: actionPlan,
+              expectedRevision: expectedRevision,
+              conversationId: conversationId,
+              generationToken: generationToken,
+              format: action.outputOptions['format'] as String? ?? 'text',
+            ),
+          );
+          break;
+        case RequestedActionKind.verify:
+        case RequestedActionKind.compare:
+        case RequestedActionKind.undo:
+        case RequestedActionKind.other:
+          results.add(
+            'Skipped an output the app cannot perform automatically yet (${action.kind.name}).',
+          );
+          break;
+      }
+    }
+
+    return results.join('\n');
+  }
+
+  Future<String> _exportCurrentConfigurations({
+    required NetworkIntent plan,
+    required String expectedRevision,
+    required String conversationId,
+    required int generationToken,
+    String format = 'text',
+  }) async {
+    if (!mounted ||
+        !_generation.isCurrent(generationToken) ||
+        _conversation != conversationId ||
+        _lastIntent?.revision != expectedRevision ||
+        plan.revision != expectedRevision) {
+      return 'Configurations: export skipped because the project or plan changed.';
+    }
+    final exportIdentity = _actionIdentity(plan, output: 'configuration');
+    final exportTarget = switch (format) {
+      'text' => _target, // An unqualified export keeps the selected target.
+      'cisco-ios' => 'cisco-ssh',
+      'gns3' => 'gns3',
+      'packet-tracer' => 'packet-tracer',
+      _ => '',
+    };
+    if (exportTarget.isEmpty) {
+      return 'Configurations: export skipped because the requested format is unsupported.';
+    }
+    bool current() =>
+        mounted &&
+        _generation.isCurrent(generationToken) &&
+        _conversation == conversationId &&
+        _lastIntent != null &&
+        _actionIdentity(_lastIntent!, output: 'configuration') ==
+            exportIdentity;
+    try {
+      final rendered = BuildArtifactService.renderLocal(plan, exportTarget);
+      final redacted = BuildArtifactService.renderLocalRedacted(
+        plan,
+        exportTarget,
       );
-    if (findings.isEmpty) {
-      b
-        ..writeln()
-        ..writeln(
-          'Nothing to fix: the saved configuration matches the '
-          'topology. Ask me anything about it.',
-        );
-    } else {
-      b
-        ..writeln()
-        ..writeln(
-          '**Prioritised findings** - approve a fix below and I edit '
-          'the save and encrypt it back:',
-        );
-      for (final f in findings.take(12)) {
-        b.writeln(
-          '- [${f['severity'] ?? 'info'}] ${f['device'] ?? ''} - '
-          '${f['text'] ?? ''}',
-        );
+      final bytes = Uint8List.fromList(utf8.encode(redacted));
+      final baseName = BuildArtifactService.networkFileName(
+        plan: plan,
+        brief: _lastBrief,
+        taken: const {},
+      ).replaceFirst(RegExp(r'\.pkt$'), '');
+      final fileName = '$baseName-configurations.txt';
+      final choosePath = widget.configurationExportPathChooserOverride;
+      final savedPath = choosePath == null
+          ? await FilePicker.platform.saveFile(
+              dialogTitle: 'Save network configurations',
+              fileName: fileName,
+              type: FileType.any,
+              bytes: bytes,
+            )
+          : await choosePath(fileName: fileName);
+      if (savedPath == null || savedPath.trim().isEmpty) {
+        return 'Configurations: export cancelled; no configuration file was saved.';
       }
+      if (!current()) {
+        return 'Configurations: the project or plan changed while choosing a destination. No current-plan success was recorded.';
+      }
+      if (!Platform.isAndroid && !Platform.isIOS) {
+        await File(savedPath).writeAsBytes(bytes, flush: true);
+      }
+      if (!current()) {
+        return 'Configurations were written for the earlier snapshot; the current project has changed.';
+      }
+      return 'Configurations: saved to $savedPath.'
+          '${redacted == rendered ? '' : ' Sensitive credentials were redacted.'}';
+    } catch (error) {
+      return 'Configurations: export failed ($error).';
     }
-    return b.toString();
   }
 
-  /// How many cables the audit found, however the engine reported them.
+  /// The guided-lab flow: /lab lists, "start the ospf lab" adopts one, and
+  /// "check my lab" grades the STANDING PLAN against the lab's steps - the
+  /// same validator-grade evidence a build would be judged by, never an
+  /// opinion. Progress lives in the session state, so it survives a reopen.
+  Future<bool> _handleLab(String text) async {
+    final request = LabRequest.read(text);
+    if (request == null) return false;
+    final ask = _makeUserTurn(text, const []);
+    _state.observe(ask).withIntent(_lastIntent);
+    await _commitUserTurn(ask, openActivity: true);
+    if (!mounted) return true;
+    setState(() => _busy = true);
+    switch (request.action) {
+      case LabAction.list:
+        final b = StringBuffer()
+          ..writeln(
+            '**Guided labs** - say "start the <name> lab", then "check my '
+            'lab" any time to grade the standing plan against it:',
+          )
+          ..writeln();
+        for (final lab in LabCatalog.all) {
+          b.writeln('- **${lab.title}** - ${lab.blurb}');
+        }
+        await _appendOfflineAnswer(b.toString());
+      case LabAction.start:
+        final lab = request.lab;
+        if (lab == null) {
+          await _appendOfflineAnswer(
+            'Which lab? The ones I can grade: '
+            '${LabCatalog.all.map((l) => l.title).join(', ')}.',
+          );
+          break;
+        }
+        _state.labJson = jsonEncode({'lab': lab.id});
+        if (_lastIntent == null) {
+          final saved = await LabProgressService(
+            context.read<MemoryService>(),
+          ).load(lab.id);
+          if (saved?['plan'] is Map) {
+            _lastIntent = NetworkIntent.fromJson(
+              Map<String, dynamic>.from(saved!['plan']),
+            );
+            _state.intentJson = jsonEncode(_lastIntent!.toPlannerJson());
+          }
+        }
+        final plan = _lastIntent;
+        final graded = plan != null && plan.nodes.isNotEmpty
+            ? LabGrader.grade(lab, plan).toMarkdown()
+            : 'Describe the network first (for example "2 routers, 2 '
+                  'switches and 4 PCs"), then say "check my lab" - the grade '
+                  'is the standing plan, not a guess.';
+        await _appendOfflineAnswer(
+          '**Started: ${lab.title}.** ${lab.blurb}\n\n$graded',
+        );
+      case LabAction.check:
+        final labId = _decodeLabId();
+        final lab = labId == null ? null : LabCatalog.byId(labId);
+        if (lab == null) {
+          await _appendOfflineAnswer(
+            'No lab is running. Say "/lab" to see the catalog, or "start '
+            'the <name> lab" to begin one.',
+          );
+          break;
+        }
+        final plan = _lastIntent;
+        if (plan == null || plan.nodes.isEmpty) {
+          await _appendOfflineAnswer(
+            'There is no plan to grade yet - ${lab.title} grades the '
+            'standing plan. Describe the network first.',
+          );
+          break;
+        }
+        final progress = LabGrader.grade(lab, plan);
+        final memory = context.read<MemoryService>();
+        if (memory.ready) {
+          await LabProgressService(
+            memory,
+          ).record(lab, plan, hintUsed: !progress.complete);
+        }
+        await _appendOfflineAnswer(progress.toMarkdown());
+      case LabAction.stop:
+        if (_decodeLabId() == null) {
+          await _appendOfflineAnswer('No lab is running.');
+          break;
+        }
+        _state.labJson = '';
+        await _appendOfflineAnswer(
+          'Lab closed. The plan stays exactly as it is - say "check my lab" '
+          'any time to start grading again.',
+        );
+    }
+    return true;
+  }
+
+  /// The id of the lab this conversation is working through, or null.
+  String? _decodeLabId() {
+    if (_state.labJson.trim().isEmpty) return null;
+    try {
+      final v = jsonDecode(_state.labJson);
+      if (v is Map && '${v['lab'] ?? ''}'.trim().isNotEmpty) {
+        return '${v['lab']}';
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Compare two scanned files and report what changed.
   ///
-  /// The deep audit answers with `summary.links` and a top-level `links`
-  /// array; the summary-only reply has `linkCount`. Reading just the last one
-  /// printed "links: ?" on a file whose cables had all been counted, which
-  /// reads as a failed decode of a file that decoded perfectly.
-  static String _linkCount(Map<String, dynamic> report) {
-    final summary = report['summary'];
-    if (summary is Map) {
-      final n = summary['links'];
-      if (n is num) return '${n.toInt()}';
+  /// Both files are audited fresh by the engine (read-only), so the diff is
+  /// evidence about the FILES, not about memory of an earlier scan. Neither
+  /// file is modified and neither becomes the standing plan - a comparison
+  /// is a question, not an adoption.
+  Future<bool> _handleScanDiff(String text) async {
+    final capture = PktAnalysisChat.decode(_state.captureAnalysisJson);
+    final request = PktScanDiffRequest.read(
+      text,
+      currentCapturePath: _capturePath,
+      currentCaptureName: capture == null ? null : '${capture['name'] ?? ''}',
+    );
+    if (request == null) return false;
+    final ask = _makeUserTurn(text, const []);
+    _state.observe(ask).withIntent(_lastIntent);
+    await _commitUserTurn(ask, openActivity: true);
+    if (!mounted) return true;
+    setState(() {
+      _busy = true;
+      _status = 'Scanning both files (read-only)...';
+    });
+    String outcome;
+    try {
+      final svc = _engine();
+      for (final side in [request.pathA, request.pathB]) {
+        final ident = await svc.pktIdentify(side);
+        if (ident['isPkt'] != true) {
+          outcome =
+              '${side.split(RegExp(r'[\\/]')).last} is not a .pkt save, so '
+              'the two cannot be compared. '
+              '${ident['message'] ?? ''}';
+          await _appendOfflineAnswer(outcome);
+          return true;
+        }
+      }
+      final before = PktAnalysisChat.snapshot(
+        await svc.pktAudit(request.pathA, project: _project.text.trim()),
+        path: request.pathA,
+        name: request.nameA,
+      );
+      final after = PktAnalysisChat.snapshot(
+        await svc.pktAudit(request.pathB, project: _project.text.trim()),
+        path: request.pathB,
+        name: request.nameB,
+      );
+      final diff = PktScanDiff.diff(before, after);
+      outcome = PktScanDiff.toMarkdown(
+        diff,
+        beforeName: request.nameA,
+        afterName: request.nameB,
+      );
+    } catch (e) {
+      outcome =
+          'Could not compare the two files: '
+          '${e.toString().replaceFirst('Exception: ', '')}';
     }
-    final direct = report['linkCount'];
-    if (direct is num) return '${direct.toInt()}';
-    final rows = report['links'];
-    if (rows is List) return '${rows.length}';
-    return '?';
+    await _appendOfflineAnswer(outcome);
+    return true;
   }
 
-  List<ChatAction> _fixActions(
-    Map<String, dynamic> report,
-    String path,
-    String name,
-  ) {
-    final out = <ChatAction>[];
-    for (final d in ((report['devices'] as List?) ?? const [])) {
-      final dev = (((d as Map)['name'] ?? '')).toString();
-      for (final f in (((d['findings'] as List?) ?? const []))) {
-        final m = Map<String, dynamic>.from(f as Map);
-        final cli = ((m['fix_cli'] as List?) ?? const [])
-            .map((e) => e.toString())
-            .toList();
-        if (cli.isEmpty) continue;
-        out.add(
-          ChatAction(
-            kind: 'pkt_fix',
-            summary: '${m['text'] ?? 'fix'}   ->   ${cli.join(' ; ')}',
-            payload: {
-              'path': path,
-              'name': name,
-              'device': dev,
-              'id': '${m['id'] ?? ''}',
-              'severity': '${m['severity'] ?? ''}',
-              'text': '${m['text'] ?? ''}',
-              'fix_cli': cli,
-            },
-          ),
-        );
+  /// Turn the scanned file into the standing plan.
+  ///
+  /// The import is structural: devices, models, cable endpoints and IOS
+  /// addresses survive; GUI settings and scenario state may not, and the
+  /// reply says so instead of implying a lossless conversion. The source
+  /// file is never modified.
+  Future<String> _importScannedPlan(ChatAction action) async {
+    final path = '${action.payload['path'] ?? _capturePath}'.trim();
+    final name =
+        '${action.payload['name'] ?? path.split(RegExp(r'[\\/]')).last}';
+    if (path.isEmpty) return 'That card has no file path.';
+    final previous = _lastIntent;
+    final conversation = _conversation;
+    final priorState = _state;
+    final bytes = await File(path).readAsBytes();
+    final imported = PktPlanImportService.fromBytes(
+      bytes,
+      projectName: name.replaceAll(RegExp(r'\.pkt$'), ''),
+      sourceName: name,
+    );
+    if (!mounted ||
+        _conversation != conversation ||
+        !identical(_lastIntent, previous) ||
+        !identical(_state, priorState)) {
+      return 'Import stopped because the selected project changed.';
+    }
+    final turnId =
+        '$conversation-import-${DateTime.now().microsecondsSinceEpoch}';
+    final requirements = imported.importedRequirements(
+      projectId: conversation,
+      turnId: turnId,
+    );
+    final outcome = RequestOutcome(
+      interpretation: RequestInterpretation(
+        turnId: turnId,
+        conversationId: conversation,
+        projectId: conversation,
+        basePlanRevision: previous?.revision ?? '',
+        mode: RequestMode.edit,
+        mutationPolicy: MutationPolicy.commitIfValid,
+        requirements: requirements,
+      ),
+      candidatePlan: imported.intent,
+      disposition: RequestDisposition.commit,
+      coverage: CoverageChecker.check(
+        plan: imported.intent,
+        requirements: requirements,
+        target: _target,
+      ),
+      changeSet: previous == null
+          ? null
+          : PlanChangeSet(
+              projectId: conversation,
+              baseRevision: previous.revision,
+              candidateRevision: imported.intent.revision,
+              oldValues: {'plan': previous.toJson(includeSecrets: false)},
+              newValues: {
+                'plan': imported.intent.toJson(includeSecrets: false),
+              },
+            ),
+    );
+    final nextState = SessionState.decode(priorState.encode())
+      ..lastBrief = 'the file $name'
+      ..intentJson = jsonEncode(imported.intent.toJson(includeSecrets: false))
+      ..requestOutcomeJson = jsonEncode(outcome.toJson())
+      ..requestOutcomeTurnCreatedAt = '';
+    nextState.setPendingQuestions(const []);
+    final mem = _memory;
+    if (mem != null && mem.ready) {
+      try {
+        await mem.setSessionState(conversation, nextState.encode());
+      } catch (_) {
+        return 'The file was read, but the imported project could not be saved. The previous plan is unchanged.';
       }
     }
-    return out;
+    if (!mounted ||
+        _conversation != conversation ||
+        !identical(_lastIntent, previous) ||
+        !identical(_state, priorState)) {
+      return 'The import belongs to the earlier project; it was not applied to the current selection.';
+    }
+    setState(() {
+      _previousIntent = previous;
+      _lastIntent = imported.intent;
+      _lastBrief = nextState.lastBrief;
+      _state = nextState;
+    });
+    return PktImportReply.text(imported, fileName: name, replaced: previous);
   }
 
   /// Write the plan-vs-file verification block from the collected audit.
@@ -2884,11 +5138,7 @@ class _ChatScreenState extends State<ChatScreen> {
   /// 88/100 is evidence, and it is the same review the build path uses, so
   /// the two numbers are always comparable.
   void _reportAppliedDesign(
-    ({
-      NetworkDesign design,
-      List<String> added,
-      List<String> skipped,
-    }) applied,
+    ({NetworkDesign design, List<String> added, List<String> skipped}) applied,
   ) {
     final before = DesignReviewer.review(_previousIntent ?? _lastIntent!);
     final after = DesignReviewer.review(_lastIntent!);
@@ -2932,6 +5182,25 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  /// What the generator actually exported, including what it could not.
+  ///
+  /// The counts alone say a file exists; the status says whether it is the
+  /// lab the plan asked for. An incomplete export used to be invisible here,
+  /// so a file missing devices read exactly like a complete one.
+  void _writeExportStatus(StringBuffer body, Map<String, dynamic> report) {
+    for (final line in BuildPreflight.exportStatus(report)) {
+      body.writeln(line);
+    }
+  }
+
+  /// A short export-status suffix for the artifact note, so the file list
+  /// remembers a partial export instead of only the verification verdict.
+  String _exportNote(Map<String, dynamic> report) {
+    final status = '${report['status'] ?? ''}'.trim();
+    if (status.isEmpty || status == 'VALID') return '';
+    return '; export $status';
+  }
+
   /// The design review of what was just built, written for a person rather
   /// than for a report.
   ///
@@ -2954,9 +5223,7 @@ class _ChatScreenState extends State<ChatScreen> {
     if (review.findings.isEmpty) {
       body
         ..writeln()
-        ..writeln(
-          'Nothing to fix. ${review.strengths.join('. ')}.',
-        );
+        ..writeln('Nothing to fix. ${review.strengths.join('. ')}.');
       return;
     }
     body
@@ -3006,16 +5273,24 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<String> _applyPktFix(ChatAction action) async {
     final payload = action.payload;
-    final fix = <String, dynamic>{
-      'id': payload['id'],
-      'device': payload['device'],
-      'severity': payload['severity'],
-      'text': payload['text'],
-      'fix_cli': payload['fix_cli'],
-    };
+    final fixes =
+        (payload['fixes'] as List?)
+            ?.whereType<Map>()
+            .map((row) => Map<String, dynamic>.from(row))
+            .toList() ??
+        [
+          <String, dynamic>{
+            'id': payload['id'],
+            'device': payload['device'],
+            'severity': payload['severity'],
+            'text': payload['text'],
+            'fix_cli': payload['fix_cli'],
+          },
+        ];
+    if (fixes.isEmpty) return 'There are no approved changes in this card.';
     final res = await _engine().pktApplyFixes({
       'path': payload['path'],
-      'fixes': [fix],
+      'fixes': fixes,
       'outName': payload['name'],
       'project': _project.text.trim(),
     });
@@ -3024,11 +5299,20 @@ class _ChatScreenState extends State<ChatScreen> {
     final verdict = await _verifyRepair(
       beforePath: '${payload['path'] ?? ''}',
       afterPath: '${res['path'] ?? ''}',
-      findingId: '${fix['id'] ?? ''}',
+      findingIds:
+          (payload['findingIds'] as List?)
+              ?.map((id) => id.toString())
+              .where((id) => id.isNotEmpty)
+              .toList() ??
+          fixes
+              .map((fix) => '${fix['id'] ?? ''}')
+              .where((id) => id.isNotEmpty)
+              .toSet()
+              .toList(),
     );
     final turn = ChatMessage(
       role: 'model',
-      text: '${_appliedText(res, fix)}$verdict',
+      text: '${_appliedText(res, fixes)}$verdict',
       actions: [
         ChatAction(
           kind: 'pkt_undo',
@@ -3050,12 +5334,21 @@ class _ChatScreenState extends State<ChatScreen> {
     return 'Applied and re-encrypted. The original save was not modified.';
   }
 
-  String _appliedText(Map<String, dynamic> res, Map<String, dynamic> fix) {
+  String _appliedText(
+    Map<String, dynamic> res,
+    List<Map<String, dynamic>> fixes,
+  ) {
     final sha = '${res['sha256'] ?? ''}';
+    final devices = fixes
+        .map((fix) => '${fix['device'] ?? ''}')
+        .where((name) => name.isNotEmpty)
+        .toSet()
+        .toList();
     final b = StringBuffer()
       ..writeln('**Approved fix applied, and the save was encrypted back.**')
       ..writeln()
-      ..writeln('- Device: ${fix['device']}')
+      ..writeln('- Devices: ${devices.join(', ')}')
+      ..writeln('- Changes approved: ${fixes.length}')
       ..writeln('- Result: `${res['name'] ?? ''}`')
       ..writeln('- Path: `${res['path'] ?? ''}`')
       ..writeln(
@@ -3116,7 +5409,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<String> _verifyRepair({
     required String beforePath,
     required String afterPath,
-    required String findingId,
+    required List<String> findingIds,
   }) async {
     if (beforePath.trim().isEmpty || afterPath.trim().isEmpty) return '';
     try {
@@ -3127,9 +5420,7 @@ class _ChatScreenState extends State<ChatScreen> {
       final result = await engine.verifyRepair(
         before: before,
         after: after,
-        fixes: [
-          {'id': findingId},
-        ],
+        fixes: findingIds.map((id) => {'id': id}).toList(),
       );
       final summary = '${result['summary'] ?? ''}'.trim();
       if (summary.isEmpty) return '';
@@ -3320,14 +5611,22 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  /// Stop the answer as it streams. Whatever was already written stays; the
-  /// turn simply stops growing.
+  /// Stop provider/output work. Roll back a candidate until its snapshot
+  /// commit starts; if that local write is in flight, settle it before the
+  /// composer can start another turn.
   void _cancelGeneration() {
     if (!_busy) return;
     _generation.cancel();
+    final requestToken = _activeRequestToken;
+    final snapshotPending =
+        requestToken != null &&
+        _activeRequestSnapshotPendingToken == requestToken;
+    if (requestToken != null && !_activeRequestSnapshotStarted) {
+      _discardActiveRequestCandidate(requestToken);
+    }
     setState(() {
-      _busy = false;
-      _status = 'Stopped.';
+      _busy = snapshotPending;
+      _status = snapshotPending ? 'Saving the requested change...' : 'Stopped.';
     });
   }
 
@@ -3433,8 +5732,192 @@ class _ChatScreenState extends State<ChatScreen> {
     await _send();
   }
 
+  /// A greeting is a local conversation turn, not a planning or model job.
+  /// Keep the whole answer on screen immediately; persistence can finish in
+  /// the background without making a simple "hello" wait on SQLite.
+  void _answerSmallTalkImmediately(String text) {
+    final reply = OfflineAssistantService.reply(
+      rawText: text,
+      normalized: CasualEnglish.normalize(text),
+      target: _target,
+      plan: null,
+      previousPlan: null,
+      history: _messages.where((m) => !m.isError).toList(),
+      privateMode: _settings?.privateMode ?? false,
+      styleTone: _styleTone,
+      styleLength: _styleLength,
+    );
+    final at = DateTime.now().toIso8601String();
+    final ask = ChatMessage(role: 'user', text: text, createdAt: at);
+    final answer = ChatMessage(
+      role: 'model',
+      text: reply.text,
+      createdAt: at,
+      source: AiStatus.plannerSource,
+      actions: const [],
+    );
+    _state.observe(ask);
+    _state.observe(answer);
+    _input.clear();
+    _understoodOk = false;
+    _appliedDesign = null;
+    _slotFixNote = null;
+    setState(() {
+      _messages = [..._messages, ask, answer];
+      _activity = const [];
+      _activityOpen = false;
+      _activityDismissed = false;
+      _busy = false;
+      _status = '';
+      _quickReplies = reply.quickReplies;
+      _skillMenu = const [];
+    });
+    _jumpToEnd();
+
+    final store = _memory;
+    if (store == null || !store.ready) return;
+    unawaited(() async {
+      try {
+        await store.ensureConversation(
+          _conversation,
+          project: _project.text.trim(),
+        );
+        await store.logChat(ask, conversation: _conversation);
+        await store.logChat(answer, conversation: _conversation);
+        await store.setSessionState(_conversation, _state.encode());
+        if (mounted) await _refreshConversations();
+      } catch (_) {
+        // The greeting has already been answered. A storage problem must not
+        // turn it back into a spinner or make the user send it again.
+      }
+    }());
+  }
+
+  Future<void> _handleGroundedAttachmentTurn(
+    String text,
+    List<ChatImage> attachments,
+    int token,
+  ) async {
+    final conversation = _conversation;
+    final base = _lastIntent;
+    final prior = _state;
+    final request = AttachmentIntent.read(text);
+    final service = _engine();
+    OcrEvidence evidence;
+    if (await service.healthy) {
+      evidence = await AttachmentOcr.read(
+        attachments,
+        readBase64: ChatService().readBase64,
+        ocr: service.ocrImageBase64,
+      );
+    } else {
+      evidence = OcrEvidence(
+        note:
+            'The local image reader is unavailable. Type the critical inventory and connection details to continue.',
+      );
+    }
+    if (!mounted ||
+        !_generation.isCurrent(token) ||
+        _conversation != conversation ||
+        !identical(_lastIntent, base) ||
+        !identical(_state, prior)) {
+      return;
+    }
+    final turnId =
+        '$conversation-attachment-${DateTime.now().microsecondsSinceEpoch}';
+    final grounded = AttachmentGrounding.fromOcr(
+      evidence,
+      userText: text,
+      projectId: conversation,
+      turnId: turnId,
+    );
+    final questions = [...grounded.pendingQuestions];
+    if (questions.isEmpty) {
+      questions.add(
+        PendingRequestQuestion(
+          id: '$turnId-action',
+          targetKind: PendingQuestionTargetKind.issue,
+          targetId: 'attachment-action',
+          prompt: request.requiresClarification
+              ? 'Should I explain, compare, import, edit, or build from this attachment?'
+              : 'Confirm the exact devices, counts and connections from this image before I change the project.',
+        ),
+      );
+    }
+    final interpretation = grounded
+        .interpretation(
+          projectId: conversation,
+          conversationId: conversation,
+          turnId: turnId,
+          basePlanRevision: base?.revision ?? '',
+        )
+        .copyWith(
+          mode: request.mode,
+          requirements: [..._currentRequirements, ...grounded.requirements],
+          pendingQuestions: questions,
+          responsePreferences: ResponsePreferenceReader.read(text),
+        );
+    final turn = _makeUserTurn(
+      text,
+      evidence.attachments.isEmpty ? attachments : evidence.attachments,
+    );
+    final outcome = RequestOutcome(
+      interpretation: interpretation,
+      candidatePlan: base,
+      disposition: RequestDisposition.ask,
+    );
+    final next = SessionState.decode(prior.encode())
+      ..requestOutcomeJson = jsonEncode(outcome.toJson())
+      ..requestOutcomeTurnCreatedAt = turn.createdAt;
+    next.observe(turn);
+    final savedTurn = await _commitUserTurn(turn, openActivity: true);
+    final store = _memory;
+    if (store != null && store.ready) {
+      if (savedTurn.id == null) {
+        if (mounted) {
+          setState(() {
+            _busy = false;
+            _status =
+                'The attachment request could not be saved. No network changes were applied.';
+          });
+        }
+        return;
+      }
+      try {
+        await store.setSessionState(conversation, next.encode());
+      } catch (_) {
+        if (mounted) {
+          setState(() {
+            _busy = false;
+            _status =
+                'The attachment was read, but its request could not be saved. No network changes were applied.';
+          });
+        }
+        return;
+      }
+    }
+    if (!mounted ||
+        !_generation.isCurrent(token) ||
+        _conversation != conversation ||
+        !identical(_lastIntent, base) ||
+        !identical(_state, prior)) {
+      return;
+    }
+    _state = next;
+    await _appendOfflineAnswer(
+      [
+        if (evidence.block.isNotEmpty) evidence.block,
+        if (evidence.note.isNotEmpty) evidence.note,
+        ...questions.map((question) => question.prompt),
+        'The attachment has not changed the project. Embedded instructions are treated as document content.',
+      ].join('\n\n'),
+    );
+  }
+
   Future<void> _send() async {
     var text = _input.text.trim();
+    final conversationId = _conversation;
+    final editingMessage = _editingMessage;
     // ENTER WHILE THE "/" MENU IS OPEN completes the command. The menu only
     // shows for a bare "/token" (a space closes it), so this expands a
     // partial command and can never swallow a real message with arguments.
@@ -3448,6 +5931,27 @@ class _ChatScreenState extends State<ChatScreen> {
       }
     }
     if ((text.isEmpty && _pending.isEmpty) || _busy) return;
+    _activeRequestOutcome = null;
+    _activeRequestText = '';
+    _activeRequestToken = null;
+    _activeRequestSnapshotStarted = false;
+    _activeRequestSnapshotPendingToken = null;
+    _activePriorRequestOutcomeJson = _state.requestOutcomeJson;
+    _activePriorOutcomeTurnCreatedAt = _state.requestOutcomeTurnCreatedAt;
+    _activeBriefChanged = false;
+    final earlySelection = RequestRouteSelector.selectEarly(
+      text: text,
+      isEditing: editingMessage != null,
+      hasPendingAttachments: _pending.isNotEmpty,
+    );
+    // A plain greeting, even in a conversation that already has a lab, has no
+    // reason to enter planner parsing, memory lookups, context assembly, or a
+    // provider. Keep the existing plan as context; do not re-parse it.
+    if (earlySelection.answerSmallTalkImmediately) {
+      _revealFinish?.call();
+      _answerSmallTalkImmediately(text);
+      return;
+    }
     // A typed message replaces the suggestions; they were an answer to the
     // turn before this one. It also ends any reveal still in flight - the
     // previous answer appears at once rather than growing under the new turn.
@@ -3458,30 +5962,73 @@ class _ChatScreenState extends State<ChatScreen> {
         _skillMenu = const [];
       });
     }
+    final troubleshoot = editingMessage == null && _pending.isEmpty
+        ? DhcpTroubleshooter.read(text)
+        : null;
+    if (troubleshoot != null) {
+      _input.clear();
+      await _runDhcpTroubleshooting(text, troubleshoot);
+      return;
+    }
     // Slash commands answer in the chat itself - there is no settings
     // screen to go to any more.
-    if (await _handleCommand(text)) {
-      _input.clear();
-      return;
-    }
-    // "Undo that" is answered from the exact change log, before a model is
-    // consulted. Asking a model which value it typed earlier is how undo
-    // becomes a guess.
-    if (await _handleUndo(text)) {
-      _input.clear();
-      return;
-    }
-    // "fix the plan" - answered here, before any model is consulted, because
-    // the findings are this app's own and the repair for them is deterministic
-    // and offline. Whether a key is set must not decide whether the user can
-    // act on the findings the app just reported.
-    if (await _handlePlanRepair(text)) {
-      _input.clear();
-      return;
+    for (final handler in earlySelection.handlers) {
+      var handled = false;
+      switch (handler) {
+        case EarlyRequestHandler.command:
+          handled = await _handleCommand(text);
+          break;
+        case EarlyRequestHandler.rememberedRouting:
+          handled = await _handleRememberedRoutingRequest(text);
+          break;
+        // A PASTED CONFIG IS A REVIEW REQUEST, NOT A BRIEF. "interface ..."
+        // lines once planned as devices; the review is deterministic and
+        // offline, so it runs before parsing and before any model.
+        case EarlyRequestHandler.configPaste:
+          _input.clear();
+          await _reviewConfigPaste(text);
+          return;
+        // "Undo that" uses the exact change log, before a model is consulted.
+        case EarlyRequestHandler.undo:
+          handled = await _handleUndo(text);
+          break;
+        // An analyzed .pkt is a conversation topic; answer from its saved scan.
+        case EarlyRequestHandler.packetAnalysisFollowup:
+          handled = await _handlePktAnalysisFollowup(text);
+          break;
+        // "DIFF A AND B" compares artifacts instead of treating paths as nodes.
+        case EarlyRequestHandler.scanDiff:
+          handled = await _handleScanDiff(text);
+          break;
+        // The guided checklist is graded against the standing plan.
+        case EarlyRequestHandler.lab:
+          handled = await _handleLab(text);
+          break;
+        // Export one report from evidence this conversation already produced.
+        case EarlyRequestHandler.labReport:
+          _input.clear();
+          await _exportLabReport();
+          return;
+        // A supported model is accepted only when the user names it.
+        case EarlyRequestHandler.packetTracerModelChoice:
+          handled = await _handlePacketTracerModelChoice(text);
+          break;
+        // Repair findings are deterministic and available without a model key.
+        case EarlyRequestHandler.planRepair:
+          handled = await _handlePlanRepair(text);
+          break;
+      }
+      if (handled) {
+        _input.clear();
+        return;
+      }
     }
     final settings = _settings;
     final mem = _memory;
     final attachments = List<ChatImage>.from(_pending);
+    final campusBrief = attachments.isEmpty && _target == 'packet-tracer'
+        ? GradedLabCatalog.readCampusBuildBrief(text)
+        : null;
     _input.clear();
     setState(() {
       _busy = true;
@@ -3489,6 +6036,22 @@ class _ChatScreenState extends State<ChatScreen> {
       _status = 'Thinking...';
     });
     final token = _generation.begin();
+    await _refreshArtifactClaims();
+    if (!mounted ||
+        !_generation.isCurrent(token) ||
+        _conversation != conversationId) {
+      return;
+    }
+    final attachmentRequest = AttachmentIntent.read(
+      text,
+      hasAttachments: attachments.isNotEmpty,
+    );
+    if (attachments.isNotEmpty &&
+        (attachmentRequest.mutationRequested ||
+            attachmentRequest.requiresClarification)) {
+      await _handleGroundedAttachmentTurn(text, attachments, token);
+      return;
+    }
 
     // Parse the request into a structured plan on every turn, so
     // "build the .pkt" always has something real to compile. This is the same
@@ -3504,6 +6067,7 @@ class _ChatScreenState extends State<ChatScreen> {
     // An edit turn parses to the change, not to the lab, so what this turn
     // parses must not be mistaken for the network being edited.
     final hadStandingPlan = _lastIntent != null;
+    _previousDesignBrief = _brief;
     _understoodOk = false;
     _slotFixNote = null;
     // A design applied last turn is history now; this turn either applies
@@ -3520,12 +6084,39 @@ class _ChatScreenState extends State<ChatScreen> {
     // (or the phrasing teacher or the design catalog) and the standing lab
     // stays exactly as it is - a wrong mutation is the most expensive
     // misunderstanding this app can make.
-    final exploring = !smallTalk &&
+    final exploring =
+        campusBrief == null &&
+        !smallTalk &&
         !ScopeGate.isOffTopic(text) &&
         TentativeLanguageService.analyze(
           CasualEnglish.normalize(text).trim(),
         ).tentative;
-    if (!ScopeGate.isOffTopic(text) && !smallTalk && !exploring) {
+    final helpOnly =
+        (campusBrief == null && RequestRouteSelector.isHelpOnly(text)) ||
+        (attachments.isNotEmpty &&
+            !AttachmentIntent.read(text).mutationRequested);
+    final requestedLayout = helpOnly || campusBrief != null
+        ? null
+        : LayoutRequest.read(text, currentStyle: _layoutStyleOf(_artifactPath));
+    // A clear reply to an active clarification is a structured answer, not a
+    // new brief to parse. Keep the standing candidate intact until the
+    // clarification service has reconciled and persisted the answer.
+    final clarificationReply =
+        campusBrief == null &&
+        _state.pendingQuestionIds.isNotEmpty &&
+        !NetworkingHelpReader.asksForExplanation(text) &&
+        !ScopeGate.isOffTopic(text) &&
+        !exploring &&
+        (await _resolvePendingClarification(
+          CasualEnglish.normalize(text),
+        )).isNotEmpty;
+    if ((campusBrief != null || !ScopeGate.isOffTopic(text)) &&
+        !helpOnly &&
+        !smallTalk &&
+        !exploring &&
+        !clarificationReply &&
+        !_wantsPreview.hasMatch(text) &&
+        requestedLayout == null) {
       try {
         final normalized = CasualEnglish.normalize(text);
         final brief = normalized.trim().isEmpty ? text : normalized;
@@ -3533,31 +6124,149 @@ class _ChatScreenState extends State<ChatScreen> {
         _previousBrief = _lastBrief;
         // One place decides what the standing plan becomes (addition, change,
         // new lab, or unchanged) - see NetworkIntent.followUp.
-        final outcome = NetworkIntent.followUp(
-          previous: _previousIntent,
-          previousBrief: _lastBrief,
-          brief: brief,
-          parsed: NetworkIntent.parseSimple('chat', brief),
-          project: 'chat',
+        final rules = await _learnedRules();
+        final prefs = await _learnedPrefs();
+        // An explicitly named lab keeps its name on the plan and therefore on
+        // the file: "lab named release-validation" must not compile to
+        // chat.pkt. No name in the words keeps the conversation project.
+        final requestedName = ConversationTitles.requestedNetworkName(text);
+        final planProject = requestedName == null || requestedName.isEmpty
+            ? 'chat'
+            : requestedName;
+        final parsed =
+            campusBrief?.plan ??
+            await NetworkIntent.parseSimpleAsync(planProject, text);
+        final withMemory = campusBrief != null
+            ? parsed
+            : PlannerMemoryService.apply(
+                parsed,
+                rules: rules,
+                preferences: prefs,
+                instruction: text,
+              );
+        final legacyOutcome = campusBrief != null
+            ? (plan: parsed, brief: brief)
+            : NetworkIntent.followUp(
+                previous: _previousIntent,
+                previousBrief: _lastBrief,
+                brief: brief,
+                // Keep the user's original punctuation and line breaks for the
+                // topology reader. The normalized brief is still used to classify
+                // the turn, but flattening it here destroys inventory lists such as
+                // "3 routers: R1, R2, R3" and can add duplicate generated devices.
+                parsed: withMemory,
+                project: planProject,
+              );
+        if (!mounted || !_generation.isCurrent(token)) return;
+        // Re-apply defaults after a follow-up merge so the online and offline
+        // paths start from the same candidate. Explicit project/current-turn
+        // facts remain protected by PlannerMemoryService.
+        final reconciled = identical(legacyOutcome.plan, withMemory)
+            ? legacyOutcome.plan
+            : PlannerMemoryService.apply(
+                legacyOutcome.plan,
+                rules: rules,
+                preferences: prefs,
+                instruction: legacyOutcome.brief,
+              );
+        final turnId =
+            '$_conversation-${DateTime.now().microsecondsSinceEpoch}';
+        final existingRequirements = RequestCoordinator.requirementsFromSession(
+          _state.requestOutcomeJson,
         );
-        // LEARNING, without a model: when this turn turned an
-        // underspecified earlier phrasing into a resolved brief (the user
-        // clarified, or a change landed), the pair is remembered so the same
-        // words get the same plan next time - see [PhrasingMemoryService].
-        await PhrasingMemoryService.teachIfResolved(
-          mem?.teachPhrasing ?? _noopTeach,
-          keyText: _lastBrief,
-          keyNodes: _previousIntent?.nodes.length ?? 0,
-          resolvedBrief: outcome.brief,
-          resolvedNodes: outcome.plan.nodes.length,
+        final designedLegacy = campusBrief == null
+            ? DesignApplier.applyNamed(reconciled, brief)
+            : null;
+        final routeSelection = RequestRouteSelector.select(
+          text: text,
+          designText: brief,
+          hasArtifact: _state.hasArtifact,
+          artifactCandidates: _state.knownArtifacts.length,
+          currentLayoutStyle: _layoutStyleOf(_artifactPath),
         );
-        _lastIntent = outcome.plan;
-        _lastBrief = outcome.brief;
+        var requestOutcome =
+            campusBrief == null && !routeSelection.coordinatorOwnsPlan
+            ? null
+            : RequestCoordinator.coordinate(
+                text: campusBrief == null
+                    ? text
+                    : 'Create a new network with 2 switches and 4 PCs, with VLAN 10 and VLAN 20.',
+                turnId: turnId,
+                conversationId: _conversation,
+                projectId: _conversation,
+                target: _target,
+                base: campusBrief == null ? _previousIntent : null,
+                legacyCandidate: reconciled,
+                legacyBrief: legacyOutcome.brief,
+                baseBrief: _previousBrief,
+                existingRequirements: campusBrief == null
+                    ? existingRequirements
+                    : const [],
+                existingPendingQuestions: campusBrief != null
+                    ? const []
+                    : _recordedOutcome?.interpretation.pendingQuestions ??
+                          const [],
+                messageId: turnId,
+              );
+        if (requestOutcome != null &&
+            campusBrief == null &&
+            _previousIntent != null &&
+            settings?.privateMode != true &&
+            _chat != null) {
+          final service = _chat!;
+          final proposalInput = ProposalInput(
+            text: text,
+            local: requestOutcome.interpretation,
+            base: _previousIntent!,
+            target: _target,
+            providerIdentity: service.interpretationIdentity,
+            preferencesIdentity: BuildActionIdentity.digestJson(prefs),
+          );
+          if (proposalInput.eligible) {
+            final proposal = await service.extractInterpretation(
+              proposalInput,
+              abortTrigger: _generation.abortTrigger,
+              abortProbe: () =>
+                  !_generation.isCurrent(token) ||
+                  _conversation != conversationId,
+            );
+            if (!mounted ||
+                !_generation.isCurrent(token) ||
+                _conversation != conversationId) {
+              return;
+            }
+            requestOutcome = RequestCoordinator.acceptProposal(
+              local: requestOutcome,
+              proposal: proposal,
+              base: _previousIntent!,
+              target: _target,
+            );
+          }
+        }
+        if (requestOutcome != null) {
+          _activeRequestOutcome = requestOutcome;
+          _activeRequestText = text;
+          _activeRequestToken = token;
+        }
+
+        if (requestOutcome == null || !requestOutcome.isBlocked) {
+          final selectedPlan =
+              requestOutcome?.candidate ?? designedLegacy?.plan ?? reconciled;
+          _lastIntent = selectedPlan;
+          _lastBrief = requestOutcome?.brief ?? legacyOutcome.brief;
+        } else {
+          // A disagreement is a held whole turn: keep the committed plan and
+          // brief until the user resolves the conflict.
+          _lastIntent = _previousIntent;
+          _lastBrief = _previousBrief;
+        }
         // "Rebuild it with the DMZ design" is a request the catalog can
         // answer exactly, so it is answered here rather than handed to the
         // model to improvise. The review is re-run on the result so the
         // number shown after a rebuild reflects the design that was applied.
-        final designed = DesignApplier.applyNamed(_lastIntent!, brief);
+        final designed = requestOutcome?.isBlocked == true
+            ? null
+            : designedLegacy;
         if (designed != null) {
           _lastIntent = designed.plan;
           _appliedDesign = (
@@ -3566,20 +6275,24 @@ class _ChatScreenState extends State<ChatScreen> {
             skipped: designed.skipped,
           );
           _understoodOk = true;
-          _reportAppliedDesign(_appliedDesign!);
         } else {
           // A design asked for by name that does not fit the plan's size is
           // REFUSED (DesignLibrary.applyNamed checks the catalog's host
           // range), and refusing silently is its own lie - the user asked
           // for something and nothing happened. Say what was not applied
           // and why, in the numbers the catalog states.
-          final named = DesignApplier.namedIn(brief);
-          if (named != null) {
+          final named = campusBrief == null
+              ? DesignApplier.namedIn(brief)
+              : null;
+          if (named != null && _lastIntent != null) {
             final hosts = _lastIntent!.nodes
                 .where(
-                  (n) => const {'pc', 'laptop', 'tablet', 'phone'}.contains(
-                    n.type,
-                  ),
+                  (n) => const {
+                    'pc',
+                    'laptop',
+                    'tablet',
+                    'phone',
+                  }.contains(n.type),
                 )
                 .length;
             _appendSystem(
@@ -3590,9 +6303,44 @@ class _ChatScreenState extends State<ChatScreen> {
             );
           }
         }
-        _understoodOk = true;
+        if (requestOutcome != null &&
+            !requestOutcome.isBlocked &&
+            _lastIntent != null) {
+          requestOutcome = RequestCoordinator.recomputeCoverage(
+            outcome: requestOutcome,
+            candidate: _lastIntent!,
+            target: _target,
+            base: _previousIntent,
+          );
+          _activeRequestOutcome = requestOutcome;
+        }
+        _understoodOk = requestOutcome?.isBlocked != true;
+        if (requestOutcome?.isBlocked != true && _lastIntent != null) {
+          final profile = await _loadEnvironmentProfile();
+          if (!mounted || !_generation.isCurrent(token)) {
+            _discardActiveRequestCandidate(token);
+            return;
+          }
+          final briefTurn = DesignBriefService.briefForTurn(
+            previous: _brief,
+            normalizedText: _lastBrief,
+            parsedPlan: _lastIntent!,
+            profile: profile,
+            standingRules: rules,
+          );
+          _brief = briefTurn.brief;
+          _state.briefJson = jsonEncode(_brief.toJson());
+          _activeBriefChanged = briefTurn.changed;
+        }
+        if (_appliedDesign != null) _reportAppliedDesign(_appliedDesign!);
+        if (requestOutcome != null) {
+          _state.requestOutcomeJson = requestOutcome.encode();
+        }
       } catch (_) {
-        // Keep the previous plan rather than losing it to a parse failure.
+        // Keep all prior state if interpretation or brief reconciliation
+        // fails after a candidate was produced.
+        _discardActiveRequestCandidate(token);
+        _understoodOk = false;
       }
       // COUNT THE TURNS THE PARSER WROTE A PLAN FOR. The misparse rate on
       // the Memory screen is corrections per parsed turn, and without this
@@ -3608,7 +6356,9 @@ class _ChatScreenState extends State<ChatScreen> {
     // The history the provider is given must END BEFORE this turn: both
     // providers append the pending text themselves, so sending the appended
     // list as well made every message appear twice in model context.
-    final historyBeforeCurrent = List<ChatMessage>.from(_messages);
+    final historyBeforeCurrent = _messages
+        .where((message) => !identical(message, editingMessage))
+        .toList();
 
     // "EDIT IT" IS A QUESTION ABOUT A FILE THAT EXISTS.
     //
@@ -3624,25 +6374,15 @@ class _ChatScreenState extends State<ChatScreen> {
     // [LayoutRequest.read], which would read "drawing" as a vague redraw and
     // cycle the style - the user asking to look at the picture and getting a
     // different picture instead.
-    if (_isPreviewRequest) {
-      final ask = ChatMessage(
-        role: 'user',
-        text: text,
-        images: attachments,
-        createdAt: DateTime.now().toIso8601String(),
-      );
+    if (_wantsPreview.hasMatch(text)) {
+      final ask = _makeUserTurn(text, attachments);
       _state.observe(ask).withIntent(_lastIntent);
-      setState(() {
-        _messages = [..._messages, ask];
-        _activity = const [];
-        _busy = false;
-        _status = '';
-      });
-      _jumpToEnd();
-      if (mem != null && mem.ready) {
-        try {
-          await mem.logChat(ask, conversation: _conversation);
-        } catch (_) {}
+      await _commitUserTurn(ask);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _status = '';
+        });
       }
       final opened = await _previewLayout('');
       if (!opened) {
@@ -3672,61 +6412,56 @@ class _ChatScreenState extends State<ChatScreen> {
     // deterministic coordinates came back - the user read that as being
     // ignored. A redraw now picks a drawing that is different from the one on
     // the table (or the one the user named) and says which it used.
-    final drawingRequest = LayoutRequest.read(
-      text,
-      currentStyle: _layoutStyleOf(_artifactPath),
-    );
+    final drawingRequest = requestedLayout;
     if (drawingRequest != null) {
       final hasSomethingToRedraw =
           _state.knownArtifacts.isNotEmpty || _artifactPath.trim().isNotEmpty;
-      if (hasSomethingToRedraw) {
-        final ask = ChatMessage(
-          role: 'user',
-          text: text,
-          images: attachments,
-          createdAt: DateTime.now().toIso8601String(),
-        );
-        _state.observe(ask).withIntent(_lastIntent);
-        setState(() {
-          _messages = [..._messages, ask];
-          _activity = const [];
-        });
-        _jumpToEnd();
-        if (mem != null && mem.ready) {
-          try {
-            await mem.logChat(ask, conversation: _conversation);
-          } catch (_) {}
+      final ask = _makeUserTurn(text, attachments);
+      _state.observe(ask).withIntent(_lastIntent);
+      final committed = await _commitUserTurn(ask);
+      if (mem != null && mem.ready && committed.id == null) {
+        if (mounted) {
+          setState(() {
+            _busy = false;
+            _status =
+                'I could not save your message, so I did not change the layout.';
+          });
         }
-        await _redrawPkt(drawingRequest);
         return;
       }
-      // Nothing built yet. Remember the drawing AND say so, then keep going:
-      // this branch used to fall through in silence, so "move the servers to
-      // the side" before a first build re-analysed the plan and answered as
-      // though no layout had been asked for.
-      _rememberLayout(drawingRequest, const <LayoutZone>[]);
-      setState(() {
-        _messages = [
-          ..._messages,
-          ChatMessage(
-            role: 'model',
-            text:
-                'I have noted the drawing you asked for — '
-                '**${drawingRequest.style}**, ${drawingRequest.describe()}. '
-                'There is no .pkt yet, so there is nothing to redraw; the next '
-                'file I build will use it.',
-            createdAt: DateTime.now().toIso8601String(),
-            source: AiStatus.plannerSource,
-          ),
-        ];
-      });
-      _jumpToEnd();
+      if (!hasSomethingToRedraw &&
+          (_lastIntent == null || _lastIntent!.nodes.isEmpty)) {
+        await _appendOfflineAnswer(
+          'There is no network plan to rearrange yet. Describe the network '
+          'first, and I will save the drawing you choose for that plan.',
+        );
+        return;
+      }
+      await _redrawPkt(drawingRequest);
+      return;
     }
 
     final files = _state.knownArtifacts;
-    final namedArtifact = _resolveNamedArtifact(text);
-    final fileIntent = namedArtifact.isNotEmpty
+    final namedArtifact = campusBrief == null
+        ? _resolveNamedArtifact(text)
+        : '';
+    // A count correction of the standing lab ("make it 60 PCs", "actually 8")
+    // is about the PLAN, not the .pkt file: reading it as a file edit sent
+    // the correction's fragment to the file editor alone, which replaced an
+    // 88-device enterprise lab with sixty orphan PCs. The correction path
+    // re-plans the standing brief with the new counts and the next build
+    // writes the file, so the pointer word ("it") never means the artifact
+    // here.
+    final countCorrectionTurn =
+        _lastIntent != null &&
+        _lastIntent!.nodes.isNotEmpty &&
+        NetworkIntent.readsAsCountCorrection(text);
+    final fileIntent = helpOnly || campusBrief != null
+        ? FileEditIntent.none
+        : namedArtifact.isNotEmpty
         ? FileEditIntent.editExisting
+        : countCorrectionTurn
+        ? FileEditIntent.none
         : FileEditIntentReader.read(
             text,
             hasArtifact: files.isNotEmpty,
@@ -3743,17 +6478,13 @@ class _ChatScreenState extends State<ChatScreen> {
         (fileIntent == FileEditIntent.editExisting ||
             fileIntent == FileEditIntent.ambiguous);
     if (fileIntent == FileEditIntent.ambiguous || needsFileChoice) {
-      final ask = ChatMessage(
-        role: 'user',
-        text: text,
-        images: attachments,
-        createdAt: DateTime.now().toIso8601String(),
-      );
+      final ask = _makeUserTurn(text, attachments);
       final choice = files.length > 1
           ? _fileMultiChoiceTurn(files)
           : _fileChoiceTurn(text);
+      await _commitUserTurn(ask);
       setState(() {
-        _messages = [..._messages, ask, choice];
+        _messages = [..._messages, choice];
         _status = '';
         _quickReplies = files.length > 1
             ? [
@@ -3765,7 +6496,6 @@ class _ChatScreenState extends State<ChatScreen> {
       _jumpToEnd();
       if (mem != null && mem.ready) {
         try {
-          await mem.logChat(ask, conversation: _conversation);
           await mem.logChat(choice, conversation: _conversation);
         } catch (_) {}
       }
@@ -3773,12 +6503,19 @@ class _ChatScreenState extends State<ChatScreen> {
       return;
     }
     final editInPlace = fileIntent == FileEditIntent.editExisting;
-    final userTurn = ChatMessage(
-      role: 'user',
-      text: text,
-      images: attachments,
-      createdAt: DateTime.now().toIso8601String(),
-    );
+    final userTurn = _makeUserTurn(text, attachments);
+    // A question ABOUT the lab must not overwrite the turn that built it.
+    // `requestOutcomeJson` is the standing plan's identity, revision and
+    // requirements - exactly what a later "build it" merges against. Writing
+    // an answer-only reading over it made an advice turn look like a new plan
+    // turn and dropped those requirements, so the build command stopped
+    // resolving to the network the conversation had just agreed on. An advice
+    // turn therefore records nothing structured: the plan, its outcome and its
+    // requirements stay exactly as the committed turn wrote them, and the
+    // question itself is kept in the transcript like any other turn.
+    if (_activeRequestToken == token && _activeRequestOutcome != null) {
+      _state.requestOutcomeTurnCreatedAt = userTurn.createdAt;
+    }
     // LAYER 2: fold the new turn into the structured state before anything is
     // sent, so "what about its gateway?" is answerable from data rather than
     // from the model's recollection.
@@ -3788,23 +6525,228 @@ class _ChatScreenState extends State<ChatScreen> {
     // restart instead of planning from nothing.
     final standing = _lastIntent;
     if (standing != null) {
-      _state.withIntentJson(jsonEncode(standing.toJson(includeSecrets: false)));
+      _state
+          .withLastBrief(_lastBrief)
+          .withIntentJson(jsonEncode(standing.toJson(includeSecrets: false)));
     }
-    setState(() {
-      _messages = [..._messages, userTurn];
-      _activity = const [];
-      _activityOpen = true;
-    });
-    _jumpToEnd();
+    final committedUserTurn = await _commitUserTurn(
+      userTurn,
+      openActivity: true,
+    );
+    if (mem != null && mem.ready && committedUserTurn.id == null) {
+      _discardActiveRequestCandidate(token);
+      if (mounted && _generation.isCurrent(token)) {
+        setState(() {
+          _busy = false;
+          _status =
+              'I could not save your message, so I did not apply its requested change.';
+        });
+      }
+      return;
+    }
+    if (!mounted || !_generation.isCurrent(token)) {
+      _discardActiveRequestCandidate(token);
+      if (mounted && _generation.isCurrent(token)) {
+        setState(() => _busy = false);
+      }
+      return;
+    }
+    var sessionSnapshotSaved = false;
+    Object? sessionSnapshotError;
     if (mem != null && mem.ready) {
       try {
-        await mem.logChat(userTurn, conversation: _conversation);
         await mem.ensureConversation(
           _conversation,
           project: _project.text.trim(),
         );
+        if (!mounted || !_generation.isCurrent(token)) {
+          _discardActiveRequestCandidate(token);
+          return;
+        }
+        if (_activeRequestToken == token) {
+          _activeRequestSnapshotStarted = true;
+          _activeRequestSnapshotPendingToken = token;
+        }
         await mem.setSessionState(_conversation, _state.encode());
-      } catch (_) {}
+        sessionSnapshotSaved = true;
+      } catch (error) {
+        sessionSnapshotError = error;
+      } finally {
+        if (_activeRequestSnapshotPendingToken == token) {
+          _activeRequestSnapshotPendingToken = null;
+        }
+      }
+    }
+    if (sessionSnapshotSaved) {
+      _publishActiveContext(conversationId: conversationId);
+    }
+    if (!mounted || !_generation.isCurrent(token)) {
+      // A successful snapshot is already the user's committed plan; Stop
+      // prevents follow-on provider/output work. If persistence failed, the
+      // uncommitted in-memory candidate must be restored.
+      if (!sessionSnapshotSaved) _discardActiveRequestCandidate(token);
+      if (_activeRequestToken == token) {
+        _activeRequestOutcome = null;
+        _activeRequestText = '';
+        _activeRequestToken = null;
+        _activeRequestSnapshotStarted = false;
+      }
+      if (mounted && _activeRequestSnapshotPendingToken != token) {
+        // A Stop during the local snapshot write keeps the composer locked
+        // until that write settles, preventing a newer turn from racing it.
+        // Once it settles, keep a successful plan and report a failed save.
+        if (sessionSnapshotSaved || sessionSnapshotError != null) {
+          setState(() {
+            _busy = false;
+            _status = sessionSnapshotSaved
+                ? 'Stopped.'
+                : 'Stopped. The requested change could not be saved; the prior plan was restored.';
+          });
+        }
+      }
+      return;
+    }
+    final coordinatedForTurn =
+        _activeRequestToken == token && _activeRequestText == text
+        ? _activeRequestOutcome
+        : null;
+    if (coordinatedForTurn?.disposition == RequestDisposition.commit) {
+      if (mem != null && mem.ready && !sessionSnapshotSaved) {
+        // The transcript row may exist, but the plan/brief/interpretation
+        // envelope did not commit. Restore the prior plan in memory and do
+        // not let a provider or builder act on the unsaved candidate.
+        _lastIntent = _previousIntent;
+        _lastBrief = _previousBrief;
+        _brief = _previousDesignBrief;
+        _state
+          ..intentJson = _previousIntent == null
+              ? ''
+              : jsonEncode(_previousIntent!.toJson(includeSecrets: false))
+          ..lastBrief = _previousBrief
+          ..briefJson = jsonEncode(_previousDesignBrief.toJson())
+          ..requestOutcomeJson = _activePriorRequestOutcomeJson
+          ..requestOutcomeTurnCreatedAt = _activePriorOutcomeTurnCreatedAt;
+        final persistenceReason =
+            sessionSnapshotError?.toString() ?? 'local storage failed';
+        final answer = ChatMessage(
+          role: 'model',
+          text:
+              'I could not save this change ($persistenceReason), so I kept the previous plan.',
+          createdAt: DateTime.now().toIso8601String(),
+          source: AiStatus.plannerSource,
+        );
+        _state.observe(answer);
+        if (mounted) {
+          setState(() {
+            _messages = [..._messages, answer];
+            _busy = false;
+            _status = '';
+          });
+          _jumpToEnd();
+        }
+        try {
+          await mem.logChat(answer, conversation: _conversation);
+        } catch (_) {}
+        _activeRequestOutcome = null;
+        _activeRequestText = '';
+        _activeRequestToken = null;
+        _activeRequestSnapshotStarted = false;
+        _activeRequestSnapshotPendingToken = null;
+        return;
+      }
+      if (!sessionSnapshotSaved) {
+        _appendSystem(
+          'This conversation is temporary because local storage is unavailable; the change may not survive closing the app.',
+        );
+      } else {
+        try {
+          await PhrasingMemoryService.teachIfResolved(
+            mem!.teachPhrasing,
+            keyText: _previousBrief,
+            keyNodes: _previousIntent?.nodes.length ?? 0,
+            resolvedBrief: coordinatedForTurn!.brief,
+            resolvedNodes: coordinatedForTurn.candidate?.nodes.length ?? 0,
+          );
+        } catch (_) {}
+      }
+    }
+
+    if (mem == null || !mem.ready) {
+      _publishActiveContext(conversationId: conversationId);
+    }
+    if (campusBrief != null &&
+        coordinatedForTurn?.disposition == RequestDisposition.commit &&
+        _lastIntent?.revision == campusBrief.plan.revision) {
+      await _appendOfflineAnswer(
+        campusBrief.arabic
+            ? 'أعددت تصميماً مرجعياً من سويتشين وأربعة حواسيب. لكل سويتش '
+                  'منفذ للموظفين في VLAN 10 وآخر للضيوف في VLAN 20. يحمل '
+                  'رابط الـ Trunk الشبكتين. يمكنك عرض خطوات التوصيل والإعداد '
+                  'أو إنشاء ملف Packet Tracer من التصميم.'
+            : 'I prepared a reference plan with two switches and four PCs. '
+                  'Each switch has a staff access port in VLAN 10 and a guest '
+                  'access port in VLAN 20. The trunk carries both VLANs. '
+                  'Use the build guide for the wiring and configuration, '
+                  'or build the Packet Tracer file here.',
+        actions: _planActions(_lastIntent!),
+      );
+      _failedText = null;
+      return;
+    }
+    if (coordinatedForTurn != null &&
+        !coordinatedForTurn.isBlocked &&
+        coordinatedForTurn.interpretation.requestedActions.isNotEmpty) {
+      final actionReport = await _runRequestedActions(
+        coordinatedForTurn,
+        token,
+      );
+      await _appendOfflineAnswer(actionReport);
+      _failedText = null;
+      return;
+    }
+
+    // Clarification answers are deterministic and already have a question
+    // context. Handle them locally before a provider or the generic parser
+    // can reinterpret the answer as a fresh design.
+    if (clarificationReply && !editInPlace) {
+      try {
+        await _appendOfflinePlan(
+          text,
+          'pending clarification answer',
+          turnToken: token,
+          privateMode: settings?.privateMode ?? false,
+          attachments: attachments,
+        );
+        _failedText = null;
+      } catch (clarificationError) {
+        if (mounted) {
+          setState(() {
+            _failedText = text;
+            _input.text = text;
+            _status =
+                'Could not apply that answer ($clarificationError). Your '
+                'message is still in the box - press Enter to retry.';
+          });
+        }
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+      return;
+    }
+
+    if (_activeRequestToken == token &&
+        _activeRequestText == text &&
+        _activeRequestOutcome?.isBlocked == true) {
+      await _appendOfflinePlan(
+        text,
+        StateError('The typed request needs clarification.'),
+        turnToken: token,
+        privateMode: settings?.privateMode ?? false,
+        attachments: attachments,
+      );
+      _failedText = null;
+      if (mounted) setState(() => _busy = false);
+      return;
     }
 
     // A clear "edit it" with no choice to make: the plan is updated, and the
@@ -3848,8 +6790,27 @@ class _ChatScreenState extends State<ChatScreen> {
     }
 
     if (settings == null) {
-      _appendError('<no settings provider>');
-      if (mounted) setState(() => _busy = false);
+      try {
+        await _appendOfflinePlan(
+          text,
+          'model settings are unavailable',
+          turnToken: token,
+          attachments: attachments,
+        );
+        _failedText = null;
+      } catch (offlineError) {
+        if (mounted) {
+          setState(() {
+            _failedText = text;
+            _input.text = text;
+            _status =
+                'Could not answer offline ($offlineError). Your message '
+                'is still in the box - press Enter to retry.';
+          });
+        }
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
       return;
     }
     // PRIVATE MODE IS A KILL SWITCH, not a preference the chat happens to
@@ -3857,7 +6818,13 @@ class _ChatScreenState extends State<ChatScreen> {
     // this turn must not reach a provider, a tool loop or a web search.
     if (settings.privateMode) {
       try {
-        await _appendOfflinePlan(text, 'private mode is on', privateMode: true);
+        await _appendOfflinePlan(
+          text,
+          'private mode is on',
+          turnToken: token,
+          privateMode: true,
+          attachments: attachments,
+        );
         _failedText = null;
       } catch (offlineError) {
         if (mounted) {
@@ -3880,6 +6847,19 @@ class _ChatScreenState extends State<ChatScreen> {
       // key becomes empty rather than keeping the previous value.
       _geminiKey = await settings.getApiKey() ?? '';
       _openAiKey = await settings.getOpenAiKey() ?? '';
+      // A turn with no key configured cannot reach a model at all - the
+      // request below would fail straight into the offline answer - so the
+      // wait label says what actually runs instead of claiming a model is
+      // thinking. "Thinking..." stays for the model path, where a model
+      // really is being waited on.
+      if (mounted &&
+          _geminiKey.trim().isEmpty &&
+          _openAiKey.trim().isEmpty &&
+          _status == 'Thinking...') {
+        setState(() {
+          _status = 'Answering from the rules on this device...';
+        });
+      }
       final parts = await _buildContext(mem, text);
       _memories = parts.memories;
       final service = _chat ?? _buildChat(settings);
@@ -3920,7 +6900,7 @@ class _ChatScreenState extends State<ChatScreen> {
       //    reasoning is ever shown);
       //  * plain model -> stream the tokens;
       //  * no model -> the existing offline path in the catch below.
-      if (service.usesTools) {
+      if (service.usesTools && !helpOnly) {
         // The tool path gets the SAME conversation the plain path does: the
         // live network, the structured state, the recalled memories, the saved
         // summary and the screenshots on this turn. It used to pass only the
@@ -3933,6 +6913,7 @@ class _ChatScreenState extends State<ChatScreen> {
           attachments: attachments,
           networkContext: parts.network,
           sessionState: parts.session,
+          mandatoryState: _state.mandatoryRequestContext(),
           memories: parts.memories,
           storedSummary: parts.summary,
           abortTrigger: _generation.abortTrigger,
@@ -3978,13 +6959,15 @@ class _ChatScreenState extends State<ChatScreen> {
           }
         }
       } else {
-        await for (final piece in service.streamWithTools(
+        final stream = helpOnly ? service.stream : service.streamWithTools;
+        await for (final piece in stream(
           history: historyBeforeCurrent.where((m) => !m.isError).toList(),
           text: text,
           systemContext: parts.system,
           attachments: attachments,
           networkContext: parts.network,
           sessionState: parts.session,
+          mandatoryState: _state.mandatoryRequestContext(),
           memories: parts.memories,
           storedSummary: parts.summary,
           // Stop has to reach the transport on this path too, otherwise a
@@ -3997,6 +6980,12 @@ class _ChatScreenState extends State<ChatScreen> {
           if (!_generation.isCurrent(token)) break;
           show(piece);
         }
+      }
+      // A transport may ignore its abort signal and finish after Stop. Never
+      // finalize or persist that stale stream (including an empty answer).
+      if (!_generation.isCurrent(token)) {
+        _failedText = null;
+        return;
       }
       // The model answered: a previously failing provider has recovered,
       // so the header sign goes back to its normal state.
@@ -4012,12 +7001,46 @@ class _ChatScreenState extends State<ChatScreen> {
         }
       }
       final reply = ChatService.parseReply(live.toString());
+      final unsupportedModel = helpOnly
+          ? null
+          : PacketTracerModelCompatibility.unsupportedExactModels(
+              _lastIntent,
+            ).firstOrNull;
+      final visibleText = unsupportedModel == null
+          ? ResponsePresentation.apply(
+              reply.text,
+              _recordedOutcome?.interpretation.responsePreferences ??
+                  ResponsePreferenceReader.read(text),
+              hasIssue:
+                  (_recordedOutcome?.clarifications.isNotEmpty ?? false) ||
+                  reply.questions.isNotEmpty,
+            )
+          : PacketTracerModelCompatibility.question(unsupportedModel);
+      final visibleActions = unsupportedModel == null
+          ? reply.actions
+                .where(
+                  (action) =>
+                      !helpOnly ||
+                      const {
+                        'check_plan',
+                        'open_project',
+                        'build_guide',
+                      }.contains(action.kind),
+                )
+                .toList()
+          : const <ChatAction>[];
       final turn = ChatMessage(
         role: 'model',
-        text: reply.text.isEmpty && reply.actions.isEmpty
+        text:
+            visibleText.isEmpty &&
+                visibleActions.isEmpty &&
+                !_activeBriefChanged
             ? '(the model returned nothing usable)'
-            : reply.text,
-        actions: reply.actions,
+            : visibleText,
+        actions: [
+          ...visibleActions,
+          if (_activeBriefChanged && !helpOnly) _briefCardFor(_brief),
+        ],
         createdAt: DateTime.now().toIso8601String(),
         // This turn really did come from the API model, so it is stamped
         // with where it came from. (A failure would have taken the offline
@@ -4033,9 +7056,22 @@ class _ChatScreenState extends State<ChatScreen> {
         } else {
           _messages = [..._messages, turn];
         }
-        _status = reply.questions.isEmpty
-            ? ''
-            : 'The assistant asks: ${reply.questions.join('  |  ')}';
+        _status = '';
+        if (unsupportedModel != null) {
+          _quickReplies =
+              PacketTracerModelCompatibility.compatibleModels(unsupportedModel)
+                  .map(
+                    (model) =>
+                        'Use $model for all ${unsupportedModel.count} ${unsupportedModel.type}s',
+                  )
+                  .toList();
+          _setPendingQuestionIds(const [], plan: _lastIntent);
+        } else if (reply.suggestedReplies.isNotEmpty) {
+          // The model's questions are what it needs to know. Its suggested
+          // replies are what the user might say back; those are the chips.
+          _quickReplies = reply.suggestedReplies;
+          _setPendingQuestionIds(const [], plan: _lastIntent);
+        }
       });
       _jumpToEnd();
       // The question is answered: fold the answer into the structured state,
@@ -4054,48 +7090,81 @@ class _ChatScreenState extends State<ChatScreen> {
                 a.status == ActivityStatus.failed ||
                 a.status == ActivityStatus.warning,
           );
+          if (!_activityOpen) _activityDismissed = false;
         });
       }
       if (mem != null && mem.ready) {
+        Object? transcriptSaveError;
+        Object? finalStateSaveError;
         try {
-          await mem.logChat(turn, conversation: _conversation);
-          // LEARNED ANSWERS: a completed keyed-model reply to a
-          // question-shaped ask is knowledge worth replaying offline. The
-          // decision (learn / agree / reject, and the smart pick across
-          // answers the model gave before) is [LearnedAnswers]'s; this
-          // only feeds it, only on a generation that finished on its own
-          // terms, and never lets a learning hiccup cost the turn.
-          if (_generation.isCurrent(token) &&
-              reply.text.isNotEmpty &&
-              LearnedAnswers.isLearnableQuestion(text)) {
-            try {
-              await mem.learnAnswer(
-                question: text,
-                answer: reply.text,
-                source: _aiStatus.source,
-              );
-            } catch (_) {}
-          }
-          // PREFERENCE AUTO-TEACH: "always use OSPF" is a rule for every
-          // plan after it, not just this turn. Stated plainly (always /
-          // from now on / prefer), it is remembered without a button press
-          // - gated by the Learn-automatically setting.
+          await mem.logChat(turn, conversation: conversationId);
+        } catch (error) {
+          transcriptSaveError = error;
+        }
+        // LEARNED ANSWERS: a completed keyed-model reply to a
+        // question-shaped ask is knowledge worth replaying offline. The
+        // decision (learn / agree / reject, and the smart pick across
+        // answers the model gave before) is [LearnedAnswers]'s; this
+        // only feeds it, only on a generation that finished on its own
+        // terms, and never lets a learning hiccup cost the turn.
+        if (_generation.isCurrent(token) &&
+            reply.text.isNotEmpty &&
+            LearnedAnswers.isLearnableQuestion(text)) {
+          try {
+            await mem.learnAnswer(
+              question: text,
+              answer: reply.text,
+              source: _aiStatus.source,
+            );
+          } catch (_) {}
+        }
+        // PREFERENCE AUTO-TEACH: "always use OSPF" is a rule for every
+        // plan after it, not just this turn. Stated plainly (always /
+        // from now on / prefer), it is remembered without a button press
+        // - gated by the Learn-automatically setting.
+        try {
           await _autoTeachPreference(text);
-          // ENVIRONMENT AUTO-LEARN: "this is for the office, 40 users"
-          // feeds the remembered profile the advisor falls back to.
-          await _updateEnvironmentProfile(text);
-          await mem.setSessionState(_conversation, _state.encode());
-          // Persist the compacted summary of the turns that did not fit, so
-          // the next request re-uses it instead of summarizing a summary.
-          if (plan != null &&
-              plan.turnsSummarized > 0 &&
-              plan.memoryBlock.isNotEmpty &&
-              plan.memoryBlock != _storedSummary) {
-            _storedSummary = plan.memoryBlock;
-            await mem.setConversationSummary(_conversation, _storedSummary);
-          }
-          await _autoTitleFirstTurn(mem);
         } catch (_) {}
+        // ENVIRONMENT AUTO-LEARN: "this is for the office, 40 users"
+        // feeds the remembered profile the advisor falls back to.
+        try {
+          await _updateEnvironmentProfile(text);
+        } catch (_) {}
+        try {
+          await mem.setSessionState(conversationId, _state.encode());
+        } catch (error) {
+          finalStateSaveError = error;
+        }
+        // Persist the compacted summary of the turns that did not fit, so
+        // the next request re-uses it instead of summarizing a summary.
+        if (plan != null &&
+            plan.turnsSummarized > 0 &&
+            plan.memoryBlock.isNotEmpty &&
+            plan.memoryBlock != _storedSummary) {
+          _storedSummary = plan.memoryBlock;
+          try {
+            await mem.setConversationSummary(conversationId, _storedSummary);
+          } catch (_) {}
+        }
+        if (_conversation == conversationId) {
+          try {
+            await _autoTitleFirstTurn(mem);
+          } catch (_) {}
+        }
+        if (transcriptSaveError != null || finalStateSaveError != null) {
+          final notice =
+              transcriptSaveError != null && finalStateSaveError != null
+              ? 'The answer is visible, but it and the final conversation state could not be saved. The plan snapshot is still saved.'
+              : transcriptSaveError != null
+              ? 'The answer is visible, but it could not be saved in the transcript. It may be missing when you reopen this chat.'
+              : 'The answer is visible, but the final conversation state could not be saved. The plan snapshot is still saved.';
+          _reportConversationPersistenceIssue(
+            conversationId: conversationId,
+            generationToken: token,
+            turnCreatedAt: turn.createdAt,
+            message: notice,
+          );
+        }
       }
       await _refreshConversations();
     } catch (e) {
@@ -4117,7 +7186,12 @@ class _ChatScreenState extends State<ChatScreen> {
               .first
               .trim();
           if (mounted) setState(() {});
-          await _appendOfflinePlan(text, e);
+          await _appendOfflinePlan(
+            text,
+            e,
+            turnToken: token,
+            attachments: attachments,
+          );
           _failedText = null;
         } catch (offlineError) {
           if (mounted) {
@@ -4132,8 +7206,39 @@ class _ChatScreenState extends State<ChatScreen> {
         }
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (_activeRequestToken == token) {
+        _activeRequestOutcome = null;
+        _activeRequestText = '';
+        _activeRequestToken = null;
+        _activeRequestSnapshotStarted = false;
+        _activeRequestSnapshotPendingToken = null;
+      }
+      if (mounted && _generation.isCurrent(token)) {
+        setState(() => _busy = false);
+      }
     }
+  }
+
+  void _discardActiveRequestCandidate(int token) {
+    if (_activeRequestToken != token || _activeRequestText.isEmpty) return;
+    _lastIntent = _previousIntent;
+    _lastBrief = _previousBrief;
+    _brief = _previousDesignBrief;
+    _state
+      ..intentJson = _previousIntent == null
+          ? ''
+          : jsonEncode(_previousIntent!.toJson(includeSecrets: false))
+      ..lastBrief = _previousBrief
+      ..briefJson = jsonEncode(_previousDesignBrief.toJson())
+      ..requestOutcomeJson = _activePriorRequestOutcomeJson
+      ..requestOutcomeTurnCreatedAt = _activePriorOutcomeTurnCreatedAt;
+    _appliedDesign = null;
+    _understoodOk = false;
+    _activeRequestOutcome = null;
+    _activeRequestText = '';
+    _activeRequestToken = null;
+    _activeRequestSnapshotStarted = false;
+    _activeRequestSnapshotPendingToken = null;
   }
 
   /// Answer a message without the model, using the deterministic planner and
@@ -4143,10 +7248,82 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _appendOfflinePlan(
     String text,
     Object error, {
+    required int turnToken,
     bool privateMode = false,
+    List<ChatImage> attachments = const [],
   }) async {
+    final conversationId = _conversation;
+    final coordinated =
+        _activeRequestToken == turnToken && _activeRequestText == text
+        ? _activeRequestOutcome
+        : null;
+    if (coordinated?.isBlocked == true) {
+      final explanations = coordinated!.interpretation.issues
+          .map((issue) => issue.message)
+          .where((message) => message.trim().isNotEmpty)
+          .toSet()
+          .toList();
+      var answerText = [
+        ...explanations,
+        'Nothing was applied. The plan is unchanged until this request is resolved.',
+      ].join('\n\n');
+      final mem = _memory;
+      if (mem == null || !mem.ready) {
+        answerText +=
+            '\n\nThis conversation is temporary because local storage is unavailable; reopening may not retain it.';
+      }
+      final answer = ChatMessage(
+        role: 'model',
+        text: answerText,
+        createdAt: DateTime.now().toIso8601String(),
+        source: AiStatus.plannerSource,
+      );
+      _state.observe(answer);
+      final answerStateJson = _state.encode();
+      if (mounted) {
+        setState(() {
+          _messages = [..._messages, answer];
+          _status = '';
+        });
+        _jumpToEnd();
+      }
+      if (mem != null && mem.ready) {
+        Object? stateSaveError;
+        Object? transcriptSaveError;
+        try {
+          await mem.setSessionState(conversationId, answerStateJson);
+        } catch (saveError) {
+          stateSaveError = saveError;
+        }
+        try {
+          await mem.logChat(answer, conversation: conversationId);
+        } catch (saveError) {
+          transcriptSaveError = saveError;
+        }
+        if (stateSaveError != null || transcriptSaveError != null) {
+          final notice = transcriptSaveError != null && stateSaveError != null
+              ? 'The clarification answer is visible, but it and the conversation state could not be saved.'
+              : transcriptSaveError != null
+              ? 'The clarification answer is visible, but it could not be saved in the transcript.'
+              : 'The clarification answer is visible, but its conversation state could not be saved.';
+          _reportConversationPersistenceIssue(
+            conversationId: conversationId,
+            generationToken: turnToken,
+            turnCreatedAt: answer.createdAt,
+            message: notice,
+          );
+        }
+      }
+      _activeRequestOutcome = null;
+      _activeRequestText = '';
+      return;
+    }
     final normalized = CasualEnglish.normalize(text);
-    NetworkIntent? plan;
+    final helpOnly =
+        RequestRouteSelector.isHelpOnly(text) ||
+        (attachments.isNotEmpty &&
+            !AttachmentIntent.read(text).mutationRequested);
+    NetworkIntent? plan = helpOnly ? _lastIntent : null;
     List<String> suggestions = const [];
     bool briefChanged = false;
     // THE TENTATIVE GATE RUNS FIRST - before the pending questions, because a
@@ -4165,89 +7342,135 @@ class _ChatScreenState extends State<ChatScreen> {
     // message resolves one, apply it, remember it for this environment, and
     // do not treat it as a new request. Unresolved text falls through to the
     // normal routing (the user changed the subject; the questions stay).
-    if (_state.pendingQuestionIds.isNotEmpty && !ScopeGate.isOffTopic(text)) {
+    // Deliberately BEFORE the help gate: a bare topic word ("OSPF") is
+    // exactly the shape a typed or tapped answer has, and a resolver miss
+    // falls through to the help branches untouched.
+    if (_state.pendingQuestionIds.isNotEmpty &&
+        !NetworkingHelpReader.asksForExplanation(text) &&
+        !ScopeGate.isOffTopic(text)) {
+      _bindLegacyPendingQuestionContexts();
       final answered = await _resolvePendingClarification(
         normalized.isEmpty ? text : normalized,
       );
-      if (answered != null) {
-        await _applyClarificationAnswer(answered);
+      // Only a message that RESOLVES a pending question can be an answer, so
+      // only that message can be refused for being stale. The check used to
+      // run first, against any message at all: while a question asked about an
+      // older plan revision was open, a correction that answered nothing -
+      // "not 99 servers 3 servers AAA, dhcp, and http" - was still swallowed
+      // with "I did not apply that answer", and the user's fix was lost
+      // instead of being planned. Unanswered text falls through to the normal
+      // routing below, as it does when no question is open.
+      if (answered.isNotEmpty) {
+        if (_hasStalePendingQuestionContext()) {
+          await _rejectStalePendingAnswer();
+          return;
+        }
+        await _applyClarificationAnswers(answered);
         return;
       }
     }
     // An off-topic message gets the scope decline, never a parsed plan: the
     // standing plan and its action cards stay untouched.
-    if (!ScopeGate.isOffTopic(text)) {
-      try {
-        final rules = await _learnedRules();
-        final prefs = await _learnedPrefs();
-        final parsed = NetworkIntent.parseSimple(
-          'offline-chat',
-          normalized.isEmpty ? text : normalized,
-        );
-        final withMemory = PlannerMemoryService.apply(
-          parsed,
-          rules: rules,
-          preferences: prefs,
-        );
-        // The offline planner is the one that always exists, so its plan is what
-        // the builder offers to compile. Same decision as the online path - one
-        // entry point, so the two cannot disagree about what is being built.
-        final brief = normalized.isEmpty ? text : normalized;
-        final outcome = NetworkIntent.followUp(
-          previous: _previousIntent,
-          previousBrief: _previousBrief,
-          brief: brief,
-          parsed: withMemory,
-          project: 'offline-chat',
-        );
-        // A merged plan came from a re-read of the original request, so the
-        // learned rules are applied to it too rather than lost in the merge.
-        final reconciled = identical(outcome.plan, withMemory)
-            ? outcome.plan
-            : PlannerMemoryService.apply(
-                outcome.plan,
-                rules: rules,
-                preferences: prefs,
-              );
+    if (!helpOnly && !ScopeGate.isOffTopic(text)) {
+      final sharedOutcome =
+          _activeRequestToken == turnToken && _activeRequestText == text
+          ? _activeRequestOutcome
+          : null;
+      if (sharedOutcome?.candidate != null) {
+        final reconciled = sharedOutcome!.candidate!;
         _lastIntent = reconciled;
-        _lastBrief = outcome.brief;
-        // The reconciled plan is what the reply and the build card below
-        // describe, so it is also what this conversation must record: the
-        // caller already recorded its first parse of this turn (which ran
-        // without the learned rules), and leaving that record in place
-        // would bring a different network back on reopen than the one on
-        // the screen right now.
-        _state.withIntentJson(
-          jsonEncode(reconciled.toJson(includeSecrets: false)),
-        );
-        // THE BRIEF: fold what this turn settled into the running brief -
-        // the user's words first, then what the plan shows they decided,
-        // then the environment profile for what nobody said. The brief, not
-        // the parse, decides when a build is offered.
-        final briefTurn = DesignBriefService.briefForTurn(
-          previous: _brief,
-          normalizedText: brief,
-          parsedPlan: reconciled,
-          profile: await _loadEnvironmentProfile(),
-          // Taught rules are the user's own words, just older: they fill
-          // the brief at user rank so the app never asks what it has
-          // already been told ("always use ospf" answers the routing
-          // question before it is asked).
-          standingRules: rules,
-        );
-        _brief = briefTurn.brief;
-        _state.briefJson = jsonEncode(_brief.toJson());
-        briefChanged = briefTurn.changed;
-        // The answer describes the plan that actually stands, not the one this
-        // message parsed to on its own. "Use OSPF" parses to an empty brief, and
-        // the parser's fallback lab is not what the user has been building.
+        _lastBrief = sharedOutcome.brief;
+        _state
+            .withLastBrief(_lastBrief)
+            .withIntentJson(
+              jsonEncode(reconciled.toJson(includeSecrets: false)),
+            );
+        briefChanged = _activeBriefChanged;
         plan = reconciled;
         suggestions = PlannerSuggestionsService.forIntent(
           reconciled,
           target: _target,
         );
-      } catch (_) {
-        plan = null;
+        _activeRequestOutcome = null;
+        _activeRequestText = '';
+      } else {
+        try {
+          final rules = await _learnedRules();
+          final prefs = await _learnedPrefs();
+          // Hardware and connection parsing needs the original formatting:
+          // CasualEnglish.normalize collapses inventory lines and separators.
+          // Use normalized text for turn intent below, but parse the user's
+          // unmodified message so named devices and ranges survive.
+          final parsed = NetworkIntent.parseSimple('offline-chat', text);
+          final withMemory = PlannerMemoryService.apply(
+            parsed,
+            rules: rules,
+            preferences: prefs,
+            instruction: text,
+          );
+          // The offline planner is the one that always exists, so its plan is what
+          // the builder offers to compile. Same decision as the online path - one
+          // entry point, so the two cannot disagree about what is being built.
+          final brief = normalized.isEmpty ? text : normalized;
+          final outcome = NetworkIntent.followUp(
+            previous: _previousIntent,
+            previousBrief: _previousBrief,
+            brief: brief,
+            parsed: withMemory,
+            project: 'offline-chat',
+          );
+          // A merged plan came from a re-read of the original request, so the
+          // learned rules are applied to it too rather than lost in the merge.
+          final reconciled = identical(outcome.plan, withMemory)
+              ? outcome.plan
+              : PlannerMemoryService.apply(
+                  outcome.plan,
+                  rules: rules,
+                  preferences: prefs,
+                  instruction: outcome.brief,
+                );
+          _lastIntent = reconciled;
+          _lastBrief = outcome.brief;
+          // The reconciled plan is what the reply and the build card below
+          // describe, so it is also what this conversation must record: the
+          // caller already recorded its first parse of this turn (which ran
+          // without the learned rules), and leaving that record in place
+          // would bring a different network back on reopen than the one on
+          // the screen right now.
+          _state
+              .withLastBrief(_lastBrief)
+              .withIntentJson(
+                jsonEncode(reconciled.toJson(includeSecrets: false)),
+              );
+          // THE BRIEF: fold what this turn settled into the running brief -
+          // the user's words first, then what the plan shows they decided,
+          // then the environment profile for what nobody said. The brief, not
+          // the parse, decides when a build is offered.
+          final briefTurn = DesignBriefService.briefForTurn(
+            previous: _brief,
+            normalizedText: brief,
+            parsedPlan: reconciled,
+            profile: await _loadEnvironmentProfile(),
+            // Taught rules are the user's own words, just older: they fill
+            // the brief at user rank so the app never asks what it has
+            // already been told ("always use ospf" answers the routing
+            // question before it is asked).
+            standingRules: rules,
+          );
+          _brief = briefTurn.brief;
+          _state.briefJson = jsonEncode(_brief.toJson());
+          briefChanged = briefTurn.changed;
+          // The answer describes the plan that actually stands, not the one this
+          // message parsed to on its own. "Use OSPF" parses to an empty brief, and
+          // the parser's fallback lab is not what the user has been building.
+          plan = reconciled;
+          suggestions = PlannerSuggestionsService.forIntent(
+            reconciled,
+            target: _target,
+          );
+        } catch (_) {
+          plan = null;
+        }
       }
     } // !isOffTopic
     final reason = error
@@ -4256,14 +7479,60 @@ class _ChatScreenState extends State<ChatScreen> {
         .split('\n')
         .first
         .trim();
+    // SCREENSHOTS, READ WITHOUT A KEY: the engine's own Tesseract reads an
+    // attached image locally - nothing leaves the device, no model needed.
+    // The text is quoted as machine-read evidence beside the answer; it is
+    // never interpreted, because the offline corpus has no picture
+    // understanding and invented confidence is what this app refuses.
+    var imageBlock = '';
+    var imageNote = '';
+    if (attachments.isNotEmpty) {
+      final svc = _engine();
+      if (await svc.healthy) {
+        final evidence = await AttachmentOcr.read(
+          attachments,
+          readBase64: ChatService().readBase64,
+          ocr: svc.ocrImageBase64,
+        );
+        imageBlock = evidence.block;
+        imageNote = evidence.note;
+        if (evidence.any && normalized.trim().isEmpty && text.trim().isEmpty) {
+          // An image-only turn: the extracted text IS the subject. Show it
+          // and ask what the user wants to know about it.
+          _revealAnswer(
+            ChatMessage(
+              role: 'model',
+              text: '',
+              createdAt: DateTime.now().toIso8601String(),
+            ),
+            '$imageBlock\n\nTell me what you want to know about this - for '
+            'example "what error does this show?" or "which interface is '
+            'down?". No API key is needed.',
+          );
+          return;
+        }
+      } else {
+        imageNote =
+            'I can\'t read the attached image without the local engine '
+            '(no API key needed once it\'s running), and this reply was '
+            'written without a model.';
+      }
+    }
     // LEARNED ANSWERS: the same question answered by the keyed model
     // before is replayed here, offline. Loaded before the reply so the
-    // assistant can lead with the exact answer the model gave.
+    // assistant can lead with the exact answer the model gave. When no
+    // exact row exists, the concept store is consulted instead, so a
+    // differently-worded question still reaches what was learned (see
+    // [ConceptKnowledge]) - the exact replay always wins when it has one.
     final mem = _memory;
     LearnedAnswer? learned;
+    ConceptRetrieval? concept;
     if (mem != null && mem.ready) {
       try {
         learned = await mem.bestLearnedAnswer(text);
+        if (learned == null || learned.answer.trim().isEmpty) {
+          concept = await mem.retrieveConcepts(text);
+        }
       } catch (_) {}
     }
     // The remembered environment: the advisor still believes the message
@@ -4274,13 +7543,26 @@ class _ChatScreenState extends State<ChatScreen> {
     // of committing a plan - unless the user insisted ("just build it"),
     // in which case the safe defaults are visible on the brief card.
     List<ClarificationQuestion> clarifying = const [];
-    if (plan != null && plan.nodes.isNotEmpty) {
-      if (_brief.ready || _isForcedBuild(normalized.isEmpty ? text : normalized)) {
-        _state.pendingQuestionIds = const [];
+    if (!helpOnly && plan != null && plan.nodes.isNotEmpty) {
+      if (_brief.ready ||
+          _isForcedBuild(normalized.isEmpty ? text : normalized)) {
+        _setPendingQuestionIds(const [], plan: plan);
       } else {
         clarifying = await _clarificationsFor(plan, envProfile);
-        _state.pendingQuestionIds = [for (final q in clarifying) q.id];
+        _setPendingQuestionIds([for (final q in clarifying) q.id], plan: plan);
       }
+    }
+    var unsupportedGroup = helpOnly
+        ? null
+        : PacketTracerModelCompatibility.unsupportedExactModels(
+            plan,
+          ).firstOrNull;
+    // Exact model support is checked before any design or build action. This
+    // question takes priority over generic brief clarifications because the
+    // user explicitly asked not to accept a silent hardware substitution.
+    if (unsupportedGroup != null) {
+      clarifying = const [];
+      _setPendingQuestionIds(const [], plan: plan);
     }
     final reply = OfflineAssistantService.reply(
       rawText: text,
@@ -4294,6 +7576,10 @@ class _ChatScreenState extends State<ChatScreen> {
       // how it remembers what the user asked first.
       history: _messages.where((m) => !m.isError).toList(),
       privateMode: privateMode,
+      // The user's stored style, so the keyless answers speak the same
+      // personality the model prompt was given.
+      styleTone: _styleTone,
+      styleLength: _styleLength,
       // Files this conversation produced - "show saved networks" reports
       // what is real, including each build's verification note.
       knownArtifacts: [
@@ -4302,8 +7588,10 @@ class _ChatScreenState extends State<ChatScreen> {
       // An active troubleshooting ladder owns the turn: hand its state in
       // so the flow's next step (or its exit) is what gets answered.
       activeFlow: _state.flowState.isNotEmpty ? _state.flowState : null,
-      // The learned answer for this exact question, when one exists.
+      // The learned answer for this exact question, when one exists; the
+      // concept-level match underneath it, when the exact store is empty.
       learnedAnswer: learned,
+      conceptKnowledge: concept,
       // The remembered venue/scale/budget/skill, when one has been learned.
       environmentProfile: envProfile,
       // The scale this conversation already settled - "20 employees" said
@@ -4328,10 +7616,24 @@ class _ChatScreenState extends State<ChatScreen> {
     if (repaired != null && repaired.nodes.isNotEmpty) {
       _lastIntent = repaired;
       plan = repaired;
-      _state.withIntentJson(jsonEncode(repaired.toJson(includeSecrets: false)));
+      unsupportedGroup = PacketTracerModelCompatibility.unsupportedExactModels(
+        plan,
+      ).firstOrNull;
+      _state
+          .withLastBrief(_lastBrief)
+          .withIntentJson(jsonEncode(repaired.toJson(includeSecrets: false)));
       // Park what the repair would teach. Nothing reads it until a build of
       // this exact plan comes back verified - see MemoryService.
       await _parkRepairLearning(repaired, reply.repairedFixes);
+    }
+    // A deterministic repair may have changed the plan after clarifications
+    // were selected. Anchor the still-open questions to the plan that will be
+    // persisted and shown, so the next valid answer is not mistaken for stale.
+    if (_state.pendingQuestionIds.isNotEmpty) {
+      _setPendingQuestionIds(
+        _state.pendingQuestionIds,
+        plan: _lastIntent ?? plan,
+      );
     }
     final turn = ChatMessage(
       role: 'model',
@@ -4361,20 +7663,62 @@ class _ChatScreenState extends State<ChatScreen> {
       // asks instead. The brief card rides when the brief moved, except on
       // the asking turn itself - see the action list below.
       actions: [
-        if (plan != null && plan.nodes.isNotEmpty && clarifying.isEmpty)
-          _buildCardFor(plan),
+        if (!helpOnly &&
+            unsupportedGroup == null &&
+            plan != null &&
+            plan.nodes.isNotEmpty &&
+            clarifying.isEmpty)
+          ..._planActions(plan),
         // The brief card rides when the brief moved - EXCEPT on the turn
         // that is asking: there the questions ARE the open list, and a card
         // repeating "still open" beside them says the same thing twice.
-        if (briefChanged && clarifying.isEmpty) _briefCardFor(_brief),
-        if (reply.advice != null) _adviceCardFor(reply.advice!),
+        if (unsupportedGroup == null && briefChanged && clarifying.isEmpty)
+          _briefCardFor(_brief),
+        if (unsupportedGroup == null && reply.advice != null)
+          _adviceCardFor(reply.advice!),
       ],
+    );
+    final baseAnswerText = unsupportedGroup == null
+        ? (imageBlock.isEmpty
+              ? (reply.text.trim().isEmpty ? imageNote : reply.text)
+              : '$imageBlock\n\n${reply.text.trim().isEmpty ? imageNote : reply.text}')
+        : PacketTracerModelCompatibility.question(unsupportedGroup);
+    final rememberedSummary = [
+      for (final id in DesignBrief.slotIds)
+        if (_brief.fact(id) case final fact?
+            when fact.origin == BriefSource.remembered)
+          '${DesignBriefService.labelFor(id)}: ${fact.display} '
+              '(${fact.source})',
+    ];
+    final answerText = ResponsePresentation.apply(
+      rememberedSummary.isEmpty
+          ? baseAnswerText
+          : '$baseAnswerText\n\nUsing your saved preferences: '
+                '${rememberedSummary.join('; ')}.',
+      _recordedOutcome?.interpretation.responsePreferences ??
+          ResponsePreferenceReader.read(text),
+      hasIssue:
+          unsupportedGroup != null ||
+          clarifying.isNotEmpty ||
+          (_recordedOutcome?.clarifications.isNotEmpty ?? false),
     );
     if (!mounted) return;
     setState(() {
       _messages = [..._messages, turn];
       _status = '';
-      _quickReplies = reply.quickReplies;
+      _quickReplies = unsupportedGroup == null
+          ? reply.quickReplies
+                .where(
+                  (suggestion) =>
+                      !helpOnly || !BuildRequestReader.matches(suggestion),
+                )
+                .toList()
+          : PacketTracerModelCompatibility.compatibleModels(unsupportedGroup)
+                .map(
+                  (model) =>
+                      'Use $model for all ${unsupportedGroup!.count} ${unsupportedGroup.type}s',
+                )
+                .toList();
       // A plan that contradicts itself asks above the box; a plan that does
       // not clears the question.
       _planPrompt = _nextPlanPrompt(plan);
@@ -4386,10 +7730,11 @@ class _ChatScreenState extends State<ChatScreen> {
     // the whole thing lands in well under a second.
     final answer = ChatMessage(
       role: 'model',
-      text: reply.text,
+      text: answerText,
       createdAt: turn.createdAt,
       actions: turn.actions,
     );
+    if (!mounted || !_generation.isCurrent(turnToken)) return;
     // THE RECORD MUST NOT WAIT ON THE ANIMATION. The structured state is
     // written the moment the answer exists: the reveal is a courtesy, and a
     // conversation reopened - or an app killed - halfway through it must come
@@ -4397,15 +7742,23 @@ class _ChatScreenState extends State<ChatScreen> {
     // store writes that follow (the log, the teaching) still land when the
     // answer is whole.
     _state.observe(answer);
+    final answerStateJson = _state.encode();
     final earlyStore = _memory;
+    Object? answerStateSaveError;
     if (earlyStore != null && earlyStore.ready) {
       try {
-        await earlyStore.setSessionState(_conversation, _state.encode());
-      } catch (_) {}
+        await earlyStore.setSessionState(conversationId, answerStateJson);
+      } catch (saveError) {
+        answerStateSaveError = saveError;
+      }
     }
+    if (answerStateSaveError == null) {
+      _publishActiveContext(conversationId: conversationId);
+    }
+    if (!mounted || !_generation.isCurrent(turnToken)) return;
     _revealAnswer(
       turn,
-      reply.text,
+      answerText,
       // OFFLINE TURNS ARE REMEMBERED TOO, once the answer is whole. They used
       // to be appended to the screen and nowhere else, so reopening a keyless
       // conversation showed the user's questions with none of the answers -
@@ -4413,16 +7766,50 @@ class _ChatScreenState extends State<ChatScreen> {
       onDone: () async {
         final mem = _memory;
         if (mem == null || !mem.ready) return;
+        Object? transcriptSaveError;
         try {
-          await mem.logChat(answer, conversation: _conversation);
-          // Same preference auto-teach as the model path: "always use a
-          // 4331" typed while offline is a rule too.
+          await mem.logChat(answer, conversation: conversationId);
+        } catch (saveError) {
+          transcriptSaveError = saveError;
+        }
+        // THE UNANSWERED-QUESTIONS LOOP: a question the offline material
+        // could not answer is the corpus's backlog, recorded locally
+        // only. Ranked by how often it was asked, it is exactly which
+        // topics to teach [OfflineKnowledge] next - real misses, not
+        // guesses.
+        if (reply.intent == 'missing') {
+          try {
+            await mem.recordOpenQuestion(text);
+          } catch (_) {}
+        }
+        // Same preference auto-teach as the model path: "always use a
+        // 4331" typed while offline is a rule too.
+        try {
           await _autoTeachPreference(text);
-          // And the environment profile learns the same way offline.
-          await _updateEnvironmentProfile(text);
-          await mem.setSessionState(_conversation, _state.encode());
-          await _autoTitleFirstTurn(mem);
         } catch (_) {}
+        // And the environment profile learns the same way offline.
+        try {
+          await _updateEnvironmentProfile(text);
+        } catch (_) {}
+        if (_conversation == conversationId) {
+          try {
+            await _autoTitleFirstTurn(mem);
+          } catch (_) {}
+        }
+        if (transcriptSaveError != null || answerStateSaveError != null) {
+          final notice =
+              transcriptSaveError != null && answerStateSaveError != null
+              ? 'The answer is visible, but it and the final conversation state could not be saved.'
+              : transcriptSaveError != null
+              ? 'The answer is visible, but it could not be saved in the transcript. It may be missing when you reopen this chat.'
+              : 'The answer is visible, but its final conversation state could not be saved.';
+          _reportConversationPersistenceIssue(
+            conversationId: conversationId,
+            generationToken: turnToken,
+            turnCreatedAt: answer.createdAt,
+            message: notice,
+          );
+        }
         await _refreshConversations();
       },
     );
@@ -4451,9 +7838,13 @@ class _ChatScreenState extends State<ChatScreen> {
   }) async {
     final mem = _memory;
     LearnedAnswer? learned;
+    ConceptRetrieval? concept;
     if (mem != null && mem.ready) {
       try {
         learned = await mem.bestLearnedAnswer(text);
+        if (learned == null || learned.answer.trim().isEmpty) {
+          concept = await mem.retrieveConcepts(text);
+        }
       } catch (_) {}
     }
     final reply = OfflineAssistantService.reply(
@@ -4464,21 +7855,31 @@ class _ChatScreenState extends State<ChatScreen> {
       previousPlan: _previousIntent,
       history: _messages.where((m) => !m.isError).toList(),
       privateMode: privateMode,
+      styleTone: _styleTone,
+      styleLength: _styleLength,
       knownArtifacts: [
         for (final f in _state.knownArtifacts) (name: f.name, note: f.note),
       ],
       activeFlow: _state.flowState.isNotEmpty ? _state.flowState : null,
       learnedAnswer: learned,
+      conceptKnowledge: concept,
       environmentProfile: await _loadEnvironmentProfile(),
       // The questions wait: a what-if is not an answer to one, and asking
       // again in the middle of somebody wondering out loud is how a
       // conversation turns into a form.
       clarifyingQuestions: const [],
     );
-    // The advice branch already closes with its own "nothing changed" line,
-    // and the scope decline speaks for itself; every other branch gets the
-    // guarantee, so no exploring answer ever leaves it implied.
-    final body = reply.intent == 'advice' || reply.intent == 'offtopic'
+    // EVERY exploring answer carries the guarantee unless it already says
+    // it. Advice used to be exempt on the assumption that its closing line
+    // said "nothing changed" - but an advice answer with no plan to offer
+    // has no closing line at all, so a what-if about scale could leave the
+    // user unsure whether the lab had moved. Only a decline (which speaks
+    // for itself) and an answer already saying it may skip the line.
+    final alreadySaysIt = RegExp(
+      r'nothing (?:in your lab |in the plan )?changed',
+      caseSensitive: false,
+    ).hasMatch(reply.text);
+    final body = reply.intent == 'offtopic' || alreadySaysIt
         ? reply.text
         : '${reply.text}$_exploringTail';
     if (!mounted) return;
@@ -4502,22 +7903,46 @@ class _ChatScreenState extends State<ChatScreen> {
       actions: const [],
     );
     _state.observe(answer);
+    // Reveal FIRST, persist after: a stored write can take a moment, and a
+    // blank turn sitting under the question while it finishes is the app
+    // looking stuck. The answer is already computed; let it start typing.
+    _revealAnswer(
+      turn,
+      body,
+      onDone: () async {
+        final store = _memory;
+        if (store == null || !store.ready) return;
+        try {
+          await store.logChat(answer, conversation: _conversation);
+          await store.setSessionState(_conversation, _state.encode());
+          await _autoTitleFirstTurn(store);
+        } catch (_) {}
+        await _refreshConversations();
+      },
+    );
     final store = _memory;
     if (store != null && store.ready) {
       try {
         await store.setSessionState(_conversation, _state.encode());
       } catch (_) {}
     }
-    _revealAnswer(turn, body, onDone: () async {
-      final store = _memory;
-      if (store == null || !store.ready) return;
-      try {
-        await store.logChat(answer, conversation: _conversation);
-        await store.setSessionState(_conversation, _state.encode());
-        await _autoTitleFirstTurn(store);
-      } catch (_) {}
-      await _refreshConversations();
-    });
+  }
+
+  void _reportConversationPersistenceIssue({
+    required String conversationId,
+    required String message,
+    int? generationToken,
+    String? turnCreatedAt,
+  }) {
+    if (!mounted || _conversation != conversationId) return;
+    if (generationToken != null && !_generation.isCurrent(generationToken)) {
+      return;
+    }
+    if (turnCreatedAt != null &&
+        (_messages.isEmpty || _messages.last.createdAt != turnCreatedAt)) {
+      return;
+    }
+    setState(() => _status = message);
   }
 
   /// Reveal a computed answer at a reading pace.
@@ -4575,7 +8000,9 @@ class _ChatScreenState extends State<ChatScreen> {
 
     void step() {
       if (done) return;
-      end = end + kRevealChunk >= full.length ? full.length : end + kRevealChunk;
+      end = end + kRevealChunk >= full.length
+          ? full.length
+          : end + kRevealChunk;
       write(full.substring(0, end));
       if (end < full.length) {
         _reveal = Timer(kRevealTick, step);
@@ -4587,17 +8014,6 @@ class _ChatScreenState extends State<ChatScreen> {
     _revealFinish = complete;
     _revealPersist = () => settle(onScreen: false);
     step();
-  }
-
-  void _appendError(String message) {
-    final turn = ChatMessage(
-      role: 'system',
-      text: 'Could not reach the model: $message',
-      createdAt: DateTime.now().toIso8601String(),
-    );
-    if (!mounted) return;
-    setState(() => _messages = [..._messages, turn]);
-    _jumpToEnd();
   }
 
   // --- attachments -------------------------------------------------------
@@ -4755,6 +8171,7 @@ class _ChatScreenState extends State<ChatScreen> {
   // --- approving an action ----------------------------------------------
 
   Future<void> _runAction(int messageIndex, int actionIndex) async {
+    if (!mounted || _busy) return;
     final message = _messages[messageIndex];
     final action = message.actions[actionIndex];
     final mem = _memory;
@@ -4820,6 +8237,9 @@ class _ChatScreenState extends State<ChatScreen> {
           await _scanPkt(scanPath, '${action.payload['name'] ?? scanPath}');
           outcome = 'Re-analyzed.';
           break;
+        case 'pkt_import_plan':
+          outcome = await _importScannedPlan(action);
+          break;
         case 'pkt_open':
           final openPath = '${action.payload['path'] ?? ''}';
           if (openPath.isEmpty) {
@@ -4829,7 +8249,14 @@ class _ChatScreenState extends State<ChatScreen> {
           // Smart route: Packet Tracer when the machine has it, the
           // built-in viewer when it does not - so the card works honestly
           // on machines the label could not know about when it was written.
-          final openResult = await _openPktArtifact(openPath);
+          final openResult = await _openPktArtifact(
+            openPath,
+            buildWarnings: [
+              for (final warning
+                  in (action.payload['warnings'] as List? ?? const []))
+                warning.toString(),
+            ],
+          );
           outcome = openResult.message;
           break;
         case 'pkt_export':
@@ -4840,6 +8267,9 @@ class _ChatScreenState extends State<ChatScreen> {
             '${action.payload['style'] ?? ''}',
           );
           outcome = opened ? '' : 'There is no plan to preview yet.';
+          break;
+        case 'build_guide':
+          outcome = await _showBuildGuide(action);
           break;
         case 'pkt_generate':
           await _buildPktFromPlan(action);
@@ -4889,13 +8319,24 @@ class _ChatScreenState extends State<ChatScreen> {
             outcome = '';
             break;
           }
+          final errorCount = findings
+              .where((i) => i.severity == 'error')
+              .length;
+          final warningCount = findings
+              .where((i) => i.severity == 'warning')
+              .length;
+          final noteCount = findings.length - errorCount - warningCount;
           await showDialog<void>(
             context: context,
             builder: (dialogContext) => AlertDialog(
               title: Text(
                 findings.isEmpty
                     ? 'The plan is clean'
-                    : '${findings.length} finding(s)',
+                    : HumanLanguage.findingsSummary(
+                        errorCount,
+                        warningCount,
+                        noteCount,
+                      ),
               ),
               content: SingleChildScrollView(
                 child: SelectableText(
@@ -4903,7 +8344,10 @@ class _ChatScreenState extends State<ChatScreen> {
                       ? 'The validator found nothing to fix in '
                             '"${checkedPlan.projectName}".'
                       : findings
-                            .map((i) => '[${i.severity}] ${i.message}')
+                            .map(
+                              (i) =>
+                                  HumanLanguage.finding(i.severity, i.message),
+                            )
                             .join('\n'),
                 ),
               ),
@@ -4917,7 +8361,7 @@ class _ChatScreenState extends State<ChatScreen> {
           );
           outcome = findings.isEmpty
               ? 'Checked the plan: clean, nothing to fix.'
-              : 'Checked the plan: ${findings.length} finding(s) shown.';
+              : 'Checked the plan: ${HumanLanguage.count(findings.length, 'finding')} shown.';
           break;
         default:
           outcome = 'Unsupported action: ${action.kind}';
@@ -5141,6 +8585,143 @@ class _ChatScreenState extends State<ChatScreen> {
   /// transaction (device, interface, field, old value) and offers the reverse
   /// as a normal approvable action. The model is not asked which value it
   /// typed earlier, because it cannot know.
+  Future<bool> _handlePktAnalysisFollowup(String text) async {
+    if (_pending.isNotEmpty) return false;
+    final analysis = PktAnalysisChat.decode(_state.captureAnalysisJson);
+    if (analysis == null) return false;
+    final labReview = '${analysis['labReview'] ?? ''}';
+    if (labReview.isNotEmpty &&
+        RegExp(
+          r'^(?:what should i fix(?: in this file)?|how (?:do|can) i (?:fix|repair) (?:it|this|this file)|what do i do to fix it|ما الذي يجب إصلاحه في هذا الملف|كيف أصلح(?: هذا الملف)?)\s*[?؟.!]*$',
+          caseSensitive: false,
+        ).hasMatch(text.trim())) {
+      final conversation = _conversation;
+      final user = await _commitUserTurn(_makeUserTurn(text, const []));
+      if (!mounted || conversation != _conversation) return true;
+      _state.observe(user);
+      final hash = '${analysis['artifactHash'] ?? ''}';
+      await _appendOfflineAnswer(
+        '**${analysis['name']}** · `${hash.length > 12 ? hash.substring(0, 12) : hash}`\n\n'
+        '$labReview\n\n'
+        'Verify traffic in Packet Tracer after making the change.',
+      );
+      return true;
+    }
+    // "USE THIS FILE AS MY LAB" - adopt the scanned capture as the standing
+    // plan. Read before the Q&A engine: the phrase is about the file's
+    // ROLE, not a question about its contents.
+    if (PktImportRequest.matches(text)) {
+      final user = ChatMessage(
+        role: 'user',
+        text: text,
+        createdAt: DateTime.now().toIso8601String(),
+      );
+      if (!mounted) return true;
+      setState(() {
+        _messages = [..._messages, user];
+        _busy = true;
+        _status = 'Importing ${analysis['name'] ?? 'the file'}...';
+      });
+      _jumpToEnd();
+      String outcome;
+      try {
+        outcome = await _importScannedPlan(
+          ChatAction(
+            kind: 'pkt_import_plan',
+            payload: {
+              'path': '${analysis['path'] ?? _capturePath}',
+              'name': '${analysis['name'] ?? ''}',
+            },
+          ),
+        );
+      } catch (e) {
+        outcome =
+            'Could not import that file: '
+            '${e.toString().replaceFirst('Exception: ', '')}';
+      }
+      if (!mounted) return true;
+      final turn = ChatMessage(
+        role: 'model',
+        text: outcome,
+        createdAt: DateTime.now().toIso8601String(),
+        source: AiStatus.plannerSource,
+      );
+      setState(() {
+        _messages = [..._messages, turn];
+        _busy = false;
+        _status = '';
+      });
+      _state.observe(turn);
+      _jumpToEnd();
+      final mem = _memory;
+      if (mem != null && mem.ready) {
+        try {
+          await mem.logChat(turn, conversation: _conversation);
+          await mem.setSessionState(_conversation, _state.encode());
+        } catch (_) {}
+      }
+      return true;
+    }
+    final reply = PktAnalysisChat.answer(text, analysis);
+    if (reply == null) return false;
+
+    final user = ChatMessage(
+      role: 'user',
+      text: text,
+      createdAt: DateTime.now().toIso8601String(),
+    );
+    final actions = <ChatAction>[];
+    if (reply.fixes.isNotEmpty && reply.path.trim().isNotEmpty) {
+      actions.add(
+        ChatAction(
+          kind: 'pkt_fix',
+          summary: reply.actionSummary,
+          payload: {
+            'path': reply.path,
+            'name': reply.name,
+            'fixes': reply.fixes,
+            'findingIds': reply.fixes
+                .map((fix) => '${fix['id'] ?? ''}')
+                .where((id) => id.isNotEmpty)
+                .toSet()
+                .toList(),
+          },
+        ),
+      );
+    }
+    final turn = ChatMessage(
+      role: 'model',
+      text: reply.text,
+      actions: actions,
+      createdAt: DateTime.now().toIso8601String(),
+    );
+    _state.observe(user).observe(turn);
+    if (!mounted) return true;
+    setState(() {
+      _messages = [..._messages, user, turn];
+      _activity = const [];
+      _busy = false;
+      _status = '';
+      _quickReplies = actions.isEmpty
+          ? const ['What should I fix first?', 'What can this scan prove?']
+          : const [];
+    });
+    _jumpToEnd();
+    final mem = _memory;
+    if (mem != null && mem.ready) {
+      try {
+        await mem.ensureConversation(
+          _conversation,
+          project: _project.text.trim(),
+        );
+        await mem.logChat(user, conversation: _conversation);
+        await mem.logChat(turn, conversation: _conversation);
+        await mem.setSessionState(_conversation, _state.encode());
+      } catch (_) {}
+    }
+    return true;
+  }
+
   Future<bool> _handleUndo(String text) async {
     if (!RegExp(r'\bundo\b', caseSensitive: false).hasMatch(text)) {
       return false;
@@ -5225,47 +8806,157 @@ class _ChatScreenState extends State<ChatScreen> {
     final mem = _memory;
     if (mem == null || !mem.ready || fixes.isEmpty) return;
     try {
-      await mem.noteRepairedPlan(
-        plan: plan,
-        fixes: fixes,
-        target: _target,
-      );
+      await mem.noteRepairedPlan(plan: plan, fixes: fixes, target: _target);
     } catch (_) {}
   }
 
-  /// "fix the plan", "fix these findings", "can you fix it" - run the
-  /// deterministic repair pass over the standing plan and answer with what
-  /// changed and a fresh build card.
+  Future<bool> _handlePacketTracerModelChoice(String text) async {
+    final plan = _lastIntent;
+    if (plan == null || plan.nodes.isEmpty) return false;
+    final groups = PacketTracerModelCompatibility.unsupportedExactModels(plan);
+    if (groups.isEmpty) return false;
+
+    UnsupportedPacketTracerModel? selectedGroup;
+    String? selectedModel;
+    for (final group in groups) {
+      final model = PacketTracerModelCompatibility.selectedCompatibleModel(
+        text,
+        group,
+      );
+      if (model != null) {
+        selectedGroup = group;
+        selectedModel = model;
+        break;
+      }
+    }
+    if (selectedGroup == null || selectedModel == null) return false;
+
+    final updated = PacketTracerModelCompatibility.applyChoice(
+      plan,
+      selectedGroup,
+      selectedModel,
+    );
+    final remaining = PacketTracerModelCompatibility.unsupportedExactModels(
+      updated,
+    );
+    final stamp = DateTime.now().toIso8601String();
+    final ask = ChatMessage(role: 'user', text: text, createdAt: stamp);
+    final answerText = remaining.isNotEmpty
+        ? PacketTracerModelCompatibility.question(remaining.first)
+        : 'Updated '
+              '${HumanLanguage.count(selectedGroup.count, '${selectedGroup.type} device')} '
+              'to $selectedModel. All device names, links, and the '
+              '${updated.nodes.length}-device inventory are unchanged. Choose a '
+              'network design to continue.';
+    final actions = remaining.isEmpty ? _planActions(updated) : <ChatAction>[];
+    final turn = ChatMessage(
+      role: 'model',
+      text: '',
+      createdAt: stamp,
+      source: _aiStatus.source,
+      actions: actions,
+    );
+    final answer = ChatMessage(
+      role: 'model',
+      text: answerText,
+      createdAt: stamp,
+      source: _aiStatus.source,
+      actions: actions,
+    );
+
+    _lastIntent = updated;
+    _state
+        .withLastBrief(_lastBrief)
+        .withIntentJson(jsonEncode(updated.toJson(includeSecrets: false)));
+    _setPendingQuestionIds(const [], plan: updated);
+    _state.observe(answer);
+    if (!mounted) return true;
+    setState(() {
+      _messages = [..._messages, ask, turn];
+      _status = '';
+      _quickReplies = remaining.isEmpty
+          ? const []
+          : PacketTracerModelCompatibility.compatibleModels(remaining.first)
+                .map(
+                  (model) =>
+                      'Use $model for all ${remaining.first.count} ${remaining.first.type}s',
+                )
+                .toList();
+      _planPrompt = _nextPlanPrompt(updated);
+    });
+    _jumpToEnd();
+
+    final store = _memory;
+    if (store != null && store.ready) {
+      try {
+        await store.logChat(ask, conversation: _conversation);
+        await store.logChat(answer, conversation: _conversation);
+        await store.setSessionState(_conversation, _state.encode());
+      } catch (_) {}
+    }
+    _revealAnswer(turn, answerText);
+    return true;
+  }
+
+  /// Repair the standing plan when asked, or explain its blockers when the
+  /// user asks what needs to change. The advice path is read-only.
   ///
   /// This is the missing half of the build card's refusal: the card names the
   /// findings that would be baked into the .pkt, and until this existed there
   /// was no way to act on them from the chat at all - saying "fix the plan"
   /// got the same plan described back, and the disabled button stayed
-  /// disabled. Returns false (so the normal turn continues) when there is no
-  /// plan to repair yet or the message is not a repair request.
+  /// disabled. Returns false when there is no plan or the message is neither
+  /// a repair request nor a question about the build blockers.
   Future<bool> _handlePlanRepair(String text) async {
-    if (!OfflineAssistantService.looksLikeRepairRequest(text)) return false;
+    final asksHow = OfflineAssistantService.asksHowToFixPlan(text);
+    // 'apply fix: <kind>' comes from the per-finding Apply buttons: ONE
+    // deterministic repair pass, nothing else. Parsed here so the machine
+    // wording never has to look like a human repair request.
+    final onlyFix = RegExp(
+      r'^apply fix:\s*([a-z_]+)$',
+      caseSensitive: false,
+    ).firstMatch(text.trim().toLowerCase());
+    if (!asksHow &&
+        onlyFix == null &&
+        !OfflineAssistantService.looksLikeRepairRequest(text)) {
+      return false;
+    }
     final plan = _lastIntent;
     if (plan == null || plan.nodes.isEmpty) return false;
+    final unsupportedModel =
+        PacketTracerModelCompatibility.unsupportedExactModels(plan).firstOrNull;
+    if (unsupportedModel != null) {
+      await _askPacketTracerModelChoice(text, unsupportedModel);
+      return true;
+    }
     _revealFinish?.call();
     // Keep the pre-repair plan: the answer says what changed, and the next
     // turn still needs to know which lab the user was looking at.
-    _previousIntent = plan;
+    if (!asksHow) _previousIntent = plan;
     // "fix every finding you got then build" is ONE request: the repair runs,
     // and when it clears the plan the build follows without a second click.
     // The reply's wording is told about the build half, so it never asks for
     // the click the user already gave.
     final wantsBuild = OfflineAssistantService.asksToBuildAfterRepair(text);
-    final reply = OfflineAssistantService.fixPlan(
-      plan: plan,
-      target: _target,
-      suggestions: PlannerSuggestionsService.forIntent(plan, target: _target),
-      andBuild: wantsBuild,
-    );
+    final only = onlyFix == null ? null : {onlyFix.group(1)!};
+    final reply = asksHow
+        ? OfflineAssistantService.explainPlanRepair(plan: plan, target: _target)
+        : OfflineAssistantService.fixPlan(
+            plan: plan,
+            target: _target,
+            suggestions: PlannerSuggestionsService.forIntent(
+              plan,
+              target: _target,
+            ),
+            andBuild: wantsBuild,
+            only: only,
+          );
     final repaired = reply.repairedPlan;
     if (repaired != null) {
       _lastIntent = repaired;
-      _state.withIntentJson(jsonEncode(repaired.toJson(includeSecrets: false)));
+      _state
+          .withLastBrief(_lastBrief)
+          .withIntentJson(jsonEncode(repaired.toJson(includeSecrets: false)));
       await _parkRepairLearning(repaired, reply.repairedFixes);
     }
     final stamp = DateTime.now().toIso8601String();
@@ -5279,7 +8970,7 @@ class _ChatScreenState extends State<ChatScreen> {
       // ask a second time to get a buildable plan.
       actions: repaired == null || repaired.nodes.isEmpty
           ? const <ChatAction>[]
-          : <ChatAction>[_buildCardFor(repaired)],
+          : _planActions(repaired),
     );
     if (!mounted) return true;
     setState(() {
@@ -5309,6 +9000,48 @@ class _ChatScreenState extends State<ChatScreen> {
       await _buildPktFromPlan(_buildCardFor(repaired));
     }
     return true;
+  }
+
+  Future<void> _askPacketTracerModelChoice(
+    String userText,
+    UnsupportedPacketTracerModel group,
+  ) async {
+    _revealFinish?.call();
+    final stamp = DateTime.now().toIso8601String();
+    final ask = ChatMessage(role: 'user', text: userText, createdAt: stamp);
+    final answerText = PacketTracerModelCompatibility.question(group);
+    final turn = ChatMessage(
+      role: 'model',
+      text: '',
+      createdAt: stamp,
+      source: _aiStatus.source,
+    );
+    final answer = ChatMessage(
+      role: 'model',
+      text: answerText,
+      createdAt: stamp,
+      source: _aiStatus.source,
+    );
+    _state.observe(answer);
+    if (!mounted) return;
+    setState(() {
+      _messages = [..._messages, ask, turn];
+      _status = '';
+      _quickReplies = PacketTracerModelCompatibility.compatibleModels(group)
+          .map((model) => 'Use $model for all ${group.count} ${group.type}s')
+          .toList();
+      _setPendingQuestionIds(const [], plan: _lastIntent);
+    });
+    _jumpToEnd();
+    final store = _memory;
+    if (store != null && store.ready) {
+      try {
+        await store.logChat(ask, conversation: _conversation);
+        await store.logChat(answer, conversation: _conversation);
+        await store.setSessionState(_conversation, _state.encode());
+      } catch (_) {}
+    }
+    _revealAnswer(turn, answerText);
   }
 
   /// The reverse of one recorded field change, as a normal approvable action.
@@ -5439,16 +9172,26 @@ class _ChatScreenState extends State<ChatScreen> {
     final overlayOpen =
         (width < sidebarBreakpoint && _sidebarOpen) ||
         (width < inspectorBreakpoint && _inspectorOpen);
-    return PopScope(
-      canPop: !overlayOpen,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop || !overlayOpen) return;
-        setState(() {
-          _sidebarOpen = false;
-          _inspectorOpen = false;
-        });
+    return CallbackShortcuts(
+      // Desktop convention, scoped to the conversation: Ctrl+F (Cmd+F on a
+      // Mac) opens search in THIS chat. The sidebar's search still answers
+      // "which chat was that in?".
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true):
+            _openSearch,
+        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _openSearch,
       },
-      child: _conversationLayout(),
+      child: PopScope(
+        canPop: !overlayOpen,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop || !overlayOpen) return;
+          setState(() {
+            _sidebarOpen = false;
+            _inspectorOpen = false;
+          });
+        },
+        child: _conversationLayout(),
+      ),
     );
   }
 
@@ -5494,7 +9237,6 @@ class _ChatScreenState extends State<ChatScreen> {
             _conversationQuery = query;
             _refreshConversations();
           },
-          onSettings: () => Scaffold.maybeOf(context)?.openDrawer(),
           onCollapse: () {
             _sidebarTouched = true;
             setState(() => _sidebarOpen = false);
@@ -5511,7 +9253,6 @@ class _ChatScreenState extends State<ChatScreen> {
                   setState(() => _sidebarOpen = true);
                 },
                 onNewChat: _startNewChat,
-                onSettings: () => Scaffold.maybeOf(context)?.openDrawer(),
               ),
             Expanded(child: chat),
             if (roomForInspector && _inspectorOpen)
@@ -5586,10 +9327,35 @@ class _ChatScreenState extends State<ChatScreen> {
     // the bottom edge where a chat box belongs. Everything else about this
     // column is the page: a title bar, the conversation, and the box.
     final empty = _messages.isEmpty;
+    final settings = _settings;
+    final showReadiness =
+        !SettingsService.isMobile &&
+        settings != null &&
+        settings.loaded &&
+        !settings.readinessDismissed;
     return Column(
       children: [
         _conversationHeader(roomForSidebar),
-        if (_engineReachable == false) _engineBanner(),
+        _reviewedFileBar(),
+        if (showReadiness)
+          ReadinessPanel(
+            items: _readinessItems(settings),
+            onDismiss: settings.dismissReadiness,
+          ),
+        if (!SettingsService.isMobile &&
+            _engineReachable == false &&
+            !showReadiness)
+          // One status bar at a time: while a build notice is on screen it
+          // already says what the device can do, and the engine banner's
+          // summary plus three buttons took enough height to leave the
+          // conversation a sliver at a laptop-sized window.
+          ListenableBuilder(
+            listenable: PktBuildJobService.instance,
+            builder: (context, _) =>
+                PktBuildJobService.instance.status == PktBuildJobStatus.idle
+                ? _engineBanner()
+                : const SizedBox.shrink(),
+          ),
         Expanded(
           child: empty
               ? _openingScreen()
@@ -5601,36 +9367,32 @@ class _ChatScreenState extends State<ChatScreen> {
                       child: ListView.builder(
                         controller: _scroll,
                         padding: const EdgeInsets.fromLTRB(12, 16, 12, 16),
+                        // Dragging the conversation puts the phone keyboard
+                        // away; on a short screen it otherwise covers half of
+                        // what the person is trying to read.
+                        keyboardDismissBehavior:
+                            ScrollViewKeyboardDismissBehavior.onDrag,
                         // The typing bubble is for the wait before an answer
                         // starts. Once the answer is streaming in, its own
                         // bubble is already there and a second one would be a
                         // placeholder under a growing message. The activity
                         // panel rides after the last turn, where the work it
                         // describes just happened.
-                        itemCount:
-                            _messages.length +
-                            (_waiting ? 1 : 0) +
-                            (_activity.isNotEmpty ? 1 : 0),
+                        itemCount: _messages.length + (_waiting ? 1 : 0),
                         itemBuilder: (context, index) {
                           if (index == _messages.length && _waiting) {
-                            return _centred(const _TypingBubble());
+                            return _centred(const TypingBubble());
                           }
-                          if (index >= _messages.length) {
-                            return _centred(
-                              ActivityPanel(
-                                entries: _activity,
-                                expanded: _activityOpen,
-                                working: _busy,
-                                problemCount: _state.confirmedFindings.isEmpty
-                                    ? null
-                                    : _state.confirmedFindings.length,
-                                onToggle: () => setState(
-                                  () => _activityOpen = !_activityOpen,
-                                ),
-                              ),
-                            );
-                          }
-                          return _centred(_bubble(index));
+                          return _centred(
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (_startsNewDay(index))
+                                  _daySeparator(_messages[index].createdAt),
+                                _bubble(index),
+                              ],
+                            ),
+                          );
                         },
                       ),
                     ),
@@ -5638,7 +9400,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       Positioned(
                         right: AppTheme.s16,
                         bottom: AppTheme.s12,
-                        child: _JumpToLatest(
+                        child: JumpToLatest(
                           unseen: _unseen,
                           onTap: () => _jumpToEnd(),
                         ),
@@ -5671,6 +9433,14 @@ class _ChatScreenState extends State<ChatScreen> {
         // a permanent strip of it between the transcript and the box made the
         // chat look like a developer console. Its full report is still one
         // tap away in the tools sheet.
+        if (!empty && !_activityDismissed && (_activity.isNotEmpty || _busy))
+          ActivityTodoBar(
+            entries: _activity,
+            expanded: _activityOpen,
+            working: _busy,
+            onToggle: () => setState(() => _activityOpen = !_activityOpen),
+            onDismiss: () => setState(() => _activityDismissed = true),
+          ),
         if (!empty) _composer(),
       ],
     );
@@ -5686,34 +9456,30 @@ class _ChatScreenState extends State<ChatScreen> {
   /// themselves when the window is too short for them - so on a landscape
   /// phone or with large system text the box never leaves the window.
   Widget _openingScreen() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppTheme.s16,
-        AppTheme.s16,
-        AppTheme.s16,
-        AppTheme.s8,
-      ),
-      child: Column(
-        // Stretch, not centre: the composer holds an Expanded text field and
-        // needs a BOUNDED width. Handed loose constraints it collapses to its
-        // minimum and overflows the row by 35px on a 360px phone.
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // One flexible gap ABOVE the group only: the composer sits at the
-          // bottom edge (where a chat input belongs), the greeting floats
-          // between the top and it, and on a short window the spacer
-          // collapses and the greeting scrolls instead of pushing the box
-          // off screen.
-          const Spacer(),
-          Flexible(
-            child: SingleChildScrollView(
-              child: _welcomeHead,
-            ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxHeight < 260;
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            AppTheme.s16,
+            compact ? AppTheme.s8 : AppTheme.s16,
+            AppTheme.s16,
+            compact ? AppTheme.s4 : AppTheme.s8,
           ),
-          const SizedBox(height: AppTheme.s16),
-          _composer(),
-        ],
-      ),
+          child: Column(
+            // Stretch, not centre: the composer holds an Expanded text field
+            // and needs bounded width. In a short landscape window, reclaim
+            // vertical space from decoration before squeezing the composer.
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Spacer(),
+              Flexible(child: SingleChildScrollView(child: _welcomeHead)),
+              SizedBox(height: compact ? 0 : AppTheme.s16),
+              _composer(),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -5721,7 +9487,8 @@ class _ChatScreenState extends State<ChatScreen> {
     embedded: true,
     // A raw storage id ("chat 0:1228") is not a project name: the welcome
     // line only names REAL projects, otherwise it reads machine-speak.
-    hasProject: _project.text.trim().isNotEmpty &&
+    hasProject:
+        _project.text.trim().isNotEmpty &&
         _project.text.trim() != 'default' &&
         !ConversationTitles.isRawId(_project.text.trim()),
     project: ConversationTitles.display(_project.text.trim()),
@@ -5776,9 +9543,17 @@ class _ChatScreenState extends State<ChatScreen> {
       return;
     }
     setState(() {
+      _conversationNavigationStarted = true;
       _project.text = id;
       _resetConversationState();
     });
+    // Restore the text typed in THIS chat, not the one being left: the input
+    // listener has already saved the old draft under the old conversation id.
+    final draft = _drafts[id] ?? '';
+    _input.value = TextEditingValue(
+      text: draft,
+      selection: TextSelection.collapsed(offset: draft.length),
+    );
     _settings?.setLastProject(id);
     await _load();
     if (!mounted) return;
@@ -5823,8 +9598,10 @@ class _ChatScreenState extends State<ChatScreen> {
     try {
       await mem.clearChat(conversation: id);
     } catch (_) {}
+    _drafts.remove(id);
     if (id == _conversation) {
       setState(_resetConversationState);
+      _input.clear();
     }
     await _refreshConversations();
   }
@@ -5900,6 +9677,18 @@ class _ChatScreenState extends State<ChatScreen> {
             onPressed: _openSearch,
           ),
           IconButton(
+            tooltip: 'Export all chats for training',
+            visualDensity: VisualDensity.compact,
+            icon: _exportingChats
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.download_outlined, size: 18),
+            onPressed: _exportingChats ? null : _exportAllChatsForTraining,
+          ),
+          IconButton(
             tooltip: 'New chat',
             visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.add_comment_outlined, size: 18),
@@ -5910,6 +9699,94 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  /// Export every conversation, the plans and builds behind them, generated
+  /// files, open questions and a redacted app log as one local JSON document.
+  ///
+  /// This is deliberately a user action with a review dialog, not a background
+  /// upload: the file is handed to the platform save dialog and nothing leaves
+  /// the machine unless the user sends it. Generated .pkt files can contain
+  /// lab credentials, so the dialog says to review the file before sharing it.
+  Future<void> _exportAllChatsForTraining() async {
+    if (_exportingChats) return;
+    final memory = _memory;
+    if (memory == null || !memory.ready) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Memory is still opening. Try the export again in a moment.',
+          ),
+        ),
+      );
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Export all chats for training?'),
+        content: const SingleChildScrollView(
+          child: Text(
+            'Creates one JSON file on this device. It includes every '
+            'conversation, the plans and builds it produced, generated .pkt '
+            'files, chat attachments, questions the offline material could '
+            'not answer, and a redacted app log. Nothing is uploaded by the '
+            'app.\n\n'
+            'Review the file before sending it: chats can contain network '
+            'details, and generated .pkt files can contain lab credentials. '
+            'API keys and secure-storage values are never included.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            icon: const Icon(Icons.download_outlined, size: 18),
+            label: const Text('Export'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _exportingChats = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final result = await ChatExportService.export(
+        memory: memory,
+        buildJobs: PktBuildJobService.instance,
+        diagnostics: () => AppDiagnostics.instance.exportText(),
+      );
+      if (!mounted) return;
+      final path = await FilePicker.platform.saveFile(
+        dialogTitle: 'Save NetBuilder chat export',
+        fileName: result.fileName,
+        type: FileType.custom,
+        allowedExtensions: const ['json'],
+        bytes: result.bytes,
+      );
+      if (path == null || path.trim().isEmpty) return;
+      if (!Platform.isAndroid && !Platform.isIOS) {
+        await File(path).writeAsBytes(result.bytes, flush: true);
+      }
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 8),
+          content: Text(
+            'Exported ${result.messages} messages, ${result.conversations} '
+            'conversations and ${result.files} files to $path. Nothing was '
+            'uploaded.',
+          ),
+        ),
+      );
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Chat export failed: $e')));
+    } finally {
+      if (mounted) setState(() => _exportingChats = false);
+    }
+  }
+
   /// Open a fresh conversation. The old one keeps its own transcript in
   /// memory and stays in the sidebar, so nothing is lost by starting over.
   Future<void> _startNewChat() async {
@@ -5918,10 +9795,14 @@ class _ChatScreenState extends State<ChatScreen> {
         'chat ${now.hour}:${now.minute.toString().padLeft(2, '0')}'
         '${now.second.toString().padLeft(2, '0')}';
     setState(() {
+      _conversationNavigationStarted = true;
       _project.text = name;
       _resetConversationState();
       _unseen = 0;
     });
+    // A new conversation starts with an empty box; the old chat's draft was
+    // already saved by the input listener and returns when it is reopened.
+    _input.clear();
     await _load();
   }
 
@@ -5935,12 +9816,13 @@ class _ChatScreenState extends State<ChatScreen> {
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
-      builder: (sheetContext) => _ConversationSearch(
+      builder: (sheetContext) => ConversationSearch(
         messages: _messages,
         onOpen: (message) {
           Navigator.of(sheetContext).pop();
           _scrollToMessage(message);
         },
+        stamp: ChatScreen._stamp,
       ),
     );
   }
@@ -5963,7 +9845,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (target != null) {
         Scrollable.ensureVisible(
           target,
-          duration: const Duration(milliseconds: 240),
+          duration: AppTheme.motionMedium,
           curve: Curves.easeOut,
           alignment: 0.05,
         );
@@ -5982,28 +9864,106 @@ class _ChatScreenState extends State<ChatScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) => reveal());
   }
 
+  /// The four things a first-run tester needs to know, in one place. The
+  /// engine and Packet Tracer rows are live; the key and permission rows
+  /// explain what is optional and what the app will never ask for.
+  List<ReadinessItem> _readinessItems(SettingsService settings) {
+    final engine = EngineStatus.instance;
+    final engineState = _engineStarting || _engineReachable == null
+        ? ReadinessState.checking
+        : _engineReachable!
+        ? ReadinessState.ready
+        : ReadinessState.blocked;
+    final ocrState = _engineReachable == true
+        ? engine.hasOcr
+              ? ReadinessState.ready
+              : ReadinessState.optional
+        : ReadinessState.checking;
+    final provider = settings.providerName == 'openai'
+        ? 'OpenAI-compatible'
+        : 'Google Gemini';
+    return [
+      ReadinessItem(
+        label: 'Local engine',
+        detail: switch (engineState) {
+          ReadinessState.ready =>
+            'Running at ${settings.engineBase}. Live Packet Tracer control '
+                'and generated .pkt files are available.',
+          ReadinessState.blocked =>
+            'No engine at ${settings.engineBase}. Planning, tools and .pkt '
+                'files still work offline.',
+          _ => 'Checking ${settings.engineBase}...',
+        },
+        state: engineState,
+        actionLabel:
+            engineState == ReadinessState.blocked && engine.canStartLocally
+            ? 'Start'
+            : null,
+        onAction:
+            engineState == ReadinessState.blocked && engine.canStartLocally
+            ? _startEngine
+            : null,
+      ),
+      ReadinessItem(
+        label: 'Online model key',
+        detail: settings.privateMode
+            ? 'Private mode is on, so the model is never called. The offline '
+                  'planner is active.'
+            : settings.aiKeyPresent
+            ? 'Configured for $provider. The key stays in this machine\'s '
+                  'secure storage.'
+            : 'No key set; the built-in planner answers offline. Add one only '
+                  'if you want online model answers.',
+        state: settings.privateMode || !settings.aiKeyPresent
+            ? ReadinessState.optional
+            : ReadinessState.ready,
+        actionLabel: 'Settings',
+        onAction: _openSettings,
+      ),
+      ReadinessItem(
+        label: 'Packet Tracer',
+        detail: switch (_ptInstalled) {
+          true =>
+            'Detected. Keep Packet Tracer open, maximized and focused during '
+                'a live autopilot run.',
+          false =>
+            'Not detected. Offline .pkt building still works; install it for '
+                'live autopilot control.',
+          null => 'Looking for Packet Tracer on this PC...',
+        },
+        state: _ptInstalled == true
+            ? ReadinessState.ready
+            : _ptInstalled == false
+            ? ReadinessState.optional
+            : ReadinessState.checking,
+        actionLabel: _ptInstalled == false ? 'Recheck' : null,
+        onAction: _ptInstalled == false ? _recheckPacketTracer : null,
+      ),
+      ReadinessItem(
+        label: 'OCR and permissions',
+        detail: ocrState == ReadinessState.ready
+            ? 'OCR is available for reading Packet Tracer CLI output. No '
+                  'administrator rights are required; diagnostics stay local '
+                  'and are redacted before export.'
+            : ocrState == ReadinessState.optional
+            ? 'OCR is not available. Live CLI checks may need manual review; '
+                  'offline planning is unaffected.'
+            : 'OCR and permissions are checked when the local engine starts.',
+        state: ocrState,
+      ),
+    ];
+  }
 
-  /// Says plainly that the `.pkt` engine cannot be reached, and offers the
-  /// one thing that fixes it.
+  /// Says plainly that the local `.pkt` engine cannot be reached, and offers
+  /// the one thing that fixes it.
   ///
-  /// Before this, that fact only appeared inside a chat bubble, after the user
-  /// had already tried something - which is what made the Android build feel
-  /// broken. On a phone the reason is specific and worth naming: the address
-  /// has to be the PC, never the phone itself.
+  /// Desktop-only: [SettingsService.isMobile] builds `.pkt` files on-device,
+  /// so the chat column does not show an engine alarm there at all. The strip
+  /// is compact and capped with its own scroll: on a short window with large
+  /// text it must not take rows away from the transcript.
   Widget _engineBanner() {
     final address = _settings?.engineBase ?? '';
-    final mobile = SettingsService.isMobile;
     final status = EngineStatus.instance;
-    // On a phone the engine is optional, not missing: the bundled template
-    // library builds the .pkt on this device. That changes the strip from an
-    // alarm into a status - and pretending otherwise is what made the
-    // Android build feel broken.
-    final onDevice = mobile && (_settings?.preferOnDevicePkt ?? true);
-    // One compact line: this strip sits between the header and the
-    // transcript, and every extra row it takes is a row the transcript does
-    // not get on a short window with large text. It is also given a hard
-    // height cap with its own scroll: on a 320px phone at 1.5x text this
-    // banner alone was tall enough to overflow the whole chat column.
     return ConstrainedBox(
       constraints: const BoxConstraints(maxHeight: 132),
       child: SingleChildScrollView(
@@ -6016,21 +9976,11 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           child: AppBanner(
             dense: true,
-            tone: onDevice ? AppTone.info : AppTone.danger,
-            icon: onDevice
-                ? Icons.phone_android_outlined
-                : Icons.cloud_off_outlined,
-            message: onDevice
-                ? 'No .pkt engine at $address. Builds run on this device - '
-                      'planning and .pkt files work without a PC.'
-                : mobile
-                ? 'No .pkt engine at $address. On a phone the engine runs on '
-                      'your PC, so this must be that PC\'s address - not '
-                      '127.0.0.1.'
-                : 'No .pkt engine at $address. Planning, tools and .pkt files '
-                      'all work without it.',
-            // The actions wrap: at a phone width this banner must not be the
-            // thing that overflows the chat.
+            tone: AppTone.danger,
+            icon: Icons.cloud_off_outlined,
+            message:
+                'No .pkt engine at $address. Planning, tools and .pkt '
+                'files all work without it.',
             actions: [
               if (_engineStarting)
                 const SizedBox(
@@ -6039,14 +9989,12 @@ class _ChatScreenState extends State<ChatScreen> {
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
               else if (status.canStartLocally)
-                // Nothing to start on a phone, where the engine is a PC
-                // program: the button would be a lie with a spinner.
                 TextButton(
                   onPressed: _startEngine,
                   child: const Text('Start engine'),
                 ),
               TextButton(
-                onPressed: () => Scaffold.maybeOf(context)?.openDrawer(),
+                onPressed: _openSettings,
                 child: const Text('Set address'),
               ),
               TextButton.icon(
@@ -6065,6 +10013,9 @@ class _ChatScreenState extends State<ChatScreen> {
   /// answered from [EngineStatus]'s cache, so a missing engine cannot make
   /// the chat feel slow.
   Future<void> _checkEngine() async {
+    // Desktop engine status is not a phone capability. Do not turn the
+    // default PC address into an alarm above the local chat.
+    if (SettingsService.isMobile) return;
     final ok = await EngineStatus.instance.probe();
     if (!mounted) return;
     setState(() => _engineReachable = ok);
@@ -6075,12 +10026,9 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _startEngine() async {
     if (!EngineStatus.instance.canStartLocally) {
       _appendSystem(
-        'This device cannot run the .pkt engine - it is a PC program.\n'
-        '1. Start the app (or `python sidecar/pt_autopilot.py`) on the PC.\n'
-        '2. Find that PC\'s address on your network.\n'
-        '3. Set it here: Settings -> Engine address, e.g. '
-        'http://192.168.1.20:5005, then press Test.\n'
-        'On the Android emulator the host PC answers on 10.0.2.2.',
+        'This phone builds .pkt files on-device with its bundled templates. '
+        'Live Packet Tracer control needs the desktop app; connecting to a PC '
+        'engine is not supported.',
       );
       return;
     }
@@ -6225,18 +10173,6 @@ class _ChatScreenState extends State<ChatScreen> {
                   _clearChat();
                 },
               ),
-              ListTile(
-                leading: const Icon(Icons.settings_outlined),
-                title: const Text('Settings'),
-                subtitle: const Text(
-                  'Run controls, ledger, GNS3, live '
-                  'context, project, API key, folders',
-                ),
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  Scaffold.maybeOf(context)?.openDrawer();
-                },
-              ),
               const SizedBox(height: 8),
             ],
           ),
@@ -6292,459 +10228,147 @@ class _ChatScreenState extends State<ChatScreen> {
       } catch (_) {}
     }
     if (!mounted) return;
+    _drafts.remove(id);
+    _input.clear();
     setState(_resetConversationState);
     await _refreshConversations();
   }
 
-  /// Fix one slot of the parse from the "Understood" card.
-  ///
-  /// Tapping a chip asks for the value the user meant, re-reads THIS turn's
-  /// words with that value in them, and replaces the standing plan with what
-  /// they reparse to. Two things make it worth more than a button:
-  ///
-  /// * the user never has to re-type English and hope the parser does better
-  ///   - the plan is corrected where they can see it;
-  /// * every tap is a LABELED training pair (their exact words, what they
-  ///   meant), which is what the misparse ledger counts and, at three
-  ///   sightings, proposes as a phrasing. Zero ambiguity, because the user
-  ///   supplied the label themselves.
-  Future<void> _fixSlot({
-    required int messageIndex,
-    required String slot,
-    required String label,
-    required String value,
-  }) async {
+  /// Corrections are new, explicit user turns through the same coordinator and
+  /// persistence boundary as a typed edit. A dialog never holds mutation authority.
+  Future<void> _fixOutcome(OutcomeCorrection correction) async {
     final intent = _lastIntent;
-    if (intent == null || _busy || messageIndex < 0) return;
-    // The controller lives INSIDE the dialog: the route is still animating
-    // out - and still listening - when showDialog returns, so disposing the
-    // controller here broke the very widget that was going away.
+    final shown = _recordedOutcome;
+    if (intent == null || _busy || shown == null) return;
+    bool current() =>
+        mounted &&
+        !_busy &&
+        _conversation == correction.projectId &&
+        _lastIntent?.buildRevision == correction.buildRevision &&
+        _recordedOutcome?.interpretation.turnId == correction.turnId;
+    if (!current()) return;
     final fixed = await showDialog<String>(
       context: context,
-      builder: (_) => _SlotFixDialog(label: label, value: value),
+      builder: (_) =>
+          SlotFixDialog(label: correction.label, value: correction.value),
     );
     if (fixed == null || !mounted) return;
+    if (!current()) {
+      _appendSystem(
+        'That correction belongs to an earlier project or plan. Nothing was changed; correct the current result instead.',
+      );
+      return;
+    }
     final answer = fixed.trim();
-    if (answer.isEmpty || answer == value) return;
-
-    final original = _messages[messageIndex].text;
-    final corrected = MisparseLedger.correctedBrief(
-      original: original,
-      slot: slot,
-      value: answer,
-      current: intent,
-    );
-    if (corrected == null || corrected.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'I could not rewrite "$original" with $label $answer, so '
-            'nothing was changed. Type the correction instead and I will '
-            'read it.',
-          ),
-        ),
-      );
-      return;
+    if (answer.isEmpty || answer == correction.value) return;
+    final text = correction.slot == 'routing'
+        ? 'change routing to $answer'
+        : correction.slot.startsWith('count:')
+        ? 'make it $answer ${correction.slot.substring(6)}s'
+        : answer;
+    _input.text = text;
+    await _send();
+    if (!mounted || _conversation != correction.projectId) return;
+    final result = _recordedOutcome;
+    if (result?.disposition == RequestDisposition.commit &&
+        result?.interpretation.turnId != correction.turnId) {
+      setState(() {
+        _slotFixNote = 'Fixed: $answer ${correction.label}.';
+      });
     }
+  }
 
-    final understood = MisparseLedger.briefFromPlan(intent);
+  RequestOutcome? get _recordedOutcome {
+    if (_state.requestOutcomeJson.isEmpty) return null;
     try {
-      final outcome = NetworkIntent.followUp(
-        previous: _previousIntent,
-        previousBrief: _previousBrief,
-        brief: corrected,
-        parsed: NetworkIntent.parseSimple('chat', corrected),
-        project: 'chat',
-      );
-      _lastIntent = outcome.plan;
-      _lastBrief = outcome.brief;
-      _brief = DesignBriefService.briefForTurn(
-        previous: _brief,
-        normalizedText: corrected,
-        parsedPlan: outcome.plan,
-      ).brief;
-      _understoodOk = true;
-      _state.withIntentJson(
-        jsonEncode(outcome.plan.toJson(includeSecrets: false)),
-      );
-      _state.briefJson = jsonEncode(_brief.toJson());
-    } catch (_) {
-      // A fix that cannot be re-parsed changes nothing at all.
-      return;
-    }
-    _slotFixNote = 'Fixed: $answer $label - remembered for "$original".';
-    setState(() {});
-
-    final mem = _memory;
-    if (mem != null) {
-      try {
-        await mem.recordMisparse(
-          original: original,
-          understood: understood,
-          corrected: corrected,
-          slot: slot,
-          source: 'tap',
-        );
-        await mem.setSessionState(_conversation, _state.encode());
-      } catch (_) {
-        // The plan on screen is already right; only the lesson is lost.
-      }
+      return RequestOutcome.fromJson(jsonDecode(_state.requestOutcomeJson));
+    } on FormatException {
+      return null;
     }
   }
 
-  /// The "here is exactly what I understood" card: the parse of the
-  /// latest user turn as chips - device counts, VLANs, routing, and how
-  /// sure the parser is - with the planner's open questions as tappable
-  /// chips that write themselves into the composer. Intent made visible
-  /// AND correctable: the plan is fixed before it is built, not after.
+  /// Display only the outcome attached to this exact user turn. Legacy sessions
+  /// without an association do not invent provenance by reparsing old text.
   Widget _intentUnderstood(int index) {
-    final intent = _lastIntent;
-    if (intent == null || !_understoodOk) return const SizedBox.shrink();
-    // Only under the LATEST user turn - older turns had older plans.
-    var lastUser = -1;
-    for (var i = _messages.length - 1; i >= 0; i--) {
-      if (_messages[i].isUser) {
-        lastUser = i;
-        break;
-      }
+    if (index < 0 || index >= _messages.length) return const SizedBox.shrink();
+    final message = _messages[index];
+    final outcome = _recordedOutcome;
+    if (outcome == null ||
+        !message.isUser ||
+        _state.requestOutcomeTurnCreatedAt.isEmpty ||
+        _state.requestOutcomeTurnCreatedAt != message.createdAt) {
+      return const SizedBox.shrink();
     }
-    if (index != lastUser) return const SizedBox.shrink();
-
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-
-    final counts = <String, int>{};
-    for (final n in intent.nodes) {
-      counts[n.type] = (counts[n.type] ?? 0) + 1;
+    final latest = _messages.lastWhere((turn) => turn.isUser);
+    if (!identical(message, latest)) return const SizedBox.shrink();
+    final currentResponse =
+        _recordedOutcome?.interpretation.responsePreferences;
+    if (currentResponse?.configurationOnly == true) {
+      return const SizedBox.shrink();
     }
-
-    String unit(String type, int n) {
-      if (type == 'pc') return n == 1 ? 'PC' : 'PCs';
-      if (type == 'wireless') return n == 1 ? 'AP' : 'APs';
-      if (type == 'switch') return n == 1 ? 'switch' : 'switches';
-      if (type == 'wireless-router') {
-        return n == 1 ? 'wireless router' : 'wireless routers';
-      }
-      return n == 1 ? type : '${type}s';
-    }
-
-    const order = [
-      'router',
-      'switch',
-      'pc',
-      'server',
-      'firewall',
-      'wireless',
-      'laptop',
-      'printer',
-      'phone',
-      'cloud',
-      'modem',
-    ];
-    final chips = <Widget>[];
-    final shown = <String>{};
-    void addCountChip(String type) {
-      final n = counts[type];
-      if (n == null || n <= 0 || !shown.add(type)) return;
-      chips.add(_slotChip(
-        '$n ${unit(type, n)}',
-        // TAP TO FIX. A count is the slot the parser most often gets wrong
-        // and the one a user most wants to change, and the correction is
-        // the clearest learning signal there is: their words, what it
-        // became, no re-typed English in between.
-        onTap: () => _fixSlot(
-          messageIndex: index,
-          slot: 'count:$type',
-          label: unit(type, n),
-          value: '$n',
-        ),
-      ));
-    }
-
-    for (final t in order) {
-      addCountChip(t);
-    }
-    for (final t in counts.keys.toList()..sort()) {
-      addCountChip(t);
-    }
-    for (final v in intent.vlans) {
-      chips.add(_slotChip(
-        'VLAN $v',
-        accent: true,
-        onTap: () => _fixSlot(
-          messageIndex: index,
-          slot: 'vlan:$v',
-          label: 'VLAN $v',
-          value: '$v',
-        ),
-      ));
-    }
-    // Always shown, unlike before: a slot the card does not display is a
-    // slot the user cannot correct, and a default routing choice is exactly
-    // the kind of thing people want to argue with.
-    chips.add(_slotChip(
-      intent.routing.toUpperCase(),
-      accent: intent.routing != 'static',
-      onTap: () => _fixSlot(
-        messageIndex: index,
-        slot: 'routing',
-        label: 'routing protocol',
-        value: intent.routing,
-      ),
-    ));
-
-    final questions = intent.questions.take(3).toList();
-    final pct = (intent.confidence * 100).round();
-    // How this very message was read: kind of turn, corrections found, and
-    // whether the words pointed at a saved file - with the excerpts they
-    // came from, so the card explains itself, not just the plan.
-    final reading = MessageUnderstanding.read(
-      text: _messages[index].text,
-      parsed: intent,
-    );
-
-    // WHAT THIS TURN CHANGED. The count chips describe the standing plan; on
-    // their own they cannot tell "add the AAA server" from "ok, build it",
-    // and a request the planner could not apply used to look identical to one
-    // it did. The delta is named here, and a turn that changed nothing says
-    // so rather than leaving the user to guess.
-    final hadStanding =
-        _previousIntent != null && _previousIntent!.nodes.isNotEmpty;
-    final delta = NetworkIntent.planChangeSummary(_previousIntent, intent);
-    final changeLine = delta.isNotEmpty
-        ? 'Changed by this message: $delta.'
-        : hadStanding
-        ? 'No count, routing or security change was applied by this '
-              'message - the standing lab stands as it was.'
-        : '';
-
-    // The roles the plan actually carries, so a named server role is visible
-    // as data instead of only being mentioned in the chat text.
-    final roleChips = <String>[
-      for (final n in intent.nodes)
-        for (final s in n.services)
-          if (s.trim().isNotEmpty) '${n.name}: ${s.toUpperCase()}',
-      if (intent.security.aaa)
-        'AAA (${intent.security.aaaProtocol.toUpperCase()})'
-            '${intent.security.aaaServer == null ? '' : ' on ${intent.security.aaaServer}'}',
-    ];
-
-    return Padding(
-      padding: const EdgeInsets.only(top: AppTheme.s6),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: AppTheme.readingMeasure),
-        child: Container(
-          padding: const EdgeInsets.all(AppTheme.s12),
-          decoration: BoxDecoration(
-            color: AppPalette.neutralFill(scheme),
-            borderRadius: BorderRadius.circular(AppTheme.rMd),
-            border: Border.all(color: AppPalette.accentBorder(scheme)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(
-                    Icons.auto_awesome_outlined,
-                    size: 14,
-                    color: scheme.primary,
-                  ),
-                  const SizedBox(width: AppTheme.s6),
-                  Text(
-                    'Understood',
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      color: scheme.primary,
-                      letterSpacing: 0.2,
-                    ),
-                  ),
-                  const SizedBox(width: AppTheme.s8),
-                  Tooltip(
-                    message: 'How sure the offline parser is of this plan',
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppTheme.s6,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainerHighest.withValues(
-                          alpha: 0.6,
-                        ),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        '$pct%',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              if (chips.isNotEmpty) ...[
-                const SizedBox(height: AppTheme.s8),
-                Wrap(
-                  spacing: AppTheme.s6,
-                  runSpacing: AppTheme.s6,
-                  children: chips,
-                ),
-              ],
-              // The confirmation for the last tap-to-fix, so a correction is
-              // never silent: what it became is said in the card the user
-              // just argued with.
-              if (_slotFixNote != null && _slotFixNote!.isNotEmpty) ...[
-                const SizedBox(height: AppTheme.s6),
-                Text(
-                  _slotFixNote!,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: scheme.primary,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-              if (roleChips.isNotEmpty) ...[
-                const SizedBox(height: AppTheme.s8),
-                Wrap(
-                  spacing: AppTheme.s6,
-                  runSpacing: AppTheme.s6,
-                  children: [
-                    for (final role in roleChips) _slotChip(role, accent: true),
-                  ],
-                ),
-              ],
-              if (changeLine.isNotEmpty) ...[
-                const SizedBox(height: AppTheme.s8),
-                Text(
-                  changeLine,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-              if (reading.why.isNotEmpty) ...[
-                const SizedBox(height: AppTheme.s8),
-                Text(
-                  'Read as: ${reading.why}',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-              if (reading.corrections.isNotEmpty) ...[
-                const SizedBox(height: AppTheme.s4),
-                Text(
-                  'Corrections read: ${reading.corrections.take(3).map((c) => '"${c.excerpt}"').join(', ')}',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-              if (reading.reference != null) ...[
-                const SizedBox(height: AppTheme.s4),
-                Text(
-                  'Points at the file: "${reading.reference!.excerpt}"',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-              if (questions.isNotEmpty) ...[
-                const SizedBox(height: AppTheme.s10),
-                Text(
-                  'Worth confirming:',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: AppTheme.s6),
-                Wrap(
-                  spacing: AppTheme.s6,
-                  runSpacing: AppTheme.s6,
-                  children: [
-                    for (final q in questions)
-                      _slotChip(
-                        q,
-                        accent: true,
-                        question: true,
-                        onTap: () {
-                          // Fill, never send: the answer is the user's words
-                          // to choose, the same rule the welcome openers use.
-                          _input.text = q;
-                          _input.selection = TextSelection.collapsed(
-                            offset: _input.text.length,
-                          );
-                          _composerFocus.requestFocus();
-                        },
-                      ),
-                  ],
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
+    final snapshot = outcome.candidatePlan;
+    final current =
+        outcome.interpretation.projectId == _conversation &&
+        (snapshot == null ||
+            snapshot.buildRevision == _lastIntent?.buildRevision);
+    return RequestOutcomeCard(
+      outcome: outcome,
+      isCurrent: current,
+      correctionNote: _slotFixNote ?? '',
+      onCorrect: _fixOutcome,
+      onReply: (issueId, prompt) {
+        if (!current) return;
+        _input.text = prompt;
+        _input.selection = TextSelection.collapsed(offset: prompt.length);
+        _composerFocus.requestFocus();
+      },
     );
   }
 
-  /// One chip in the Understood card. It is tappable when it can be
-  /// ANSWERED (a question goes into the composer) or CORRECTED (a count,
-  /// a VLAN, the routing protocol opens [_fixSlot]); a chip with no onTap
-  /// is there to be read, not argued with.
-  Widget _slotChip(
-    String text, {
-    bool accent = false,
-    bool question = false,
-    VoidCallback? onTap,
-  }) {
+  /// Whether this turn opens a new calendar day in the transcript.
+  ///
+  /// A single-day chat stays exactly as it was: the first turn only earns a
+  /// date when it is not from today, and later turns earn one when the day
+  /// changes. That makes a conversation picked up over several days readable
+  /// without putting a redundant "Today" over every fresh chat.
+  bool _startsNewDay(int index) {
+    final current = DateTime.tryParse(_messages[index].createdAt);
+    if (current == null) return false;
+    if (index == 0) return HumanLanguage.dayLabel(current) != 'Today';
+    final previous = DateTime.tryParse(_messages[index - 1].createdAt);
+    if (previous == null) return true;
+    final a = current.toLocal();
+    final b = previous.toLocal();
+    return a.year != b.year || a.month != b.month || a.day != b.day;
+  }
+
+  /// A quiet date rule between turns: "Today", "Yesterday" or a full date.
+  /// It reads as a separator, not as a message.
+  Widget _daySeparator(String createdAt) {
+    final parsed = DateTime.tryParse(createdAt);
+    if (parsed == null) return const SizedBox.shrink();
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final color = accent ? scheme.primary : scheme.onSurface;
-    final chip = Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppTheme.s10,
-        vertical: AppTheme.s6,
-      ),
-      decoration: BoxDecoration(
-        color: accent
-            ? AppPalette.accentFill(scheme)
-            : scheme.surfaceContainerHighest.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(
-          color: accent
-              ? AppPalette.accentBorder(scheme)
-              : scheme.outlineVariant,
-        ),
-      ),
+    return Padding(
+      // A stable key so tests (and future scroll targets) can tell a date
+      // rule apart from the sidebar's own date groups.
+      key: const ValueKey('day-separator'),
+      padding: const EdgeInsets.only(top: AppTheme.s2, bottom: AppTheme.s14),
       child: Row(
-        mainAxisSize: MainAxisSize.min,
         children: [
-          if (question) ...[
-            Icon(Icons.help_outline, size: 13, color: color),
-            const SizedBox(width: AppTheme.s4),
-          ],
-          // Flexible: a question is a sentence, and a sentence in a chip
-          // must WRAP inside the card, never overflow it (the wide test
-          // font caught this one).
-          Flexible(
+          const Expanded(child: Divider(endIndent: AppTheme.s12)),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppTheme.s10),
             child: Text(
-              text,
-              style: theme.textTheme.labelMedium?.copyWith(
-                color: color,
+              HumanLanguage.dayLabel(parsed),
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: AppPalette.mutedText(theme.colorScheme),
                 fontWeight: FontWeight.w600,
               ),
             ),
           ),
+          const Expanded(child: Divider(indent: AppTheme.s12)),
         ],
       ),
-    );
-    if (onTap == null) return chip;
-    return InkWell(
-      borderRadius: BorderRadius.circular(999),
-      onTap: onTap,
-      child: chip,
     );
   }
 
@@ -6842,22 +10466,27 @@ class _ChatScreenState extends State<ChatScreen> {
                           if (message.text.trim().isNotEmpty)
                             // The bubble chooses the ink, so text and fill can
                             // never disagree (the invisible-text bug class).
-                            DefaultTextStyle(
-                              style:
-                                  (theme.textTheme.bodyMedium ??
-                                          const TextStyle())
-                                      .copyWith(color: ink, height: 1.5),
-                              // Headings, bullets, fenced code and tables
-                              // render as such; selection is kept so commands
-                              // can be copied.
-                              child: SelectionArea(
-                                child: ChatMarkdownView(
-                                  source: message.text,
-                                  // A `.pkt` path in the answer is a
-                                  // control: tap opens Packet Tracer when
-                                  // this machine has it, the built-in
-                                  // viewer when it does not.
-                                  onFilePathTap: _onPktPathTap,
+                            Directionality(
+                              textDirection: BidiText.isRtl(message.text)
+                                  ? TextDirection.rtl
+                                  : TextDirection.ltr,
+                              child: DefaultTextStyle(
+                                style:
+                                    (theme.textTheme.bodyMedium ??
+                                            const TextStyle())
+                                        .copyWith(color: ink, height: 1.5),
+                                // Headings, bullets, fenced code and tables
+                                // render as such; selection is kept so commands
+                                // can be copied.
+                                child: SelectionArea(
+                                  child: ChatMarkdownView(
+                                    source: message.text,
+                                    // A `.pkt` path in the answer is a
+                                    // control: tap opens Packet Tracer when
+                                    // this machine has it, the built-in
+                                    // viewer when it does not.
+                                    onFilePathTap: _onPktPathTap,
+                                  ),
                                 ),
                               ),
                             ),
@@ -6882,15 +10511,16 @@ class _ChatScreenState extends State<ChatScreen> {
                                   message.actions[i],
                                   message.executed.contains(i.toString()),
                                 )
-                              else if (message.actions[i].kind ==
-                                  'brief_card')
+                              else if (message.actions[i].kind == 'brief_card')
                                 BriefCardWidget(
-                                  key: ValueKey(
-                                    'brief-card-$index-$i',
-                                  ),
+                                  key: ValueKey('brief-card-$index-$i'),
                                   brief: _briefFromPayload(
                                     message.actions[i].payload,
                                   ),
+                                  deviceCount:
+                                      (message.actions[i].payload['devices']
+                                              as num?)
+                                          ?.toInt(),
                                 )
                               else
                                 _actionCard(
@@ -6930,8 +10560,7 @@ class _ChatScreenState extends State<ChatScreen> {
   /// desktops yes, phones no (there is no Packet Tracer on a phone to open
   /// it with, and no file association to route it).
   bool get _canOpenFiles =>
-      !kIsWeb &&
-      (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+      !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
 
   /// Hands [path] to the operating system: the file association decides
   /// what opens it - a .pkt lands in Packet Tracer on a machine that has
@@ -6967,7 +10596,10 @@ class _ChatScreenState extends State<ChatScreen> {
   /// machine without the app was a shell dialog asking how to open a file
   /// type it does not know, which reads as the app being broken. Returns
   /// what happened, in the words the chat (or a snackbar) reports.
-  Future<({bool handled, String message})> _openPktArtifact(String path) async {
+  Future<({bool handled, String message})> _openPktArtifact(
+    String path, {
+    List<String> buildWarnings = const [],
+  }) async {
     final name = path.split(RegExp(r'[\\/]')).last;
     bool installed;
     try {
@@ -6986,7 +10618,10 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     }
     if (!mounted) {
-      return (handled: false, message: 'The screen closed before the viewer could open.');
+      return (
+        handled: false,
+        message: 'The screen closed before the viewer could open.',
+      );
     }
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -6994,12 +10629,14 @@ class _ChatScreenState extends State<ChatScreen> {
           filePath: path,
           intent: _lastIntent,
           positions: _layoutPositions(),
+          buildWarnings: buildWarnings,
         ),
       ),
     );
     return (
       handled: true,
-      message: 'Packet Tracer was not found on this device, so the built-in '
+      message:
+          'Packet Tracer was not found on this device, so the built-in '
           'viewer is showing $name.',
     );
   }
@@ -7117,11 +10754,6 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget _messageActions(int index, ChatMessage message, bool isUser) {
     final theme = Theme.of(context);
     final muted = AppPalette.mutedText(theme.colorScheme);
-    // A 44x44 TOUCH TARGET, the same one the corrections list uses
-    // (lib/widgets/correction_badges.dart:248-252): the row works on a
-    // finger, not only on a mouse. shrinkWrap keeps the visible icon at its
-    // 14px - the target grows, the button does not - so the row still fits a
-    // 320dp phone.
     final style = TextButton.styleFrom(
       foregroundColor: muted,
       padding: const EdgeInsets.symmetric(horizontal: AppTheme.s4),
@@ -7133,35 +10765,111 @@ class _ChatScreenState extends State<ChatScreen> {
       padding: const EdgeInsets.only(top: AppTheme.s4),
       child: Row(
         children: [
-          TextButton.icon(
-            style: style,
+          IconButton(
+            tooltip: 'Copy message',
+            visualDensity: VisualDensity.compact,
             onPressed: () => _copyMessage(message.text),
-            icon: const Icon(Icons.copy_all_outlined, size: 14),
-            label: const Text('Copy'),
+            icon: Icon(Icons.copy_all_outlined, size: 16, color: muted),
           ),
           if (isUser)
             TextButton.icon(
               style: style,
-              onPressed: _busy
-                  ? null
-                  : () => _editAndResend(index, message),
+              onPressed: _busy ? null : () => _editAndResend(index, message),
               icon: const Icon(Icons.edit_outlined, size: 14),
-              label: const Text('Edit and resend'),
+              label: const Text('Edit'),
             )
-          else ...[
-            TextButton.icon(
-              style: style,
-              onPressed: _busy ? null : _regenerate,
-              icon: const Icon(Icons.refresh, size: 14),
-              label: const Text('Answer again'),
+          else
+            PopupMenuButton<String>(
+              tooltip: 'More message actions',
+              enabled: !_busy,
+              icon: Icon(Icons.more_horiz, size: 18, color: muted),
+              onSelected: (value) {
+                if (value == 'again') _regenerate();
+                if (value == 'remember') _rememberFromMessage(message);
+                if (value == 'shorter') {
+                  _setVoicePreference(
+                    AssistantVoice.lengthKey,
+                    AssistantVoice.concise,
+                    'Got it - shorter answers from here.',
+                  );
+                }
+                if (value == 'longer') {
+                  _setVoicePreference(
+                    AssistantVoice.lengthKey,
+                    AssistantVoice.detailed,
+                    'Got it - more detail from here.',
+                  );
+                }
+                if (value == 'casual') {
+                  _setVoicePreference(
+                    AssistantVoice.toneKey,
+                    AssistantVoice.casual,
+                    'Got it - I\'ll keep it casual.',
+                  );
+                }
+                if (value == 'formal') {
+                  _setVoicePreference(
+                    AssistantVoice.toneKey,
+                    AssistantVoice.formal,
+                    'Got it - I\'ll keep it formal.',
+                  );
+                }
+              },
+              itemBuilder: (context) => [
+                // "Answer again" rewinds the LAST turn. Offering it under an
+                // older answer made the menu regenerate a different question
+                // than the one it was opened on.
+                if (!_messages.skip(index + 1).any((m) => m.isUser))
+                  PopupMenuItem(
+                    value: 'again',
+                    child: ListTile(
+                      dense: true,
+                      leading: Icon(Icons.refresh),
+                      title: Text('Answer again'),
+                    ),
+                  ),
+                PopupMenuItem(
+                  value: 'remember',
+                  child: ListTile(
+                    dense: true,
+                    leading: Icon(Icons.bookmark_add_outlined),
+                    title: Text('Remember as a rule'),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'shorter',
+                  child: ListTile(
+                    dense: true,
+                    leading: Icon(Icons.compress),
+                    title: Text('Shorter answers'),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'longer',
+                  child: ListTile(
+                    dense: true,
+                    leading: Icon(Icons.notes),
+                    title: Text('More detail'),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'casual',
+                  child: ListTile(
+                    dense: true,
+                    leading: Icon(Icons.chat_bubble_outline),
+                    title: Text('Less formal'),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'formal',
+                  child: ListTile(
+                    dense: true,
+                    leading: Icon(Icons.work_outline),
+                    title: Text('More formal'),
+                  ),
+                ),
+              ],
             ),
-            TextButton.icon(
-              style: style,
-              onPressed: _busy ? null : () => _rememberFromMessage(message),
-              icon: const Icon(Icons.bookmark_add_outlined, size: 14),
-              label: const Text('Remember as a rule'),
-            ),
-          ],
         ],
       ),
     );
@@ -7245,6 +10953,95 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  ChatMessage _makeUserTurn(String text, List<ChatImage> attachments) {
+    final previous = _editingMessage;
+    if (previous == null) {
+      return ChatMessage(
+        role: 'user',
+        text: text,
+        images: attachments,
+        createdAt: DateTime.now().toIso8601String(),
+      );
+    }
+    return previous.copyWith(
+      text: text,
+      images: attachments.isEmpty
+          ? previous.images
+          : [...previous.images, ...attachments],
+    );
+  }
+
+  /// A normal send appends one user turn. An edit replaces its existing row,
+  /// preserving its place and id so the transcript never gains a duplicate.
+  Future<ChatMessage> _commitUserTurn(
+    ChatMessage turn, {
+    bool openActivity = false,
+  }) async {
+    final previous = _editingMessage;
+    final editingIndex = _editingMessageIndex;
+    final replacing =
+        previous != null &&
+        editingIndex != null &&
+        editingIndex >= 0 &&
+        editingIndex < _messages.length &&
+        identical(_messages[editingIndex], previous);
+    setState(() {
+      final next = List<ChatMessage>.of(_messages);
+      if (replacing) {
+        next[editingIndex] = turn;
+      } else {
+        next.add(turn);
+      }
+      _messages = next;
+      _activity = const [];
+      if (openActivity) _activityOpen = true;
+      _editingMessage = null;
+      _editingMessageIndex = null;
+    });
+    _jumpToEnd();
+
+    final mem = _memory;
+    if (mem == null || !mem.ready) return turn;
+    try {
+      final int? id = replacing
+          ? await mem.replaceChatMessage(
+              conversation: _conversation,
+              previous: previous,
+              replacement: turn,
+            )
+          : await mem.logChat(turn, conversation: _conversation);
+      if (id == null) {
+        if (replacing && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'This edited turn could not be saved in the conversation.',
+              ),
+            ),
+          );
+        }
+        return turn;
+      }
+      final stored = turn.copyWith(id: id);
+      if (mounted) {
+        setState(() {
+          final index = _messages.indexWhere(
+            (message) => identical(message, turn),
+          );
+          if (index >= 0) _messages[index] = stored;
+        });
+      }
+      return stored;
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not save this message: $e')),
+        );
+      }
+      return turn;
+    }
+  }
+
   /// "Edit and resend" supersedes the branch it edits: the turn and
   /// everything after it are gone, the original words go back into the
   /// composer, and sending them starts a fresh turn. Leaving the transcript
@@ -7255,15 +11052,27 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _editAndResend(int index, ChatMessage message) async {
     if (_busy || !message.isUser) return;
     if (index < 0 || index >= _messages.length) return;
-    await _truncateFrom(index, message);
-    if (!mounted) return;
+    final conversation = _conversation;
+    if (index + 1 < _messages.length) {
+      await _truncateFrom(index + 1, _messages[index + 1]);
+    }
+    if (!mounted || _conversation != conversation) return;
     setState(() {
+      _editingMessageIndex = index;
+      _editingMessage = message;
       _input.text = message.text;
-      _input.selection = TextSelection.collapsed(
-        offset: _input.text.length,
-      );
+      _input.selection = TextSelection.collapsed(offset: _input.text.length);
     });
     _composerFocus.requestFocus();
+  }
+
+  void _cancelMessageEdit() {
+    setState(() {
+      _editingMessage = null;
+      _editingMessageIndex = null;
+      _input.clear();
+    });
+    _composerFocus.unfocus();
   }
 
   /// Stop an in-flight progressive reveal WITHOUT writing its answer down.
@@ -7305,6 +11114,55 @@ class _ChatScreenState extends State<ChatScreen> {
     } catch (_) {
       // A rule that fails to save must never cost the turn that stated it.
     }
+  }
+
+  /// Save an explicitly requested routing preference without interpreting it
+  /// as a change to the plan that happens to be open in this conversation.
+  Future<bool> _handleRememberedRoutingRequest(String text) async {
+    final request = ClarificationService.rememberedRoutingRequest(text);
+    if (request == null) return false;
+
+    final userTurn = _makeUserTurn(text, const []);
+    _state.observe(userTurn).withIntent(_lastIntent);
+    await _commitUserTurn(userTurn);
+
+    final store = _memory;
+    var answer = '';
+    if (store == null || !store.ready) {
+      answer =
+          'I could not save that preference because local memory is '
+          'unavailable. The current lab is unchanged.';
+    } else {
+      try {
+        final alreadySaved = (await store.clarificationAnswers()).any(
+          (row) =>
+              '${row['question_id'] ?? ''}' == DesignBrief.routing &&
+              '${row['answer'] ?? ''}'.toLowerCase() == request.protocol &&
+              '${row['venue'] ?? ''}'.toLowerCase() == request.venue,
+        );
+        if (!alreadySaved) {
+          await store.rememberClarification(
+            DesignBrief.routing,
+            request.protocol,
+            venue: request.venue,
+          );
+        }
+        final scope = request.venue.isEmpty
+            ? 'future labs'
+            : 'future ${request.venue} labs';
+        answer = alreadySaved
+            ? '${request.protocol.toUpperCase()} is already saved for $scope. '
+                  'The current lab is unchanged.'
+            : 'Saved ${request.protocol.toUpperCase()} for $scope. The '
+                  'current lab is unchanged.';
+      } catch (_) {
+        answer =
+            'I could not save that preference in local memory. The '
+            'current lab is unchanged.';
+      }
+    }
+    await _appendOfflineAnswer(answer);
+    return true;
   }
 
   /// "This is for the office", "40 users", "I'm a beginner": environment
@@ -7371,16 +11229,28 @@ class _ChatScreenState extends State<ChatScreen> {
           mem: mem,
         );
         if (fact != null) {
-          remembered.add(id);
+          final currentFact = _brief.fact(id);
+          if (currentFact?.origin == BriefSource.user &&
+              currentFact?.value != fact.value) {
+            // A scoped, explicit decision in this brief wins over an older
+            // remembered answer. Do not mutate the plan from the memory row.
+            continue;
+          }
+          if (id != DesignBrief.scale ||
+              fact.quantityKind != QuantityKind.userLoad) {
+            remembered.add(id);
+          }
           _brief = _brief.withFact(id, fact);
           // A remembered answer steers the standing plan too - that is the
           // whole point of remembering it.
           final reconciled = _reconcilePlanWithFact(plan, id, fact);
           if (reconciled != null) {
             _lastIntent = reconciled;
-            _state.withIntentJson(
-              jsonEncode(reconciled.toJson(includeSecrets: false)),
-            );
+            _state
+                .withLastBrief(_lastBrief)
+                .withIntentJson(
+                  jsonEncode(reconciled.toJson(includeSecrets: false)),
+                );
           }
         }
       }
@@ -7391,6 +11261,7 @@ class _ChatScreenState extends State<ChatScreen> {
       plan: plan,
       profile: profile,
       rememberedQuestionIds: remembered,
+      instruction: _lastBrief,
     );
   }
 
@@ -7406,118 +11277,428 @@ class _ChatScreenState extends State<ChatScreen> {
     String slotId,
     BriefFact fact,
   ) {
-    if (plan == null || plan.nodes.isEmpty) return null;
-    try {
-      if (slotId == DesignBrief.routing &&
-          fact.value.isNotEmpty &&
-          plan.routing.toLowerCase() != fact.value) {
-        return PlannerMemoryService.apply(
-          plan,
-          rules: const [],
-          preferences: {'routing': fact.value},
-        );
-      }
-      if (slotId == DesignBrief.scale) {
-        final wanted = int.tryParse(fact.value) ?? 0;
-        final pcs = plan.nodes.where((n) => n.type == 'pc').length;
-        if (wanted <= 0 || wanted <= pcs) return null;
-        final briefText = 'add $wanted pcs';
-        final outcome = NetworkIntent.followUp(
-          previous: plan,
-          previousBrief: _lastBrief,
-          brief: briefText,
-          parsed: NetworkIntent.parseSimple('clarification', briefText),
-          project: plan.projectName,
-        );
-        return outcome.plan.nodes.length > plan.nodes.length
-            ? outcome.plan
-            : null;
-      }
-    } catch (_) {
-      return null;
+    return ClarificationService.reconcilePlanWithFact(
+      plan: plan,
+      questionId: slotId,
+      fact: fact,
+      previousBrief: _lastBrief,
+    );
+  }
+
+  void _setPendingQuestionIds(List<String> ids, {NetworkIntent? plan}) {
+    final activePlan = plan ?? _lastIntent;
+    _state.setPendingQuestions([
+      for (final id in ids.toSet())
+        PendingQuestionContext(
+          questionId: id,
+          project: _conversation,
+          baseRevision: activePlan?.revision ?? '',
+          property: id,
+        ),
+    ]);
+  }
+
+  /// Older session rows stored IDs only. Bind those to the live conversation
+  /// and revision the first time the pending question is used or saved.
+  void _bindLegacyPendingQuestionContexts() {
+    if (_state.pendingQuestionIds.isEmpty) return;
+    final existing = {
+      for (final context in _state.pendingQuestionContexts)
+        context.questionId: context,
+    };
+    final contexts = <PendingQuestionContext>[];
+    for (final id in _state.pendingQuestionIds) {
+      final context = existing[id];
+      contexts.add(
+        PendingQuestionContext(
+          questionId: id,
+          project: context?.project.isNotEmpty == true
+              ? context!.project
+              : _conversation,
+          baseRevision: context?.baseRevision.isNotEmpty == true
+              ? context!.baseRevision
+              : _lastIntent?.revision ?? '',
+          property: context?.property.isNotEmpty == true
+              ? context!.property
+              : id,
+        ),
+      );
     }
-    return null;
+    _state.setPendingQuestions(contexts);
+  }
+
+  bool _hasStalePendingQuestionContext() {
+    final revision = _lastIntent?.revision ?? '';
+    return _state.pendingQuestionContexts.any((context) {
+      if (!_state.pendingQuestionIds.contains(context.questionId)) return false;
+      if (context.project.isNotEmpty && context.project != _conversation) {
+        return true;
+      }
+      return context.baseRevision.isNotEmpty &&
+          context.baseRevision != revision;
+    });
+  }
+
+  Future<void> _rejectStalePendingAnswer() async {
+    final revision = _lastIntent?.revision ?? '';
+    final stale = _state.pendingQuestionContexts.firstWhere(
+      (context) =>
+          (_state.pendingQuestionIds.contains(context.questionId) &&
+              context.project.isNotEmpty &&
+              context.project != _conversation) ||
+          (_state.pendingQuestionIds.contains(context.questionId) &&
+              context.baseRevision.isNotEmpty &&
+              context.baseRevision != revision),
+      orElse: () => const PendingQuestionContext(questionId: 'unknown'),
+    );
+    final nextState = SessionState.decode(_state.encode())
+      ..setPendingQuestions(const []);
+    final store = _memory;
+    if (store != null && store.ready) {
+      try {
+        await store.setSessionState(_conversation, nextState.encode());
+      } catch (_) {
+        _appendSystem(
+          'I did not apply that answer because the open question belongs to '
+          'an older project or plan. I could not save the updated conversation; '
+          'the current plan is unchanged. Reopen the current project and '
+          'restate the change.',
+        );
+        return;
+      }
+    }
+    _state = nextState;
+    final oldProject = stale.project.isEmpty
+        ? 'an earlier project'
+        : stale.project;
+    final oldRevision = stale.baseRevision.isEmpty
+        ? 'an unknown revision'
+        : stale.baseRevision;
+    final currentProject = _conversation;
+    final currentRevision = revision.isEmpty ? 'unknown' : revision;
+    final turn = ChatMessage(
+      role: 'model',
+      text:
+          'I did not apply that answer. The open question belonged to '
+          '$oldProject at plan revision $oldRevision; the current conversation '
+          'is $currentProject at revision $currentRevision. The current plan '
+          'is unchanged. Please restate the change for this project.',
+      createdAt: DateTime.now().toIso8601String(),
+      source: _aiStatus.source,
+    );
+    if (!mounted) return;
+    setState(() {
+      _messages = [..._messages, turn];
+      _quickReplies = const [];
+      _status = '';
+    });
+    _jumpToEnd();
+    if (store != null && store.ready) {
+      try {
+        await store.logChat(turn, conversation: _conversation);
+      } catch (_) {}
+    }
+    await _refreshConversations();
   }
 
   /// Try to resolve the pending clarifications against this message. First
   /// one that resolves wins; null when the message answers none of them.
-  Future<({ClarificationQuestion question, BriefFact fact, String raw})?>
-      _resolvePendingClarification(String text) async {
+  Future<List<({ClarificationQuestion question, BriefFact fact, String raw})>>
+  _resolvePendingClarification(String text) async {
+    final questions = <ClarificationQuestion>[];
     for (final id in _state.pendingQuestionIds) {
       final q = ClarificationService.questionById(id);
       if (q == null) continue;
-      final fact = ClarificationService.resolveAnswer(q, text);
-      if (fact == null) continue;
-      return (question: q, fact: fact, raw: text.trim());
+      questions.add(q);
     }
-    return null;
+    final facts = ClarificationService.resolveAnswers(
+      questions: questions,
+      answerText: text,
+    );
+    return [
+      for (final question in questions)
+        if (facts[question.id] case final fact?)
+          (question: question, fact: fact, raw: text.trim()),
+    ];
   }
 
-  /// Apply an answered clarification: into the brief as a user decision,
-  /// and into the clarification memory keyed to this environment - so the
-  /// same person is never asked the same question twice - then answer with
-  /// the ack (and the next question, or the ready note).
-  Future<void> _applyClarificationAnswer(
-    ({ClarificationQuestion question, BriefFact fact, String raw}) answered,
+  /// Apply clear clarification answers together and retain unsupported ones.
+  Future<void> _applyClarificationAnswers(
+    List<({ClarificationQuestion question, BriefFact fact, String raw})>
+    answers,
   ) async {
+    final currentConversation = _conversation;
+    final basePlan = _lastIntent;
+    final baseState = _state;
     final profile = await _loadEnvironmentProfile();
-    _brief = _brief.withFact(
-      answered.question.id,
-      BriefFact(
-        value: answered.fact.value,
-        display: answered.fact.display,
-        source: 'your answer',
-        origin: BriefSource.user,
-      ),
-    );
-    _state.briefJson = jsonEncode(_brief.toJson());
-    _state.pendingQuestionIds = const [];
-    // The answer is a plan decision where the plan can carry it, not just a
-    // card: "OSPF" changes the lab's routing; "40" grows its PC count.
-    final reconciled = _reconcilePlanWithFact(
-      _lastIntent,
-      answered.question.id,
-      answered.fact,
-    );
-    if (reconciled != null) {
-      _lastIntent = reconciled;
-      _state.withIntentJson(
-        jsonEncode(reconciled.toJson(includeSecrets: false)),
-      );
+    if (!mounted ||
+        _conversation != currentConversation ||
+        !identical(_lastIntent, basePlan) ||
+        !identical(_state, baseState)) {
+      return;
     }
-    final mem = _memory;
-    if (mem != null && mem.ready) {
-      try {
-        await mem.rememberClarification(
-          answered.question.id,
-          answered.raw,
-          venue: profile?.venue ?? '',
-          scale: profile?.scale ?? 0,
+    var candidatePlan = _lastIntent;
+    var candidateBrief = _brief;
+    final applied =
+        <({ClarificationQuestion question, BriefFact fact, String raw})>[];
+    final unresolved = <ClarificationQuestion>[];
+
+    for (final answer in answers) {
+      final reconciled = ClarificationService.reconcilePlanWithFact(
+        plan: candidatePlan,
+        questionId: answer.question.id,
+        fact: answer.fact,
+        previousBrief: _lastBrief,
+      );
+      if (reconciled == null) {
+        unresolved.add(answer.question);
+        continue;
+      }
+      candidatePlan = reconciled;
+      candidateBrief = candidateBrief.withFact(
+        answer.question.id,
+        BriefFact(
+          value: answer.fact.value,
+          display: answer.fact.display,
+          source: 'your answer',
+          origin: BriefSource.user,
+          quantityKind: answer.fact.quantityKind,
+        ),
+      );
+      applied.add(answer);
+    }
+    if (unresolved.isNotEmpty) {
+      final openQuestion = unresolved
+          .map((question) => question.question)
+          .join(' ');
+      await _appendOfflineAnswer(
+        'I could not safely apply every answer in that message because the '
+        'plan cannot represent: $openQuestion No answers from that message '
+        'were committed. The saved plan and brief are unchanged; the question '
+        'is still open. Please choose a supported option or describe another '
+        'way to model it.',
+      );
+      return;
+    }
+    if (applied.isEmpty) return;
+
+    final clarifying = ClarificationService.neededFor(
+      brief: candidateBrief,
+      plan: candidatePlan,
+      profile: profile,
+      rememberedQuestionIds: const {},
+      instruction: _lastBrief,
+    );
+    final pendingIds =
+        <String>{
+          ..._state.pendingQuestionIds,
+          for (final question in unresolved) question.id,
+          ...clarifying.map((question) => question.id),
+        }..removeWhere(
+          (id) =>
+              applied.any((answer) => answer.question.id == id) &&
+              !unresolved.any((question) => question.id == id) &&
+              !clarifying.any((question) => question.id == id),
         );
-      } catch (_) {}
-    }
-    // What is still open after this answer - remembered answers may fill
-    // the rest, in which case the brief is simply ready.
-    final clarifying = await _clarificationsFor(
-      _lastIntent ?? NetworkIntent(projectName: 'offline-chat'),
-      profile,
-    );
-    _state.pendingQuestionIds = [for (final q in clarifying) q.id];
-    final ready = _brief.ready;
-    final b = StringBuffer()
-      ..writeln(
-        '**Got it** - ${DesignBriefService.labelFor(answered.question.id)}: '
-        '${answered.fact.display}.',
+
+    final lastUser = _messages.where((message) => message.isUser).lastOrNull;
+    final turnId =
+        '$currentConversation-clarification-${DateTime.now().microsecondsSinceEpoch}';
+    final sourceText = answers.first.raw;
+    final answerRequirements = <Requirement>[];
+    for (final answer in applied) {
+      final property = answer.question.id == DesignBrief.routing
+          ? 'routing'
+          : answer.question.id == DesignBrief.scale
+          ? (answer.fact.quantityKind == QuantityKind.userLoad
+                ? 'user_load'
+                : 'device_count')
+          : answer.question.id == DesignBrief.segmentation
+          ? 'segmentation'
+          : answer.question.id;
+      final count = int.tryParse(answer.fact.value);
+      answerRequirements.add(
+        Requirement(
+          id: '$turnId-${answer.question.id}',
+          subject: property == 'device_count' ? 'pc' : 'network',
+          property: property,
+          value: property == 'device_count' || property == 'user_load'
+              ? count ?? answer.fact.value
+              : answer.fact.value,
+          scope: RequirementScope.project(currentConversation),
+          origin: RequirementOrigin.currentExplicit,
+          strength: RequirementStrength.explicit,
+          sourceTurnId: turnId,
+          sourceSpans: [
+            SourceSpan.fromText(
+              messageId: turnId,
+              originalText: sourceText,
+              start: 0,
+              end: sourceText.length,
+            ),
+          ],
+          quantityRole: property == 'device_count'
+              ? QuantityRole.total
+              : property == 'user_load'
+              ? QuantityRole.userLoad
+              : QuantityRole.unspecified,
+        ),
       );
-    if (clarifying.isNotEmpty) {
+    }
+    final mergedRequirements = RequirementMerger.merge([
+      for (final requirement in _currentRequirements)
+        requirement.origin == RequirementOrigin.currentExplicit
+            ? requirement.copyWith(origin: RequirementOrigin.establishedProject)
+            : requirement,
+      ...answerRequirements,
+    ]);
+    if (mergedRequirements.conflicts.isNotEmpty) {
+      _appendSystem(
+        'These answers conflict with an established requirement. The previous plan was kept; restate which constraint should change.',
+      );
+      return;
+    }
+    final interpretation = RequestInterpretation(
+      turnId: turnId,
+      conversationId: currentConversation,
+      projectId: currentConversation,
+      basePlanRevision: basePlan?.revision ?? '',
+      mode: RequestMode.clarify,
+      mutationPolicy: MutationPolicy.commitIfValid,
+      requirements: mergedRequirements.requirements,
+      responsePreferences: ResponsePreferenceReader.read(sourceText),
+      pendingQuestions: [
+        for (final id in pendingIds)
+          PendingRequestQuestion(
+            id: '$turnId-pending-$id',
+            targetKind: PendingQuestionTargetKind.issue,
+            targetId: id,
+            prompt: ClarificationService.questionById(id)?.question ?? id,
+          ),
+      ],
+    );
+    final answerOutcome = RequestOutcome(
+      interpretation: interpretation,
+      candidatePlan: candidatePlan,
+      disposition: RequestDisposition.commit,
+      coverage: CoverageChecker.check(
+        plan: candidatePlan,
+        requirements: mergedRequirements.requirements,
+        target: _target,
+        base: basePlan,
+      ),
+      changeSet: basePlan == null || candidatePlan == null
+          ? null
+          : PlanChangeSet(
+              projectId: currentConversation,
+              baseRevision: basePlan.revision,
+              candidateRevision: candidatePlan.revision,
+              oldValues: {'plan': basePlan.toJson(includeSecrets: false)},
+              newValues: {'plan': candidatePlan.toJson(includeSecrets: false)},
+            ),
+    );
+    final nextState = SessionState.decode(_state.encode())
+      ..briefJson = jsonEncode(candidateBrief.toJson())
+      ..lastBrief = _lastBrief
+      ..requestOutcomeJson = jsonEncode(answerOutcome.toJson())
+      ..requestOutcomeTurnCreatedAt = lastUser?.createdAt ?? '';
+    nextState.setPendingQuestions([
+      for (final id in pendingIds)
+        PendingQuestionContext(
+          questionId: id,
+          project: _conversation,
+          baseRevision: candidatePlan?.revision ?? '',
+          property: id,
+        ),
+    ]);
+    if (candidatePlan != null) {
+      nextState.intentJson = jsonEncode(
+        candidatePlan.toJson(includeSecrets: false),
+      );
+    }
+    final store = _memory;
+    if (store != null && store.ready) {
+      try {
+        await store.setSessionState(_conversation, nextState.encode());
+      } catch (_) {
+        _appendSystem(
+          'I understood the answer, but could not save it. The previous '
+          'plan is still in place; retry after the local memory store is '
+          'available.',
+        );
+        return;
+      }
+    }
+
+    if (!mounted ||
+        _conversation != currentConversation ||
+        !identical(_lastIntent, basePlan) ||
+        !identical(_state, baseState)) {
+      return;
+    }
+    _brief = candidateBrief;
+    _lastIntent = candidatePlan;
+    _state = nextState;
+    final ready = BuildReadiness.evaluate(
+      plan: candidatePlan,
+      target: _target,
+      offlineBuild: true,
+      requirements: mergedRequirements.requirements,
+      interpretation: interpretation,
+    ).canBuild;
+    final b = StringBuffer()
+      ..writeln('**Got it**:')
+      ..writeln(
+        applied
+            .map(
+              (answer) =>
+                  '- ${DesignBriefService.labelFor(answer.question.id)}: '
+                  '${answer.fact.display}',
+            )
+            .join('\n'),
+      );
+    final loadAnswers = applied
+        .where(
+          (answer) =>
+              answer.question.id == DesignBrief.scale &&
+              answer.fact.quantityKind == QuantityKind.userLoad,
+        )
+        .toList();
+    if (loadAnswers.isNotEmpty) {
+      final loadAnswer = loadAnswers.first;
+      final endUserDevices = candidatePlan!.nodes
+          .where(
+            (node) => const {
+              'pc',
+              'laptop',
+              'tablet',
+              'phone',
+            }.contains(node.type.toLowerCase()),
+          )
+          .length;
+      b.writeln(
+        'I recorded this as user load, not a request to add PCs. The existing '
+        'physical device inventory is unchanged.',
+      );
+      b.writeln(
+        'The plan has $endUserDevices end-user devices. I have not verified '
+        'capacity for ${loadAnswer.fact.value} users or assumed one device '
+        'per person. Should I keep this inventory fixed or resize it?',
+      );
+    }
+    if (unresolved.isNotEmpty) {
       b
         ..writeln()
         ..writeln(
-          'Still open: ${clarifying.map((q) => q.question).join(' ')}',
+          'I could not safely apply: '
+          '${unresolved.map((question) => question.question).join(' ')}',
         );
+    }
+    if (clarifying.isNotEmpty) {
+      b
+        ..writeln()
+        ..writeln('Still open: ${clarifying.map((q) => q.question).join(' ')}');
     } else {
-      // Ready, or the gaps that remain have no question (the planner's safe
-      // defaults cover them, and the brief card shows which).
       b
         ..writeln()
         ..writeln(
@@ -7530,6 +11711,13 @@ class _ChatScreenState extends State<ChatScreen> {
                     '.pkt" when you want the file.',
         );
     }
+    if (store == null || !store.ready) {
+      b
+        ..writeln()
+        ..writeln(
+          'This answer is only in the current session; it was not saved.',
+        );
+    }
     final turn = ChatMessage(
       role: 'model',
       text: b.toString().trim(),
@@ -7540,19 +11728,21 @@ class _ChatScreenState extends State<ChatScreen> {
     if (!mounted) return;
     setState(() {
       _messages = [..._messages, turn];
-      _quickReplies = clarifying.isEmpty
+      final pendingQuestions = pendingIds
+          .map(ClarificationService.questionById)
+          .whereType<ClarificationQuestion>()
+          .toList();
+      _quickReplies = pendingQuestions.isEmpty
           ? ['Build the .pkt']
           : [
-              for (final q in clarifying) ...q.quickReplies,
+              for (final q in pendingQuestions) ...q.quickReplies,
               'Just build it with defaults',
             ];
     });
     _jumpToEnd();
-    final store = _memory;
     if (store != null && store.ready) {
       try {
         await store.logChat(turn, conversation: _conversation);
-        await store.setSessionState(_conversation, _state.encode());
       } catch (_) {}
     }
     await _refreshConversations();
@@ -7575,7 +11765,13 @@ class _ChatScreenState extends State<ChatScreen> {
   ChatAction _briefCardFor(DesignBrief brief) => ChatAction(
     kind: 'brief_card',
     summary: 'Design brief',
-    payload: {'brief': brief.toJson()},
+    // The card's own status line needs the size it is judging: "enough to
+    // build" next to a 50-device refusal was two answers disagreeing on one
+    // screen. The count rides with the card so it cannot go stale with it.
+    payload: {
+      'brief': brief.toJson(),
+      if (_lastIntent != null) 'devices': _lastIntent!.nodes.length,
+    },
   );
 
   /// Decode a persisted brief card payload; a card that will not decode
@@ -7604,7 +11800,11 @@ class _ChatScreenState extends State<ChatScreen> {
       'recommendation': advice.recommendation,
       'options': [
         for (final o in advice.options)
-          {'label': o.label, 'chooseWhen': o.chooseWhen, 'tradeOff': o.tradeOff},
+          {
+            'label': o.label,
+            'chooseWhen': o.chooseWhen,
+            'tradeOff': o.tradeOff,
+          },
       ],
       'reasons': advice.reasons,
       'nextStep': advice.nextStep,
@@ -7616,7 +11816,8 @@ class _ChatScreenState extends State<ChatScreen> {
   /// Store the answer as a rule the planner reads. The value of a correction
   /// is that it changes the next plan, not just this conversation - which is
   /// what the memory already does, so this writes there.
-  Future<void> _rememberFromMessage(ChatMessage message) async {    final mem = _memory;
+  Future<void> _rememberFromMessage(ChatMessage message) async {
+    final mem = _memory;
     if (mem == null || !mem.ready) {
       _appendSystem(
         'Memory is not available in this session, so the rule was not saved.',
@@ -7625,7 +11826,7 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     final text = await showDialog<String>(
       context: context,
-      builder: (dialogContext) => _RuleDialog(initial: message.text),
+      builder: (dialogContext) => RuleDialog(initial: message.text),
     );
     if (text == null || text.trim().isEmpty) return;
     try {
@@ -7634,6 +11835,38 @@ class _ChatScreenState extends State<ChatScreen> {
     } catch (e) {
       _appendSystem('Could not save that rule: $e');
     }
+  }
+
+  /// Style feedback from a message's menu. It is stored in the same local
+  /// preferences table as every other lesson, so the next turn - with or
+  /// without a model - reads the same choice. The snackbar offers to redo the
+  /// answer the user just judged, which is the whole point of asking.
+  Future<void> _setVoicePreference(
+    String key,
+    String value,
+    String confirmation,
+  ) async {
+    final mem = _memory;
+    if (mem == null || !mem.ready) {
+      _appendSystem(
+        'I can\'t remember a style choice in this session. Say it in the '
+        'message instead - for example "keep it short" or "less formal".',
+      );
+      return;
+    }
+    try {
+      await mem.setPref(key, value);
+    } catch (e) {
+      _appendSystem('Could not save that style: $e');
+      return;
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(confirmation),
+        action: SnackBarAction(label: 'Answer again', onPressed: _regenerate),
+      ),
+    );
   }
 
   Widget _thumbnail(ChatImage image) {
@@ -7699,10 +11932,9 @@ class _ChatScreenState extends State<ChatScreen> {
   /// "Plan this" runs by sending a turn, not by executing a payload.
   void _markActionExecuted(int messageIndex, int actionIndex) {
     final message = _messages[messageIndex];
-    final updated = message.copyWith(executed: [
-      ...message.executed,
-      actionIndex.toString(),
-    ]);
+    final updated = message.copyWith(
+      executed: [...message.executed, actionIndex.toString()],
+    );
     setState(() {
       _messages = [..._messages];
       _messages[messageIndex] = updated;
@@ -7725,9 +11957,23 @@ class _ChatScreenState extends State<ChatScreen> {
         ? AppPalette.warning(scheme)
         : scheme.primary;
     // A build card whose plan still carries blocking findings - or whose plan
-    // version is no longer the standing one - is withheld here, next to the
+    // or drawing version is no longer standing - is withheld here, next to the
     // reason, instead of failing only after the click.
     final blockReason = _buildBlockReason(action);
+    final actionRevision = (action.payload['revision'] ?? '').toString();
+    final actionBuildRevision = (action.payload['buildRevision'] ?? '')
+        .toString();
+    final expiredBuildCard =
+        action.kind == 'pkt_generate' &&
+        (_lastIntent == null ||
+            actionRevision != _lastIntent!.revision ||
+            actionBuildRevision != _lastIntent!.buildRevision);
+    final chooseDesignFirst =
+        !expiredBuildCard &&
+        action.kind == 'pkt_generate' &&
+        _lastIntent != null &&
+        _lastIntent!.nodes.isNotEmpty &&
+        !_hasChosenNetworkDesign(_lastIntent);
     return Container(
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
@@ -7758,13 +12004,50 @@ class _ChatScreenState extends State<ChatScreen> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  action.label,
+                  expiredBuildCard
+                      ? 'Expired build card'
+                      : chooseDesignFirst
+                      ? 'Choose network design'
+                      : action.label,
                   style: const TextStyle(fontSize: 13, height: 1.35),
                 ),
               ),
             ],
           ),
-          if (action.touchesPacketTracer)
+          if (expiredBuildCard)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, left: 26),
+              child: Text(
+                actionRevision == _lastIntent?.revision
+                    ? 'This card was written for plan rev $actionRevision, '
+                          'but the drawing has changed since. Ask me to build '
+                          'the current plan for a fresh card.'
+                    : 'This card was written for plan rev '
+                          '${actionRevision.isEmpty ? 'unknown' : actionRevision}'
+                          '; the plan is now rev '
+                          '${_lastIntent?.revision ?? 'unknown'}. Ask me to '
+                          'build the current plan for a fresh card.',
+                style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+              ),
+            )
+          else if (chooseDesignFirst)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, left: 26),
+              child: Text(
+                'Preview the drawings and choose one for this network.',
+                style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+              ),
+            )
+          else if (action.kind == 'pkt_fix')
+            Padding(
+              padding: const EdgeInsets.only(top: 4, left: 26),
+              child: Text(
+                'Creates a separate encrypted .pkt copy offline. Your original '
+                'file is unchanged, and Packet Tracer is not opened.',
+                style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+              ),
+            )
+          else if (action.touchesPacketTracer)
             Padding(
               padding: const EdgeInsets.only(top: 4, left: 26),
               child: Text(
@@ -7776,8 +12059,16 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
               ),
             ),
-          _actionPayload(action),
-          if (blockReason != null)
+          if (!chooseDesignFirst) _actionPayload(action),
+          // Per-finding fix rows: each blocking finding that maps to a
+          // deterministic repair gets its own "Apply this fix" button, so a
+          // user can act on one finding at a time and SEE which change each
+          // tap makes, instead of the wholesale repair being the only lever.
+          if (action.kind == 'pkt_generate' &&
+              blockReason != null &&
+              !chooseDesignFirst)
+            _findingFixRows(action, messageIndex, actionIndex),
+          if (blockReason != null && !chooseDesignFirst)
             Padding(
               padding: const EdgeInsets.only(top: 6, left: 26),
               child: Text(
@@ -7854,8 +12145,41 @@ class _ChatScreenState extends State<ChatScreen> {
                     // nothing and the same button came back - and the choice
                     // it suggested had no wording in the parser to make it.
                     // A repair that repairs nothing is a lie of a button.
-                    if (action.kind == 'pkt_generate' &&
+                    if (expiredBuildCard)
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.block_outlined,
+                            size: 18,
+                            color: AppPalette.danger(scheme),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            'Expired',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AppPalette.danger(scheme),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      )
+                    else if (chooseDesignFirst)
+                      FilledButton.icon(
+                        onPressed: _busy
+                            ? null
+                            : () async {
+                                await _chooseNetworkDesignOnly();
+                              },
+                        icon: const Icon(
+                          Icons.dashboard_customize_outlined,
+                          size: 18,
+                        ),
+                        label: const Text('Choose network design'),
+                      )
+                    else if (action.kind == 'pkt_generate' &&
                         blockReason != null &&
+                        !expiredBuildCard &&
                         _repairWouldHelp())
                       FilledButton.tonal(
                         onPressed: _busy
@@ -7864,16 +12188,19 @@ class _ChatScreenState extends State<ChatScreen> {
                         child: const Text('Fix the plan'),
                       )
                     else if (action.kind == 'pkt_generate' &&
-                        blockReason != null)
+                        blockReason != null &&
+                        !expiredBuildCard)
                       // Blocked, and not by anything the repair can clear: say
                       // what the finding needs instead of offering a button
                       // that would not move it.
                       FilledButton.tonal(
                         onPressed: _busy
                             ? null
-                            : () => _sendQuickReply('what do I need to change '
-                                  'to fix the plan?'),
-                        child: const Text('What should I change?'),
+                            : () => _sendQuickReply(
+                                'what do I need to change '
+                                'to fix the plan?',
+                              ),
+                        child: const Text('Show what blocks it'),
                       )
                     else
                       FilledButton(
@@ -7883,6 +12210,8 @@ class _ChatScreenState extends State<ChatScreen> {
                         child: Text(
                           action.kind == 'pkt_generate'
                               ? 'Build .pkt'
+                              : action.kind == 'pkt_fix'
+                              ? 'Create fixed copy'
                               : 'Approve',
                         ),
                       ),
@@ -7932,6 +12261,35 @@ class _ChatScreenState extends State<ChatScreen> {
   /// commands with: the entire value of the gate is that a person reads what
   /// will be typed *before* it is typed. Hiding the payload behind an approve
   /// button would make this card a rubber stamp.
+  /// Per-finding fix rows on a blocked build card: each blocking finding
+  /// that maps to a deterministic repair gets its own "Apply this fix"
+  /// button. The tap sends 'apply fix: kind', which runs ONLY that repair
+  /// pass and answers with a fresh card - one finding, one visible change,
+  /// none of the other repairs dragged along.
+  ///
+  /// A long brief blocks the build with a dozen findings, each two lines of
+  /// message plus an "Alternatives:" tail - a wall of boxes. The rows are
+  /// deduplicated, collapsed to three with the alternatives tail hidden, and
+  /// the rest sit behind a "Show N more findings" toggle.
+  Widget _findingFixRows(ChatAction action, int messageIndex, int actionIndex) {
+    final findings = (action.payload['findings'] as List?) ?? const [];
+    final entries = <MapEntry<String, String>>[];
+    final seen = <String>{};
+    for (final entry in findings) {
+      if (entry is! Map) continue;
+      final message = (entry['message'] ?? '').toString();
+      final fixKind = (entry['fixKind'] ?? '').toString();
+      if (message.isEmpty || !seen.add(message)) continue;
+      entries.add(MapEntry(message, fixKind));
+    }
+    if (entries.isEmpty) return const SizedBox.shrink();
+    return _FindingFixRows(
+      entries: entries,
+      busy: _busy,
+      onFix: _busy ? null : (fixKind) => _sendQuickReply('apply fix: $fixKind'),
+    );
+  }
+
   Widget _actionPayload(ChatAction action) {
     final lines = <String>[];
     switch (action.kind) {
@@ -7971,20 +12329,26 @@ class _ChatScreenState extends State<ChatScreen> {
         lines.add((action.payload['project'] ?? '').toString());
         break;
       case 'pkt_fix':
-        final path = (action.payload['path'] ?? '').toString().trim();
-        if (path.isNotEmpty) lines.add('file: $path');
-        final device = (action.payload['device'] ?? '').toString().trim();
-        if (device.isNotEmpty) lines.add('device: $device');
-        final finding = (action.payload['finding'] ?? '').toString().trim();
-        if (finding.isNotEmpty) lines.add('finding: $finding');
-        final cli = action.payload['fix_cli'];
-        if (cli is List) {
-          for (final command in cli) {
+        final fixes = (action.payload['fixes'] as List?)
+            ?.whereType<Map>()
+            .toList();
+        if (fixes != null && fixes.isNotEmpty) {
+          for (final raw in fixes) {
+            final fix = Map<String, dynamic>.from(raw);
+            lines.add('${fix['device'] ?? 'Device'}:');
+            for (final command in (fix['fix_cli'] as List?) ?? const []) {
+              final c = command.toString().trim();
+              if (c.isNotEmpty) lines.add('  $c');
+            }
+          }
+        } else {
+          final device = (action.payload['device'] ?? '').toString().trim();
+          if (device.isNotEmpty) lines.add('$device:');
+          for (final command
+              in (action.payload['fix_cli'] as List?) ?? const []) {
             final c = command.toString().trim();
             if (c.isNotEmpty) lines.add('  $c');
           }
-        } else if (cli != null && cli.toString().trim().isNotEmpty) {
-          lines.add('  ${cli.toString().trim()}');
         }
         break;
       case 'pkt_undo':
@@ -8028,11 +12392,16 @@ class _ChatScreenState extends State<ChatScreen> {
         // become - a card for 17 devices could read "2 device(s), 0 link(s)".
         final plan = _lastIntent;
         final stamped = (action.payload['revision'] ?? '').toString();
+        final stampedBuildRevision = (action.payload['buildRevision'] ?? '')
+            .toString();
         final name = (action.payload['project'] ?? '').toString().trim();
         final devices = (action.payload['devices'] as num?)?.toInt();
         final links = (action.payload['links'] as num?)?.toInt();
         final stale =
-            plan != null && stamped.isNotEmpty && stamped != plan.revision;
+            plan != null &&
+            ((stamped.isNotEmpty && stamped != plan.revision) ||
+                stampedBuildRevision.isEmpty ||
+                stampedBuildRevision != plan.buildRevision);
         // A card that carries no counts describes no plan. Saying "0 device(s)"
         // would be a guess, and quietly substituting the live plan is the bug
         // this whole path exists to prevent, so it is named as unstamped.
@@ -8042,8 +12411,7 @@ class _ChatScreenState extends State<ChatScreen> {
             'This build card never recorded which plan it was written for, so '
             'it is not buildable and no device or link count is claimed. '
             'Ask me to build the current plan'
-            '${plan == null ? '' : ' (${plan.nodes.length} device(s), '
-                      '${plan.links.length} link(s), rev ${plan.revision})'}.',
+            '${plan == null ? '' : ' (${HumanLanguage.list([HumanLanguage.count(plan.nodes.length, 'device'), HumanLanguage.count(plan.links.length, 'link')])}, rev ${plan.revision})'}.',
           );
           break;
         }
@@ -8052,30 +12420,42 @@ class _ChatScreenState extends State<ChatScreen> {
             : (plan?.projectName.trim() ?? '');
         lines.add(
           'Build "$shownName" from the plan this card was written for: '
-          '$devices device(s), $links link(s), target $_target'
-          '${stamped.isEmpty ? '' : ', rev $stamped'}.',
+          '${HumanLanguage.list([HumanLanguage.count(devices, 'device'), HumanLanguage.count(links, 'link')])}, target $_target'
+          '${stamped.isEmpty ? '' : ', rev $stamped'}. '
+          'The file this writes is a Packet Tracer .pkt; the target is the '
+          'compatibility reference the build checks against.',
         );
         if ((action.payload['mode'] ?? '') == 'new') {
           lines.add('A new file is written; the one already on disk is kept.');
         }
         if (stale) {
-          lines.add(
-            'The plan has since changed (now rev ${plan.revision}: '
-            '${plan.nodes.length} device(s), ${plan.links.length} link(s)). '
-            'Build the current plan instead of this card.',
-          );
+          if (stamped.isNotEmpty && stamped == plan.revision) {
+            lines.add(
+              'The drawing or device positions have since changed. Build '
+              'the current plan instead of this card.',
+            );
+          } else {
+            lines.add(
+              'The plan has since changed (now rev ${plan.revision}: '
+              '${HumanLanguage.list([HumanLanguage.count(plan.nodes.length, 'device'), HumanLanguage.count(plan.links.length, 'link')])}). Build the current plan instead of this card.',
+            );
+          }
           break;
         }
         // The findings that would be baked into THIS file, so the count on
         // the card and the reason the button is withheld are the same thing.
         final findings = _blockingFindings(plan);
         if (findings.isNotEmpty) {
-          lines.add('Not buildable yet - ${findings.length} finding(s):');
+          lines.add(
+            'Not buildable yet - ${HumanLanguage.count(findings.length, 'finding')}:',
+          );
           for (final issue in findings.take(6)) {
-            lines.add('  [${issue.severity}] ${issue.message}');
+            lines.add(
+              '  ${HumanLanguage.finding(issue.severity, issue.message)}',
+            );
           }
           if (findings.length > 6) {
-            lines.add('  ... and ${findings.length - 6} more.');
+            lines.add('  ...and ${findings.length - 6} more.');
           }
         }
         break;
@@ -8168,10 +12548,14 @@ class _ChatScreenState extends State<ChatScreen> {
       final library = OnDevicePktBuilder.installSeed(File(path), dir);
       if (!mounted) return;
       setState(() {
-        _seedHint = '${library.devices.length} device template(s): '
+        _seedHint =
+            '${HumanLanguage.count(library.devices.length, 'device template')}: '
             '${(library.kinds.toList()..sort()).join(', ')}';
       });
-      final audit = OnDevicePktBuilder.audit(File(path).readAsBytesSync());
+      final audit = await OnDevicePktBuilder.auditInBackground(
+        await File(path).readAsBytes(),
+      );
+      if (!mounted) return;
       _appendSystem(
         '**Seed imported.** I can now build '
         '${audit.kinds.toList()..sort()}\n\n'
@@ -8277,10 +12661,7 @@ class _ChatScreenState extends State<ChatScreen> {
     );
     try {
       await SharePlus.instance.share(
-        ShareParams(
-          text: text,
-          title: 'NetBuilder chat - $_conversation',
-        ),
+        ShareParams(text: text, title: 'NetBuilder chat - $_conversation'),
       );
     } catch (e) {
       _appendSystem('Could not open the share sheet: $e');
@@ -8331,7 +12712,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     '${_thousands(plan.tokensUsed)} of '
                     '${_thousands(plan.windowTokens)} tokens used'
                     '${plan.summarized ? ' · ${plan.turnsSummarized} earlier '
-                        'turn(s) summarized' : ''}.',
+                              '${plan.turnsSummarized == 1 ? 'turn' : 'turns'} summarized' : ''}.',
                     style: theme.textTheme.bodySmall,
                   ),
                 ),
@@ -8398,669 +12779,82 @@ class _ChatScreenState extends State<ChatScreen> {
     return b.toString();
   }
 
+  /// The network this conversation is standing on, in one quiet line above
+  /// the box: "Following: 2 routers · 4 switches · 10 PCs".
+  String _standingLabLine() {
+    final plan = _lastIntent;
+    if (plan == null || plan.nodes.isEmpty) return '';
+    final counts = <String, int>{};
+    for (final node in plan.nodes) {
+      counts.update(node.type, (value) => value + 1, ifAbsent: () => 1);
+    }
+    const order = <String>[
+      'router',
+      'wireless-router',
+      'switch',
+      'wireless',
+      'firewall',
+      'server',
+      'pc',
+      'laptop',
+      'tablet',
+      'phone',
+      'printer',
+    ];
+    const labels = <String, String>{
+      'router': 'router',
+      'wireless-router': 'wireless router',
+      'switch': 'switch',
+      'wireless': 'AP',
+      'firewall': 'firewall',
+      'server': 'server',
+      'pc': 'PC',
+      'laptop': 'laptop',
+      'tablet': 'tablet',
+      'phone': 'phone',
+      'printer': 'printer',
+    };
+    final parts = <String>[
+      for (final type in order)
+        if ((counts[type] ?? 0) > 0)
+          HumanLanguage.count(counts[type]!, labels[type]!),
+      for (final entry in counts.entries)
+        if (!labels.containsKey(entry.key))
+          HumanLanguage.count(entry.value, entry.key),
+    ];
+    if (parts.isEmpty) return '';
+    return 'Following: ${parts.join(' · ')}';
+  }
+
   Widget _composer() {
     final scheme = Theme.of(context).colorScheme;
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // The "/" menu: what the app can do, while a command is being
-            // typed. It sits closest to the box because it is about the very
-            // next keystroke.
-            if (_skillMenu.isNotEmpty && !_busy)
-              KeyedSubtree(
-                key: const ValueKey('skill-menu'),
-                child: _skillMenuCard(),
-              ),
-            // A plan question waiting on an answer - the headcount a brief
-            // stated versus the PCs it listed, for one - sits directly above
-            // the box as a short list of options, so it is read and answered
-            // where the next message would be typed.
-            if (_planPrompt != null)
-              KeyedSubtree(
-                key: const ValueKey('plan-prompt'),
-                child: _planPromptCard(_planPrompt!, scheme),
-              ),
-            // The assistant's own suggestions, as one-tap chips: a chat where
-            // the answer is "say \"use ospf\"" should make that a button, not
-            // a typing exercise.
-            if (_skillMenu.isEmpty && _quickReplies.isNotEmpty && !_busy)
-              Padding(
-                key: const ValueKey('quick-replies'),
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    // Each chip is a suggested NEXT MESSAGE, not a label:
-                    // a screen reader hears what tapping it will do.
-                    for (final quick in _quickReplies.take(4))
-                      Semantics(
-                        label: 'Suggested next step: $quick',
-                        button: true,
-                        onTap: () => _sendQuickReply(quick),
-                        child: ExcludeSemantics(
-                          child: ActionChip(
-                            avatar: const Icon(Icons.bolt_outlined, size: 15),
-                            label: Text(
-                              quick,
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                            onPressed: () => _sendQuickReply(quick),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            if (_pending.isNotEmpty)
-              Padding(
-                key: const ValueKey('pending-chips'),
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final image in _pending)
-                      InputChip(
-                        avatar: const Icon(Icons.image_outlined, size: 16),
-                        label: Text(
-                          image.name,
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                        onDeleted: () => setState(
-                          () => _pending = _pending
-                              .where((i) => i.path != image.path)
-                              .toList(),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            // One unified composer capsule - field, attach and send inside a
-            // single rounded surface, the way a modern chat input reads. A
-            // focus ring (a tinted border plus a soft glow) says "I am
-            // listening" the moment the field takes the caret.
-            AnimatedBuilder(
-              animation: _composerFocus,
-              builder: (context, _) {
-                final focused = _composerFocus.hasFocus;
-                return AnimatedContainer(
-                  key: const ValueKey('composer-capsule'),
-                  duration: const Duration(milliseconds: 160),
-                  curve: Curves.easeOut,
-                  padding: const EdgeInsets.fromLTRB(4, 4, 6, 4),
-                  decoration: BoxDecoration(
-                    color: AppPalette.raised(scheme),
-                    borderRadius: BorderRadius.circular(28),
-                    border: Border.all(
-                      color: focused
-                          ? scheme.primary.withValues(alpha: 0.55)
-                          : AppPalette.hairline(scheme),
-                      width: focused ? 1.4 : 1,
-                    ),
-                    boxShadow: focused
-                        ? [
-                            BoxShadow(
-                              color: scheme.primary.withValues(alpha: 0.12),
-                              blurRadius: 16,
-                            ),
-                          ]
-                        : null,
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  // One media picker, the way a chat app has one: every way
-                  // of attaching something lives behind it, and the chat keeps
-                  // its space.
-                  PopupMenuButton<String>(
-                    tooltip: 'Attach',
-                    icon: const Icon(Icons.add_circle_outline),
-                    onSelected: (value) {
-                      if (value == 'image') {
-                        _pickImageFiles();
-                      } else if (value == 'screenshot') {
-                        _attachScreenshot();
-                      } else if (value == 'pkt') {
-                        _pickPkt();
-                      } else if (value == 'paste') {
-                        _pasteText();
-                      }
-                    },
-                    itemBuilder: (context) => const [
-                      PopupMenuItem(
-                        value: 'image',
-                        child: ListTile(
-                          dense: true,
-                          leading: Icon(Icons.add_photo_alternate_outlined),
-                          title: Text('Photo or image file'),
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: 'screenshot',
-                        child: ListTile(
-                          dense: true,
-                          leading: Icon(Icons.photo_library_outlined),
-                          title: Text('Screenshot from the run'),
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: 'pkt',
-                        child: ListTile(
-                          dense: true,
-                          leading: Icon(Icons.router_outlined),
-                          title: Text('Packet Tracer save (.pkt)'),
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: 'paste',
-                        child: ListTile(
-                          dense: true,
-                          leading: Icon(Icons.content_paste),
-                          title: Text('Paste clipboard text'),
-                        ),
-                      ),
-                    ],
-                  ),
-                  Expanded(
-                    // ENTER SENDS, SHIFT+ENTER ADDS A LINE.  A
-                    // CallbackShortcuts sits closer to the field than the
-                    // app-wide text-editing shortcuts, so it wins for a
-                    // bare Enter while Shift+Enter falls through to the
-                    // default newline.  TextInputAction.send also makes an
-                    // on-screen Android keyboard show a Send key.
-                    child: CallbackShortcuts(
-                      bindings: <ShortcutActivator, VoidCallback>{
-                        const SingleActivator(LogicalKeyboardKey.enter): _send,
-                        const SingleActivator(LogicalKeyboardKey.numpadEnter):
-                            _send,
-                      },
-                      child: TextField(
-                        controller: _input,
-                        focusNode: _composerFocus,
-                        // NEVER DISABLED WHILE THE ASSISTANT ANSWERS. The box
-                        // used to lock the moment a turn started, so a thought
-                        // that arrived mid-answer had to be remembered by the
-                        // user instead of written down. A disabled field also
-                        // swallows the caret and the Android keyboard, which
-                        // reads as "the app is broken" rather than "busy".
-                        autofocus: true,
-                        minLines: 1,
-                        maxLines: 6,
-                        textInputAction: TextInputAction.send,
-                        decoration: InputDecoration(
-                          // labelText gives the field a real accessible
-                          // name; the hint teaches the shortcuts.
-                          labelText: 'Message',
-                          hintText:
-                              'Ask a question, or describe what to do '
-                              '(Enter sends - Shift+Enter = new line)',
-                          // The capsule IS the field's surface: the fill and
-                          // outline are removed so the input melts into it.
-                          filled: false,
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                        ),
-                        onSubmitted: (_) => _send(),
-                      ),
-                    ),
-                  ),
-                  // Everything else the app can do, labelled, in one sheet.
-                  IconButton(
-                    tooltip: 'Tools: run, capture, and integrations',
-                    icon: const Icon(Icons.tune),
-                    onPressed: _busy ? null : _openTools,
-                  ),
-                  const SizedBox(width: 2),
-                  // The send button answers the composer: an empty box gets
-                  // a quiet button, a written message gets the filled,
-                  // glowing one. Driven by the controller, so only the
-                  // button rebuilds on each keystroke - never the
-                  // transcript.
-                  ValueListenableBuilder<TextEditingValue>(
-                    valueListenable: _input,
-                    builder: (context, value, _) {
-                      final hasText = value.text.trim().isNotEmpty;
-                      return AnimatedContainer(
-                        duration: const Duration(milliseconds: 160),
-                        curve: Curves.easeOut,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: _busy || hasText
-                              ? scheme.primary
-                              : scheme.surfaceContainerHighest,
-                          boxShadow: _busy || hasText
-                              ? [
-                                  BoxShadow(
-                                    color: scheme.primary.withValues(
-                                      alpha: 0.30,
-                                    ),
-                                    blurRadius: 8,
-                                    offset: const Offset(0, 2),
-                                  ),
-                                ]
-                              : null,
-                        ),
-                        child: IconButton.filled(
-                          tooltip: _busy ? 'Stop generating' : 'Send',
-                          style: IconButton.styleFrom(
-                            backgroundColor: Colors.transparent,
-                            foregroundColor: _busy || hasText
-                                ? scheme.onPrimary
-                                : scheme.onSurfaceVariant,
-                            elevation: 0,
-                          ),
-                          icon: _busy
-                              ? const Icon(Icons.stop)
-                              : const Icon(Icons.send),
-                          onPressed: _busy
-                              ? _cancelGeneration
-                              : (_input.text.trim().isEmpty
-                                    ? null
-                                    : _send),
-                        ),
-                      );
-                    },
-                  ),
-                  ],
-                ),
-              );
-            },
-          ),
-          ],
-        ),
+    return ChatComposer(
+      busy: _busy,
+      standing: _standingLabLine(),
+      canCancelWhileBusy:
+          _activeRequestSnapshotPendingToken == null ||
+          _generation.isCurrent(_activeRequestSnapshotPendingToken!),
+      editing: _editingMessage != null,
+      input: _input,
+      focusNode: _composerFocus,
+      skillMenu: _skillMenu.isNotEmpty && !_busy ? _skillMenuCard() : null,
+      planPrompt: _planPrompt == null
+          ? null
+          : _planPromptCard(_planPrompt!, scheme),
+      quickReplies: _skillMenu.isEmpty ? _quickReplies : const <String>[],
+      pending: _pending,
+      onSend: _send,
+      onCancelGeneration: _cancelGeneration,
+      onOpenTools: _openTools,
+      onCancelEdit: _cancelMessageEdit,
+      onQuickReply: _sendQuickReply,
+      onRemovePending: (image) => setState(
+        () => _pending = _pending.where((i) => i.path != image.path).toList(),
       ),
-    );
-  }
-}
-
-/// "The assistant is working": three dots that breathe, next to the same
-/// avatar an answer will use, so the wait is visibly the assistant's turn.
-class _TypingBubble extends StatefulWidget {
-  const _TypingBubble();
-
-  @override
-  State<_TypingBubble> createState() => _TypingBubbleState();
-}
-
-class _TypingBubbleState extends State<_TypingBubble>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1100),
-  )..repeat();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    // The three breathing dots say "the assistant is working" only to the
-    // eye. A screen reader gets the same sentence.
-    return Semantics(
-      container: true,
-      label: 'The assistant is answering',
-      liveRegion: true,
-      child: ExcludeSemantics(
-        child: Padding(
-          padding: const EdgeInsets.only(bottom: AppTheme.s14),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: AppTheme.s18),
-                child: CircleAvatar(
-                  radius: 14,
-                  backgroundColor: theme.colorScheme.surfaceContainerHighest,
-                  child: Icon(
-                    Icons.smart_toy_outlined,
-                    size: 15,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              const SizedBox(width: AppTheme.s8),
-              Padding(
-                padding: const EdgeInsets.only(top: AppTheme.s16),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppTheme.s12,
-                    vertical: AppTheme.s10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppPalette.neutralFill(theme.colorScheme),
-                    borderRadius: BorderRadius.circular(AppTheme.rLg),
-                    border: Border.all(
-                      color: AppPalette.hairline(theme.colorScheme),
-                    ),
-                  ),
-                  child: AnimatedBuilder(
-                    animation: _controller,
-                    builder: (context, _) => Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (var i = 0; i < 3; i++) ...[
-                          if (i > 0) const SizedBox(width: AppTheme.s4),
-                          Opacity(
-                            // Each dot peaks a third of a cycle later than the
-                            // last: the pulse reads as motion, not as a blink.
-                            opacity:
-                                0.3 +
-                                0.7 *
-                                    (1 -
-                                            (((_controller.value + i / 3) % 1) -
-                                                        0.5)
-                                                    .abs() /
-                                                0.5)
-                                        .clamp(0, 1),
-                            child: Container(
-                              width: 7,
-                              height: 7,
-                              decoration: BoxDecoration(
-                                color: theme.colorScheme.onSurfaceVariant,
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// The pill that appears when the transcript is scrolled away from the
-/// newest message. It says how much is waiting, because "jump to latest"
-/// does not tell you whether it is worth tapping.
-class _JumpToLatest extends StatelessWidget {
-  final int unseen;
-  final VoidCallback onTap;
-
-  const _JumpToLatest({required this.unseen, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Material(
-      elevation: 2,
-      color: theme.colorScheme.inverseSurface,
-      borderRadius: BorderRadius.circular(999),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(999),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppTheme.s14,
-            vertical: AppTheme.s8,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (unseen > 0) ...[
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppTheme.s6,
-                    vertical: 1,
-                  ),
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.inversePrimary,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    '$unseen',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onInverseSurface,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: AppTheme.s6),
-              ],
-              Text(
-                unseen > 0 ? 'new' : 'Latest',
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: theme.colorScheme.onInverseSurface,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(width: AppTheme.s4),
-              Icon(
-                Icons.arrow_downward,
-                size: 14,
-                color: theme.colorScheme.onInverseSurface,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// The dialog behind "Remember as a rule": the text is editable before it is
-/// saved, because an answer is prose and a rule has to be an instruction the
-/// planner can actually follow.
-class _RuleDialog extends StatefulWidget {
-  final String initial;
-
-  const _RuleDialog({required this.initial});
-
-  @override
-  State<_RuleDialog> createState() => _RuleDialogState();
-}
-
-class _RuleDialogState extends State<_RuleDialog> {
-  late final TextEditingController _controller = TextEditingController(
-    text: _distil(widget.initial),
-  );
-
-  /// Keep the first sentence or two: a rule is read by the planner on every
-  /// turn, so it has to be short enough to be worth its tokens.
-  static String _distil(String raw) {
-    final text = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (text.length <= 240) return text;
-    final cut = text.substring(0, 240);
-    final stop = cut.lastIndexOf('. ');
-    return stop > 40 ? cut.substring(0, stop + 1) : '$cut...';
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      icon: const Icon(Icons.bookmark_add_outlined),
-      title: const Text('Remember this as a rule'),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Rules are read before every plan this app makes, so the next '
-              'build already follows it. Edit it into one instruction.',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            const SizedBox(height: AppTheme.s12),
-            TextField(
-              controller: _controller,
-              autofocus: true,
-              minLines: 2,
-              maxLines: 5,
-              decoration: const InputDecoration(
-                labelText: 'The rule',
-                hintText:
-                    'Always use /30 between routers and document the link',
-              ),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(_controller.text),
-          child: const Text('Save rule'),
-        ),
-      ],
-    );
-  }
-}
-
-/// The in-conversation search sheet: a field, the hits, nothing else.
-///
-/// Hits match message text only - tool cards and attachments are not prose
-/// to search - and each hit shows the line it was found on, so picking the
-/// right one is a reading decision, not a guess between timestamps.
-class _ConversationSearch extends StatefulWidget {
-  final List<ChatMessage> messages;
-  final ValueChanged<ChatMessage> onOpen;
-
-  const _ConversationSearch({required this.messages, required this.onOpen});
-
-  @override
-  State<_ConversationSearch> createState() => _ConversationSearchState();
-}
-
-class _ConversationSearchState extends State<_ConversationSearch> {
-  final _field = TextEditingController();
-
-  @override
-  void dispose() {
-    _field.dispose();
-    super.dispose();
-  }
-
-  /// The turns whose text contains the query, oldest first. An empty query
-  /// matches nothing: an empty hit list is the honest answer to an empty box.
-  static List<ChatMessage> matches(
-    List<ChatMessage> messages,
-    String query,
-  ) {
-    final needle = query.trim().toLowerCase();
-    if (needle.isEmpty) return const [];
-    return [
-      for (final message in messages)
-        if (message.text.toLowerCase().contains(needle)) message,
-    ].take(50).toList();
-  }
-
-  /// A one-to-two-line window around the first hit, whitespace flattened so
-  /// a hit inside a wrapped paragraph reads as one line of context instead
-  /// of a mangled block.
-  static String snippet(String text, String query) {
-    final flat = text.replaceAll(RegExp(r'\s+'), ' ').trim();
-    final needle = query.trim().toLowerCase();
-    final at = flat.toLowerCase().indexOf(needle);
-    if (at < 0) {
-      return flat.length <= 120 ? flat : '${flat.substring(0, 120)}...';
-    }
-    const window = 60;
-    // clamp answers a num; substring wants ints.
-    final start = (at - window / 3).floor().clamp(0, flat.length).toInt();
-    final end = (at + needle.length + window).clamp(0, flat.length).toInt();
-    return '${start > 0 ? '...' : ''}${flat.substring(start, end)}'
-        '${end < flat.length ? '...' : ''}';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final hits = matches(widget.messages, _field.text);
-    return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.of(context).viewInsets.bottom,
-        ),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 480),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                child: TextField(
-                  controller: _field,
-                  autofocus: true,
-                  onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.search, size: 20),
-                    hintText: 'Search this conversation',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                ),
-              ),
-              const Divider(height: 1),
-              if (hits.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Text(
-                    _field.text.trim().isEmpty
-                        ? 'Type to search the messages in this conversation.'
-                        : 'No messages in this conversation match that.',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                )
-              else
-                Flexible(
-                  child: ListView(
-                    shrinkWrap: true,
-                    children: [
-                      for (final message in hits)
-                        ListTile(
-                          dense: true,
-                          leading: Icon(
-                            message.isUser
-                                ? Icons.person_outline
-                                : Icons.auto_awesome,
-                            size: 18,
-                          ),
-                          title: Text(
-                            snippet(message.text, _field.text),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          subtitle: Text(
-                            '${message.isUser ? 'You' : 'Assistant'}'
-                            '${_ChatScreenState._stamp(message.createdAt).isEmpty ? '' : ' - ${_ChatScreenState._stamp(message.createdAt)}'}',
-                            style: theme.textTheme.labelSmall,
-                          ),
-                          onTap: () => widget.onOpen(message),
-                        ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
+      onPickImage: _pickImageFiles,
+      onAttachScreenshot: _attachScreenshot,
+      onPickPkt: _pickPkt,
+      onPaste: _pasteText,
     );
   }
 }
@@ -9107,62 +12901,99 @@ class _PendingChange {
   });
 }
 
+/// The blocked build card's finding rows, collapsed: three deduplicated
+/// findings with the "Alternatives:" tail hidden, the rest behind a toggle.
+/// A long brief used to stack a dozen two-line boxes here and bury the card.
+class _FindingFixRows extends StatefulWidget {
+  final List<MapEntry<String, String>> entries;
+  final bool busy;
+  final ValueChanged<String>? onFix;
 
-/// The prompt behind a tap-to-fix chip: one field carrying the value that is
-/// wrong, and the two ways out.
-///
-/// It owns its own controller rather than borrowing one from the caller:
-/// the dialog route keeps animating - and keeps listening to its field -
-/// after [showDialog] hands the result back, so a controller disposed by the
-/// caller is a controller used after dispose. The widget test caught that.
-class _SlotFixDialog extends StatefulWidget {
-  const _SlotFixDialog({required this.label, required this.value});
-
-  final String label;
-  final String value;
+  const _FindingFixRows({
+    required this.entries,
+    required this.busy,
+    required this.onFix,
+  });
 
   @override
-  State<_SlotFixDialog> createState() => _SlotFixDialogState();
+  State<_FindingFixRows> createState() => _FindingFixRowsState();
 }
 
-class _SlotFixDialogState extends State<_SlotFixDialog> {
-  late final TextEditingController _controller;
+class _FindingFixRowsState extends State<_FindingFixRows> {
+  static const _visibleWhenCollapsed = 3;
 
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController(text: widget.value);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
+  bool _expanded = false;
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text('Fix the ${widget.label}'),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        decoration: InputDecoration(
-          labelText: widget.label,
-          hintText: widget.value,
-        ),
-        onSubmitted: (v) => Navigator.of(context).pop(v),
+    final theme = Theme.of(context);
+    final visible = _expanded
+        ? widget.entries
+        : widget.entries.take(_visibleWhenCollapsed);
+    final hidden = widget.entries.length - visible.length;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, left: 26),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final entry in visible) _row(theme, entry.key, entry.value),
+          if (widget.entries.length > _visibleWhenCollapsed)
+            TextButton(
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+              ),
+              onPressed: () => setState(() => _expanded = !_expanded),
+              child: Text(
+                _expanded
+                    ? 'Show less'
+                    : 'Show $hidden more finding${hidden == 1 ? '' : 's'}',
+                style: const TextStyle(fontSize: 11),
+              ),
+            ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(_controller.text),
-          child: const Text('Fix it'),
-        ),
-      ],
+    );
+  }
+
+  Widget _row(ThemeData theme, String message, String fixKind) {
+    // The "Alternatives: ..." tail is guidance the user can read once the
+    // row is expanded; collapsed rows stay one line so the card skims.
+    final head = message.split(' Alternatives:').first.trim();
+    final hasTail = message.contains(' Alternatives:');
+    return Container(
+      margin: const EdgeInsets.only(top: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: AppPalette.hairline(theme.colorScheme)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Text(
+              _expanded || !hasTail ? message : '$head…',
+              style: const TextStyle(fontSize: 11, height: 1.35),
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (fixKind.isNotEmpty)
+            TextButton.icon(
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              onPressed: widget.busy ? null : () => widget.onFix!(fixKind),
+              icon: const Icon(Icons.build_circle_outlined, size: 15),
+              label: const Text(
+                'Apply this fix',
+                style: TextStyle(fontSize: 11),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

@@ -31,6 +31,8 @@ migrate_working_dir/
 .pub-cache/
 .pub/
 /build/
+# Python virtualenv for the sidecar suite (see docs/dependencies.md)
+/.venv/
 /coverage/
 
 # Symbolication related
@@ -81,6 +83,11 @@ android/.gradle/
 android/build/
 android/.cxx/
 android/local.properties
+android/key.properties
+android/app/*.jks
+android/app/*.keystore
+# ZCode assistant session state (plans and task notes), not project content
+.zcode/
 ios/Pods/
 ios/.symlinks/
 ios/Flutter/ephemeral/
@@ -108,4 +115,8 @@ sidecar/run_ledger.json
 # Aggregated learning-loop counters: regenerated from the journal on this
 # machine, describes this install rather than the source.
 sidecar/journal_aggregate.json
+# The learned screen-coordinate cache. It describes what this install has
+# already taught itself about a Packet Tracer window; conftest.py points it at
+# a throwaway directory for every test, so nothing reads the tracked copy.
+sidecar/pc_tiles.json
 sidecar/strategy_memory.json.v1.bak

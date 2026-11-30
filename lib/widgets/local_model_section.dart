@@ -105,8 +105,10 @@ class _LocalModelSectionState extends State<LocalModelSection> {
     });
     // A saved cloud key is left alone on purpose: localhost ignores it, and
     // deleting credentials the user may want back is not a preset's job.
-    widget.onNote('${preset.label} set as the base URL. A local server '
-        'needs no API key - leave the key field empty.');
+    widget.onNote(
+      '${preset.label} set as the base URL. A local server '
+      'needs no API key - leave the key field empty.',
+    );
   }
 
   Future<void> _test() async {
@@ -132,7 +134,8 @@ class _LocalModelSectionState extends State<LocalModelSection> {
     // The indicator only claims what was actually seen: this exact address,
     // probed by hand, with the field untouched since. No polling - a server
     // that stops after the test says so in the chat, not in a light here.
-    final reachable = _probe != null &&
+    final reachable =
+        _probe != null &&
         _probe!.reachable &&
         _probedBase == base &&
         LocalModelProber.isLocal(base);
@@ -189,9 +192,10 @@ class _LocalModelSectionState extends State<LocalModelSection> {
           'The app talks to a model server you run yourself; none is '
           'bundled or started by the app. With no server at all, the '
           'rule-based assistant still answers.'
-          '${SettingsService.isMobile ? ' On a phone, 127.0.0.1 is the '
-                'phone itself - use the PC\'s LAN address, or 10.0.2.2 in '
-                'the Android emulator.' : ''}',
+          '${SettingsService.isMobile ? ' On a phone, run the server on the '
+                    'phone or use an HTTPS provider; the app does not discover a '
+                    'PC on the LAN, and a provider key must never be sent over '
+                    'plaintext HTTP.' : ''}',
           style: TextStyle(
             fontSize: 12,
             color: AppPalette.mutedText(theme.colorScheme),

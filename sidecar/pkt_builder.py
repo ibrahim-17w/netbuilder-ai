@@ -41,7 +41,10 @@ import uuid
 import xml.etree.ElementTree as ET
 
 import pkt_codec
+import path_guard
+import pt_hardware as hardware
 import pkt_template_build as template_build
+import xml_guard
 
 __all__ = [
     "BuildError",
@@ -72,6 +75,23 @@ KIND_PATTERNS = {
     "iot": ("iot", "mcu", "homegateway"),
     "tablet": ("tablet",),
     "smartphone": ("smartphone", "cellphone", "pda"),
+    # Offline-only kinds: real PT templates, no live palette path yet.
+    "hub": ("hub",),
+    "sniffer": ("sniffer",),
+    "plc": ("plc",),
+    "historian": ("datahistorian", "historian"),
+    "cyber-observer": ("cyberobserver",),
+    "controller": ("networkcontroller",),
+    "power-distribution": ("powerdistribution", "power distribution device"),
+    "meraki-server": ("merakiserver", "meraki server"),
+    "wired-end-device": ("wiredenddevice", "wired end device"),
+    "wireless-end-device": ("wirelessenddevice", "wireless end device"),
+    "analog-phone": ("analogphone", "analog phone"),
+    "voip-adapter": ("homevoip", "voipadapter", "voip adapter"),
+    "mcu": ("mcu", "microcontroller"),
+    "sbc": ("sbc", "singleboardcomputer"),
+    "cell-tower": ("celltower", "cell tower"),
+    "central-office": ("centralofficeserver", "central office server"),
 }
 
 CLI_KINDS = ("router", "switch", "multilayer switch")
@@ -80,10 +100,12 @@ CLI_KINDS = ("router", "switch", "multilayer switch")
 # access, servers, then the hosts.  A device's band follows what it is FOR,
 # not just its raw type, so servers get their own row instead of sharing the
 # hosts'.
-CORE_TYPES = ("router", "firewall", "cloud", "modem", "wireless-router")
+CORE_TYPES = ("router", "firewall", "cloud", "modem", "wireless-router",
+              "cell-tower", "central-office")
 AGGREGATION_TYPES = ("multilayer switch", "wlc")
-ACCESS_TYPES = ("switch", "wireless", "accesspoint", "wireless access point")
-SERVICE_TYPES = ("server",)
+ACCESS_TYPES = ("switch", "wireless", "accesspoint", "wireless access point",
+                "hub")
+SERVICE_TYPES = ("server", "meraki-server")
 TIER_CORE, TIER_AGGREGATION, TIER_ACCESS, TIER_SERVICES, TIER_HOSTS = range(5)
 
 
@@ -198,21 +220,10 @@ _PORT_ALIASES = {
     "w": "wireless", "wlan": "wireless",
 }
 _PORT_FAMILIES = ("fastethernet", "gigabitethernet", "ethernet", "serial",
-                  "fiber", "wireless")
+                  "fiber", "coaxial", "modem", "wireless")
 
 # Cable kind -> (link medium, cable type) as Packet Tracer names them.
-LINK_MEDIUMS = {
-    "copper": ("eCopper", "eStraightThrough"),
-    "straight": ("eCopper", "eStraightThrough"),
-    "copper-cross": ("eCopper", "eCrossOver"),
-    "cross": ("eCopper", "eCrossOver"),
-    "crossover": ("eCopper", "eCrossOver"),
-    "serial": ("eSerial", "eSerial"),
-    "serial-dce": ("eSerial", "eSerial"),
-    "serial-dte": ("eSerial", "eSerial"),
-    "fiber": ("eFiber", "eFiber"),
-    "console": ("eConsole", "eConsole"),
-}
+LINK_MEDIUMS = hardware.LINK_MEDIUMS
 
 # Exec-mode lines the app types at the CLI but that must not live inside a
 # saved running config: Packet Tracer replays this text in config mode.
@@ -283,11 +294,44 @@ def _named_variant(variant: dict) -> dict:
     such failure mode.
     """
     named = dict(variant)
-    named["ports"] = _named_ports(variant.get("ports") or [])
+    named["ports"] = _named_ports(variant.get("ports") or [],
+                                  str(variant.get("kind") or ""))
     return named
 
 
-def _named_ports(ports: list) -> list:
+# Kinds whose copper ports Packet Tracer addresses by interface name: IOS
+# gear (routers, switches, ASAs) and end hosts, whose real names the saves
+# carry (FastEthernet0, GigabitEthernet1/1...).
+FAMILY_PORT_KINDS = frozenset({"router", "switch", "multilayerswitch",
+                               "asa", "isa", "pc", "laptop", "server",
+                               "printer", "wiredenddevice"})
+
+# Everything else - access points, IP phones, hubs, WLCs, clouds, consumer
+# routers, IoT modules - exposes generic module pins, and PT labels them
+# "Port 0", "Port 1"...  A save never writes those names down: the port only
+# appears as a <PORT> element and PT derives the label from the module.
+# Naming one of them "FastEthernet0" (the old family fallback) is what made
+# every generated .pkt that cabled an access point, an IP phone, a hub or a
+# WLC unopenable - PT answers "Incompatible File" and loads nothing at all.
+
+
+def generic_port_kind(kind: str) -> bool:
+    """True when PT labels this kind's copper pins "Port N"."""
+    name = kind.strip().lower()
+    return bool(name) and name not in FAMILY_PORT_KINDS
+
+# Only the copper-Ethernet pins of those kinds are labelled that way: a cloud's
+# coaxial and serial ports have PT-authored names (Coaxial7, Serial0) and must
+# keep them.
+GENERIC_ETHERNET_FAMILIES = frozenset({"ethernet", "fastethernet",
+                                      "gigabitethernet"})
+
+# A name the family fallback invented, as opposed to one PT authored: these
+# are the only names replaced on an existing library entry.
+_FAMILY_GUESS = re.compile(r"^(?:FastEthernet|GigabitEthernet|Ethernet)\d+$")
+
+
+def _named_ports(ports: list, kind: str = "") -> list:
     """Name the cableable ports the source save could not prove a name for.
 
     An access point's Ethernet port is one of them: Packet Tracer names it
@@ -297,18 +341,32 @@ def _named_ports(ports: list) -> list:
     the whole cable, leaving the device placed in the workspace cabled to
     nothing. That is what "the AP is floating" was.
 
-    ``FastEthernet0`` is what the links in a real save use (the convention
-    the extractor's HOST_FALLBACK_NAMES already applies to PCs and servers),
-    so every port gets its conventional name here, once, for every reader of
-    the library. ``sidecar/pkt_template_build.py`` does the same when the
-    library is regenerated.
+    PCs, laptops and servers keep ``FastEthernet0`` (the convention the
+    extractor's HOST_FALLBACK_NAMES records from real saves).  Kinds in
+    GENERIC_PORT_KINDS get PT's own generic label instead: cabling them by
+    an invented interface name makes Packet Tracer reject the whole file.
+    ``sidecar/pkt_template_build.py`` applies the same rule when the library
+    is regenerated.
     """
+    if generic_port_kind(kind):
+        renamed, slot = [], 0
+        for port in ports:
+            name = str(port.get("name") or "")
+            if port.get("family") in GENERIC_ETHERNET_FAMILIES:
+                if not name or _FAMILY_GUESS.match(name):
+                    port = dict(port)
+                    port["name"] = f"Port {slot}"
+                slot += 1
+            renamed.append(port)
+        return renamed
     prefixes = {
         "fastethernet": "FastEthernet",
         "gigabitethernet": "GigabitEthernet",
         "ethernet": "Ethernet",
         "serial": "Serial",
         "fiber": "Fiber",
+        "coaxial": "Coaxial",
+        "modem": "Modem",
         "wireless": "Wireless",
     }
     taken = {str(p.get("name") or "") for p in ports if p.get("name")}
@@ -429,9 +487,25 @@ def exact_port(variant: dict, spec: str) -> dict | None:
     want = normalize_port_name(spec)
     if not want or _SUBINTERFACE.match(str(spec or "").strip()):
         return None
-    for port in variant.get("ports") or []:
+    ports = variant.get("ports") or []
+    for port in ports:
         if port.get("name") and normalize_port_name(port["name"]) == want:
             return port
+    # A plan written before :func:`_named_ports` renamed these kinds still
+    # spells the invented interface name ("FastEthernet0"), while the file
+    # must cable PT's own label ("Port 0").  Same slot, same port.
+    if generic_port_kind(str(variant.get("kind") or "")):
+        digits = re.search(r"\d+$", str(spec or "").strip())
+        if digits and (_FAMILY_GUESS.match(str(spec).strip())
+                       or want.startswith("port")):
+            slot = int(digits.group(0))
+            seen = 0
+            for port in ports:
+                if port.get("family") not in GENERIC_ETHERNET_FAMILIES:
+                    continue
+                if seen == slot and str(port.get("name") or "").startswith("Port "):
+                    return port
+                seen += 1
     return None
 
 
@@ -484,7 +558,7 @@ def _template_identity_mismatch(library: dict, entry: dict) -> str:
     if not block:
         return "template block is missing"
     try:
-        device = ET.fromstring(block)
+        device = xml_guard.fromstring(block)
     except ET.ParseError:
         return "template block is not valid XML"
     device_type = device.find("./ENGINE/TYPE")
@@ -520,11 +594,50 @@ def select_variant(library: dict, node: dict,
     """Pick the model template that best covers this node and its ports."""
     node_type = str(node.get("type") or "").strip().lower()
     wanted = [str(port) for port in (wanted_ports or []) if str(port).strip()]
+    requested=hardware.MODELS.get(hardware.identity(node.get('model')))
+    required_modules=node.get('modules') or []
+    variant_key = node.get('variantKey')
+    if variant_key is not None:
+        if not isinstance(variant_key, str):
+            raise BuildError(f"{node.get('name')}: variantKey must be a string. No fallback was made.")
+        pinned = next((entry for entry in library.get('devices', [])
+                       if entry.get('key') == variant_key), None)
+        if (pinned is None or not requested or requested['type'] != node_type
+                or hardware.identity(pinned.get('model')) != hardware.identity(requested['model'])
+                or not _kind_matches(pinned.get('kind', ''), node_type)):
+            raise BuildError(f"{node.get('name')}: pinned variant {variant_key!r} does not match a buildable {node_type} model {node.get('model')!r}. No fallback was made.")
+        if not all(any(hardware.identity(module) == hardware.identity(available)
+                       for available in pinned.get('modules', []))
+                   for module in required_modules):
+            raise BuildError(f"{node.get('name')}: pinned variant {variant_key!r} does not contain the requested modules. No fallback was made.")
+        mismatch = _template_identity_mismatch(library, pinned)
+        if mismatch:
+            raise BuildError(f"{node.get('name')}: pinned variant {variant_key!r} has an incompatible template: {mismatch}. No fallback was made.")
+        named = _named_variant(pinned)
+        for spec in [str(port) for port in (wanted_ports or [])]:
+            if exact_port(named, spec) is None:
+                raise BuildError(f"{node.get('name')}: exact port {spec!r} is unavailable on pinned variant {variant_key!r}. No port remap was made.")
+        for spec, cable_name in (node.get('portMedia') or {}).items():
+            cable = hardware.cable_for(cable_name)
+            port = exact_port(named, spec)
+            if (not cable or not port or hardware.port_medium(port) not in cable['families']
+                    or (cable['id'] in ('fiber-single', 'fiber-multi')
+                        and (cable['id'] == 'fiber-single') != hardware.single_mode(pinned.get('modules', [])))):
+                raise BuildError(f"{node.get('name')}: pinned variant {variant_key!r} cannot use {cable_name} on {spec}. No fallback was made.")
+        return pinned, []
+    exact=bool(node.get('exactModel') or required_modules)
+    if exact and (not requested or requested['type']!=node_type):
+        raise BuildError(f"{node.get('name')}: unknown exact model {node.get('model')} for {node_type}")
     candidates = [entry for entry in library.get("devices", [])
                   if _kind_matches(entry.get("kind", ""), node_type)]
     if not candidates:
         candidates = [entry for entry in library.get("devices", [])
                       if _kind_text_matches(entry.get("kind", ""), node_type)]
+    if exact:
+        candidates=[e for e in library.get('devices',[]) if hardware.identity(e.get('model'))==hardware.identity(requested['model'])
+            and all(any(hardware.identity(m)==hardware.identity(x) for x in e.get('modules',[])) for m in required_modules)]
+        if not candidates:
+            raise BuildError(f"{node.get('name')}: requested model/modules cannot be built; choose an available variant. No replacement was made.")
     valid_candidates = []
     rejected = []
     for entry in candidates:
@@ -535,11 +648,26 @@ def select_variant(library: dict, node: dict,
         else:
             valid_candidates.append(entry)
     candidates = valid_candidates
+    media=node.get('portMedia') or {}
+    if media:
+        compatible=[]
+        for entry in candidates:
+            named=_named_variant(entry)
+            good=True
+            for spec,cable_name in media.items():
+                definition=hardware.cable_for(cable_name)
+                port,_=resolve_port(named,spec)
+                if not definition or not port or hardware.port_medium(port) not in definition['families']:
+                    good=False;break
+                if definition['id'] in ('fiber-single','fiber-multi') and (definition['id']=='fiber-single')!=hardware.single_mode(entry.get('modules',[])):
+                    good=False;break
+            if good:compatible.append(entry)
+        if compatible:candidates=compatible
     if not candidates:
         return None, rejected + [
             f"{node.get('name')}: no {node_type or 'device'} model has a "
             "valid template - node skipped"]
-    model_hint = str(node.get("model") or "").strip().lower()
+    model_hint = str((requested or {}).get("model") or node.get("model") or "").strip().lower()
 
     def coverage(entry):
         hits = 0
@@ -572,7 +700,7 @@ def select_variant(library: dict, node: dict,
         hint = 1 if model_hint and (model == model_hint
                                     or model.startswith(model_hint)) else 0
         return (fits(entry), coverage(entry), hint,
-                -len(entry.get("ports") or []))
+                -sum(p.get("index", 0) >= 0 for p in entry.get("ports") or []))
 
     best = max(candidates, key=score)
     # A rejected template is reported even when another model can take its
@@ -871,9 +999,14 @@ def layout_positions(nodes: list[dict], links: list[dict] | None = None,
     for name, _kind in entries:
         uphill = [other for other in neighbours[name] if tier[other] < tier[name]]
         if uphill:
-            # Its uplink, not just any neighbour: the one closest to the core,
-            # ties broken in plan order so the drawing is stable.
-            parent = min(uphill, key=lambda other: (tier[other], order[other]))
+            # Its uplink, not just any neighbour: the one closest to the core.
+            # A device cabled to several anchors of that tier (a switch
+            # dual-homed to two routers) hangs under the one carrying the
+            # fewest children so far, so the default drawing balances itself;
+            # ties fall back to plan order and the comparator is a total
+            # order, so the drawing stays deterministic.
+            parent = min(uphill, key=lambda other: (
+                tier[other], len(children[other]), order[other]))
             children[parent].append(name)
         else:
             roots.append(name)
@@ -1353,6 +1486,63 @@ def _stable_guid(*parts: str) -> str:
     return "{" + str(uuid.uuid5(uuid.NAMESPACE_URL, seed)) + "}"
 
 
+def _with_physical_workspace(library: dict, variant: dict, block: bytes
+                              ) -> tuple[bytes, str | None]:
+    """Give a template PT's physical-workspace fields when it has none.
+
+    Packet Tracer insists every cabled device have a physical leaf, and a
+    save whose device has no PHYSICAL_CPUR at all is refused as an invalid
+    file (a Cloud-PT built from such a template is the observed case).  The
+    placement record is X, Y, slot and ancestry - not module layout - so a
+    saved block of the same model supplies it verbatim, and a block of the
+    same kind is an honest donor when the model has no other variant.  No
+    field is invented: with no donor at all the device stays Logical-workspace
+    only (the older behaviour) and the caller warns.
+    """
+    if b"<PHYSICAL_CPUR" in block:
+        return block, None
+    model = hardware.identity(variant.get("model"))
+    kind = str(variant.get("kind") or "").strip().lower()
+    # Same model first (identical schema), then any template of the same kind:
+    # PHYSICAL_CPUR is a placement record - X, Y, slot and ancestry - and
+    # carries no model-specific fields, so a sibling of the same kind is a
+    # faithful donor when the only saved block of the model has none.
+    donors = []
+    for matcher in ("model", "kind"):
+        for entry in library.get("devices", []):
+            if entry.get("key") == variant.get("key"):
+                continue
+            if matcher == "model":
+                if hardware.identity(entry.get("model")) != model:
+                    continue
+            elif not kind or str(entry.get("kind") or "").strip().lower() != kind:
+                continue
+            donor_block = library.get("_blocks", {}).get(entry.get("file"))
+            if not donor_block:
+                continue
+            cpur = re.search(rb"<PHYSICAL_CPUR>.*?</PHYSICAL_CPUR>",
+                             donor_block, re.S)
+            if cpur:
+                donors.append((entry, cpur))
+        if donors:
+            break
+    for entry, cpur in donors:
+        # `<PHYSICAL>` is the leaf pointer the builder rewrites afterwards;
+        # a template with no workspace holds neither field, so both go in.
+        added = cpur.group(0)
+        if not re.search(rb"<PHYSICAL[\s/>]", block):
+            added = b"<PHYSICAL></PHYSICAL>" + added
+        if re.search(rb"</WORKSPACE>", block):
+            block = re.sub(rb"</WORKSPACE>", added + b"</WORKSPACE>",
+                           block, count=1)
+        else:
+            block = block.replace(
+                b"</DEVICE>",
+                b"<WORKSPACE>" + added + b"</WORKSPACE></DEVICE>", 1)
+        return block, str(entry.get("key") or entry.get("model") or "")
+    return block, None
+
+
 def _set_physical_identity(block: bytes, *, name: str, physical_path: str,
                            parent_path: str, container_id: str,
                            x: int, y: int, identity: str) -> bytes:
@@ -1415,7 +1605,7 @@ def _rebuild_physical_workspace(skeleton: bytes, device_blocks: list[bytes],
         raise BuildError("device report does not match the generated devices")
 
     try:
-        workspace = ET.fromstring(match.group(0))
+        workspace = xml_guard.fromstring(match.group(0))
     except ET.ParseError as exc:
         raise BuildError(f"invalid PHYSICALWORKSPACE template: {exc}") from exc
 
@@ -1637,27 +1827,9 @@ def _set_tag(block: bytes, tag: str, value: str) -> bytes:
     return re.sub(pattern, replace, block, count=1)
 
 
-def _set_tag_or_insert(block: bytes, tag: str, value: str) -> bytes:
-    """Set a tag inside a PORT, creating the element when it is absent.
-
-    `_set_tag` deliberately leaves a block untouched when the tag is not
-    there: a device block's own tags are PT-authored and must not be
-    invented.  A PORT's `<NAME>` is the opposite - a port the source save
-    never named NEEDS one, or the cable that references it by name points at
-    nothing.
-    """
-    replaced = _set_tag(block, tag, value)
-    if replaced != block:
-        return replaced
-    opener = re.search(rb"<PORT(?:\s[^>]*)?>", block)
-    if opener is None:
-        return block
-    at = opener.end()
-    return (block[:at] + b"<" + tag.encode() + b">" + _esc(value)
-            + b"</" + tag.encode() + b">" + block[at:])
-
-
 def _patch_port(block: bytes, port_index: int, fields: dict) -> bytes:
+    if port_index < 0:
+        return block
     spans = template_build.iter_port_spans(block)
     if port_index < 0 or port_index >= len(spans):
         return block
@@ -1665,24 +1837,6 @@ def _patch_port(block: bytes, port_index: int, fields: dict) -> bytes:
     port = block[start:end]
     for tag, value in fields.items():
         port = _set_tag(port, tag, str(value))
-    return block[:start] + port + block[end:]
-
-
-def _stamp_port_name(block: bytes, port_index: int, port_name: str) -> bytes:
-    """Write the resolved name onto the port, creating <NAME> when absent.
-
-    Every access point is that case: Packet Tracer names the port from the
-    host module and never writes it into the save, so the block has no
-    <NAME> element at all.  A LINK block references its ports by name, so a
-    cable pointing at FastEthernet0 resolves to nothing and the whole link is
-    dropped - which is how a plan that cabled SW1 to an AP came out with the
-    AP floating in the workspace, connected to nothing.
-    """
-    spans = template_build.iter_port_spans(block)
-    if port_index < 0 or port_index >= len(spans):
-        return block
-    start, end = spans[port_index]
-    port = _set_tag_or_insert(block[start:end], "NAME", port_name)
     return block[:start] + port + block[end:]
 
 
@@ -1879,14 +2033,16 @@ def _ref_id(seed: str, used: set) -> int:
 
 def _pick_link_template(library: dict, cable: str) -> tuple[dict | None,
                                                             str]:
-    medium, cable_type = LINK_MEDIUMS.get(
-        str(cable or "copper").strip().lower(), ("eCopper", "eStraightThrough"))
+    definition=hardware.cable_for(cable)
+    if definition is None:
+        raise BuildError(f'Unknown cable "{cable}"; choose a catalog cable. No replacement was made.')
+    medium,cable_type=definition['medium'],definition['variant']
     entries = library.get("links", [])
     for entry in entries:
         if entry.get("type") == medium and entry.get("cable") == cable_type:
             return entry, ""
     for entry in entries:  # the right medium, any cable of it
-        if entry.get("type") == medium:
+        if entry.get("type") == medium and (not cable_type or medium == "eCopper"):
             return entry, ""
     if medium == "eCopper":
         return None, ""  # caller reports "library has no copper link"
@@ -1897,20 +2053,95 @@ def _pick_link_template(library: dict, cable: str) -> tuple[dict | None,
 ETHERNET_FAMILIES = ("fastethernet", "gigabitethernet", "ethernet")
 
 
-def _spare_ethernet_port(used: dict, device: str, ports: list) -> str:
-    """A free copper Ethernet port for `device`, or "".
+def _spare_ethernet_port(used: dict, device: str, ports: list,
+                         medium: str = "copper") -> str:
+    """A free Ethernet port of `medium` for `device`, or "".
 
     `used` maps (device, port) -> True for every port already claimed by a
     link or by a config interface.  Only link-capable families are offered
     (never a serial or wireless port for a copper link), in template order.
+    The medium check matters as much as the family check: a fiber module
+    port is family `gigabitethernet` but cannot take a copper cable, and
+    handing one out traded a clear "no free port" for a build the cable
+    check then refused.
     """
     taken = {port for (dev, port) in used if dev == device}
     for port in ports or []:
         name = str(port.get("name") or "")
         if not name or port.get("family") not in ETHERNET_FAMILIES:
             continue
+        if hardware.port_medium(port) != medium:
+            continue
         if name not in taken:
             return name
+    return ""
+
+
+def _variant_port(variants: dict | None, device: str, name: str):
+    for port in (variants or {}).get(device, {}).get("ports", []):
+        if str(port.get("name") or "") == name:
+            return port
+    return None
+
+
+def _interface_medium(name: str) -> str:
+    """The medium an unresolved interface name can only mean, else ""."""
+    text = re.sub(r"[\s_-]+", "", str(name or "").lower())
+    if re.match(r"^(?:s|se|serial)\d", text):
+        return "serial"
+    if text.startswith("console"):
+        return "console"
+    if text.startswith("rs232"):
+        return "rs232"
+    if text.startswith("aux"):
+        return "console"
+    return ""
+
+
+def _link_mediums(link: dict, name_a: str, name_b: str, port_names: dict,
+                  variants: dict | None) -> tuple[str, str]:
+    mediums = []
+    for side, device in (("a", name_a), ("b", name_b)):
+        raw = str(link.get(side + "If") or "")
+        actual = port_names.get((device, raw))
+        port = _variant_port(variants, device, actual) if actual else None
+        mediums.append(hardware.port_medium(port) if port
+                       else _interface_medium(raw))
+    return mediums[0], mediums[1]
+
+
+def _infer_cable(link: dict, name_a: str, name_b: str, port_names: dict,
+                 variants: dict | None) -> str:
+    """The cable the endpoints imply when the plan did not name one.
+
+    Older plans and the offline-learning fixture omit `cable` on a serial WAN.
+    Treating that as copper makes the hardware gate reject a connection the
+    ports describe unambiguously. Only the medium is inferred here; serial
+    clocking still comes from the plan's `clock rate` via `dce_ports`.
+    """
+    explicit = str(link.get("cable") or "").strip()
+    if explicit:
+        return explicit
+    medium_a, medium_b = _link_mediums(link, name_a, name_b, port_names,
+                                      variants)
+    pair = {medium_a, medium_b}
+    if medium_a == medium_b == "serial":
+        return "serial"
+    if pair == {"console", "rs232"}:
+        return "console"
+    if pair == {"async", "console"}:
+        return "octal"
+    if medium_a == medium_b == "fiber":
+        modules_a = (variants or {}).get(name_a, {}).get("modules", [])
+        modules_b = (variants or {}).get(name_b, {}).get("modules", [])
+        return ("fiber-single"
+                if hardware.single_mode(modules_a)
+                and hardware.single_mode(modules_b)
+                else "fiber-multi")
+    for medium, cable in (("coaxial", "coaxial"), ("usb", "usb"),
+                          ("io", "ioe"), ("modem", "phone")):
+        if medium_a == medium_b == medium:
+            return cable
     return ""
 
 
@@ -1923,9 +2154,18 @@ def _build_link(library: dict, link: dict, refs: dict, port_names: dict,
     if name_a not in refs or name_b not in refs:
         warnings.append(f"link {name_a}-{name_b}: endpoint was skipped")
         return None
-    requested_cable = str(link.get("cable") or "copper")
+    requested_cable = _infer_cable(link, name_a, name_b, port_names,
+                                   variants) or "copper"
+    if hardware.cable_for(requested_cable) and hardware.cable_for(requested_cable)['id']=='fiber':
+        modules=(variants or {}).get(name_a,{}).get('modules',[])
+        requested_cable='fiber-single' if hardware.single_mode(modules) else 'fiber-multi'
+    # The report is written from this dict, so record the cable that was
+    # actually built - inferred media included, not the plan's empty field.
+    link['cable'] = requested_cable
     template, note = _pick_link_template(library, requested_cable)
     if template is None:
+        if link.get('exactPorts'):
+            raise BuildError(f'link {name_a}-{name_b}: {note}; this connection is understood but cannot be generated by the library.')
         warnings.append(
             f"link {name_a}-{name_b}: "
             + (note or "the library has no copper cable template"))
@@ -1944,9 +2184,9 @@ def _build_link(library: dict, link: dict, refs: dict, port_names: dict,
     # endpoint family; remapping one to Ethernet creates a misleading cable
     # record that Packet Tracer cannot use as requested.  First come, first
     # served: each Ethernet claim is recorded so the next link cannot reuse it.
-    medium, _cable_type = LINK_MEDIUMS.get(
-        requested_cable.strip().lower(), ("eCopper", "eStraightThrough"))
-    allow_ethernet_remap = medium == "eCopper"
+    definition = hardware.cable_for(requested_cable)
+    medium = definition['medium']
+    allow_ethernet_remap = medium == "eCopper" and not link.get("exactPorts")
     if allow_ethernet_remap and not port_a and name_a in refs:
         spare = _spare_ethernet_port(used_ports or {}, name_a,
                                      (variants or {}).get(name_a, {}).get(
@@ -1976,6 +2216,58 @@ def _build_link(library: dict, link: dict, refs: dict, port_names: dict,
                         f"usable on {name_b}")
         return None
     out = block
+    variant_a=(variants or {}).get(name_a,{})
+    variant_b=(variants or {}).get(name_b,{})
+    actual_a=next((p for p in variant_a.get('ports',[]) if p.get('name')==port_a),None)
+    actual_b=next((p for p in variant_b.get('ports',[]) if p.get('name')==port_b),None)
+    if actual_a and actual_b:
+        error=hardware.mismatch(hardware.cable_for(requested_cable),actual_a,actual_b,variant_a.get('modules',[]),variant_b.get('modules',[]))
+        if error and not link.get("exactPorts"):
+            # A spare-port remap or an unresolved interface name can land on
+            # a port whose MEDIUM cannot take the cable - the plan asked for
+            # nothing (the cable was this builder's own inference), so
+            # re-remap the offending end to a free port the cable can use
+            # before refusing the link. An explicitly cabled plan keeps its
+            # raise: the user asked for that cable by name.
+            families = hardware.cable_for(requested_cable)['families'] or []
+            for side_name, side_variant, side_if in (
+                    (name_a, variant_a, link.get('aIf')),
+                    (name_b, variant_b, link.get('bIf'))):
+                port_now = port_names.get((side_name, str(side_if or "")))
+                actual_now = next(
+                    (p for p in side_variant.get('ports', [])
+                     if p.get('name') == port_now), None)
+                if actual_now is None:
+                    continue
+                if hardware.port_medium(actual_now) in families:
+                    continue
+                spare = _spare_ethernet_port(used_ports or {}, side_name,
+                                             side_variant.get('ports', []))
+                if spare:
+                    key = (side_name, str(side_if or ""))
+                    port_names[key] = spare
+                    if used_ports is not None:
+                        used_ports[(side_name, spare)] = True
+                    if side_name == name_a:
+                        port_a = spare
+                        actual_a = next(
+                            (p for p in side_variant.get('ports', [])
+                             if p.get('name') == spare), actual_a)
+                    else:
+                        port_b = spare
+                        actual_b = next(
+                            (p for p in side_variant.get('ports', [])
+                             if p.get('name') == spare), actual_b)
+                    warnings.append(
+                        f"link {name_a}-{name_b}: {side_name} {side_if} is "
+                        f"{hardware.port_medium(actual_now)}; cabled on "
+                        f"{spare} (medium remap)")
+            error=hardware.mismatch(hardware.cable_for(requested_cable),actual_a,actual_b,variant_a.get('modules',[]),variant_b.get('modules',[]))
+        if error:
+            raise BuildError(
+                f'link {name_a}-{name_b}: {error} '
+                f'({name_a} {link.get("aIf") or "?"}, '
+                f'{name_b} {link.get("bIf") or "?"})')
     out = _replace_first(out, rb"<FROM>[^<]*</FROM>",
                          b"<FROM>save-ref-id:" + str(refs[name_a]).encode()
                          + b"</FROM>")
@@ -2018,8 +2310,7 @@ def _build_link(library: dict, link: dict, refs: dict, port_names: dict,
             "so the serial link has no DCE side")
     # The template's cable kind may differ from the one the plan asked for
     # (a crossover on the straight-through block is the same structure).
-    _medium, wanted_cable = LINK_MEDIUMS.get(requested_cable.strip().lower(),
-                                             ("eCopper", "eStraightThrough"))
+    wanted_cable = definition['variant']
     if wanted_cable and template.get("cable") \
             and template["cable"] != wanted_cable:
         cable_segment = re.search(rb"<CABLE>.*?</CABLE>", out, re.S)
@@ -2140,6 +2431,13 @@ def build_pkt(plan: dict, library: dict | None = None, *, project: str = "",
     project = str(project or plan.get("project") or "default").strip() \
         or "default"
     warnings: list[str] = []
+    # Structured preflight results.  A warning is a sentence for a human; these
+    # lists are what the caller and the tests can act on, so a device the
+    # library cannot build is never merely a line of text the app may drop.
+    missing_devices: list[dict] = []
+    missing_links: list[dict] = []
+    model_substitutions: list[dict] = []
+    interface_remappings: list[dict] = []
 
     # What ports does each node need?  Links say it directly; the compiled
     # config says it for every interface it touches.
@@ -2197,10 +2495,33 @@ def build_pkt(plan: dict, library: dict | None = None, *, project: str = "",
         # it is normalized exactly as select_variant normalizes it.
         node_type = str(node.get("type") or "").strip().lower()
         device_report_services: dict = {}
-        variant, notes = select_variant(library, node, wanted.get(name, []))
+        constraints={str(link.get(side+'If')):link['cable'] for link in sections['links']
+                     if (link.get('exactPorts') or node.get('variantKey') is not None) and link.get('cable') for side in ('a','b') if link.get(side)==name}
+        requested_model = str(node.get('model') or '').strip()
+        variant, notes = select_variant(library, {**node,'portMedia':constraints}, wanted.get(name, []))
         warnings.extend(notes)
         if variant is None:
+            missing_devices.append({
+                'name': name,
+                'type': node_type,
+                'requestedModel': requested_model,
+                'reason': next((note for note in notes if note.startswith(name)),
+                               f'{name}: no {node_type or "device"} template is available'),
+            })
             continue
+        # A model swap is allowed only when selection found a template that
+        # covers every requested interface.  Record it structurally as well as
+        # in the warning text, so the export report cannot call the plan met
+        # while the file holds a different router.
+        if requested_model and hardware.identity(
+                requested_model) != hardware.identity(variant.get('model')):
+            model_substitutions.append({
+                'device': name,
+                'requested': requested_model,
+                'used': str(variant.get('model') or ''),
+                'reason': next((note for note in notes
+                                if 'instead of' in note), ''),
+            })
         # Name the model's cableable ports only now that it is CHOSEN.
         #
         # Doing it to the whole library instead changes WHICH model is
@@ -2211,12 +2532,25 @@ def build_pkt(plan: dict, library: dict | None = None, *, project: str = "",
         # exactly as Packet Tracer wrote it; the build is what needs a name to
         # put in a <LINK>.
         variant = _named_variant(variant)
+        for link in sections['links']:
+            if not link.get('exactPorts') and node.get('variantKey') is None:continue
+            for side in ('a','b'):
+                if link.get(side)==name and exact_port(variant,str(link.get(side+'If') or '')) is None:
+                    raise BuildError(f"{name}: exact port {link.get(side+'If')} is unavailable on {variant['key']}. No port remap was made.")
+
         block = library["_blocks"].get(variant["file"])
         if not block:
+            if node.get('variantKey') is not None:
+                raise BuildError(f"{name}: pinned template block {variant['file']} is missing. No fallback was made.")
             warnings.append(f"{name}: template block {variant['file']} is "
                             "missing from the library")
             continue
         variants_used[name] = variant
+        block, donor = _with_physical_workspace(library, variant, block)
+        if donor is not None:
+            warnings.append(f"{name}: its template carries no physical-workspace "
+                            f"data; the placement schema of {donor} is used so "
+                            "the save still loads in Packet Tracer")
         x, y = positions.get(name, (X_START, DEFAULT_ROW_Y))
         block = _set_name(block, name)
         ref = _ref_id(f"{project}:{name}", used_refs)
@@ -2264,16 +2598,23 @@ def build_pkt(plan: dict, library: dict | None = None, *, project: str = "",
                 used_ports[(name, port["name"])] = True
                 if note and note not in warnings:
                     warnings.append(f"{name}: {note}")
-        # Stamp the resolved name onto the PORT element itself.  A model
-        # whose port block carries no <NAME> (every access point - the port is
-        # named from the host module and never written into the save) is
-        # addressable by name in the manifest but not in its own XML, so a
-        # LINK that says <PORT>FastEthernet0</PORT> points at a port the
-        # device block never declares.  Writing the name closes that gap.
-        for port in plan_ports.values():
-            block = _stamp_port_name(block, port["index"], port["name"])
+        # NO `<NAME>` STAMP HERE. The resolved name is what a LINK block
+        # references, and Packet Tracer matches it against its own module
+        # layout - it never writes a `<NAME>` element inside `<PORT>` (0 of 46
+        # PORT blocks in a real save carry one). Inventing one produced a file
+        # Packet Tracer rejected outright as "not compatible with this version",
+        # which is exactly what happened the first time this was tried.
+        #
+        # What DOES make an access point cableable is the manifest naming the
+        # port the source save left nameless, so the link resolves at all.
         # Clocking: a serial DCE end needs the flag set on the port itself.
         for spec, port in plan_ports.items():
+            if normalize_port_name(spec) != normalize_port_name(port['name']):
+                interface_remappings.append({
+                    'device': name,
+                    'requested': spec,
+                    'assigned': port['name'],
+                })
             clock = _clock_rate_for(config_lines, port["name"])
             if clock:
                 dce_ports[(name, port["name"])] = clock
@@ -2347,14 +2688,18 @@ def build_pkt(plan: dict, library: dict | None = None, *, project: str = "",
                 warnings.append(f"{name}: no Ethernet port found for its IP "
                                 "settings")
             else:
-                fields = {"PORT_DHCP_ENABLE": "false"}
-                if settings.get("ip"):
+                dhcp = str(settings.get("dhcp", "")).lower() == "true"
+                fields = {"PORT_DHCP_ENABLE": "true" if dhcp else "false"}
+                if dhcp:
+                    fields.update({"IP": "0.0.0.0", "SUBNET": "0.0.0.0",
+                                   "PORT_GATEWAY": "0.0.0.0", "PORT_DNS": "0.0.0.0"})
+                if not dhcp and settings.get("ip"):
                     fields["IP"] = str(settings["ip"])
-                if settings.get("mask"):
+                if not dhcp and settings.get("mask"):
                     fields["SUBNET"] = str(settings["mask"])
-                if settings.get("gw"):
+                if not dhcp and settings.get("gw"):
                     fields["PORT_GATEWAY"] = str(settings["gw"])
-                if settings.get("dns"):
+                if not dhcp and settings.get("dns"):
                     fields["PORT_DNS"] = str(settings["dns"])
                 if str(settings.get("ipv6", "")).lower() == "true":
                     # Dual-stack: endpoints autoconfigure from the router's
@@ -2398,6 +2743,7 @@ def build_pkt(plan: dict, library: dict | None = None, *, project: str = "",
                if device_report_services else {}),
             "model": variant.get("model"),
             "template": variant.get("key"),
+            "variantKey": variant.get("key"),
             "x": x, "y": y,
             "configLines": len(config_lines),
             "ports": {spec: port["name"] for spec, port in plan_ports.items()},
@@ -2406,9 +2752,19 @@ def build_pkt(plan: dict, library: dict | None = None, *, project: str = "",
     link_blocks = []
     link_report = []
     for link in sections["links"]:
+        warnings_before = len(warnings)
         block = _build_link(library, link, refs, port_names, warnings,
                             dce_ports, used_ports, variants_used)
         if block is None:
+            missing_links.append({
+                'a': str(link.get('a') or ''),
+                'aIf': str(link.get('aIf') or ''),
+                'b': str(link.get('b') or ''),
+                'bIf': str(link.get('bIf') or ''),
+                'cable': str(link.get('cable') or ''),
+                'reason': (warnings[-1] if len(warnings) > warnings_before
+                           else 'link could not be built'),
+            })
             continue
         # The link's own port claims (resolved or spare-remapped) count
         # toward the used set, so a later link cannot take them.
@@ -2480,7 +2836,18 @@ def build_pkt(plan: dict, library: dict | None = None, *, project: str = "",
         raise BuildError("no device could be built from this plan; the "
                          "template library may not cover the planned models")
 
-    _validate(xml, refs)
+    _validate(xml, refs, physical_capable_models(library))
+    # The single status the whole export is judged by.  A build is only VALID
+    # when every planned device and every planned link is in the document; a
+    # missing printer is EXPORT_INCOMPLETE even if the file itself is readable.
+    if not nodes:
+        status = "INVALID"
+    elif missing_devices or missing_links:
+        status = "EXPORT_INCOMPLETE"
+    elif _dedupe(warnings):
+        status = "VALID_WITH_WARNINGS"
+    else:
+        status = "VALID"
     return {
         "xml": xml,
         "version": version or library.get("version") or "",
@@ -2492,6 +2859,12 @@ def build_pkt(plan: dict, library: dict | None = None, *, project: str = "",
         "linkCount": len(link_blocks),
         "plannedDevices": len(nodes),
         "plannedLinks": len(sections["links"]),
+        "status": status,
+        "complete": status in ("VALID", "VALID_WITH_WARNINGS"),
+        "missingDevices": missing_devices,
+        "missingLinks": missing_links,
+        "modelSubstitutions": model_substitutions,
+        "interfaceRemappings": interface_remappings,
         "templateVersion": library.get("version") or "",
         "templateDirectory": library.get("_directory") or "",
         # Which drawing was used, so the app can tell the user what changed
@@ -2572,8 +2945,9 @@ def _service_elements(services: dict, port_name: str, report: dict,
             + _svc(network) + b"</NETWORK><MASK>" + _svc(mask)
             + b"</MASK><DEFAULT_ROUTER>"
             + _svc(pool.get("gateway") or "0.0.0.0")
-            + b"</DEFAULT_ROUTER><TFTP_ADDRESS>0.0.0.0</TFTP_ADDRESS>"
-            b"<START_IP>" + _svc(start) + b"</START_IP><END_IP>"
+            + b"</DEFAULT_ROUTER><TFTP_ADDRESS>"
+            + _svc(pool.get("tftpAddress") or "0.0.0.0")
+            + b"</TFTP_ADDRESS><START_IP>" + _svc(start) + b"</START_IP><END_IP>"
             + _svc(end) + b"</END_IP><DNS_SERVER>"
             + _svc(pool.get("dnsServer") or "0.0.0.0")
             + b"</DNS_SERVER><MAX_USERS>"
@@ -3004,9 +3378,43 @@ def _dedupe(messages: list) -> list:
     return out
 
 
-def _validate(xml: bytes, refs: dict) -> None:
+def physical_capable_models(library: dict) -> set[str]:
+    """Models that can carry a Physical Workspace leaf somewhere in the library.
+
+    The library is the only honest source for this. A model that appears with
+    PHYSICAL_CPUR in at least one saved variant can be placed physically, so a
+    build must not quietly drop one of its devices into the Logical workspace.
+
+    Capability is matched the same way _with_physical_workspace matches a
+    donor: same model first, then same kind. Cloud-PT is the observed case - it
+    has no physical variant of its own, but Cloud-PT-Empty (same kind) does, so
+    dropping a Cloud-PT is exactly what produced the corrupt save.
+    """
+    capable_models: set[str] = set()
+    capable_kinds: set[str] = set()
+    for entry in library.get("devices", []):
+        block = library.get("_blocks", {}).get(str(entry.get("file") or ""))
+        if not block or b"<PHYSICAL_CPUR" not in block:
+            continue
+        identity = hardware.identity(entry.get("model"))
+        if identity:
+            capable_models.add(identity)
+        kind = str(entry.get("kind") or "").strip().lower()
+        if kind:
+            capable_kinds.add(kind)
+    models: set[str] = set()
+    for entry in library.get("devices", []):
+        identity = hardware.identity(entry.get("model"))
+        kind = str(entry.get("kind") or "").strip().lower()
+        if identity and (identity in capable_models or kind in capable_kinds):
+            models.add(identity)
+    return models
+
+
+def _validate(xml: bytes, refs: dict,
+              physical_models: set[str] | None = None) -> None:
     try:
-        ET.fromstring(xml)
+        xml_guard.fromstring(xml)
     except ET.ParseError as exc:
         raise BuildError(f"generated XML does not parse: {exc}") from exc
     ids = re.findall(rb"<SAVE_REF_ID>save-ref-id:(\d+)</SAVE_REF_ID>", xml)
@@ -3021,13 +3429,15 @@ def _validate(xml: bytes, refs: dict) -> None:
         if int(match.group(2)) not in present:
             raise BuildError("a link points at a device that is not in the "
                              "generated document")
-    _validate_physical_workspace(xml)
+    _validate_physical_workspace(xml, physical_models)
 
 
-def _validate_physical_workspace(xml: bytes) -> None:
+def _validate_physical_workspace(xml: bytes,
+                                 physical_models: set[str] | None = None
+                                 ) -> None:
     """Reject device/workspace UUID paths Packet Tracer cannot resolve."""
     try:
-        root = ET.fromstring(xml)
+        root = xml_guard.fromstring(xml)
     except ET.ParseError as exc:
         raise BuildError(f"generated XML does not parse: {exc}") from exc
     workspace = root.find(".//PHYSICALWORKSPACE")
@@ -3107,6 +3517,21 @@ def _validate_physical_workspace(xml: bytes) -> None:
             if device.find(".//WORKSPACE/PHYSICAL_CPUR") is not None:
                 raise BuildError(f"{name or 'device'} has Physical Workspace "
                                  "data but no leaf path")
+            type_element = device.find("./ENGINE/TYPE")
+            model = ((type_element.get("model") if type_element is not None
+                      else "") or "").strip()
+            identity = hardware.identity(model)
+            if physical_models and identity and identity in physical_models:
+                # This is the check that would have refused the 48-device
+                # GUI-Services-48 save: its Cloud-PT was dropped to the
+                # Logical workspace although another saved Cloud-PT variant
+                # carries the placement schema, and Packet Tracer answered
+                # with "File contains corrupted Physical Workspace data."
+                raise BuildError(
+                    f"{name or 'device'}: no Physical Workspace leaf even "
+                    f"though its model ({model}) can carry one; Packet "
+                    "Tracer rejects such a save as corrupted Physical "
+                    "Workspace data")
             continue
         path = [part.strip() for part in physical.split(",") if part.strip()]
         unresolved = [part for part in path if part not in all_uuids]
@@ -3145,6 +3570,64 @@ def _validate_physical_workspace(xml: bytes) -> None:
                                  "match its workspace leaf")
 
 
+def repair_physical_workspace(xml: bytes, library: dict,
+                              project: str = "repair",
+                              notes: list | None = None
+                              ) -> tuple[bytes, list[str]]:
+    """Repair a save whose devices were dropped from the physical workspace.
+
+    Used on files built before the donor graft existed (and by the regression
+    fixture, which is such a file). Every device whose model can carry a
+    physical leaf either already has one or borrows the placement schema from
+    another saved variant of the same model; the workspace is then rebuilt so
+    the leaves and the device paths agree again.
+    """
+    warnings = list(notes or [])
+    raw_blocks = re.findall(rb"<DEVICE(?:\s[^>]*)?>.*?</DEVICE>", xml, re.S)
+    if not raw_blocks:
+        raise BuildError("the save has no device blocks to repair")
+    blocks: list[bytes] = []
+    reports: list[dict] = []
+    for raw in raw_blocks:
+        device = xml_guard.fromstring(raw)
+        name = (device.findtext(".//NAME") or "").strip()
+        type_element = device.find("./ENGINE/TYPE")
+        model = ((type_element.get("model") if type_element is not None
+                  else "") or "").strip()
+        kind = re.sub(r"[^a-z]", "",
+                      (device.findtext("./ENGINE/TYPE") or "").strip().lower())
+        if "wirelessrouter" in kind:
+            kind = "wireless-router"
+        elif "router" in kind:
+            kind = "router"
+        elif "switch" in kind:
+            kind = "switch"
+        elif "firewall" in kind:
+            kind = "firewall"
+        else:
+            kind = kind or "pc"
+        block = raw
+        if b"<PHYSICAL_CPUR" not in block:
+            block, donor = _with_physical_workspace(
+                library, {"key": None, "model": model, "kind": kind}, block)
+            if donor:
+                warnings.append(f"{name}: physical placement borrowed from "
+                                f"{donor}")
+        blocks.append(block)
+        reports.append({"name": name, "type": kind})
+    repaired, blocks = _rebuild_physical_workspace(
+        xml, blocks, reports, project, warnings)
+    devices_doc = b"\n".join(blocks)
+    if not re.search(rb"<DEVICES\s*>.*?</DEVICES>", repaired, re.S):
+        raise BuildError("the repaired save has no devices section")
+    repaired = re.sub(
+        rb"<DEVICES\s*>.*?</DEVICES>",
+        lambda _m: b"<DEVICES>\n" + devices_doc + b"\n  </DEVICES>",
+        repaired, count=1, flags=re.S)
+    _validate_physical_workspace(repaired, physical_capable_models(library))
+    return repaired, _dedupe(warnings)
+
+
 def _backup_existing(target: str) -> str:
     """Copy the file about to be replaced aside; return the copy's path.
 
@@ -3165,10 +3648,21 @@ def _backup_existing(target: str) -> str:
 def generate_pkt_file(plan: dict, out_path: str, *, project: str = "",
                       library: dict | None = None, version: str = "",
                       replace: bool = False, backup: bool = True,
+                      allow_incomplete: bool = False,
                       log=None) -> dict:
-    """Build the topology and write it as a .pkt.  Returns the report."""
+    """Build the topology and write it as a .pkt.  Returns the report.
+
+    An incomplete build is refused by default: writing a file that silently
+    lacks four planned devices is exactly the failure this guard exists to
+    stop.  ``allow_incomplete=True`` writes it anyway, and the report still
+    carries ``status: EXPORT_INCOMPLETE`` plus the missing device/link lists.
+    """
     say = log or (lambda *_: None)
-    target = os.path.abspath(os.path.expanduser(str(out_path or "").strip()))
+    # out_path arrives as a CLI arg (offline tool) or from the engine's
+    # generate endpoint; a raw '..' segment is refused before abspath can
+    # fold it away - the engine can serve another device.
+    target = os.path.abspath(os.path.expanduser(
+        path_guard.ensure_no_traversal(str(out_path or "").strip())))
     if not target.lower().endswith(".pkt"):
         raise BuildError("the output path must end in .pkt")
     if os.path.exists(target) and not replace:
@@ -3186,11 +3680,72 @@ def generate_pkt_file(plan: dict, out_path: str, *, project: str = "",
     if parent and not os.path.isdir(parent):
         raise BuildError(f"output directory does not exist: {parent}")
     built = build_pkt(plan, library, project=project, version=version)
+    if built["status"] == "INVALID":
+        raise BuildError(
+            "this plan has no devices the template library can build; no "
+            "file was written")
+    if built["status"] == "EXPORT_INCOMPLETE" and not allow_incomplete:
+        missing_devices = ", ".join(
+            entry["name"] for entry in built.get("missingDevices", [])) or "none"
+        missing_links = "; ".join(
+            f"{entry['a']}-{entry['b']}" for entry in built.get("missingLinks", [])) or "none"
+        raise BuildError(
+            "export incomplete: "
+            f"{built['deviceCount']}/{built['plannedDevices']} devices and "
+            f"{built['linkCount']}/{built['plannedLinks']} links could be "
+            f"built; missing devices: {missing_devices}; missing links: "
+            f"{missing_links}. No file was written. Fix the unsupported "
+            "devices/connections or explicitly allow an incomplete build.")
     started = time.perf_counter()
     payload = pkt_codec.encrypt_pkt(built["xml"])
     temp = target + ".tmp"
     with open(temp, "wb") as stream:
         stream.write(payload)
+    # Prove the container by reading it back BEFORE it replaces the target.
+    # Counting what we meant to write is not evidence; decrypting the bytes on
+    # disk is.
+    try:
+        readback = pkt_codec.decrypt_pkt(open(temp, "rb").read())
+        disk_devices = len(re.findall(rb"<DEVICE>", readback))
+        disk_links = len(re.findall(rb"<LINK>", readback))
+        disk_names = {
+            match.group(1).decode("utf-8", "replace").strip()
+            for match in re.finditer(
+                rb"<DEVICE>.*?<NAME translate=\"true\">([^<]*)</NAME>",
+                readback, re.S)
+        }
+        expected_names = {str(entry.get("name") or "")
+                          for entry in built["devices"]}
+        missing_names = sorted(expected_names - disk_names)
+        verification = {
+            "deviceCountOnDisk": disk_devices,
+            "linkCountOnDisk": disk_links,
+            "deviceCountMatches": disk_devices == built["deviceCount"],
+            "linkCountMatches": disk_links == built["linkCount"],
+            "missingNamesOnDisk": missing_names,
+        }
+        verification["ok"] = (
+            verification["deviceCountMatches"]
+            and verification["linkCountMatches"]
+            and not missing_names)
+        if not verification["ok"]:
+            raise BuildError(
+                "export verification failed: the written file does not match "
+                f"the build report ({verification}). No file was kept.")
+    except BuildError:
+        try:
+            os.remove(temp)
+        except OSError:
+            pass
+        raise
+    except Exception as exc:  # noqa: BLE001 - a corrupt write is fatal
+        try:
+            os.remove(temp)
+        except OSError:
+            pass
+        raise BuildError(
+            f"export verification failed: the written file could not be read "
+            f"back ({exc}). No file was kept.") from exc
     os.replace(temp, target)
     elapsed = time.perf_counter() - started
     report = {
@@ -3207,6 +3762,13 @@ def generate_pkt_file(plan: dict, out_path: str, *, project: str = "",
         "devices": built["devices"],
         "links": built["links"],
         "warnings": built["warnings"],
+        "status": built["status"],
+        "complete": built["complete"],
+        "missingDevices": built["missingDevices"],
+        "missingLinks": built["missingLinks"],
+        "modelSubstitutions": built["modelSubstitutions"],
+        "interfaceRemappings": built["interfaceRemappings"],
+        "verification": verification,
         # The drawing this file was actually written with, so the app can
         # remember it and the next build keeps it.  Dropping it here is what
         # made a chosen layout silently revert to the default one: the app

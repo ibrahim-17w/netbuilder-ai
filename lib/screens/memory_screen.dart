@@ -1,14 +1,22 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/build_attempt.dart';
 import '../models/build_record.dart';
 import '../models/environment_profile.dart';
+import '../services/app_version.dart';
 import '../services/autopilot_service.dart';
+import '../services/concept_knowledge.dart';
+import '../services/engine_status.dart';
+import '../services/human_language.dart';
 import '../services/memory_service.dart';
 import '../services/misparse_ledger.dart';
+import '../services/settings_service.dart';
 import '../theme/app_kit.dart';
 import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
@@ -29,36 +37,56 @@ class MemoryScreen extends StatefulWidget {
   State<MemoryScreen> createState() => _MemoryScreenState();
 }
 
-enum _MemoryTab { rules, phrasings, learned, environment, learning, attempts, tools }
+enum _MemoryTab {
+  rules,
+  phrasings,
+  learned,
+  environment,
+  learning,
+  attempts,
+  tools,
+}
 
 class _MemoryScreenState extends State<MemoryScreen> {
   List<LearnedRule> _rules = [];
   List<BuildAttempt> _attempts = [];
   Map<String, String> _prefs = {};
-  /// Learned answers from keyed-model replies (question -> answer),
-  /// newest-seen first. Each row replays offline when the same question is
+
+  /// Learned answers from keyed-model replies (question -> answer),  /// newest-seen first. Each row replays offline when the same question is
   /// asked with no key - and can be dropped here.
   List<Map<String, dynamic>> _learnedAnswers = [];
+
+  /// Concept knowledge: the same learnings organized by the THING the
+  /// knowledge is about (see [ConceptKnowledge]). A differently-worded
+  /// question reaches what an exact match cannot; every row's source and
+  /// verification status are shown here and can be corrected or dropped.
+  List<KnowledgeConcept> _concepts = [];
+  String _conceptQuery = '';
+
+  /// Questions the offline material could not answer, most recent first.
+  /// The corpus's backlog, recorded from real misses.
+  List<({String question, int hits, String lastSeenAt})> _openQuestions =
+      const [];
+
   /// Learned phrasings (words -> resolved brief), newest first. The app's
   /// own replay index: each row is a lesson the user can review and drop.
   List<Map<String, dynamic>> _phrasings = [];
+
   /// The misparse ledger: corrections the user made to a parse, newest
   /// first. Counted by [MemoryService], not by the sidecar - so the review
   /// list and the rate below still read when the sidecar is offline.
   List<MisparseEntry> _misparse = [];
+
   /// The rate's own numbers (turns, corrections, and what became of each
   /// row), kept apart from the sidecar health so a missing sidecar never
   /// blanks the strip.
-  ({
-    int turns,
-    int corrections,
-    int proposed,
-    int taught,
-    int dismissed,
-  })? _misparseStats;
+  ({int turns, int corrections, int proposed, int taught, int dismissed})?
+  _misparseStats;
+
   /// One decision at a time: teach/dismiss are writes to the same blob, and
   /// a double tap would file the same lesson twice.
   bool _misparseBusy = false;
+
   /// The remembered environment (venue, scale, budget, skill), with its
   /// editor's working values. Learned automatically when the user states a
   /// fact in chat; edited here by hand.
@@ -87,19 +115,34 @@ class _MemoryScreenState extends State<MemoryScreen> {
   Timer? _learningTimer;
   bool _includeScreenshots = false;
   bool _diagnosticsBusy = false;
+  bool _backupBusy = false;
+  bool _restoreGuardAvailable = false;
   String? _diagnosticsPath;
   _MemoryTab _tab = _MemoryTab.rules;
+  MemoryService? _memoryRef;
+  bool _memoryReadyHandled = false;
 
   @override
   void initState() {
     super.initState();
+    try {
+      _memoryRef = context.read<MemoryService>();
+      _memoryReadyHandled = _memoryRef!.ready;
+      _memoryRef!.addListener(_onMemoryChanged);
+    } catch (_) {
+      // A shell test may mount this screen without providers.
+    }
     _refresh();
     _refreshLearning();
     _refreshCorrections();
     _refreshMemoryHealth();
     _refreshMisparse();
+    _refreshRestoreGuard();
     _learningTimer = Timer.periodic(const Duration(seconds: 3), (_) {
-      if (mounted) {
+      // `mounted` alone is not enough: the Navigator keeps a covered page in
+      // the tree, so its timer would keep asking the engine forever while the
+      // user is on some other screen. Skip the round trips until it is back.
+      if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) {
         _refreshLearning(quiet: true);
         // Cheaper than the journal poll: once a minute the teaching-loop
         // state re-syncs, so a stale badge never outlives the run that
@@ -226,9 +269,9 @@ class _MemoryScreenState extends State<MemoryScreen> {
     try {
       await engine.revertCorrection(row.id);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Un-taught ${row.summaryLine}')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Un-taught ${row.summaryLine}')));
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -242,8 +285,19 @@ class _MemoryScreenState extends State<MemoryScreen> {
     await _refreshCorrections();
   }
 
+  /// The store opens in the background after the shell paints; reload the
+  /// memory panes once it is available so they do not stay blank.
+  void _onMemoryChanged() {
+    if (_memoryReadyHandled) return;
+    final memory = _memoryRef;
+    if (memory == null || !memory.ready || !mounted) return;
+    _memoryReadyHandled = true;
+    unawaited(_refresh());
+  }
+
   @override
   void dispose() {
+    _memoryRef?.removeListener(_onMemoryChanged);
     _ruleCtl.dispose();
     _kCtl.dispose();
     _vCtl.dispose();
@@ -260,6 +314,8 @@ class _MemoryScreenState extends State<MemoryScreen> {
     _prefs = await mem.allPrefs();
     _phrasings = await mem.allPhrasings();
     _learnedAnswers = await mem.allLearnedAnswers();
+    _concepts = await mem.allConcepts();
+    _openQuestions = await mem.openQuestions();
     _envProfile = await mem.environmentProfile();
     _loadEnvEditor();
     if (mounted) setState(() {});
@@ -309,9 +365,9 @@ class _MemoryScreenState extends State<MemoryScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not save: $e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Could not save: $e')));
     }
     await _refresh();
   }
@@ -322,9 +378,9 @@ class _MemoryScreenState extends State<MemoryScreen> {
     final mem = context.read<MemoryService>();
     await mem.forgetEnvironmentProfile();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Environment forgotten')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Environment forgotten')));
     await _refresh();
   }
 
@@ -335,9 +391,238 @@ class _MemoryScreenState extends State<MemoryScreen> {
     await mem.forgetLearnedAnswer(id);
     if (!mounted) return;
     setState(() => _learnedAnswers.removeWhere((a) => a['id'] == id));
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Learned answer forgotten')),
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Learned answer forgotten')));
+  }
+
+  /// Drop one concept entry. Retrieval reads the store live, so the entry
+  /// stops answering immediately - not after a restart. A conflict row is
+  /// resolved by deleting it: the stored knowledge keeps standing.
+  Future<void> _forgetConcept(int id) async {
+    final mem = context.read<MemoryService>();
+    await mem.deleteConcept(id);
+    if (!mounted) return;
+    setState(() => _concepts.removeWhere((c) => c.id == id));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Concept forgotten')));
+  }
+
+  /// Add one USER-WRITTEN concept entry. User-authored explanations are
+  /// knowledge the app is entitled to keep: they start verified, and the
+  /// provenance line says "you taught me". The topic name is free-form when
+  /// it is not one of the curated concepts.
+  Future<void> _addConcept() async {
+    final nameCtl = TextEditingController();
+    final answerCtl = TextEditingController();
+    final summaryCtl = TextEditingController();
+    final beginnerCtl = TextEditingController();
+    final exampleCtl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Teach a concept'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: nameCtl,
+                decoration: const InputDecoration(
+                  labelText: 'Topic',
+                  hintText: 'e.g. "Subnet mask" or "Our office Wi-Fi"',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: answerCtl,
+                maxLines: 6,
+                decoration: const InputDecoration(
+                  labelText: 'Explanation',
+                  hintText: 'What the app will answer with, offline',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: summaryCtl,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Short version (optional)',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: beginnerCtl,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Beginner version (optional)',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: exampleCtl,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Example (optional)',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
     );
+    if (ok != true || !mounted) return;
+    if (nameCtl.text.trim().isEmpty || answerCtl.text.trim().isEmpty) return;
+    final mem = context.read<MemoryService>();
+    await mem.saveConcept(
+      concept: nameCtl.text,
+      label: nameCtl.text,
+      answer: answerCtl.text,
+      summary: summaryCtl.text,
+      beginner: beginnerCtl.text,
+      example: exampleCtl.text,
+    );
+    await _refresh();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Concept saved - it answers offline now')),
+    );
+  }
+
+  /// Remove ALL learned concept knowledge, after an explicit confirmation.
+  /// The exact-answer replay rows and every other memory section are not
+  /// touched by this one panel's action.
+  Future<void> _clearConcepts() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Clear all learned concepts?'),
+        content: const Text(
+          'Every concept the app learned is deleted: paraphrases will no '
+          'longer reach this knowledge offline. Exact-question replays and '
+          'the rest of memory are not affected.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Clear'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final mem = context.read<MemoryService>();
+    await mem.clearConcepts();
+    if (!mounted) return;
+    setState(() => _concepts = []);
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Learned concepts cleared')));
+  }
+
+  /// Correct one concept entry. The edited text is what the user means, so
+  /// the store marks the row verified; the provenance line still names the
+  /// original source. Every field is optional except the explanation.
+  Future<void> _editConcept(KnowledgeConcept entry) async {
+    final answerCtl = TextEditingController(text: entry.answer);
+    final summaryCtl = TextEditingController(text: entry.summary);
+    final beginnerCtl = TextEditingController(text: entry.beginner);
+    final exampleCtl = TextEditingController(text: entry.example);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Correct: ${entry.displayName}'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Source: ${entry.origin == 'user'
+                    ? 'you'
+                    : entry.source.isEmpty
+                    ? 'AI provider'
+                    : entry.source} · status ${entry.status}',
+                style: Theme.of(c).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: answerCtl,
+                maxLines: 6,
+                decoration: const InputDecoration(
+                  labelText: 'Explanation',
+                  hintText: 'What the app will answer with',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: summaryCtl,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Short version (optional)',
+                  hintText: 'Served when asked to explain briefly',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: beginnerCtl,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Beginner version (optional)',
+                  hintText: 'Served when asked to explain simply',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: exampleCtl,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Example (optional)',
+                  hintText: 'Served when asked for an example',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    if (answerCtl.text.trim().isEmpty) return;
+    final mem = context.read<MemoryService>();
+    await mem.updateConcept(
+      entry.id,
+      answer: answerCtl.text,
+      summary: summaryCtl.text,
+      beginner: beginnerCtl.text,
+      example: exampleCtl.text,
+    );
+    await _refresh();
   }
 
   /// Drop one learned phrasing. The store also refreshes the live index,
@@ -347,9 +632,9 @@ class _MemoryScreenState extends State<MemoryScreen> {
     await mem.forgetPhrasing(key);
     if (!mounted) return;
     setState(() => _phrasings.removeWhere((p) => p['phrasing'] == key));
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Phrasing forgotten')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Phrasing forgotten')));
   }
 
   /// AUTO-LEARN: recurring failure patterns are filed automatically - no
@@ -413,10 +698,29 @@ class _MemoryScreenState extends State<MemoryScreen> {
 
   Future<void> _exportDiagnostics() async {
     final engine = AutopilotService.of(context);
+    SettingsService? settings;
+    try {
+      settings = context.read<SettingsService>();
+    } catch (_) {}
+    final info = settings?.installInfo ?? const <String, dynamic>{};
+    final engineVersion = EngineStatus.instance.version.trim();
+    final header = [
+      'app version: ${AppVersion.full}',
+      'engine version: ${engineVersion.isEmpty ? 'unknown' : engineVersion}',
+      if ('${info['appVersion'] ?? ''}'.trim().isNotEmpty)
+        'installed app version: ${info['appVersion']}',
+      if ('${info['sidecarVersion'] ?? ''}'.trim().isNotEmpty)
+        'installed engine version: ${info['sidecarVersion']}',
+      if ('${info['sourceRevision'] ?? ''}'.trim().isNotEmpty)
+        'source revision: ${info['sourceRevision']}',
+      if ('${info['bundleManifestSha256'] ?? ''}'.trim().isNotEmpty)
+        'bundle manifest sha256: ${info['bundleManifestSha256']}',
+    ].join('\n');
     setState(() => _diagnosticsBusy = true);
     try {
       final result = await engine.exportDiagnostics(
         includeScreenshots: _includeScreenshots,
+        appLogHeader: header,
       );
       if (!mounted) return;
       setState(() => _diagnosticsPath = result['path']?.toString());
@@ -430,6 +734,220 @@ class _MemoryScreenState extends State<MemoryScreen> {
       ).showSnackBar(SnackBar(content: Text('Diagnostics export failed: $e')));
     } finally {
       if (mounted) setState(() => _diagnosticsBusy = false);
+    }
+  }
+
+  Future<void> _exportMemoryBackup() async {
+    if (_backupBusy) return;
+    setState(() => _backupBusy = true);
+    try {
+      final contents = await context.read<MemoryService>().exportJson();
+      final path = await FilePicker.platform.saveFile(
+        dialogTitle: 'Save NetBuilder memory backup',
+        fileName: 'netbuilder_memory_backup.json',
+        type: FileType.custom,
+        allowedExtensions: const ['json'],
+      );
+      if (path == null) return;
+      await File(path).writeAsString(contents, flush: true);
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Memory backup saved to $path')));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Backup export failed: $e')));
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
+    }
+  }
+
+  Future<void> _restoreMemoryBackup() async {
+    if (_backupBusy) return;
+    final memory = context.read<MemoryService>();
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final selection = await FilePicker.platform.pickFiles(
+      dialogTitle: 'Choose a NetBuilder memory backup',
+      type: FileType.custom,
+      allowedExtensions: const ['json'],
+      withData: true,
+    );
+    if (selection == null || selection.files.isEmpty || !mounted) return;
+    final file = selection.files.single;
+    try {
+      if (file.size > 50 * 1024 * 1024) {
+        throw const FormatException('This backup is larger than 50 MB.');
+      }
+      final bytes =
+          file.bytes ??
+          (file.path == null ? null : await File(file.path!).readAsBytes());
+      if (bytes == null) {
+        throw const FormatException('The selected file could not be read.');
+      }
+      final contents = utf8.decode(bytes);
+      final preview = jsonDecode(contents);
+      if (preview is! Map) {
+        throw const FormatException('This is not a NetBuilder backup.');
+      }
+      final counts = <String, int>{};
+      for (final key in [
+        'builds',
+        'attempts',
+        'rules',
+        'conversations',
+        'chat',
+        'changes',
+        'phrasing',
+        'learnedAnswers',
+        'clarificationAnswers',
+      ]) {
+        if (preview[key] is List) counts[key] = (preview[key] as List).length;
+      }
+      final details = counts.entries
+          .map((e) => '${e.value} ${e.key}')
+          .join(' · ');
+      final version = preview['schemaVersion'] ?? 'unknown';
+      if (!mounted) return;
+      var preferBackupSettings = false;
+      final choice = await showDialog<(String, bool)?>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (dialogContext, refreshDialog) => AlertDialog(
+            title: const Text('Restore or merge memory?'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Backup version $version${details.isEmpty ? '' : '\n$details'}',
+                ),
+                const SizedBox(height: AppTheme.s10),
+                const Text(
+                  'Replace clears current saved history first. Merge keeps current history, adds new backup records, and avoids exact duplicates. Both actions save a local recovery copy first.',
+                ),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: preferBackupSettings,
+                  onChanged: (value) => refreshDialog(
+                    () => preferBackupSettings = value ?? false,
+                  ),
+                  title: const Text(
+                    'For merge, use backup values for matching settings',
+                  ),
+                  controlAffinity: ListTileControlAffinity.leading,
+                ),
+                const Text(
+                  'Credentials remain in secure storage and are not carried by the backup.',
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, (
+                  'merge',
+                  preferBackupSettings,
+                )),
+                child: const Text('Merge backup'),
+              ),
+              FilledButton(
+                onPressed: () =>
+                    Navigator.pop(dialogContext, ('replace', false)),
+                child: const Text('Replace all'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (choice == null || !mounted) return;
+      setState(() => _backupBusy = true);
+      final restored = choice.$1 == 'merge'
+          ? await memory.mergeJson(contents, preferBackupSettings: choice.$2)
+          : await memory.restoreJson(contents);
+      if (!mounted) return;
+      setState(() => _restoreGuardAvailable = true);
+      await _refresh();
+      await _refreshMisparse();
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            choice.$1 == 'merge'
+                ? 'Merged ${restored.values.fold<int>(0, (a, b) => a + b)} new records from backup.'
+                : 'Restored ${restored.values.fold<int>(0, (a, b) => a + b)} records from backup.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text('Backup restore failed; current memory was kept: $e'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
+    }
+  }
+
+  Future<void> _refreshRestoreGuard() async {
+    try {
+      final available = await context.read<MemoryService>().hasRestoreGuard();
+      if (mounted) setState(() => _restoreGuardAvailable = available);
+    } catch (_) {
+      if (mounted) setState(() => _restoreGuardAvailable = false);
+    }
+  }
+
+  Future<void> _undoLastRestore() async {
+    if (_backupBusy || !_restoreGuardAvailable) return;
+    final memory = context.read<MemoryService>();
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Restore the previous memory state?'),
+        content: const Text(
+          'This reapplies the local copy made before your last restore. '
+          'The current state will become the next recovery copy.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Restore previous state'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _backupBusy = true);
+    try {
+      final restored = await memory.restoreLastRestoreGuard();
+      if (!mounted) return;
+      await _refresh();
+      await _refreshMisparse();
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Previous memory restored (${restored.values.fold<int>(0, (a, b) => a + b)} records).',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      messenger?.showSnackBar(
+        SnackBar(content: Text('Could not restore the previous state: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
     }
   }
 
@@ -518,12 +1036,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
               'Attempts',
               _attempts.length,
             ),
-            _tabSegment(
-              _MemoryTab.tools,
-              Icons.build_outlined,
-              'Tools',
-              null,
-            ),
+            _tabSegment(_MemoryTab.tools, Icons.build_outlined, 'Tools', null),
           ],
           selected: {_tab},
           onSelectionChanged: (values) => setState(() => _tab = values.first),
@@ -571,13 +1084,8 @@ class _MemoryScreenState extends State<MemoryScreen> {
   /// rate is still there when the sidecar is not.
   Widget _healthStrip(
     ({int stores, int rows, List<String> failed, String autoLearn}) health,
-    ({
-      int turns,
-      int corrections,
-      int proposed,
-      int taught,
-      int dismissed,
-    })? misparse,
+    ({int turns, int corrections, int proposed, int taught, int dismissed})?
+    misparse,
   ) {
     // The rate is a measurement, not an alarm: it counts what the user had
     // to fix, so red would punish the one number meant to show progress.
@@ -628,7 +1136,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
               : AppTone.neutral,
           hint: measured
               ? 'Your corrections per parsed turn - falling means the '
-                  'learned phrasings are landing.'
+                    'learned phrasings are landing.'
               : 'Nothing measured yet - one parsed turn starts the count.',
         ),
       ],
@@ -824,10 +1332,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
     final theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _misparseReview(theme),
-        _phrasingsPanel(theme),
-      ],
+      children: [_misparseReview(theme), _phrasingsPanel(theme)],
     );
   }
 
@@ -1098,9 +1603,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
       await mem.dismissMisparse(e.key, e.corrected);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Dismissed - counted, never taught'),
-        ),
+        const SnackBar(content: Text('Dismissed - counted, never taught')),
       );
     } finally {
       if (mounted) setState(() => _misparseBusy = false);
@@ -1115,25 +1618,171 @@ class _MemoryScreenState extends State<MemoryScreen> {
   /// assistant stops giving it immediately.
   Widget _learnedAnswersTab() {
     final theme = Theme.of(context);
-    return AppPanel(
-      icon: Icons.lightbulb_outline,
-      title: 'Learned answers',
-      subtitle:
-          'When an API key was active and the model answered a question, '
-          'the answer is kept and replayed offline for the same question. '
-          'An answer seen twice is confirmed. Drop any lesson you do not '
-          'trust. On this device only.',
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (_learnedAnswers.isEmpty)
+        _openQuestionsPanel(theme),
+        _conceptsPanel(theme),
+        AppPanel(
+          icon: Icons.lightbulb_outline,
+          title: 'Learned answers',
+          subtitle:
+              'When an API key was active and the model answered a question, '
+              'the answer is kept and replayed offline for the same question. '
+              'An answer seen twice is confirmed. Drop any lesson you do not '
+              'trust. On this device only.',
+          children: [
+            if (_learnedAnswers.isEmpty)
+              Text(
+                'Nothing learned yet. Ask a question while your API key is '
+                'active and the answer is kept here for offline replay.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              )
+            else
+              for (final a in _learnedAnswers)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: AppTheme.s8),
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppTheme.s12,
+                      AppTheme.s8,
+                      AppTheme.s4,
+                      AppTheme.s8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppPalette.panelAlt(theme.colorScheme),
+                      borderRadius: BorderRadius.circular(AppTheme.rMd),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      (a['question'] ?? '').toString(),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.titleSmall,
+                                    ),
+                                  ),
+                                  const SizedBox(width: AppTheme.s8),
+                                  Text(
+                                    '${a['seenCount'] ?? 1}x'
+                                    '${(a['confirmed'] ?? 0) == 1 ? ' · confirmed' : ''}',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: (a['confirmed'] ?? 0) == 1
+                                          ? AppPalette.success(
+                                              theme.colorScheme,
+                                            )
+                                          : theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                (a['answer'] ?? '').toString(),
+                                maxLines: 3,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Forget this answer',
+                          icon: const Icon(Icons.close, size: 18),
+                          onPressed: () => _forgetLearnedAnswer(
+                            (a['id'] as num?)?.toInt() ?? 0,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// The concepts panel: what was learned, organized by the THING the
+  /// knowledge is about. Searchable, inspectable (source + verification
+  /// status on every row), correctable, and clearable - the knowledge
+  /// library stays the user's, never a black box.
+  Widget _conceptsPanel(ThemeData theme) {
+    final query = _conceptQuery.trim().toLowerCase();
+    final shown = query.isEmpty
+        ? _concepts
+        : _concepts
+              .where(
+                (c) =>
+                    c.displayName.toLowerCase().contains(query) ||
+                    c.concept.toLowerCase().contains(query) ||
+                    c.answer.toLowerCase().contains(query),
+              )
+              .toList();
+    return AppPanel(
+      icon: Icons.category_outlined,
+      title: 'Concepts',
+      subtitle:
+          'What the app learned, organized by topic: a differently-worded '
+          'question reaches the same knowledge offline. Tap a row to correct '
+          'it; the source and verification status are shown on every entry. '
+          'On this device only.',
+      children: [
+        if (_concepts.length > 3)
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppTheme.s8),
+            child: TextField(
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search, size: 20),
+                hintText: 'Search concepts',
+                isDense: true,
+              ),
+              onChanged: (v) => setStateSafe(() => _conceptQuery = v),
+            ),
+          ),
+        if (_concepts.isNotEmpty)
+          Align(
+            alignment: Alignment.centerRight,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextButton.icon(
+                  onPressed: _addConcept,
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('Add your own'),
+                ),
+                TextButton.icon(
+                  onPressed: _clearConcepts,
+                  icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                  label: const Text('Clear all concepts'),
+                ),
+              ],
+            ),
+          ),
+        if (shown.isEmpty)
           Text(
-            'Nothing learned yet. Ask a question while your API key is '
-            'active and the answer is kept here for offline replay.',
+            _concepts.isEmpty
+                ? 'Nothing learned yet. Ask a question while your API key is '
+                      'active and what the model explains is kept here, '
+                      'organized by topic, for offline replay.'
+                : 'No concept matches "$_conceptQuery".',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
           )
         else
-          for (final a in _learnedAnswers)
+          for (final c in shown)
             Padding(
               padding: const EdgeInsets.only(bottom: AppTheme.s8),
               child: Container(
@@ -1157,19 +1806,19 @@ class _MemoryScreenState extends State<MemoryScreen> {
                             children: [
                               Expanded(
                                 child: Text(
-                                  (a['question'] ?? '').toString(),
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
+                                  c.displayName,
                                   style: theme.textTheme.titleSmall,
                                 ),
                               ),
                               const SizedBox(width: AppTheme.s8),
                               Text(
-                                '${a['seenCount'] ?? 1}x'
-                                '${(a['confirmed'] ?? 0) == 1 ? ' · confirmed' : ''}',
+                                '${c.status}'
+                                '${c.seenCount > 1 ? ' · ${c.seenCount}x' : ''}',
                                 style: theme.textTheme.labelSmall?.copyWith(
-                                  color: (a['confirmed'] ?? 0) == 1
+                                  color: c.verified
                                       ? AppPalette.success(theme.colorScheme)
+                                      : c.status == 'conflict'
+                                      ? theme.colorScheme.error
                                       : theme.colorScheme.onSurfaceVariant,
                                 ),
                               ),
@@ -1177,10 +1826,20 @@ class _MemoryScreenState extends State<MemoryScreen> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            (a['answer'] ?? '').toString(),
+                            c.answer,
                             maxLines: 3,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            c.origin == 'user'
+                                ? 'You · on this device'
+                                : 'Learned from '
+                                      '${c.source.isEmpty ? 'your AI provider' : c.source}',
+                            style: theme.textTheme.labelSmall?.copyWith(
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
@@ -1188,16 +1847,93 @@ class _MemoryScreenState extends State<MemoryScreen> {
                       ),
                     ),
                     IconButton(
-                      tooltip: 'Forget this answer',
+                      tooltip: 'Correct this entry',
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      onPressed: () => _editConcept(c),
+                    ),
+                    IconButton(
+                      tooltip: 'Forget this concept',
                       icon: const Icon(Icons.close, size: 18),
-                      onPressed: () => _forgetLearnedAnswer(
-                        (a['id'] as num?)?.toInt() ?? 0,
+                      onPressed: () => _forgetConcept(c.id),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+      ],
+    );
+  }
+
+  /// The questions the offline material could not answer, most recently
+  /// asked first. This is the corpus's backlog: each row is a real miss,
+  /// and the hit count is how often it was asked. Nothing here ever left
+  /// the device.
+  Widget _openQuestionsPanel(ThemeData theme) {
+    return AppPanel(
+      icon: Icons.help_outline,
+      title: 'Questions I could not answer',
+      subtitle:
+          'Asked without a key and not covered by the offline material. '
+          'The hit count is how often it came up - the top of this list is '
+          'what to teach the app next. On this device only.',
+      children: [
+        if (_openQuestions.isEmpty)
+          Text(
+            'Nothing recorded. When the offline assistant cannot answer '
+            'something, the question lands here.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          )
+        else ...[
+          for (final q in _openQuestions)
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppTheme.s6),
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(
+                  AppTheme.s12,
+                  AppTheme.s8,
+                  AppTheme.s6,
+                  AppTheme.s8,
+                ),
+                decoration: BoxDecoration(
+                  color: AppPalette.panelAlt(theme.colorScheme),
+                  borderRadius: BorderRadius.circular(AppTheme.rMd),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        q.question,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: AppTheme.s8),
+                    Text(
+                      '${q.hits}x',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ],
                 ),
               ),
             ),
+          const SizedBox(height: AppTheme.s6),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: () async {
+                final mem = context.read<MemoryService>();
+                await mem.clearOpenQuestions();
+                await _refresh();
+              },
+              icon: const Icon(Icons.clear_all, size: 18),
+              label: const Text('Clear the list'),
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -1272,10 +2008,22 @@ class _MemoryScreenState extends State<MemoryScreen> {
                   DropdownMenuItem(value: '', child: Text('(not set)')),
                   DropdownMenuItem(value: 'home', child: Text('Home')),
                   DropdownMenuItem(value: 'office', child: Text('Office')),
-                  DropdownMenuItem(value: 'school', child: Text('School / campus')),
-                  DropdownMenuItem(value: 'clinic', child: Text('Clinic / hospital')),
-                  DropdownMenuItem(value: 'hospitality', child: Text('Cafe / hotel / shop')),
-                  DropdownMenuItem(value: 'industrial', child: Text('Industrial / warehouse')),
+                  DropdownMenuItem(
+                    value: 'school',
+                    child: Text('School / campus'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'clinic',
+                    child: Text('Clinic / hospital'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'hospitality',
+                    child: Text('Cafe / hotel / shop'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'industrial',
+                    child: Text('Industrial / warehouse'),
+                  ),
                 ],
                 onChanged: (v) => setStateSafe(() => _envVenue = v ?? ''),
               ),
@@ -1301,7 +2049,10 @@ class _MemoryScreenState extends State<MemoryScreen> {
                 items: const [
                   DropdownMenuItem(value: '', child: Text('(not set)')),
                   DropdownMenuItem(value: 'beginner', child: Text('Beginner')),
-                  DropdownMenuItem(value: 'intermediate', child: Text('Intermediate')),
+                  DropdownMenuItem(
+                    value: 'intermediate',
+                    child: Text('Intermediate'),
+                  ),
                   DropdownMenuItem(value: 'advanced', child: Text('Advanced')),
                 ],
                 onChanged: (v) => setStateSafe(() => _envSkill = v ?? ''),
@@ -1423,7 +2174,8 @@ class _MemoryScreenState extends State<MemoryScreen> {
                 tone: AppTone.success,
                 dense: true,
                 message:
-                    'RECORDED: $_autoSaved recurring pattern(s) filed below '
+                    'RECORDED: ${HumanLanguage.count(_autoSaved, 'recurring pattern')} '
+                    'filed below '
                     'for review - they do not change plans until you teach a '
                     'rule that says so.',
               ),
@@ -1561,10 +2313,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
                     '${a.correction == null ? '' : '  ·  correction saved'}',
                 badges: [
                   if (a.correction != null)
-                    const AppTag(
-                      label: 'corrected',
-                      tone: AppTone.warning,
-                    ),
+                    const AppTag(label: 'corrected', tone: AppTone.warning),
                 ],
               ),
             ),
@@ -1579,6 +2328,37 @@ class _MemoryScreenState extends State<MemoryScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        AppPanel(
+          icon: Icons.backup_outlined,
+          title: 'Memory backup',
+          subtitle:
+              'Export or restore local networks, chats, rules, and preferences. '
+              'Passwords, keys, and the separate Packet Tracer journal are excluded.',
+          children: [
+            Wrap(
+              spacing: AppTheme.s8,
+              runSpacing: AppTheme.s8,
+              children: [
+                FilledButton.icon(
+                  onPressed: _backupBusy ? null : _exportMemoryBackup,
+                  icon: const Icon(Icons.download_outlined, size: 18),
+                  label: Text(_backupBusy ? 'Working...' : 'Export backup'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _backupBusy ? null : _restoreMemoryBackup,
+                  icon: const Icon(Icons.restore_outlined, size: 18),
+                  label: const Text('Restore backup'),
+                ),
+                if (_restoreGuardAvailable)
+                  TextButton.icon(
+                    onPressed: _backupBusy ? null : _undoLastRestore,
+                    icon: const Icon(Icons.undo, size: 18),
+                    label: const Text('Undo last restore'),
+                  ),
+              ],
+            ),
+          ],
+        ),
         AppPanel(
           icon: Icons.archive_outlined,
           title: 'Tester diagnostics',
@@ -1610,8 +2390,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
                   value: _includeScreenshots,
                   onChanged: _diagnosticsBusy
                       ? null
-                      : (value) =>
-                            setState(() => _includeScreenshots = value),
+                      : (value) => setState(() => _includeScreenshots = value),
                 ),
               ],
             ),

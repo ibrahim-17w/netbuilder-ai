@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'human_language.dart';
+
 /// The stop signal for ONE turn.
 ///
 /// [cancel] completes it, which is what the transports watch: an
@@ -32,9 +34,7 @@ class TurnAbort {
 class AbortedException implements Exception {
   final String message;
 
-  const AbortedException([
-    this.message = 'That answer was cancelled.',
-  ]);
+  const AbortedException([this.message = 'That answer was cancelled.']);
 
   @override
   String toString() => 'AbortedException: $message';
@@ -51,8 +51,8 @@ class AbortSignal {
     Future<void>? trigger, {
     bool Function(Object error)? isAbortError,
     bool Function()? isAbortedNow,
-  })  : _matchesError = isAbortError,
-        _probe = isAbortedNow {
+  }) : _matchesError = isAbortError,
+       _probe = isAbortedNow {
     if (trigger == null) return;
     // A trigger that fails must not take the answer down with it.
     trigger.then<void>((_) => _aborted = true, onError: (Object _) {});
@@ -148,8 +148,9 @@ class StreamDeadlines {
     return gap <= Duration.zero ? watched : watched.timeout(gap);
   }
 
-  static String _human(Duration d) =>
-      d.inMinutes >= 1 ? '${d.inMinutes} minute(s)' : '${d.inSeconds}s';
+  static String _human(Duration d) => d.inMinutes >= 1
+      ? HumanLanguage.count(d.inMinutes, 'minute')
+      : '${d.inSeconds}s';
 }
 
 /// Cancels a streaming answer without unwinding anything else.

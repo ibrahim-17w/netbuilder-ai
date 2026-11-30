@@ -1,6 +1,10 @@
+import 'dart:isolate';
+import 'dart:convert';
+
 import '../models/chat_message.dart';
 import 'context_report.dart';
 import 'conversation_memory.dart';
+import 'human_language.dart';
 
 /// What one request will actually carry, and what had to be compacted.
 class ContextPlan {
@@ -42,6 +46,23 @@ class ContextPlan {
   /// it - the follow-up questions it exists for were unanswerable.
   final String sessionStateBlock;
 
+  /// Null only on legacy caller-supplied plans. Planned requests carry the
+  /// exact system text budgeted, including any explicit trimming.
+  final String? systemBlock;
+  final String mandatoryStateBlock;
+  final String limitReason;
+
+  void requireFits() {
+    if (limitReason.isNotEmpty ||
+        (windowTokens > 0 && tokensUsed > windowTokens)) {
+      throw ContextLimitException(
+        limitReason.isEmpty
+            ? 'The required request exceeds the $windowTokens-token runtime window.'
+            : limitReason,
+      );
+    }
+  }
+
   /// Why something was left out, in the words of the report.
   final List<String> notes;
 
@@ -59,6 +80,9 @@ class ContextPlan {
     this.memoriesBlock = '',
     this.networkBlock = '',
     this.sessionStateBlock = '',
+    this.systemBlock,
+    this.mandatoryStateBlock = '',
+    this.limitReason = '',
     this.notes = const [],
     this.report,
   });
@@ -73,8 +97,14 @@ class ContextPlan {
 
   /// True when the runtime's window is what limited the request - the state
   /// that used to be invisible.
-  bool get limitedByWindow =>
-      windowTokens > 0 && windowTokens < budgetTokens;
+  bool get limitedByWindow => windowTokens > 0 && windowTokens < budgetTokens;
+}
+
+class ContextLimitException implements Exception {
+  final String message;
+  const ContextLimitException(this.message);
+  @override
+  String toString() => 'Context limit: $message';
 }
 
 /// The context window, in one place.
@@ -171,6 +201,40 @@ class ContextBudget {
   static int outputReserveFor(int window) =>
       (window * 0.2).round().clamp(minOutputTokens, defaultMaxOutputTokens);
 
+  /// Include message framing and tool declarations at every provider round,
+  /// including tool results appended after the original context plan.
+  static void requirePayloadFits({
+    required List<Map<String, dynamic>> messages,
+    required int windowTokens,
+    Object? tools,
+    int? outputReserve,
+  }) {
+    Object? withoutImageBytes(Object? value) {
+      if (value is Map) {
+        if (value['type'] == 'image_url') {
+          return {'imageTokens': 'x' * (attachmentOverheadTokens * 4)};
+        }
+        return {
+          for (final entry in value.entries)
+            '${entry.key}': withoutImageBytes(entry.value),
+        };
+      }
+      if (value is List) return value.map(withoutImageBytes).toList();
+      return value;
+    }
+
+    final tokens =
+        estimateTokens(jsonEncode(withoutImageBytes(messages))) +
+        (tools == null ? 0 : estimateTokens(jsonEncode(tools))) +
+        systemOverheadTokens +
+        (outputReserve ?? outputReserveFor(windowTokens));
+    if (tokens > windowTokens) {
+      throw ContextLimitException(
+        'The assembled request needs about $tokens tokens but the runtime window is $windowTokens. Required state was retained; the request was not sent.',
+      );
+    }
+  }
+
   /// Decide what fits.
   ///
   /// Walks the history newest-first while it fits under the working budget,
@@ -182,6 +246,7 @@ class ContextBudget {
     required String pendingText,
     String networkContext = '',
     String sessionState = '',
+    String mandatoryState = '',
     String memories = '',
     String storedSummary = '',
     int attachmentCount = 0,
@@ -203,15 +268,17 @@ class ContextBudget {
     final window = (runtimeWindowTokens != null && runtimeWindowTokens > 0)
         ? (runtimeWindowTokens < configured ? runtimeWindowTokens : configured)
         : configured;
-    final windowSource = (runtimeWindowTokens != null &&
+    final windowSource =
+        (runtimeWindowTokens != null &&
             runtimeWindowTokens > 0 &&
             runtimeWindowTokens < configured)
         ? runtimeWindowSource
         : 'configured budget';
 
-    final working = (window * workingFractionOverride)
-        .round()
-        .clamp(window < 2048 ? 1 : 2048, window);
+    final working = (window * workingFractionOverride).round().clamp(
+      window < 2048 ? 1 : 2048,
+      window,
+    );
     final reserve = outputReserveFor(window);
     final notes = <String>[];
 
@@ -220,20 +287,27 @@ class ContextBudget {
     final systemTokens = estimateTokens(systemBlock) + systemOverheadTokens;
     final currentTokens =
         estimateTokens(pendingText) +
-        (attachmentCount > 0 ? attachmentOverheadTokens : 0);
+        perTurnOverheadTokens +
+        attachmentCount * attachmentOverheadTokens;
+    final mandatoryTokens = mandatoryState.isEmpty
+        ? 0
+        : estimateTokens(mandatoryState) + perTurnOverheadTokens;
+    var limitReason = '';
 
-    // If the system prompt alone does not fit, it is trimmed - and said so.
-    // Silently sending a prompt the runtime will cut is how a chat ends up
-    // answering the wrong question.
-    var fixedTokens = systemTokens + currentTokens + reserve;
-    if (fixedTokens > working) {
-      final allowed = working - currentTokens - reserve;
+    // A mutation's compact authoritative state and safety instructions are
+    // indivisible. Optional chat-only prompts may be trimmed, never this state.
+    var fixedTokens = systemTokens + currentTokens + mandatoryTokens + reserve;
+    if (fixedTokens > working && mandatoryState.isNotEmpty) {
+      limitReason =
+          'The current request, safety instructions and required project state need about $fixedTokens tokens; the $window-token runtime allows $working here. Shorten the request or increase its context window. No provider request was sent.';
+      notes.add(limitReason);
+    } else if (fixedTokens > working) {
+      final allowed = working - currentTokens - reserve - systemOverheadTokens;
       if (allowed <= 0) {
         systemBlock = '';
-        notes.add(
-          'the request did not fit the $window-token runtime window even '
-          'without the system prompt: raise the runtime context window',
-        );
+        limitReason =
+            'The current request cannot fit the $window-token runtime window, even without optional context. Shorten the request or increase the runtime window.';
+        notes.add(limitReason);
       } else {
         systemBlock = _trimToTokens(systemBlock, allowed);
         notes.add(
@@ -242,9 +316,11 @@ class ContextBudget {
           'the $window-token runtime window',
         );
       }
-      fixedTokens = estimateTokens(systemBlock) +
+      fixedTokens =
+          estimateTokens(systemBlock) +
           systemOverheadTokens +
           currentTokens +
+          mandatoryTokens +
           reserve;
     }
 
@@ -354,7 +430,7 @@ class ContextBudget {
           ? 'the saved conversation summary plus the turns compacted now'
           : 'a summary built from those turns';
       notes.add(
-        'summarized $droppedCount earlier turn(s) into $source to stay inside '
+        'summarized ${HumanLanguage.count(droppedCount, 'earlier turn')} into $source to stay inside '
         'the ${_thousands(window)}-token runtime window',
       );
       // The summary is fitted to the room the kept turns actually left
@@ -383,10 +459,8 @@ class ContextBudget {
     }
 
     // --- count it honestly -------------------------------------------------
-    var tokens = fixedTokens +
-        sectionUsed +
-        historyUsed +
-        estimateTokens(summary);
+    var tokens =
+        fixedTokens + sectionUsed + historyUsed + estimateTokens(summary);
     // The clamp is the invariant: a plan never exceeds the window, whatever
     // the estimate above said. Oldest turns go first; they are in the summary.
     while (tokens > working && kept.isNotEmpty) {
@@ -398,12 +472,10 @@ class ContextBudget {
       );
     }
     if (tokens > working) {
-      // Even the fixed blocks are over (a huge single message). The request is
-      // still sent - the runtime will cut it - but the report says so.
-      notes.add(
-        'the current message plus the system prompt exceed the '
-        '${_thousands(window)}-token window',
-      );
+      limitReason = limitReason.isEmpty
+          ? 'The required request needs about $tokens tokens, beyond the $working-token allocation in the $window-token runtime. No provider request was sent.'
+          : limitReason;
+      notes.add(limitReason);
     }
 
     final summarizedCount = history.length - kept.length;
@@ -420,6 +492,9 @@ class ContextBudget {
       memoriesBlock: memoriesBlock,
       networkBlock: networkBlock,
       sessionStateBlock: stateBlock,
+      systemBlock: systemBlock,
+      mandatoryStateBlock: mandatoryState,
+      limitReason: limitReason,
       notes: notes,
       report: RequestReport(
         sequence: 0,
@@ -431,41 +506,110 @@ class ContextBudget {
         configuredBudget: configured,
         effectiveBudget: window,
         outputReserve: reserve,
-        sections: [
-          ReportSection(
-            'system prompt',
-            estimateTokens(systemBlock) + systemOverheadTokens,
-          ),
-          if (networkBlock.isNotEmpty)
-            ReportSection('network context', estimateTokens(networkBlock)),
-          if (stateBlock.isNotEmpty)
-            ReportSection('session state', estimateTokens(stateBlock)),
-          if (memoryBlock.isNotEmpty)
-            ReportSection('conversation summary', estimateTokens(memoryBlock),
-                '$summarizedCount earlier turn(s)'),
-          if (memoriesBlock.isNotEmpty)
-            ReportSection('retrieved memory', estimateTokens(memoriesBlock)),
-          ReportSection(
-            'recent conversation',
-            estimateMessages(kept),
-            '${kept.length} turn(s)',
-          ),
-          ReportSection(
-            'current message',
-            currentTokens,
-            attachmentCount > 0 ? '$attachmentCount attachment(s)' : '',
-          ),
-        ]
-          // A section with no cost was not sent at all; the report lists what
-          // the model actually received.
-          .where((s) => s.tokens > 0)
-          .toList(),
+        sections:
+            [
+                  ReportSection(
+                    'system prompt',
+                    estimateTokens(systemBlock) + systemOverheadTokens,
+                  ),
+                  if (mandatoryState.isNotEmpty)
+                    ReportSection('required project state', mandatoryTokens),
+                  if (networkBlock.isNotEmpty)
+                    ReportSection(
+                      'network context',
+                      estimateTokens(networkBlock),
+                    ),
+                  if (stateBlock.isNotEmpty)
+                    ReportSection('session state', estimateTokens(stateBlock)),
+                  if (memoryBlock.isNotEmpty)
+                    ReportSection(
+                      'conversation summary',
+                      estimateTokens(memoryBlock),
+                      HumanLanguage.count(summarizedCount, 'earlier turn'),
+                    ),
+                  if (memoriesBlock.isNotEmpty)
+                    ReportSection(
+                      'retrieved memory',
+                      estimateTokens(memoriesBlock),
+                    ),
+                  ReportSection(
+                    'recent conversation',
+                    estimateMessages(kept),
+                    HumanLanguage.count(kept.length, 'turn'),
+                  ),
+                  ReportSection(
+                    'current message',
+                    currentTokens,
+                    attachmentCount > 0
+                        ? HumanLanguage.count(attachmentCount, 'attachment')
+                        : '',
+                  ),
+                ]
+                // A section with no cost was not sent at all; the report lists what
+                // the model actually received.
+                .where((s) => s.tokens > 0)
+                .toList(),
         turnsSent: kept.length,
         turnsSummarized: summarizedCount,
         notes: notes,
         at: DateTime.now(),
       ),
     );
+  }
+
+  /// [plan], off the UI isolate.
+  ///
+  /// A 400-turn history takes a quarter of a second to budget, and that was
+  /// paid between tapping send and the request leaving the device. Isolate
+  /// startup is cheap next to the walk; the synchronous [plan] stays available
+  /// for tests, the context report, and callers that already own a background
+  /// worker.
+  /// Whether [planInBackground] really starts an isolate.
+  ///
+  /// `main()` turns this on for a real launch. It stays off in widget tests,
+  /// where the fake async clock does not complete a real isolate's future, and
+  /// in callers that explicitly prefer the synchronous planner. The isolate
+  /// path still has a direct parity test.
+  static bool backgroundIsolates = false;
+
+  static Future<ContextPlan> planInBackground({
+    required List<ChatMessage> history,
+    required String systemContext,
+    required String pendingText,
+    String networkContext = '',
+    String sessionState = '',
+    String mandatoryState = '',
+    String memories = '',
+    String storedSummary = '',
+    int attachmentCount = 0,
+    int? budgetTokens,
+    int? runtimeWindowTokens,
+    String runtimeWindowSource = 'configured',
+    bool runtimeWindowAssumed = false,
+    String model = '',
+    String provider = '',
+    double workingFractionOverride = workingFraction,
+  }) {
+    ContextPlan build() => plan(
+      history: history,
+      systemContext: systemContext,
+      pendingText: pendingText,
+      networkContext: networkContext,
+      sessionState: sessionState,
+      mandatoryState: mandatoryState,
+      memories: memories,
+      storedSummary: storedSummary,
+      attachmentCount: attachmentCount,
+      budgetTokens: budgetTokens,
+      runtimeWindowTokens: runtimeWindowTokens,
+      runtimeWindowSource: runtimeWindowSource,
+      runtimeWindowAssumed: runtimeWindowAssumed,
+      model: model,
+      provider: provider,
+      workingFractionOverride: workingFractionOverride,
+    );
+    if (!backgroundIsolates) return Future.value(build());
+    return Isolate.run(build);
   }
 
   /// Cut a conversation-memory block down to [maxTokens].
@@ -486,10 +630,9 @@ class ContextBudget {
       }
       return out.join('\n');
     }
-    final asks = RegExp(r'"[^"]*"')
-        .allMatches(lines[asksIndex])
-        .map((m) => m.group(0)!)
-        .toList();
+    final asks = RegExp(
+      r'"[^"]*"',
+    ).allMatches(lines[asksIndex]).map((m) => m.group(0)!).toList();
     while (asks.length > 1 && estimateTokens(summary) > maxTokens) {
       asks.removeAt(0);
       lines[asksIndex] =
@@ -535,12 +678,28 @@ class ContextBudget {
   static String _trimToTokens(String text, int tokens) {
     if (tokens <= 0) return '';
     if (estimateTokens(text) <= tokens) return text;
-    final maxChars = tokens * 4;
-    if (text.length <= maxChars) return text;
-    final cut = text.substring(0, maxChars);
+    // Count wide characters too; a four-characters/token substring could keep
+    // an entire oversized Arabic prompt while claiming it was trimmed.
+    const marker = '\n[... trimmed to fit the runtime context window ...]';
+    if (estimateTokens(marker) >= tokens) return '';
+    var low = 0;
+    var high = text.length;
+    while (low < high) {
+      final middle = (low + high + 1) ~/ 2;
+      if (estimateTokens('${text.substring(0, middle)}$marker') <= tokens) {
+        low = middle;
+      } else {
+        high = middle - 1;
+      }
+    }
+    if (low > 0 &&
+        text.codeUnitAt(low - 1) >= 0xD800 &&
+        text.codeUnitAt(low - 1) <= 0xDBFF) {
+      low--;
+    }
+    final cut = text.substring(0, low);
     final line = cut.lastIndexOf('\n');
-    return '${line > maxChars ~/ 2 ? cut.substring(0, line) : cut}\n'
-        '[... trimmed to fit the runtime context window ...]';
+    return '${line > low ~/ 2 ? cut.substring(0, line) : cut}$marker';
   }
 
   static String _thousands(int n) {

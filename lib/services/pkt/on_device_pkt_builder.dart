@@ -8,9 +8,13 @@
 /// Everything here is local file IO and pure Dart. No network, no server.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
 
 import '../../models/network_intent.dart';
 import '../network_math.dart';
@@ -19,6 +23,56 @@ import 'pkt_codec.dart';
 import 'pkt_engine_builder.dart';
 import 'seed_library.dart';
 import 'template_library.dart';
+
+Future<(PktEngineBuild, Uint8List)> _compilePrepared(
+  Map<String, dynamic> request,
+) async {
+  final library = PktTemplateLibrary.fromSnapshot(
+    Map<String, dynamic>.from(request['library']),
+  );
+  final built = await buildPkt(
+    plan: Map<String, dynamic>.from(request['plan']),
+    library: library,
+    project: '${request['project']}',
+  );
+  return (built, encryptPkt(built.xml));
+}
+
+/// Isolate entry point kept top-level so it is available in release builds.
+@pragma('vm:entry-point')
+void _compileWorker(List<dynamic> message) {
+  final request = Map<String, dynamic>.from(message[0] as Map);
+  final reply = message[1] as SendPort;
+  _compilePrepared(request)
+      .then((result) {
+        final (built, bytes) = result;
+        reply.send({
+          'xml': built.xml,
+          'version': built.version,
+          'project': built.project,
+          'refIds': built.refIds,
+          'devices': built.devices,
+          'links': built.links,
+          'warnings': built.warnings,
+          'deviceCount': built.deviceCount,
+          'linkCount': built.linkCount,
+          'plannedDevices': built.plannedDevices,
+          'plannedLinks': built.plannedLinks,
+          'layout': built.layout,
+          'bytes': bytes,
+        });
+      })
+      .catchError((Object error, StackTrace stack) {
+        reply.send({'error': error.toString()});
+      });
+}
+
+/// The user cancelled a phone build before its file was committed.
+class OnDeviceBuildCancelled implements Exception {
+  const OnDeviceBuildCancelled();
+  @override
+  String toString() => 'Build cancelled.';
+}
 
 /// A build that finished, and where the file landed.
 class OnDeviceBuild {
@@ -75,6 +129,70 @@ class OnDeviceBuildError implements Exception {
 class OnDevicePktBuilder {
   const OnDevicePktBuilder._();
 
+  static Isolate? _compileIsolate;
+  static Completer<Map<String, dynamic>>? _compileResult;
+
+  /// Stop the active CPU compilation. The build checks the cancellation flag
+  /// again before it writes a file, so a cancelled build never leaves a
+  /// partial result behind.
+  static void cancelActiveBuild() {
+    final result = _compileResult;
+    if (result == null || result.isCompleted) return;
+    _compileIsolate?.kill(priority: Isolate.immediate);
+    _compileIsolate = null;
+    result.completeError(const OnDeviceBuildCancelled());
+  }
+
+  static void _throwIfCancelled(bool Function()? isCancelled) {
+    if (isCancelled?.call() ?? false) {
+      throw const OnDeviceBuildCancelled();
+    }
+  }
+
+  static Future<Map<String, dynamic>> _compileInIsolate(
+    Map<String, dynamic> request,
+  ) async {
+    if (_compileResult != null) {
+      throw StateError('A Packet Tracer build is already compiling.');
+    }
+    final receive = ReceivePort();
+    final result = Completer<Map<String, dynamic>>();
+    _compileResult = result;
+    receive.listen((message) {
+      if (result.isCompleted) return;
+      if (message is List && message.isNotEmpty) {
+        result.completeError(StateError('${message.first}'));
+        return;
+      }
+      if (message is! Map) return;
+      final response = Map<String, dynamic>.from(message);
+      final error = response.remove('error');
+      if (error != null) {
+        result.completeError(StateError('$error'));
+      } else {
+        result.complete(response);
+      }
+    });
+    try {
+      final isolate = await Isolate.spawn<List<dynamic>>(
+        _compileWorker,
+        <dynamic>[request, receive.sendPort],
+        onError: receive.sendPort,
+        errorsAreFatal: true,
+      );
+      if (result.isCompleted) {
+        isolate.kill(priority: Isolate.immediate);
+      } else {
+        _compileIsolate = isolate;
+      }
+      return await result.future;
+    } finally {
+      receive.close();
+      _compileIsolate = null;
+      if (identical(_compileResult, result)) _compileResult = null;
+    }
+  }
+
   /// Where the imported seed lives inside [appDir].
   ///
   /// One fixed name, so re-importing replaces the previous seed rather than
@@ -90,9 +208,8 @@ class OnDevicePktBuilder {
   /// needs no runtime permission - but which is also somewhere the user cannot
   /// browse. It is a working fallback, not a destination: callers that know of
   /// a folder the user chose should pass [buildFromPlan]'s `outDir` instead.
-  static Directory outDirIn(Directory appDir) => Directory(
-        '${appDir.path}${Platform.pathSeparator}pkt',
-      );
+  static Directory outDirIn(Directory appDir) =>
+      Directory('${appDir.path}${Platform.pathSeparator}pkt');
 
   /// The seed already imported into [appDir], or null if there is none.
   ///
@@ -164,6 +281,11 @@ class OnDevicePktBuilder {
     double gapY = 140,
   }) {
     final devices = <PktDeviceSpec>[];
+    if (intent.nodes.any((node) => node.variantKey != null)) {
+      throw const PktBuildFailure(
+        'The legacy seed builder cannot honor a pinned variant. Use the bundled template builder; no fallback was made.',
+      );
+    }
     for (var i = 0; i < intent.nodes.length; i++) {
       final node = intent.nodes[i];
       final column = i % 4;
@@ -263,10 +385,13 @@ class OnDevicePktBuilder {
     required Future<Directory> Function() appDir,
     String filename = 'lab.pkt',
     String project = '',
+
     /// Where to write the finished lab, when the caller knows of a folder the
     /// user can browse. Falls back to [appDir]'s private `pkt` directory -
     /// which on Android is somewhere no file manager can see.
     Future<Directory> Function()? outDir,
+    void Function(String stage, double? progress)? onProgress,
+    bool Function()? isCancelled,
   }) async {
     var planned = 0;
     for (final step in (plan['steps'] as List?) ?? const <dynamic>[]) {
@@ -279,41 +404,85 @@ class OnDevicePktBuilder {
     // devices is answered before any plugin call, and the library build is
     // pure Dart over bundled assets. The directory is resolved only when
     // there is a file to write into it.
+    _throwIfCancelled(isCancelled);
+    onProgress?.call('Loading Packet Tracer device library', 0.08);
     final library = await PktTemplateLibrary.loadBundled();
-    final built = await buildPkt(
-      plan: plan,
-      library: library,
-      project: project,
+    _throwIfCancelled(isCancelled);
+    onProgress?.call('Compiling devices, cables, and configurations', null);
+    final librarySnapshot = await library.prepareSnapshot();
+    _throwIfCancelled(isCancelled);
+    final response = await _compileInIsolate({
+      'plan': plan,
+      'project': project,
+      'library': librarySnapshot,
+    });
+    _throwIfCancelled(isCancelled);
+    onProgress?.call('Writing the .pkt and build report', 0.92);
+    final built = PktEngineBuild(
+      xml: '${response['xml']}',
+      version: '${response['version']}',
+      project: '${response['project']}',
+      refIds: Map<String, int>.from(response['refIds'] as Map),
+      devices: List<Map<String, dynamic>>.from(
+        (response['devices'] as List).map(
+          (item) => Map<String, dynamic>.from(item as Map),
+        ),
+      ),
+      links: List<Map<String, dynamic>>.from(
+        (response['links'] as List).map(
+          (item) => Map<String, dynamic>.from(item as Map),
+        ),
+      ),
+      warnings: List<String>.from(response['warnings'] as List),
+      deviceCount: response['deviceCount'] as int,
+      linkCount: response['linkCount'] as int,
+      plannedDevices: response['plannedDevices'] as int,
+      plannedLinks: response['plannedLinks'] as int,
+      layout: Map<String, dynamic>.from(response['layout'] as Map),
     );
+    final bytes = Uint8List.fromList(response['bytes'] as List<int>);
+    _throwIfCancelled(isCancelled);
     final out = outDir == null ? outDirIn(await appDir()) : await outDir();
-    if (!out.existsSync()) out.createSync(recursive: true);
+    if (!await out.exists()) await out.create(recursive: true);
     final file = File('${out.path}${Platform.pathSeparator}$filename');
     // Atomic write, the way the sidecar does it: a torn file must never be
     // mistaken for a save.
     final tmp = File('${file.path}.tmp');
-    tmp.writeAsBytesSync(encryptPkt(built.xml), flush: true);
-    tmp.renameSync(file.path);
+    try {
+      await tmp.writeAsBytes(bytes, flush: true);
+      _throwIfCancelled(isCancelled);
+      await tmp.rename(file.path);
+    } catch (_) {
+      if (await tmp.exists()) await tmp.delete();
+      rethrow;
+    }
 
-    final refIds = {
-      for (final e in built.refIds.entries) e.key: '${e.value}',
-    };
+    final refIds = {for (final e in built.refIds.entries) e.key: '${e.value}'};
     // The manifest is what tells a generated file apart from a real
     // Packet Tracer save, so it must be written wherever the file is.
     final manifest = File('${file.path}.netbuilder.json');
-    manifest.writeAsStringSync(
-      const JsonEncoder.withIndent('  ').convert({
-        'generator': 'on-device',
-        'source': 'dart-template-library',
-        'file': file.uri.pathSegments.last,
-        'devices': built.deviceCount,
-        'links': built.linkCount,
-        'plannedDevices': built.plannedDevices,
-        'plannedLinks': built.plannedLinks,
-        'refIds': refIds,
-        'warnings': built.warnings,
-      }),
-      flush: true,
-    );
+    try {
+      _throwIfCancelled(isCancelled);
+      manifest.writeAsStringSync(
+        const JsonEncoder.withIndent('  ').convert({
+          'generator': 'on-device',
+          'source': 'dart-template-library',
+          'file': file.uri.pathSegments.last,
+          'devices': built.deviceCount,
+          'links': built.linkCount,
+          'plannedDevices': built.plannedDevices,
+          'plannedLinks': built.plannedLinks,
+          'refIds': refIds,
+          'warnings': built.warnings,
+        }),
+        flush: true,
+      );
+      _throwIfCancelled(isCancelled);
+    } catch (_) {
+      if (await manifest.exists()) await manifest.delete();
+      if (await file.exists()) await file.delete();
+      rethrow;
+    }
 
     return OnDeviceBuild(
       file: file,
@@ -337,6 +506,67 @@ class OnDevicePktBuilder {
       },
     );
   }
+
+  /// [audit] on a background isolate. Decrypting and parsing a save is linear
+  /// in device count, so running it on the UI isolate janks the screen for a
+  /// full-size lab. Same result, off the UI thread.
+  static Future<PktAudit> auditInBackground(Uint8List bytes) =>
+      Isolate.run(() => audit(bytes));
+
+  /// True when two devices sit in the same layer-2 segment: a cable joins
+  /// them, or a chain of switches, hubs or access points does.
+  ///
+  /// Routers, firewalls and hosts end a segment, so the walk stops at them.
+  /// That is what keeps two unrelated LANs reusing the same private address
+  /// from being reported as a duplicate.
+  static bool _sameSegment(
+    List<Map<String, dynamic>> links,
+    Map<String, String> kinds,
+    String a,
+    String b,
+  ) {
+    if (a == b) return true;
+    final seen = <String>{a};
+    final queue = <String>[a];
+    while (queue.isNotEmpty) {
+      final at = queue.removeLast();
+      for (final link in links) {
+        final left = '${link['a'] ?? ''}'.trim();
+        final right = '${link['b'] ?? ''}'.trim();
+        final other = left == at
+            ? right
+            : right == at
+            ? left
+            : '';
+        if (other.isEmpty) continue;
+        if (other == b) return true;
+        final kind = kinds[other] ?? '';
+        final layerTwo =
+            kind.contains('switch') ||
+            kind.contains('hub') ||
+            kind.contains('bridge') ||
+            kind.contains('repeater') ||
+            kind.contains('accesspoint');
+        if (layerTwo && seen.add(other)) queue.add(other);
+      }
+    }
+    return false;
+  }
+
+  /// [auditReport] on a background isolate; see [auditInBackground].
+  static Future<Map<String, dynamic>> auditReportInBackground(
+    Uint8List bytes, {
+    String path = '',
+    String project = '',
+    bool includeConfigs = false,
+  }) => Isolate.run(
+    () => auditReport(
+      bytes,
+      path: path,
+      project: project,
+      includeConfigs: includeConfigs,
+    ),
+  );
 
   /// Read a built file back and describe it, using the same audit the
   /// verification step needs on either platform.
@@ -366,35 +596,72 @@ class OnDevicePktBuilder {
     Uint8List bytes, {
     String path = '',
     String project = '',
+
+    /// Carry each device's saved running config as text. Off by default so a
+    /// chat audit payload does not grow; the file grader asks for it because
+    /// an interface's trunk/access lines are the evidence it grades.
+    bool includeConfigs = false,
   }) {
-    final doc = utf8.decode(decryptPkt(bytes), allowMalformed: true);
+    final savedBytes = Uint8List.fromList(bytes);
+    final doc = utf8.decode(decryptPkt(savedBytes));
+    final blocks = SeedLibrary.deviceBlocksOf(doc).toList();
+    var inventoryComplete =
+        RegExp(r'<PACKETTRACER5(?:\s[^>]*)?>').hasMatch(doc) &&
+        doc.contains('</PACKETTRACER5>') &&
+        RegExp(r'<DEVICE(?:\s[^>]*)?>').allMatches(doc).length ==
+            blocks.length &&
+        RegExp(r'</DEVICE\s*>').allMatches(doc).length == blocks.length;
     final devices = <Map<String, dynamic>>[];
     final refNames = <String, String>{};
     final servicesEnabled = <String>[];
-    for (final block in SeedLibrary.deviceBlocksOf(doc)) {
+    for (final block in blocks) {
       final device = SeedLibrary.deviceFromBlock(block);
-      if (device == null) continue;
-      final ref = RegExp(r'<SAVE_REF_ID>save-ref-id:([^<]+)</SAVE_REF_ID>')
-          .firstMatch(block)
-          ?.group(1);
+      if (device == null) {
+        inventoryComplete = false;
+        continue;
+      }
+      final ref = RegExp(
+        r'<SAVE_REF_ID>save-ref-id:([^<]+)</SAVE_REF_ID>',
+      ).firstMatch(block)?.group(1);
       if (ref != null) refNames[ref] = device.name;
       final configMatch = RegExp(
         r'<RUNNINGCONFIG(?:\s[^>]*)?>.*?</RUNNINGCONFIG>',
         dotAll: true,
       ).firstMatch(block);
-      final configLines = configMatch == null
+      final configText = _configLinesOf(configMatch?.group(0) ?? '');
+      // A template's `<RUNNINGCONFIG/>` is an observed EMPTY config, not a
+      // missing one; the difference decides whether a rubric may say a
+      // setting is absent or must say it could not be checked.
+      final configObserved =
+          configMatch != null || RegExp(r'<RUNNINGCONFIG\s*/>').hasMatch(block);
+      final configLines = configText.isEmpty
           ? 0
-          : RegExp(r'<LINE>').allMatches(configMatch.group(0)!).length;
-      final enabled = _enabledServices(block);
+          : configText.split('\n').length;
+      final states = _observedServiceStates(block);
+      final enabled = states.entries
+          .where((entry) => entry.value == true)
+          .map((entry) => entry.key)
+          .toList();
       servicesEnabled.addAll(enabled.map((s) => '${device.name}:$s'));
+      final interfaces = _savedInterfaces(block, configMatch?.group(0) ?? '');
+      final position = _savedPosition(block);
       devices.add({
         'name': device.name,
         'type': device.type,
         'model': device.model,
-        'interfaces': <Map<String, dynamic>>[],
+        'interfaces': interfaces,
+        'interfacesComplete':
+            interfaces.isNotEmpty &&
+            interfaces.every((row) => '${row['name'] ?? ''}'.isNotEmpty),
         'config_lines': configLines,
+        'configObserved': configObserved,
+        if (includeConfigs) 'config': configText,
+        'vlans': _vlanIdsOf(block),
+        'dhcpPools': _dhcpPoolsOf(block, configText),
         'findings': <String>[],
         'services': enabled,
+        'serviceStates': states,
+        'position': ?position,
         'probes': <String>[],
         'ipcfg': _ipConfigOf(configMatch?.group(0) ?? ''),
       });
@@ -403,14 +670,15 @@ class OnDevicePktBuilder {
     final linkBlockRe = RegExp(r'<LINK>.*?</LINK>', dotAll: true);
     for (final match in linkBlockRe.allMatches(doc)) {
       final block = match.group(0)!;
-      final fromRef =
-          RegExp(r'<FROM>save-ref-id:([^<]+)</FROM>').firstMatch(block)?.group(1);
-      final toRef =
-          RegExp(r'<TO>save-ref-id:([^<]+)</TO>').firstMatch(block)?.group(1);
-      final typeTags = RegExp(r'<TYPE>([^<]*)</TYPE>')
-          .allMatches(block)
-          .map((m) => m.group(1)!)
-          .toList();
+      final fromRef = RegExp(
+        r'<FROM>save-ref-id:([^<]+)</FROM>',
+      ).firstMatch(block)?.group(1);
+      final toRef = RegExp(
+        r'<TO>save-ref-id:([^<]+)</TO>',
+      ).firstMatch(block)?.group(1);
+      final typeTags = RegExp(
+        r'<TYPE>([^<]*)</TYPE>',
+      ).allMatches(block).map((m) => m.group(1)!).toList();
       links.add({
         'a': refNames[fromRef ?? ''] ?? (fromRef ?? ''),
         'aIf': firstPortAfter(block, '<FROM>'),
@@ -420,9 +688,35 @@ class OnDevicePktBuilder {
         'cable': typeTags.length > 1 ? typeTags.last : '',
       });
     }
-    final findings = _semanticFindings(devices, links);
+    final findingRows = _semanticFindingRows(devices, links);
+    final findings = <String>[
+      for (final row in findingRows) '${row['kind']}: ${row['text']}',
+    ];
+    inventoryComplete =
+        inventoryComplete &&
+        RegExp(r'<LINK(?:\s[^>]*)?>').allMatches(doc).length == links.length &&
+        RegExp(r'</LINK\s*>').allMatches(doc).length == links.length;
+    final versionMatch = RegExp(
+      r'<VERSION\s*>([^<]*)</VERSION\s*>',
+    ).firstMatch(doc);
+    final rootMatch = RegExp(
+      r'<([A-Za-z][A-Za-z0-9_]*)(?:\s[^>]*)?>',
+    ).firstMatch(doc);
+    final versionTag = versionMatch?.group(1)?.trim() ?? '';
+    final devicesWithConfig = devices
+        .where((device) => device['configObserved'] == true)
+        .length;
     return {
       'mode': 'on-device',
+      'inventoryComplete': inventoryComplete,
+      // The save's own <VERSION>, kept separate from the app/engine version.
+      // Empty means the file carried no version metadata, not "9.0".
+      'packetTracerVersion': versionTag,
+      'formatRoot': rootMatch?.group(1) ?? '',
+      'devicesWithConfig': devicesWithConfig,
+      // Hash the exact input buffer decrypted above, not a later path read.
+      'artifactHash': sha256.convert(savedBytes).toString(),
+      'hashBinding': 'saved-bytes-v1',
       'generated': DateTime.now().toUtc().toIso8601String(),
       'path': path,
       'project': project,
@@ -430,12 +724,16 @@ class OnDevicePktBuilder {
       'linkCount': links.length,
       'links': links,
       'findings': findings,
+      // Structured beside the strings: the chat needs the device, kind and
+      // severity, and a /32 duplicate is information rather than a fault.
+      'findingRows': findingRows,
       'summary': {
         'devices': devices.length,
+        'device_count': devices.length,
         'links': links.length,
         'servicesEnabled': servicesEnabled.length,
         'findings': findings.length,
-        'high': findings.length,
+        'high': findingRows.where((row) => row['severity'] == 'high').length,
       },
       'note': 'audited on this device by the same codec that wrote it',
     };
@@ -448,6 +746,142 @@ class OnDevicePktBuilder {
   /// detected - the check reported clean because it had nothing to look at.
   /// Reading the address lines out of the same block the codec just wrote is
   /// what makes the duplicate-address finding possible.
+  /// The saved running config as text, one `<LINE>` per row.
+  ///
+  /// Packet Tracer stores a device's config as a list of lines, not as one
+  /// string; every reader of an interface block needs them in command order,
+  /// so the join happens once here. Entities are decoded because a description
+  /// or banner containing `&lt;` must not confuse a parser.
+  static String _configLinesOf(String config) {
+    final lines = <String>[];
+    for (final match in RegExp(
+      r'<LINE(?:\s[^>]*)?>(.*?)</LINE>',
+      dotAll: true,
+    ).allMatches(config)) {
+      lines.add(
+        match
+            .group(1)!
+            .replaceAll('&lt;', '<')
+            .replaceAll('&gt;', '>')
+            .replaceAll('&quot;', '"')
+            .replaceAll('&amp;', '&')
+            .trim(),
+      );
+    }
+    return lines.join('\n');
+  }
+
+  /// VLAN ids the device carries explicitly: the save's VLAN database
+  /// (`<VLAN><ID>10</ID></VLAN>`) and any `vlan 10` line in its config.
+  ///
+  /// A VLAN that only appears as a port's access VLAN is NOT listed here - it
+  /// is observed on that port instead, which is the stronger evidence.
+  static List<int> _vlanIdsOf(String block) {
+    final ids = <int>{};
+    for (final match in RegExp(
+      r'<VLAN(?:\s[^>]*)?>\s*<ID>(\d+)</ID>',
+      dotAll: true,
+    ).allMatches(block)) {
+      final id = int.tryParse(match.group(1)!);
+      if (id != null && id >= 1 && id <= 4094) ids.add(id);
+    }
+    for (final match in RegExp(
+      r'<LINE(?:\s[^>]*)?>\s*vlan\s+(\d+)\s*</LINE>',
+      dotAll: true,
+      caseSensitive: false,
+    ).allMatches(block)) {
+      final id = int.tryParse(match.group(1)!);
+      if (id != null && id >= 1 && id <= 4094) ids.add(id);
+    }
+    final sorted = ids.toList()..sort();
+    return sorted;
+  }
+
+  /// DHCP pools a save really carries, from the server panel and from an IOS
+  /// `ip dhcp pool` block. Both are reported because an IPv4 lab may put the
+  /// pool on a server or on the router, and the grader must accept either.
+  static List<Map<String, dynamic>> _dhcpPoolsOf(String block, String config) {
+    final pools = <Map<String, dynamic>>[];
+    bool? flag(String? value) => switch (value?.trim().toLowerCase()) {
+      '1' || 'true' => true,
+      '0' || 'false' => false,
+      _ => null,
+    };
+    for (final server in RegExp(
+      r'<DHCP_SERVER(?:\s[^>]*)?>(.*?)</DHCP_SERVER>',
+      dotAll: true,
+    ).allMatches(block)) {
+      final panel = server.group(1)!;
+      final enabled = flag(_savedTag(panel, 'ENABLED'));
+      for (final row in RegExp(
+        r'<POOL(?:\s[^>]*)?>(.*?)</POOL>',
+        dotAll: true,
+      ).allMatches(panel)) {
+        final pool = row.group(1)!;
+        pools.add({
+          'name': _savedTag(pool, 'NAME') ?? '',
+          'network': _savedTag(pool, 'NETWORK') ?? '',
+          'mask': _savedTag(pool, 'MASK') ?? '',
+          'gateway': _savedTag(pool, 'DEFAULT_ROUTER') ?? '',
+          'startIp': _savedTag(pool, 'START_IP') ?? '',
+          'endIp': _savedTag(pool, 'END_IP') ?? '',
+          'source': 'server-panel',
+          'enabled': ?enabled,
+        });
+      }
+    }
+    // IOS DHCP pools live only in the config text.
+    Map<String, dynamic>? current;
+    for (final raw in config.split('\n')) {
+      final line = raw.trim();
+      final start = RegExp(
+        r'^ip dhcp pool\s+(.+)$',
+        caseSensitive: false,
+      ).firstMatch(line);
+      if (start != null) {
+        if (current != null) pools.add(current);
+        current = {
+          'name': start.group(1)!.trim(),
+          'network': '',
+          'mask': '',
+          'gateway': '',
+          'startIp': '',
+          'endIp': '',
+          'source': 'router-config',
+          'enabled': true,
+        };
+        continue;
+      }
+      if (current == null) continue;
+      final network = RegExp(
+        r'^network\s+(\d{1,3}(?:\.\d{1,3}){3})\s+(\d{1,3}(?:\.\d{1,3}){3})',
+        caseSensitive: false,
+      ).firstMatch(line);
+      if (network != null) {
+        current['network'] = network.group(1)!;
+        current['mask'] = network.group(2)!;
+        continue;
+      }
+      final gateway = RegExp(
+        r'^default-router\s+(\d{1,3}(?:\.\d{1,3}){3})',
+        caseSensitive: false,
+      ).firstMatch(line);
+      if (gateway != null) {
+        current['gateway'] = gateway.group(1)!;
+        continue;
+      }
+      if (RegExp(
+        r'^(?:interface|router|line|ip dhcp excluded-address)\b',
+        caseSensitive: false,
+      ).hasMatch(line)) {
+        pools.add(current);
+        current = null;
+      }
+    }
+    if (current != null) pools.add(current);
+    return pools;
+  }
+
   static Map<String, dynamic> _ipConfigOf(String config) {
     final found = <String>[];
     for (final m in RegExp(
@@ -473,34 +907,74 @@ class OnDevicePktBuilder {
   /// The defect CLASSES this file carries, in the same words the repair pass
   /// uses, so a finding from the builder and a finding from the repair pass
   /// can be compared rather than translated.
-  static List<String> _semanticFindings(
+  ///
+  /// Structured, not just sentences: the chat ranks and explains a finding by
+  /// its device, kind and severity, and a plain string left it nothing to
+  /// rank. [auditReport] still exposes the old `kind: text` strings beside
+  /// these rows, so every existing reader keeps working.
+  static List<Map<String, dynamic>> _semanticFindingRows(
     List<Map<String, dynamic>> devices,
     List<Map<String, dynamic>> links,
   ) {
-    final out = <String>[];
+    final rows = <Map<String, dynamic>>[];
+    final kinds = {
+      for (final d in devices)
+        '${d['name']}'.trim(): '${d['type']}'.toLowerCase(),
+    };
 
-    // Duplicate interface address: two devices claiming one address.
-    final claimed = <String, String>{};
+    // Duplicate interface address: two devices claiming one address. A /32 on
+    // both is reported as information, not a fault: lab saves reuse
+    // loopback-style /32s (router IDs, a simulated "internet" on two border
+    // routers), and calling that a high-severity defect made a correct lab
+    // look broken.
+    final claimed = <String, Map<String, String>>{};
     for (final d in devices) {
       final cfg = d['ipcfg'];
       final addrs = cfg is Map ? cfg['addresses'] : null;
       if (addrs is! List) continue;
+      final name = '${d['name']}';
       for (final a in addrs) {
-        final ip = '$a'.split('/').first.trim();
+        final cidr = '$a'.trim();
+        final ip = cidr.split('/').first.trim();
         if (ip.isEmpty) continue;
         final first = claimed[ip];
         if (first == null) {
-          claimed[ip] = '${d['name']}';
-        } else if (first != '${d['name']}') {
-          out.add(
-            'duplicate_interface_address: $ip is claimed by both $first and '
-            '${d['name']}',
-          );
+          claimed[ip] = {'device': name, 'cidr': cidr};
+          continue;
         }
+        if (first['device'] == name) continue;
+        // An address only collides with another if both interfaces sit in
+        // the same broadcast domain. Two firewalls that each keep the factory
+        // 192.168.1.1 on opposite sides of a router do not collide, and
+        // reporting them made a correct introductory lab look broken.
+        if (!_sameSegment(links, kinds, first['device']!, name)) continue;
+        final hostRoutes =
+            cidr.endsWith('/32') && '${first['cidr']}'.endsWith('/32');
+        rows.add({
+          'id': 'duplicate_interface_address:$ip',
+          'kind': 'duplicate_interface_address',
+          'device': name,
+          'severity': hostRoutes ? 'info' : 'high',
+          'text': hostRoutes
+              ? '$cidr is configured on both ${first['device']} and $name '
+                    'as a /32 host route. Labs often reuse a /32 for a router '
+                    'id or a simulated internet address - confirm both are '
+                    'meant to be there'
+              : '$ip is claimed by both ${first['device']} and $name',
+          'fix_cli': const <String>[],
+          'evidence': {
+            'address': ip,
+            'cidr': cidr,
+            'devices': ['${first['device']}', name],
+          },
+        });
       }
     }
 
-    // Uncabled device: present in the file, connected to nothing.
+    // Uncabled device: present in the file, connected to nothing. A device
+    // with no data ports of its own (a power distribution strip, a cloud) or
+    // with wireless ports only is not miscabled - it was never meant to take
+    // a cable - so it is not reported.
     final cabled = <String>{};
     for (final l in links) {
       for (final end in ['a', 'b']) {
@@ -508,22 +982,31 @@ class OnDevicePktBuilder {
         if (name.isNotEmpty) cabled.add(name);
       }
     }
-    final loose = <String>[];
     for (final d in devices) {
       final name = '${d['name']}'.trim();
       if (name.isEmpty || cabled.contains(name)) continue;
-      // Cloud and standalone endpoints legitimately carry no cable, so only
-      // infrastructure that must be wired is reported as uncabled.
-      final type = '${d['type']}'.toLowerCase();
-      if (type == 'cloud' || type == 'wireless' || type == 'access-point') {
+      final ports =
+          (d['interfaces'] as List?)?.whereType<Map>().toList() ??
+          const <Map>[];
+      if (ports.isEmpty) continue;
+      if (ports.every((row) => '${row['family'] ?? ''}' == 'wireless')) {
         continue;
       }
-      loose.add(name);
+      rows.add({
+        'id': 'uncabled_device:$name',
+        'kind': 'uncabled_device',
+        'device': name,
+        'severity': 'high',
+        'text': '$name is in the file but no cable ends on it',
+        'fix_cli': const <String>[],
+        'evidence': {
+          'device': name,
+          'type': '${d['type'] ?? ''}',
+          'model': '${d['model'] ?? ''}',
+        },
+      });
     }
-    if (loose.isNotEmpty) {
-      out.add('uncabled_device: ${loose.join(', ')} carry no cable');
-    }
-    return out;
+    return rows;
   }
 
   /// The `<PORT>` text directly after [marker] in a link block - the port
@@ -532,28 +1015,186 @@ class OnDevicePktBuilder {
   static String firstPortAfter(String block, String marker) {
     final at = block.indexOf(marker);
     if (at < 0) return '';
-    final match =
-        RegExp(r'<PORT>([^<]*)</PORT>').firstMatch(block.substring(at));
+    final match = RegExp(
+      r'<PORT>([^<]*)</PORT>',
+    ).firstMatch(block.substring(at));
     return match?.group(1) ?? '';
   }
 
-  /// The Services-tab roles a device block carries in the enabled state.
-  static List<String> _enabledServices(String block) {    final enabled = <String>[];
-    void check(String role, RegExp pattern) {
-      if (pattern.hasMatch(block)) enabled.add(role);
+  /// A tag that exists but is empty is observed empty; an absent tag is null.
+  static String? _savedTag(String block, String tag) {
+    final match = RegExp(
+      '<$tag(?:\\s[^>]*)?>([^<]*)</$tag>',
+      dotAll: true,
+    ).firstMatch(block);
+    if (match != null) {
+      return match
+          .group(1)!
+          .replaceAll('&lt;', '<')
+          .replaceAll('&gt;', '>')
+          .replaceAll('&amp;', '&')
+          .trim();
     }
+    return RegExp('<$tag(?:\\s[^>]*)?\\s*/>').hasMatch(block) ? '' : null;
+  }
 
-    check('dhcp', RegExp(r'<DHCP_SERVER>\s*<ENABLED>1'));
-    check('dns', RegExp(r'<DNS_SERVER><ENABLED>1'));
-    check('http', RegExp(r'<HTTP_SERVER><ENABLED>1'));
-    check('https', RegExp(r'<HTTPSENABLED>1'));
-    check('aaa', RegExp(r'<ACS_SERVER><ENABLED>1'));
-    check('ftp', RegExp(r'<FTP_SERVER><ENABLED>1'));
-    check('email', RegExp(r'<SMTP_ENABLED>1'));
-    check('syslog', RegExp(r'<SYSLOG_SERVER><ENABLED>1'));
-    check('ntp', RegExp(r'<NTP_SERVER><ENABLED>1'));
-    check('tftp', RegExp(r'<TFTP_SERVER><ENABLED>1'));
-    return enabled;
+  static String _portFamily(String type) {
+    final lower = type.toLowerCase();
+    for (final family in [
+      'gigabitethernet',
+      'fastethernet',
+      'ethernet',
+      'serial',
+      'fiber',
+      'wireless',
+    ]) {
+      if (lower.contains(family)) return family;
+    }
+    return '';
+  }
+
+  /// Raw PORT state, not config IPs. Config names may identify ordered physical
+  /// ports only when the entire family has a one-to-one correspondence. Do not
+  /// fill unnamed host ports from the plan or conventional model defaults.
+  static List<Map<String, dynamic>> _savedInterfaces(
+    String block,
+    String config,
+  ) {
+    final ports = <Map<String, dynamic>>[];
+    for (final (start, end) in iterPortSpans(block)) {
+      final port = block.substring(start, end);
+      final type = _savedTag(port, 'TYPE');
+      if (type == null) {
+        continue; // a service's text PORT reference, not hardware
+      }
+      final ip = _savedTag(port, 'IP');
+      final mask = _savedTag(port, 'SUBNET');
+      final power = _savedTag(port, 'POWER');
+      // A host set to Obtain-an-IP-address-automatically carries this flag;
+      // an absent tag is unknown, never "static".
+      final dhcp = _savedTag(port, 'PORT_DHCP_ENABLE')?.toLowerCase();
+      ports.add({
+        'name': _savedTag(port, 'NAME') ?? '',
+        'family': _portFamily(type),
+        'rawIndex': ports.length,
+        'source': 'saved-port',
+        'ip': ?ip,
+        'mask': ?mask,
+        'gateway': ?_savedTag(port, 'PORT_GATEWAY'),
+        if (dhcp == 'true' || dhcp == 'false') 'dhcp': dhcp == 'true',
+        'ipObserved': ip != null,
+        'maskObserved': mask != null,
+        'status': power == 'true'
+            ? 'up'
+            : power == 'false'
+            ? 'administratively down'
+            : 'unknown',
+      });
+    }
+    final names = <String, List<String>>{};
+    for (final match in RegExp(
+      r'<LINE(?:\s[^>]*)?>(.*?)</LINE>',
+      dotAll: true,
+    ).allMatches(config)) {
+      final line = match.group(1)!.trim();
+      final nameMatch = RegExp(
+        r'^interface\s+(\S+)$',
+        caseSensitive: false,
+      ).firstMatch(line);
+      if (nameMatch == null) continue;
+      final name = nameMatch.group(1)!;
+      if (name.contains('.')) continue; // not another physical port
+      final family = _portFamily(normalizePortName(name));
+      if (family.isEmpty) continue;
+      (names[family] ??= []).add(name);
+    }
+    for (final entry in names.entries) {
+      final siblings = ports
+          .where((port) => port['family'] == entry.key)
+          .toList();
+      if (siblings.length != entry.value.length ||
+          entry.value.toSet().length != entry.value.length) {
+        continue;
+      }
+      for (var index = 0; index < siblings.length; index++) {
+        if (siblings[index]['name'] == '') {
+          siblings[index]['name'] = entry.value[index];
+          siblings[index]['nameSource'] = 'saved-config-family-order';
+        }
+      }
+    }
+    return ports;
+  }
+
+  static Map<String, num>? _savedPosition(String block) {
+    final logical = RegExp(
+      r'<LOGICAL(?:\s[^>]*)?>.*?</LOGICAL>',
+      dotAll: true,
+    ).firstMatch(block)?.group(0);
+    if (logical == null) return null;
+    final x = num.tryParse(_savedTag(logical, 'X') ?? '');
+    final y = num.tryParse(_savedTag(logical, 'Y') ?? '');
+    return x != null && y != null && x.isFinite && y.isFinite
+        ? {'x': x, 'y': y}
+        : null;
+  }
+
+  /// Only flags directly present in saved service panels. Missing panels or
+  /// missing flags do not imply a disabled role.
+  static Map<String, bool?> _observedServiceStates(String block) {
+    const panels = {
+      'dhcp': 'DHCP_SERVER',
+      'dns': 'DNS_SERVER',
+      'http': 'HTTP_SERVER',
+      'https': 'HTTPS_SERVER',
+      'aaa': 'ACS_SERVER',
+      'ftp': 'FTP_SERVER',
+      'email': 'EMAIL_SERVER',
+      'syslog': 'SYSLOG_SERVER',
+      'ntp': 'NTP_SERVER',
+      'tftp': 'TFTP_SERVER',
+      'dhcpv6': 'DHCPV6_SERVER',
+      'snmp': 'SNMP_MANAGER',
+      'iot': 'REGISTRATION_SEVER',
+      'vm': 'IOX_VM_MANAGER',
+    };
+    final states = <String, bool?>{};
+    bool? enabled(String? value) => switch (value) {
+      '1' || 'true' => true,
+      '0' || 'false' => false,
+      _ => null,
+    };
+    for (final entry in panels.entries) {
+      final matches = RegExp(
+        '<${entry.value}(?:\\s[^>]*)?>(.*?)</${entry.value}>',
+        dotAll: true,
+      ).allMatches(block).toList();
+      if (matches.isEmpty) continue;
+      final flags = matches
+          .map(
+            (match) => enabled(
+              _savedTag(
+                match.group(1)!,
+                entry.key == 'email' ? 'SMTP_ENABLED' : 'ENABLED',
+              ),
+            ),
+          )
+          .toList();
+      states[entry.key] = flags.contains(true)
+          ? true
+          : flags.every((value) => value == false)
+          ? false
+          : null;
+    }
+    if (!states.containsKey('https')) {
+      final http = RegExp(
+        r'<HTTP_SERVER(?:\s[^>]*)?>(.*?)</HTTP_SERVER>',
+        dotAll: true,
+      ).firstMatch(block)?.group(1);
+      final flag = http == null ? null : _savedTag(http, 'HTTPSENABLED');
+      if (flag != null) states['https'] = enabled(flag);
+    }
+    return states;
   }
 
   /// Packet Tracer model names as the seed library files them.

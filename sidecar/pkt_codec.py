@@ -451,12 +451,14 @@ def _qt_uncompress(blob: bytes) -> bytes:
     if len(blob) < 6:
         raise PktFormatError("compressed payload is too short")
     declared = struct.unpack(">I", blob[:4])[0]
-    if declared > MAX_XML_BYTES:
+    if declared == 0 or declared > MAX_XML_BYTES:
         raise PktFormatError(
             f"declared size {declared} exceeds the {MAX_XML_BYTES} byte cap")
     decompressor = zlib.decompressobj()
-    data = decompressor.decompress(blob[4:], declared)
-    data += decompressor.flush()
+    # Read one extra byte to detect a lying prefix without an unbounded flush.
+    data = decompressor.decompress(blob[4:], declared + 1)
+    if len(data) != declared or not decompressor.eof or decompressor.unused_data:
+        raise PktFormatError("compressed payload size does not match its declaration")
     if not data.startswith(b"<"):
         raise PktFormatError("payload does not decompress to XML")
     return data[:declared]
@@ -483,8 +485,17 @@ def xml_safe(data: bytes) -> bytes:
 
 
 def is_pkt(data: bytes) -> bool:
-    """True when the buffer looks like a Packet Tracer save container."""
-    return len(data) >= MIN_PKT_BYTES and not data.startswith(b"<?xml")
+    """Cheap container hint; decode XML-looking prefixes to disambiguate them."""
+    if len(data) < MIN_PKT_BYTES:
+        return False
+    if data.lstrip()[:1] != b"<":
+        return True
+    # The outer scramble has no magic bytes: even '<' can be ciphertext.
+    try:
+        decrypt_pkt(data)
+        return True
+    except PktFormatError:
+        return False
 
 
 def decrypt_pkt(data: bytes) -> bytes:
@@ -498,8 +509,6 @@ def decrypt_pkt(data: bytes) -> bytes:
     data = bytes(data)
     if len(data) < MIN_PKT_BYTES:
         raise PktFormatError(f"file is too small ({len(data)} bytes)")
-    if data.lstrip()[:1] == b"<":
-        raise PktFormatError("this file is plain XML, not an encrypted save")
     stage1 = _stage_outer_decode(data)
     key_state = _twofish(PT_KEY)
     body, tag = stage1[:-BLOCK], stage1[-BLOCK:]
@@ -515,6 +524,9 @@ def decrypt_pkt(data: bytes) -> bytes:
         return _qt_uncompress(_stage_inner(decrypted))
     except Exception as exc:  # noqa: BLE001 - reported together below
         errors.append(f"CBC: {exc}")
+    # Only diagnose plain XML after both container formats have failed.
+    if data.lstrip()[:1] == b"<":
+        raise PktFormatError("this file is plain XML, not an encrypted save")
     raise PktFormatError("could not decode the file (" + "; ".join(errors) + ")")
 
 
@@ -557,12 +569,14 @@ def pkt_xml_summary(xml: bytes) -> dict:
         inventory.append({
             "name": _one(rb"<NAME translate=\"true\">([^<]*)</NAME>",
                          block, ""),
-            "model": _one(
-                rb"<TYPE customModel=\"[^\"]*\" model=\"([^\"]*)\"",
-                block, ""),
-            "kind": _one(
-                rb"<TYPE customModel=\"[^\"]*\" model=\"[^\"]*\">([^<]*)<",
-                block, ""),
+            # Packet Tracer versions disagree on the attribute order:
+            # <TYPE customModel="" model="2911"> and <TYPE model="2911"
+            # customModel=""> both exist in real saves.
+            "model": (_one(
+                rb"<TYPE [^>]*?(?<![A-Za-z])model=\"([^\"]*)\"", block, "")
+                      or _one(rb"<TYPE [^>]*customModel=\"([^\"]*)\"",
+                              block, "")),
+            "kind": _one(rb"<TYPE [^>]*>([^<]*)<", block, ""),
             "sysName": _one(rb"<SYS_NAME>([^<]*)</SYS_NAME>", block, ""),
             "configLines": len(re.findall(rb"<LINE>", block)),
         })

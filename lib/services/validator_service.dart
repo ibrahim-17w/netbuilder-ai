@@ -1,5 +1,7 @@
 import '../models/network_intent.dart';
 import 'nlu/lexicon.dart';
+import 'human_language.dart';
+import 'packet_tracer/hardware_check.dart';
 
 /// Pure-Dart pre-deploy validator. No plugins, fully unit-testable.
 class ValidationIssue {
@@ -24,12 +26,38 @@ class ValidationIssue {
 }
 
 class ValidatorService {
+  /// Live placement remains bounded separately from offline file generation.
+  static const int packetTracerMaxDevices = 50;
+  static const int packetTracerOfflineMaxDevices = 120;
+
+  static int packetTracerDeviceLimit({bool offlineBuild = false}) =>
+      offlineBuild ? packetTracerOfflineMaxDevices : packetTracerMaxDevices;
+
+  static bool isPacketTracerTarget(String target) =>
+      const {'packet-tracer', 'packet_tracer', 'pt'}.contains(target);
+
   /// Cisco interface names: `g0/1`, `Serial0/0/0`, and now dot1Q
   /// sub-interfaces (`g0/1.10`) - the router-on-a-stick rows are real
   /// addressing, not typos.
   static final _interfacePattern = RegExp(
     r'^[A-Za-z][A-Za-z0-9-]*\d+(?:/\d+){0,2}(?:\.\d+)?$',
   );
+
+  /// Packet Tracer's own label for the generic module pins on access points,
+  /// IP phones and the IoT family: `Port 0`, `Port 1`. The template library
+  /// names those ports exactly this way, so a plan that cables one is right,
+  /// not malformed.
+  static final _genericPortPattern = RegExp(
+    r'^Port \d+$',
+    caseSensitive: false,
+  );
+
+  static bool _isInterfaceName(String raw) {
+    final name = raw.trim();
+    return _interfacePattern.hasMatch(name) ||
+        _genericPortPattern.hasMatch(name);
+  }
+
   /// FastEthernet and above on a switch: `f0/1`, `fa0/1`, `gi0/1`. Used to
   /// count how many distinct switch ports a plan cables.
   static final _switchPortPattern = RegExp(r'^f[a-z]*0?/\d+$');
@@ -74,8 +102,20 @@ class ValidatorService {
   static List<ValidationIssue> validate(
     NetworkIntent intent, {
     String target = 'gns3',
+    bool offlineBuild = false,
   }) {
     final issues = <ValidationIssue>[];
+    if (isPacketTracerTarget(target)) {
+      issues.addAll(
+        PtHardwareCheck.inspect(intent).map(
+          (issue) => ValidationIssue(
+            issue.blocking ? 'error' : 'warning',
+            issue.message,
+            blocking: issue.blocking,
+          ),
+        ),
+      );
+    }
 
     if (intent.nodes.isEmpty) {
       issues.add(const ValidationIssue('error', 'No nodes defined.'));
@@ -90,7 +130,8 @@ class ValidatorService {
 
     // Hostname rules (Cisco)
     for (final n in intent.nodes) {
-      if (n.name.contains(' ')) {
+      if (n.name.contains(' ') &&
+          !const ['packet-tracer', 'packet_tracer', 'pt'].contains(target)) {
         issues.add(
           ValidationIssue('error', 'Hostname "${n.name}" contains spaces.'),
         );
@@ -126,8 +167,7 @@ class ValidatorService {
           ),
         );
       }
-      if (a.iface.trim().isEmpty ||
-          !_interfacePattern.hasMatch(a.iface.trim())) {
+      if (a.iface.trim().isEmpty || !_isInterfaceName(a.iface)) {
         issues.add(
           ValidationIssue(
             'error',
@@ -174,8 +214,8 @@ class ValidatorService {
           ValidationIssue(
             'error',
             'Duplicate IP $ip is assigned to both ${nets[ip]} and '
-            '${a.node} ${a.iface}; give one of them the next free host '
-            'address on its own LAN.',
+                '${a.node} ${a.iface}; give one of them the next free host '
+                'address on its own LAN.',
           ),
         );
       } else {
@@ -192,19 +232,47 @@ class ValidatorService {
     for (final a in intent.addressing) {
       addrByNode.putIfAbsent(a.node.toLowerCase(), () => []).add(a);
     }
+    final missingAddressNodes = <String>[];
     for (final node in intent.nodes) {
       if (!(deviceKindOf(node.type)?.ipConfig ?? false)) continue;
+      // A wireless laptop with an SSID profile is configured by its WLAN
+      // client profile and receives DHCP; it does not have a wired Desktop
+      // static-address row to validate here. The same holds for any endpoint
+      // whose addressing rule says DHCP: its address arrives from the DHCP
+      // server at runtime, so an empty static row is the correct plan state.
+      if ((node.serviceRules['wireless'] as Map?)?['mode'] == 'client' ||
+          (node.serviceRules['addressing'] as Map?)?['mode'] == 'dhcp') {
+        continue;
+      }
       final addrs = addrByNode[node.name.toLowerCase()] ?? const [];
       final usable = addrs.where((a) {
         final ip = a.ipCidr.split('/').first.trim();
         return _ipv4(ip) != null && ip != '0.0.0.0';
       }).toList();
       if (usable.isEmpty) {
+        missingAddressNodes.add(node.name);
+      }
+    }
+    if (intent.nodes.length > packetTracerMaxDevices &&
+        missingAddressNodes.isNotEmpty) {
+      final examples = missingAddressNodes.take(4).join(', ');
+      final rest = missingAddressNodes.length > 4
+          ? ', plus ${missingAddressNodes.length - 4} more'
+          : '';
+      issues.add(
+        ValidationIssue(
+          'error',
+          '${missingAddressNodes.length} devices need Desktop > IP '
+              'Configuration but have no addressing entry (for example $examples$rest).',
+        ),
+      );
+    } else {
+      for (final name in missingAddressNodes) {
         issues.add(
           ValidationIssue(
             'error',
-            '${node.name} needs Desktop > IP Configuration but has no addressing entry; '
-            'assign ${node.name} the next free .10+ host on its switch LAN.',
+            '$name needs Desktop > IP Configuration but has no addressing entry; '
+                'assign $name the next free .10+ host on its switch LAN.',
           ),
         );
       }
@@ -232,7 +300,7 @@ class ValidatorService {
       }
       for (final endpoint in [MapEntry(l.a, l.aIf), MapEntry(l.b, l.bIf)]) {
         final iface = endpoint.value.trim();
-        if (iface.isEmpty || !_interfacePattern.hasMatch(iface)) {
+        if (iface.isEmpty || !_isInterfaceName(iface)) {
           issues.add(
             ValidationIssue(
               'error',
@@ -315,10 +383,10 @@ class ValidatorService {
         ValidationIssue(
           'info',
           '${placedNotWired.join(', ')} '
-          '${placedNotWired.length == 1 ? 'is' : 'are'} placed but not cabled '
-          'by the plan: Packet Tracer names this device type\'s port '
-          'differently across builds, so the cable is left to the canvas '
-          '(the live run discovers the port on the device).',
+              '${placedNotWired.length == 1 ? 'is' : 'are'} placed but not cabled '
+              'by the plan: Packet Tracer names this device type\'s port '
+              'differently across builds, so the cable is left to the canvas '
+              '(the live run discovers the port on the device).',
           blocking: false,
         ),
       );
@@ -330,9 +398,11 @@ class ValidatorService {
         ValidationIssue(
           everything ? 'error' : 'warning',
           everything
-              ? 'No links are defined, so all ${intent.nodes.length} '
-                    'device(s) (${islands.take(3).join(', ')}...) would ship '
-                    'standing alone; cable the plan before building it.'
+              ? 'Nothing is cabled yet, so '
+                    '${HumanLanguage.list(islands.take(3).toList())}'
+                    '${islands.length > 3 ? ' and ${islands.length - 3} more' : ''} '
+                    'would open floating in the workspace. Cable the lab '
+                    'before building it.'
               : '${islands.join(', ')} '
                     '${islands.length == 1 ? 'has' : 'have'} no link in the '
                     'plan, so '
@@ -364,13 +434,11 @@ class ValidatorService {
         issues.add(
           ValidationIssue(
             'warning',
-            '${endpoint.key} requests serial interface $iface, but a '
-            'default Packet Tracer $model has no serial module; the '
-            'cable will be remapped to a spare routed port at build '
-            'time, so the result is not the requested exact interface. '
-            'Remedy: open the router Physical tab, power it off, drag '
-            'an HWIC-2T into an empty HWIC slot, power it back on, then '
-            're-run - $iface exists after that and no remap is needed.',
+            '${endpoint.key} asks for $iface, but a stock Packet Tracer '
+                '$model has no serial module. The cable will move to a spare '
+                'routed port when it builds, so it will not be $iface. To '
+                'keep $iface: power ${endpoint.key} off in the Physical tab, '
+                'add an HWIC-2T, power it back on, then build again.',
             // The build DOES the remap, so this cannot be a decision only the
             // user can make: with it blocking, every serial WAN brief was
             // unbuildable and "fix the plan" answered with a hardware note.
@@ -390,7 +458,9 @@ class ValidatorService {
         if (!_switchPortPattern.hasMatch(endpoint.value.toLowerCase())) {
           continue;
         }
-        (usedPorts[endpoint.key] ??= <String>{}).add(endpoint.value.toLowerCase());
+        (usedPorts[endpoint.key] ??= <String>{}).add(
+          endpoint.value.toLowerCase(),
+        );
       }
     }
     for (final node in intent.nodes) {
@@ -404,27 +474,43 @@ class ValidatorService {
         ValidationIssue(
           'error',
           '${node.name} is cabled to ${used.length} devices but a Packet '
-          'Tracer ${node.model ?? '2960'} has only $capacity ports; '
-          '$over cable(s) land on interfaces the switch does not have. '
-          'Remedy: add another switch, or use a model with more ports '
-          '(a 3560 has 24 FastEthernet plus 4 GigabitEthernet).',
+              'Tracer ${node.model ?? '2960'} has only $capacity ports; '
+              '${HumanLanguage.count(over, 'cable')} '
+              '${over == 1 ? 'lands' : 'land'} on interfaces the switch does not have. '
+              'Remedy: add another switch, or use a model with more ports '
+              '(a 3560 has 24 FastEthernet plus 4 GigabitEthernet).',
         ),
       );
     }
 
     // Services are only executable on Server-PT nodes. Unknown roles are
     // retained as warnings so the planner can still show the user's intent.
+    //
+    // A ROUTER is the exception for two roles: IOS routers serve DHCP and
+    // DNS from their own config lines (`ip dhcp pool`, `ip dns server`) -
+    // no Services tab exists for them. An imported router carrying saved
+    // pools or records is a working design, not a mistake, so the check is
+    // the RULES being present, not the device class.
+    bool roleExecutableOn(NetNode node, String role) {
+      if (node.type == 'server') return true;
+      if (node.type != 'router') return false;
+      if (role != 'dhcp' && role != 'dns') return false;
+      return (node.serviceRules[role] is Map) &&
+          (node.serviceRules[role] as Map).isNotEmpty;
+    }
+
     for (final node in intent.nodes) {
       for (final service in node.services) {
         final normalized = service.trim().toLowerCase();
-        if (node.type != 'server') {
+        if (!roleExecutableOn(node, normalized)) {
           issues.add(
             ValidationIssue(
               'error',
               '${node.name} requests $service service but is not a server.',
             ),
           );
-        } else if (!_serviceNames.contains(normalized)) {
+        } else if (node.type == 'server' &&
+            !_serviceNames.contains(normalized)) {
           issues.add(
             ValidationIssue(
               'warning',
@@ -516,12 +602,12 @@ class ValidatorService {
         const ValidationIssue(
           'warning',
           'The IPsec/site-to-site VPN block is generated into the config, but a '
-          'stock Packet Tracer ISR image rejects crypto isakmp / crypto ipsec / '
-          'crypto map until the Security Technology package is licensed, so the '
-          'live executor reports the block as skipped. To make it take effect: '
-          'license boot module c2900 technology-package securityk9, then '
-          'reload, then re-run - the same commands are already in the config '
-          'view for pasting by hand.',
+              'stock Packet Tracer ISR image rejects crypto isakmp / crypto ipsec / '
+              'crypto map until the Security Technology package is licensed, so the '
+              'live executor reports the block as skipped. To make it take effect: '
+              'license boot module c2900 technology-package securityk9, then '
+              'reload, then re-run - the same commands are already in the config '
+              'view for pasting by hand.',
           // A Packet Tracer licensing gap the plan cannot act on: the config
           // is generated either way, so it is a note, not a refusal.
           blocking: false,
@@ -530,18 +616,22 @@ class ValidatorService {
     }
     final officeHours = security.officeHours?.trim() ?? '';
     if (security.hsrp &&
-        !intent.nodes.where((n) => n.type == 'router').any(
-          (n) => intent.addressing.any(
-            (a) =>
-                a.node == n.name &&
-                !intent.links.any((l) => _isTransitEndpoint(l, a.node, a.iface)),
-          ),
-        )) {
+        !intent.nodes
+            .where((n) => n.type == 'router')
+            .any(
+              (n) => intent.addressing.any(
+                (a) =>
+                    a.node == n.name &&
+                    !intent.links.any(
+                      (l) => _isTransitEndpoint(l, a.node, a.iface),
+                    ),
+              ),
+            )) {
       issues.add(
         const ValidationIssue(
           'warning',
           'HSRP is requested but no router has a LAN interface; the standby '
-          'groups were not applied.',
+              'groups were not applied.',
         ),
       );
     }
@@ -559,7 +649,7 @@ class ValidatorService {
         const ValidationIssue(
           'warning',
           'Inter-VLAN routing was requested but the plan defines no VLANs; '
-          'no dot1Q sub-interfaces were created.',
+              'no dot1Q sub-interfaces were created.',
         ),
       );
     }
@@ -578,9 +668,9 @@ class ValidatorService {
         ValidationIssue(
           'warning',
           'Packet Tracer does not implement time-range, so the office-hours VTY '
-          'restriction ($officeHours) cannot be enforced on the device; the '
-          'plain manager-only ACL is applied instead and the time window is '
-          'reported as unsupported.',
+              'restriction ($officeHours) cannot be enforced on the device; the '
+              'plain manager-only ACL is applied instead and the time window is '
+              'reported as unsupported.',
           blocking: false,
         ),
       );
@@ -595,7 +685,8 @@ class ValidatorService {
           issues.add(
             const ValidationIssue(
               'error',
-              'AAA is requested but its server is missing from the plan.',
+              'AAA is switched on, but there is no server in the plan to hold '
+                  'the accounts. Add one and I will configure it.',
             ),
           );
         }
@@ -604,7 +695,8 @@ class ValidatorService {
           issues.add(
             const ValidationIssue(
               'error',
-              'AAA is requested but its router is missing from the plan.',
+              'AAA needs a router to apply the logins to, and this plan has '
+                  'none. Add a router and I will configure the AAA commands on it.',
             ),
           );
         }
@@ -616,19 +708,19 @@ class ValidatorService {
         final server = intent.nodes
             .where((n) => n.name == security.aaaServer)
             .firstOrNull;
-        final users =
-            (server?.serviceRules['aaa'] as Map?)?['users'];
+        final users = (server?.serviceRules['aaa'] as Map?)?['users'];
         final hasAccount =
             (users is List && users.isNotEmpty) ||
             ((security.aaaUsername ?? '').isNotEmpty &&
                 (security.aaaAccountPassword ?? '').isNotEmpty);
         if (!hasAccount) {
           issues.add(
-            const ValidationIssue(
+            ValidationIssue(
               'warning',
-              'The AAA server holds no account, so no login can be verified. '
-              'Add one - for example "AAA client name admin password 123" - '
-              'and it is written into the server\'s Services tab.',
+              '${server?.name ?? 'The AAA server'} has no AAA login yet, so '
+                  'nobody could sign in. Tell me a user name and password - for '
+                  'example "username admin password 123" - and I will add it '
+                  'to the server\'s Services tab.',
             ),
           );
         }
@@ -684,24 +776,24 @@ class ValidatorService {
             const ValidationIssue(
               'error',
               'IPSec is requested but no router-to-router link exists for the '
-              'tunnel to run over.',
+                  'tunnel to run over.',
             ),
           );
         } else if (peerLink.isSerial && target == 'packet-tracer') {
-            issues.add(
-              const ValidationIssue(
-                'info',
-                'A serial WAN needs a serial module on each router. The '
-                'executor fits an HWIC-2T itself (Physical tab: power '
-                'off -> module into an empty HWIC slot -> power on), '
-                'wires the link with a Serial DCE/DTE cable and puts the '
-                'clock rate on the clocking end. If the module cannot be '
-                'fitted, the run reports the exact step it stopped at and '
-                'either uses another serial port it proved on the device '
-                'or remaps the WAN to a spare routed port - which is an '
-                'exact-interface mismatch and cannot pass validation.',
-              ),
-            );
+          issues.add(
+            const ValidationIssue(
+              'info',
+              'A serial WAN needs a serial module on each router. The '
+                  'executor fits an HWIC-2T itself (Physical tab: power '
+                  'off -> module into an empty HWIC slot -> power on), '
+                  'wires the link with a Serial DCE/DTE cable and puts the '
+                  'clock rate on the clocking end. If the module cannot be '
+                  'fitted, the run reports the exact step it stopped at and '
+                  'either uses another serial port it proved on the device '
+                  'or remaps the WAN to a spare routed port - which is an '
+                  'exact-interface mismatch and cannot pass validation.',
+            ),
+          );
         }
       }
       if (security.portSecurity &&
@@ -716,26 +808,50 @@ class ValidatorService {
     }
 
     // Target-specific
-    if (target == 'packet-tracer') {
-      // Every kind the plan model knows is placeable and cableable: the
-      // executor's palette table is gated against this very list
-      // (sidecar/test_device_palette.py), so the two cannot drift apart.
-      final supportedTypes = {for (final k in deviceKinds) k.type};
+    if (isPacketTracerTarget(target)) {
+      // The planner can recognize more kinds than Packet Tracer can place.
+      // Reject the difference here, before a build, rather than letting the
+      // executor silently substitute a router-shaped device. The list is
+      // shared with the sidecar's palette gate.
+      final supported = supportedDeviceKinds.toList()..sort();
       for (final node in intent.nodes) {
-        if (!supportedTypes.contains(node.type)) {
-          issues.add(
-            ValidationIssue(
-              'error',
-              'Packet Tracer autopilot cannot build ${node.name} of type ${node.type}.',
-            ),
-          );
-        }
-      }
-      if (intent.nodes.length > 50) {
+        if (supportedDeviceKinds.contains(node.type)) continue;
+        final reason = unsupportedDeviceKinds.contains(node.type)
+            ? 'the ${node.type} device type is not supported yet'
+            : 'the ${node.type} device type is unknown';
         issues.add(
-          const ValidationIssue(
+          ValidationIssue(
             'error',
-            'Packet Tracer plan contains more than 50 devices; refusing to run an unsafe or likely misparsed plan.',
+            'Packet Tracer autopilot cannot build ${node.name}: $reason. '
+                'Supported types: ${supported.join(', ')}. '
+                'No substitute device was placed.',
+          ),
+        );
+      }
+      // Offline-only kinds are real devices in the generated .pkt, but the
+      // live executor has no palette path yet. Say so once, without blocking:
+      // the file is complete, and the limitation belongs to a live run.
+      final offlineOnly = {
+        for (final node in intent.nodes)
+          if (offlineOnlyDeviceKinds.contains(node.type)) node.name,
+      }.toList()..sort();
+      if (offlineOnly.isNotEmpty) {
+        issues.add(
+          ValidationIssue(
+            'info',
+            '${offlineOnly.join(', ')} will be in the offline .pkt; the live '
+                'Packet Tracer autopilot does not place '
+                '${offlineOnly.length == 1 ? 'it' : 'them'} yet.',
+          ),
+        );
+      }
+      final deviceLimit = packetTracerDeviceLimit(offlineBuild: offlineBuild);
+      if (intent.nodes.length > deviceLimit) {
+        issues.add(
+          ValidationIssue(
+            'error',
+            'Packet Tracer ${offlineBuild ? 'offline build' : 'live autopilot'} '
+                'contains more than $deviceLimit devices; refusing an oversized plan.',
           ),
         );
       }
@@ -778,6 +894,7 @@ class ValidatorService {
   /// whole topology on every call - the very cost the cache exists to avoid.
   static NetworkIntent? _cachedIntent;
   static String? _cachedTarget;
+  static bool? _cachedOfflineBuild;
   static String? _cachedRevision;
   static List<ValidationIssue>? _cachedIssues;
 
@@ -800,10 +917,14 @@ class ValidatorService {
   /// * `intent.revision` - recomputed on every call, because it is cheap
   ///   relative to the pass it saves (see the gate in
   ///   `test/dart_perf_gates_test.dart`), and it moves on any real edit. It is
-  ///   NOT a sufficient key on its own either: `revision` deliberately does
-  ///   not hash `serviceRules`, `users` or `security.records` (they are the
-  ///   fields the parser fills in as prose, and hashing them made a canvas
-  ///   drag look like an edit) - and [validate] DOES read all three.
+  ///   NOT a sufficient key on its own either: `revision` does not hash the
+  ///   parser's prose fields (notes) or canvas positions, because hashing
+  ///   those made a canvas drag look like an edit - and [validate] DOES read
+  ///   the service rules, management addresses and IPv6 assignments, which
+  ///   is why `revision` hashes all three (through the sanitized,
+  ///   key-sorted copy, so no credential ever enters the identifier). Every
+  ///   input [validate] reads is therefore part of the cache key, and an
+  ///   in-place edit of any of them is a miss by construction.
   /// * `target` - the findings are target-specific.
   ///
   /// The returned list is a copy: a caller appending to it must not be able
@@ -813,19 +934,24 @@ class ValidatorService {
   static List<ValidationIssue> validateCached(
     NetworkIntent intent, {
     String? target,
+    bool offlineBuild = false,
   }) {
     final issues = _cachedIssues;
     if (issues != null &&
         identical(_cachedIntent, intent) &&
         _cachedTarget == target &&
+        _cachedOfflineBuild == offlineBuild &&
         _cachedRevision == intent.revision) {
       return List.of(issues);
     }
-    final fresh = target == null
-        ? validate(intent)
-        : validate(intent, target: target);
+    final fresh = validate(
+      intent,
+      target: target ?? 'gns3',
+      offlineBuild: offlineBuild,
+    );
     _cachedIntent = intent;
     _cachedTarget = target;
+    _cachedOfflineBuild = offlineBuild;
     _cachedRevision = intent.revision;
     _cachedIssues = fresh;
     return List.of(fresh);
@@ -835,6 +961,7 @@ class ValidatorService {
   static void clearCacheForTest() {
     _cachedIntent = null;
     _cachedTarget = null;
+    _cachedOfflineBuild = null;
     _cachedRevision = null;
     _cachedIssues = null;
   }
@@ -846,9 +973,19 @@ class ValidatorService {
   /// place the setting could live. Reporting it as "rules for a service it did
   /// not request; the rules will be ignored" told the user something was
   /// wrong with the only thing that device exists to do.
-  static bool _roleIsIntrinsicTo(String role, String type) =>
-      role == 'wireless' &&
-      (type == 'wireless' || type == 'wireless-router' || type == 'ap');
+  static bool _roleIsIntrinsicTo(String role, String type) {
+    if (role == 'wireless' &&
+        (type == 'wireless' || type == 'wireless-router' || type == 'ap')) {
+      return true;
+    }
+    // An endpoint's addressing rule (for example DHCP client mode) is
+    // configuration the device itself carries, not a Services-tab role.
+    if (role == 'addressing' &&
+        const {'pc', 'laptop', 'server', 'printer'}.contains(type)) {
+      return true;
+    }
+    return false;
+  }
 
   /// True when this node+interface pair is an endpoint of a
   /// router-to-router link (the deterministic "transit" definition both
