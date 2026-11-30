@@ -8,6 +8,25 @@ import '../services/settings_service.dart';
 const List<({String version, String date, List<String> changes})>
 kChangelogEntries = [
   (
+    version: '1.2.0',
+    date: 'November 2026',
+    changes: [
+      'Graded Packet Tracer labs and guided troubleshooting (VLAN trunk, '
+          'DHCP relay, and OSPF faults) with saved before/after repair cases',
+      'Timed bilingual CCNA & ENCOR practice exams and study pack with '
+          'targeted review for missed topics',
+      'Offline senior networking engineer: 95 diagnostic playbooks, 71 fact '
+          'sets, 161 topics, fault triage, syslog decoding, and natural '
+          'English understanding',
+      'On-device .pkt capture analysis on phones and desktop, verified file '
+          'viewer with Packet Tracer compatibility report, and 8 newly '
+          'harvested hardware variants',
+      'Read-only IOS configuration and command-output review in Analyze and fix',
+      'Strict fail-closed ping verification (UNPROVEN, TIMEOUT, CANCELLED, '
+          'and partial loss) plus local-only training export',
+    ],
+  ),
+  (
     version: '1.1.0',
     date: 'November 2026',
     changes: [
