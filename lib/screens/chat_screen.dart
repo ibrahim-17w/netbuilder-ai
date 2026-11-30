@@ -30,9 +30,18 @@ import '../services/request_understanding/model_proposal_service.dart';
 import '../services/adapters/packet_tracer_adapter.dart';
 import '../services/advisor_service.dart' show AdviceAnswer;
 import '../services/ai_provider.dart';
+import '../services/app_diagnostics.dart';
+import '../services/dhcp_troubleshooter.dart';
+import '../services/labs/graded_lab_catalog.dart';
+import '../services/labs/lab_grading.dart' show LabGrade;
+import '../services/labs/lab_evidence.dart';
+import '../services/labs/practice_exam.dart';
+import '../services/labs/saved_lab_case.dart';
+import 'lab_file_workspace.dart';
 import '../services/assistant_voice.dart';
 import '../services/autopilot_service.dart';
 import '../services/attachment_ocr.dart';
+import '../services/chat_export_service.dart';
 import '../services/bidi_text.dart';
 import '../services/build_guide.dart';
 import '../services/build_preflight.dart';
@@ -63,6 +72,7 @@ import '../services/context_report.dart';
 import '../services/conversation_titles.dart';
 import '../services/design_library.dart';
 import '../services/pkt/on_device_pkt_builder.dart';
+import '../services/pkt/pkt_capture_analysis.dart';
 import '../services/pkt_build_job_service.dart';
 import '../services/pkt/pkt_export_service.dart';
 import '../services/pkt_analysis_chat.dart';
@@ -173,6 +183,7 @@ class ChatScreen extends StatefulWidget {
   /// "what is wrong?" - so a button in the hub ends in a sent message
   /// instead of an empty box.
   final String initialDraft;
+  final Map<String, dynamic>? initialFileAnalysis;
   final VoidCallback? onOpenSettings;
 
   const ChatScreen({
@@ -184,6 +195,7 @@ class ChatScreen extends StatefulWidget {
     this.providerChatServiceOverride,
     this.configurationExportPathChooserOverride,
     this.initialDraft = '',
+    this.initialFileAnalysis,
     this.onOpenSettings,
   });
 
@@ -411,6 +423,7 @@ class _ChatScreenState extends State<ChatScreen> {
   List<ChatMessage> _messages = [];
   List<ChatImage> _pending = [];
   bool _busy = false;
+  bool _exportingChats = false;
   bool _buildInFlight = false;
   int? _editingMessageIndex;
   ChatMessage? _editingMessage;
@@ -590,6 +603,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _project.text = widget.initialProject.trim().isEmpty
         ? 'default'
         : widget.initialProject.trim();
+    _useInitialFileAnalysis();
     if (widget.initialDraft.trim().isNotEmpty) {
       _input.text = widget.initialDraft;
     }
@@ -908,6 +922,7 @@ class _ChatScreenState extends State<ChatScreen> {
             _state.observe(message);
           }
           _state.withChanges(changes);
+          _useInitialFileAnalysis();
           _capturePath = _state.capturePath;
           if (_chat != null) _chat = _withTools(_chat!);
           // The file this conversation produced, and the plan it came from:
@@ -997,6 +1012,17 @@ class _ChatScreenState extends State<ChatScreen> {
         }
       } catch (_) {}
     } catch (_) {}
+  }
+
+  void _useInitialFileAnalysis() {
+    final analysis = widget.initialFileAnalysis;
+    if (analysis == null || _conversation != widget.initialProject) return;
+    _capturePath = '${analysis['path'] ?? ''}';
+    _state.withCaptureAnalysis(
+      path: _capturePath,
+      name: '${analysis['name'] ?? ''}',
+      analysisJson: jsonEncode(analysis),
+    );
   }
 
   /// What a window belongs to: the endpoint that serves it, the model loaded
@@ -1458,6 +1484,91 @@ class _ChatScreenState extends State<ChatScreen> {
   /// screen any more, so the key, model and budget are set here.
   Future<bool> _handleCommand(String text) async {
     final lower = text.trim().toLowerCase();
+    if (_pending.isEmpty && await _handleSavedCaseCommand(text)) return true;
+    if (_pending.isEmpty && ExamReviewRequest.isComparison(text)) {
+      if (await _answerFromSavedCase(text)) return true;
+      if (_state.examFile.isNotEmpty || _state.captureAnalysisJson.isNotEmpty) {
+        final conversation = _conversation;
+        final user = await _commitUserTurn(_makeUserTurn(text, const []));
+        if (!mounted || conversation != _conversation) return true;
+        _state.observe(user);
+        await _appendOfflineAnswer(
+          _state.fileComparison.isNotEmpty
+              ? _state.fileComparison
+              : 'Open the reviewed file above, then select the repaired .pkt to compare revisions. The saved file alone cannot confirm that a repair worked.',
+        );
+        return true;
+      }
+    }
+    final examReview = _pending.isEmpty
+        ? ExamReviewRequest.read(text, _messages)
+        : null;
+    if (examReview != null) {
+      final conversation = _conversation;
+      PracticeExamAttempt? attempt;
+      var target = examReview.target;
+      final memory = _memory;
+      if (memory != null && memory.ready) {
+        try {
+          final found = await PracticeExamStore(memory).forReview(examReview);
+          attempt = found.attempt;
+          target = found.target;
+        } catch (_) {
+          // An unreadable local attempt is unavailable to chat.
+        }
+      }
+      if (!mounted || conversation != _conversation) return true;
+      if (ExamReviewRequest.isExplicit(text) ||
+          examReview.reviewedHashes != null ||
+          attempt?.finished == true) {
+        final user = await _commitUserTurn(_makeUserTurn(text, const []));
+        if (!mounted || conversation != _conversation) return true;
+        _state.observe(user);
+        final grades = attempt?.finished == true
+            ? attempt!.grades
+            : const <String, LabGrade>{};
+        final direct = grades[target.toLowerCase()];
+        final candidates = grades.values.where(
+          (grade) => grade.results.any(
+            (row) =>
+                !row.earned &&
+                row.objective.title.toLowerCase().contains(
+                  target.toLowerCase(),
+                ),
+          ),
+        );
+        final grade =
+            direct ??
+            (grades.length == 1 && target.isEmpty
+                ? grades.values.single
+                : candidates.length == 1
+                ? candidates.single
+                : null);
+        if (grade != null && attempt != null) {
+          if (_state.examFile['hash'] != grade.fileHash) {
+            _state.fileComparison = '';
+            _state.clearLabCase();
+          }
+          _state.examFile = {
+            'lab': grade.labId,
+            'hash': grade.fileHash,
+            'name': grade.fileName,
+            'attempt': attempt.id,
+          };
+        }
+        await _appendOfflineAnswer(
+          attempt?.review(
+                target,
+                arabic: examReview.arabic,
+                reviewedHashes: examReview.reviewedHashes,
+              ) ??
+              (examReview.arabic
+                  ? 'لا توجد محاولة اختبار CCNA محفوظة.'
+                  : 'There is no saved CCNA practice exam attempt.'),
+        );
+        return true;
+      }
+    }
     if (lower == '/help' || lower == 'help me') {
       _appendSystem(
         'Things you can do right here:\n'
@@ -1468,6 +1579,11 @@ class _ChatScreenState extends State<ChatScreen> {
         '- Attach a Packet Tracer save (.pkt) with the router button, or '
         'type `/scan C:\\path\\to\\lab.pkt` - I decrypt and audit it '
         'offline, with no Packet Tracer involved.\n'
+        '- `/troubleshoot dhcp vlan 20` - diagnose a DHCP issue from the '
+        'selected save or a pasted switch configuration.\n'
+        '- `/cases` - saved Packet Tracer troubleshooting cases. '
+        '`/case <number>` binds this chat to both file revisions, so '
+        '"Did that work?" cites their saved comparison.\n'
         '- Approve, Reject or Modify each proposed fix; approved fixes are '
         'edited into a NEW .pkt and encrypted again.\n'
         '- `/build` - compile the plan into a real .pkt offline, with no\n'
@@ -1715,6 +1831,299 @@ class _ChatScreenState extends State<ChatScreen> {
       return true;
     }
     return false;
+  }
+
+  /// Answer from the saved case the conversation is bound to.
+  ///
+  /// The case id AND both revision hashes must still match. A newer scan of a
+  /// different file is named and refused rather than being allowed to reuse an
+  /// older comparison.
+  Future<bool> _answerFromSavedCase(String text) async {
+    final caseId = _state.labCaseId.trim();
+    if (caseId.isEmpty) return false;
+    final conversation = _conversation;
+    final originalHash = _state.labCaseOriginalHash;
+    final repairedHash = _state.labCaseRepairedHash;
+    final memory = _memory;
+    final store = memory != null && memory.ready
+        ? SavedLabCaseStore(memory)
+        : null;
+    bool stillBound() =>
+        mounted &&
+        conversation == _conversation &&
+        caseId == _state.labCaseId &&
+        originalHash == _state.labCaseOriginalHash &&
+        repairedHash == _state.labCaseRepairedHash;
+
+    SavedLabCase? loaded;
+    var readFailed = false;
+    try {
+      loaded = await store?.byId(caseId);
+    } on Object {
+      readFailed = true;
+    }
+    final record = loaded;
+    if (!stillBound()) return true;
+    final user = await _commitUserTurn(_makeUserTurn(text, const []));
+    if (!stillBound()) return true;
+    _state.observe(user);
+    if (store == null || readFailed) {
+      await _appendOfflineAnswer(
+        'Local case storage is unavailable. Reopen the saved case when '
+        'storage is ready to check both revisions.',
+      );
+      return true;
+    }
+    if (record == null) {
+      _state
+        ..clearLabCase()
+        ..examFile = const {};
+      await _appendOfflineAnswer(
+        'That saved case is no longer in local storage, so there is no '
+        'comparison to reuse. Open Practice Labs → Packet Tracer file '
+        'workspace and save the case again.',
+      );
+      return true;
+    }
+    if (record.originalHash != originalHash ||
+        record.repairedHash != repairedHash) {
+      await _appendOfflineAnswer(
+        'The revisions stored for “${record.name}” have changed. Open the '
+        'case again with `/case` before comparing the new revisions.',
+      );
+      return true;
+    }
+
+    final scanName = _state.examFile['name'] ?? _state.captureName;
+    final captureHash =
+        PktAnalysisChat.decode(
+          _state.captureAnalysisJson,
+        )?['artifactHash']?.toString() ??
+        '';
+    final scanHashes = <String>{
+      (_state.examFile['hash'] ?? '').trim(),
+      captureHash.trim(),
+    }..removeWhere((hash) => hash.isEmpty);
+    final conflicting = scanHashes.where(
+      (hash) => hash != record.originalHash && hash != record.repairedHash,
+    );
+    if (conflicting.isNotEmpty) {
+      final short = conflicting.first.length >= 12
+          ? conflicting.first.substring(0, 12)
+          : conflicting.first;
+      final answer = [
+        'This chat is bound to “${record.name}”, which compared exactly:',
+        '- Original · `${record.original.name}` · `${record.original.shortHash}`',
+        '- Repaired · `${record.repaired.name}` · `${record.repaired.shortHash}`',
+        '',
+        'The scan currently in this chat is different'
+            '${scanName.trim().isEmpty ? '' : ' (`$scanName`)'}'
+            ' · `$short`.',
+        'I will not reuse the older comparison for a different file. '
+            'Open the saved case again with `/case` so both revisions are '
+            'checked before I answer.',
+      ].join('\n');
+      await _appendOfflineAnswer(answer);
+      return true;
+    }
+
+    final restored = await store.restore(record);
+    if (!stillBound()) return true;
+    final answer = _savedCaseAnswer(restored);
+    _state.fileComparison = '';
+    await _appendOfflineAnswer(answer);
+    return true;
+  }
+
+  String _savedCaseAnswer(LabCaseRestore restored) {
+    if (restored.complete) return restored.record.chatAnswer();
+    return [
+      'Both revisions are needed to recheck this comparison. '
+          'Open the saved case above to locate the matching .pkt files.',
+      ...restored.notes,
+      restored.record.chatAnswer(recordedOnly: true),
+    ].join('\n\n');
+  }
+
+  /// `/cases` lists saved cases; `/case <number|name|id>` opens one and binds
+  /// this conversation to its id and both hashes.
+  Future<bool> _handleSavedCaseCommand(String text) async {
+    final trimmed = text.trim();
+    final lower = trimmed.toLowerCase();
+    final isCases = lower == '/cases';
+    final isCase = lower == '/case' || lower.startsWith('/case ');
+    if (!isCases && !isCase) return false;
+    final conversation = _conversation;
+    final memory = _memory;
+    if (memory == null || !memory.ready) {
+      _appendSystem(
+        'Local case storage is not ready yet. Try again in a moment.',
+      );
+      return true;
+    }
+    final store = SavedLabCaseStore(memory);
+    List<SavedLabCase> cases;
+    try {
+      cases = await store.load();
+    } catch (_) {
+      if (mounted && conversation == _conversation) {
+        _appendSystem('I could not read the saved cases on this device.');
+      }
+      return true;
+    }
+    if (!mounted || conversation != _conversation) return true;
+    if (cases.isEmpty) {
+      _appendSystem(
+        'There are no saved troubleshooting cases yet. Open Practice Labs → '
+        'Packet Tracer file workspace, generate or open the original, create '
+        'the verified repair copy, then choose Save case.',
+      );
+      return true;
+    }
+    final arg = trimmed.length > 6 ? trimmed.substring(6).trim() : '';
+    if (arg.isEmpty) {
+      final list = StringBuffer('Saved troubleshooting cases:\n');
+      for (final (index, record) in cases.indexed) {
+        list.writeln(
+          '${index + 1}. ${record.name} · '
+          '${_savedCaseWhen(record.updatedAt)} · '
+          '${record.original.shortHash} → ${record.repaired.shortHash}',
+        );
+      }
+      list.writeln(
+        '\nOpen one with `/case <number>`; the chat is then bound to that '
+        'case id and both revision hashes. Ask “Did that work?” for the '
+        'comparison.',
+      );
+      _appendSystem(list.toString());
+      return true;
+    }
+    SavedLabCase? record;
+    final index = int.tryParse(arg);
+    if (index != null && index >= 1 && index <= cases.length) {
+      record = cases[index - 1];
+    } else {
+      final matches = cases
+          .where(
+            (candidate) =>
+                candidate.id == arg ||
+                candidate.name.toLowerCase() == arg.toLowerCase(),
+          )
+          .toList();
+      if (matches.length > 1) {
+        _appendSystem(
+          'More than one case is named “$arg”. Use `/cases` to choose '
+          'a case by number and revision hashes.',
+        );
+        return true;
+      }
+      record = matches.firstOrNull;
+    }
+    if (record == null) {
+      _appendSystem(
+        'I could not find “$arg” in the saved cases. Use `/cases` to see the '
+        'names and numbers.',
+      );
+      return true;
+    }
+    final restored = await store.restore(record);
+    if (!mounted || conversation != _conversation) return true;
+    final user = await _commitUserTurn(_makeUserTurn(text, const []));
+    if (!mounted || conversation != _conversation) return true;
+    _capturePath = '';
+    _state
+        .observe(user)
+        .withLabCase(
+          caseId: record.id,
+          originalHash: record.originalHash,
+          repairedHash: record.repairedHash,
+        );
+    _state.examFile = {
+      'lab': record.labId,
+      'hash': record.originalHash,
+      'name': record.original.name,
+    };
+    await _appendOfflineAnswer(
+      'Opened “${record.name}”.\n\n'
+      '${_savedCaseAnswer(restored)}\n\n'
+      'Ask “Did that work?” to check the comparison again.',
+    );
+    return true;
+  }
+
+  String _savedCaseWhen(String iso) {
+    final parsed = DateTime.tryParse(iso);
+    if (parsed == null) return iso;
+    final local = parsed.toLocal();
+    String two(int value) => value.toString().padLeft(2, '0');
+    return '${local.year}-${two(local.month)}-${two(local.day)} '
+        '${two(local.hour)}:${two(local.minute)}';
+  }
+
+  Widget _reviewedFileBar() {
+    final caseId = _state.labCaseId;
+    final caseOriginalHash = _state.labCaseOriginalHash;
+    final caseRepairedHash = _state.labCaseRepairedHash;
+    final exam = _state.examFile;
+    final snapshot = PktAnalysisChat.decode(_state.captureAnalysisJson);
+    final name = exam['name'] ?? '${snapshot?['name'] ?? ''}';
+    if (name.isEmpty) return const SizedBox.shrink();
+    final hash = exam['hash'] ?? '${snapshot?['artifactHash'] ?? ''}';
+    final version = hash.length >= 12 ? ' · ${hash.substring(0, 12)}' : '';
+    final conversation = _conversation;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 1, 12, 6),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: ActionChip(
+          avatar: const Icon(Icons.find_in_page_outlined, size: 16),
+          tooltip: caseId.isNotEmpty
+              ? 'Open saved troubleshooting case'
+              : 'Open this saved file in the Packet Tracer workspace',
+          label: Text(
+            caseId.isNotEmpty ? 'Saved case · $name$version' : '$name$version',
+            overflow: TextOverflow.ellipsis,
+          ),
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => caseId.isNotEmpty
+                  ? LabFileWorkspace(
+                      initialCaseId: caseId,
+                      initialCaseOriginalHash: caseOriginalHash,
+                      initialCaseRepairedHash: caseRepairedHash,
+                    )
+                  : LabFileWorkspace(
+                      lab: GradedLabCatalog.byId(exam['lab'] ?? ''),
+                      initialPath: exam.isNotEmpty
+                          ? null
+                          : '${snapshot?['path'] ?? ''}',
+                      initialHash: hash,
+                      initialName: name,
+                      onComparison: (summary) {
+                        if (!mounted || _conversation != conversation) return;
+                        final currentScan = PktAnalysisChat.decode(
+                          _state.captureAnalysisJson,
+                        );
+                        final currentHash =
+                            _state.examFile['hash'] ??
+                            '${currentScan?['artifactHash'] ?? ''}';
+                        if (currentHash != hash) return;
+                        final store = _memory;
+                        setState(() => _state.fileComparison = summary);
+                        if (store != null && store.ready) {
+                          unawaited(
+                            store
+                                .setSessionState(conversation, _state.encode())
+                                .catchError((Object _) {}),
+                          );
+                        }
+                      },
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   void _appendSystem(String text) {
@@ -3705,6 +4114,7 @@ class _ChatScreenState extends State<ChatScreen> {
               payload: {
                 'path': path,
                 'name': path.split(RegExp(r'[\\/]')).last,
+                if (warnings.isNotEmpty) 'warnings': warnings,
               },
             ),
           ChatAction(
@@ -3991,7 +4401,11 @@ class _ChatScreenState extends State<ChatScreen> {
               summary: _ptInstalled == false
                   ? 'View the network (no Packet Tracer found)'
                   : 'Open in Packet Tracer',
-              payload: {'path': path, 'name': filename},
+              payload: {
+                'path': path,
+                'name': filename,
+                if (warnings.isNotEmpty) 'warnings': warnings,
+              },
             ),
           ChatAction(
             kind: 'pkt_scan',
@@ -4031,6 +4445,13 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// Decrypt and audit a .pkt completely offline: no Packet Tracer, no
   /// window, no clicks. Findings come back as Approve/Reject cards.
+  ///
+  /// Two readers, chosen by what this platform actually has. A desktop with
+  /// the engine answering uses it first, because its report is the one the
+  /// repair cards were written against. A phone - and a desktop with no
+  /// engine - reads the file here with the same codec that wrote it. The
+  /// old flow asked the engine unconditionally, so a phone refused a file it
+  /// could decrypt itself, with an error about live Packet Tracer control.
   Future<void> _scanPkt(String path, String name) async {
     final ask = ChatMessage(
       role: 'user',
@@ -4045,28 +4466,57 @@ class _ChatScreenState extends State<ChatScreen> {
     _jumpToEnd();
     try {
       final svc = _engine();
-      // Say plainly what the file is before trying to read it: a .pcap
-      // gets an explanation, not a decode error.
-      final ident = await svc.pktIdentify(path);
-      if (ident['isPkt'] != true) {
+      final preferOnDevice =
+          _settings?.preferOnDevicePkt ?? SettingsService.isMobile;
+      // Never wait on a sidecar this platform cannot run: a phone build does
+      // its work locally, and an analysis should not cost a timeout first.
+      final engineHealthy = SettingsService.isMobile && preferOnDevice
+          ? false
+          : await svc.healthy;
+      Map<String, dynamic>? ident;
+      Map<String, dynamic>? report;
+      if (!preferOnDevice && engineHealthy) {
+        try {
+          // Say plainly what the file is before trying to read it: a .pcap
+          // gets an explanation, not a decode error.
+          ident = await svc.pktIdentify(path);
+          if (ident['isPkt'] == true) {
+            report = await svc.pktAudit(path, project: _project.text.trim());
+          }
+        } catch (_) {
+          // The engine stopped mid-request. Its error is not the file's
+          // fault, so fall through to this device's own reader.
+          report = null;
+        }
+      }
+      final what = ident ?? await PktCaptureAnalysis.identify(path, name: name);
+      if (what['isPkt'] != true) {
         if (!mounted) return;
         setState(() {
           _busy = false;
           _status = '';
         });
-        _appendSystem('${ident['message'] ?? 'That file is not a .pkt save.'}');
+        _appendSystem('${what['message'] ?? 'That file is not a .pkt save.'}');
         return;
       }
+      final audited =
+          report ??
+          await PktCaptureAnalysis.audit(path, project: _project.text.trim());
       // Keep a bounded snapshot of what the offline scan actually read so
       // follow-up questions can use the same evidence after a restart.
       _capturePath = path;
-      if (_chat != null) _chat = _withTools(_chat!);
-      final report = await svc.pktAudit(path, project: _project.text.trim());
-      final analysis = PktAnalysisChat.snapshot(report, path: path, name: name);
+      // Tools talk to the engine. Handing them to the model on a phone, or
+      // against a dead sidecar, would only produce failed calls.
+      if (_chat != null && engineHealthy) _chat = _withTools(_chat!);
+      final analysis = PktAnalysisChat.snapshot(
+        audited,
+        path: path,
+        name: name,
+      );
       final analysisJson = jsonEncode(analysis);
       final turn = ChatMessage(
         role: 'model',
-        text: _auditText(report, name, path),
+        text: _auditText(audited, name, path),
         createdAt: DateTime.now().toIso8601String(),
         // The scan is a report; this card turns it into the lab. The whole
         // guide/build/edit machinery only works on a standing plan, and the
@@ -4093,6 +4543,7 @@ class _ChatScreenState extends State<ChatScreen> {
         _status = '';
         _messages = [..._messages, turn];
         _quickReplies = [
+          'Troubleshoot DHCP',
           'Why does shutdown matter here?',
           'What should I fix first?',
         ];
@@ -4114,10 +4565,15 @@ class _ChatScreenState extends State<ChatScreen> {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _status =
-            'Could not read that capture: '
-            '${e.toString().replaceFirst('Exception: ', '')}';
+        _status = '';
       });
+      _appendSystem(
+        'Could not read $name: '
+        '${e.toString().replaceFirst('Exception: ', '')}.\n\n'
+        'The file may be truncated or saved in a format this reader does not '
+        'know. Open it in Packet Tracer once and use File > Save As to write '
+        'a fresh .pkt, then pick that.',
+      );
     }
   }
 
@@ -4127,15 +4583,80 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  Future<void> _runDhcpTroubleshooting(
+    String text,
+    DhcpTroubleshooter request,
+  ) async {
+    final conversation = _conversation;
+    final generation = _generation.begin();
+    final capture = PktAnalysisChat.decode(_state.captureAnalysisJson);
+    final path = (capture?['path'] as String? ?? '').trim();
+    final name = (capture?['name'] as String? ?? '').trim();
+    // The diagnosis uses the paste locally, without keeping its raw device
+    // configuration in the transcript or in future model context.
+    final userText = request.configPaste.isEmpty
+        ? text
+        : '${text.split('\n').first}\n\n'
+              '${request.arabic ? 'فُحص النص الملصق على هذا الجهاز.' : 'Reviewed pasted evidence on this device.'}';
+    final user = _makeUserTurn(NetworkIntent.redactSecrets(userText), const []);
+    setState(() {
+      _busy = true;
+      _status = request.arabic
+          ? 'جارٍ فحص إعداد DHCP…'
+          : 'Checking DHCP evidence…';
+    });
+    await _commitUserTurn(user);
+    if (!mounted ||
+        conversation != _conversation ||
+        !_generation.isCurrent(generation)) {
+      return;
+    }
+    _state.observe(user);
+
+    var answer = request.missingEvidence;
+    if (request.configPaste.isNotEmpty) {
+      answer = request.reviewPaste();
+    } else if (path.isNotEmpty) {
+      try {
+        // Audit the exact saved bytes locally. The sidecar's general scan
+        // doesn't include all the interface configuration DHCP needs.
+        final audit = await PktCaptureAnalysis.audit(
+          path,
+          includeConfigs: true,
+        );
+        answer = request.review(
+          LabEvidence.fromAudit(audit),
+          fileName: name.isEmpty ? 'Packet Tracer save' : name,
+          readAt: audit['generated'] as String? ?? '',
+        );
+      } catch (_) {
+        answer = request.arabic
+            ? 'تعذّرت قراءة ملف Packet Tracer المحفوظ. أرفقه مجدداً ثم أعد فحص DHCP.'
+            : 'I couldn’t read the selected Packet Tracer save. Attach it again '
+                  'and rerun the DHCP check.';
+      }
+    }
+    if (!mounted ||
+        conversation != _conversation ||
+        !_generation.isCurrent(generation)) {
+      return;
+    }
+    await _appendOfflineAnswer(answer);
+  }
+
   /// Commit a computed answer as a normal assistant turn: appended to the
   /// transcript, observed, persisted. The caller has already committed the
   /// user's turn and set/cleared [_busy] around its own work.
-  Future<void> _appendOfflineAnswer(String body) async {
+  Future<void> _appendOfflineAnswer(
+    String body, {
+    List<ChatAction> actions = const [],
+  }) async {
     if (!mounted) return;
     final conversationId = _conversation;
     final turn = ChatMessage(
       role: 'model',
       text: body,
+      actions: actions,
       createdAt: DateTime.now().toIso8601String(),
       source: AiStatus.plannerSource,
     );
@@ -4225,9 +4746,17 @@ class _ChatScreenState extends State<ChatScreen> {
                   (artifact) => !pathsBefore.contains(artifact.path),
                 ) ||
                 (_capturePath.isNotEmpty && _capturePath != captureBefore);
+            final jobs = PktBuildJobService.instance;
+            // The reason, not just the outcome: the user already saw the card
+            // above, and "not completed" alone never says what to change.
+            final failure = jobs.error.trim();
             results.add(
               built
                   ? 'Packet Tracer file: built; see the build result above.'
+                  : failure.isNotEmpty
+                  ? 'Packet Tracer file: not built - $failure'
+                  : jobs.status == PktBuildJobStatus.cancelled
+                  ? 'Packet Tracer file: the build was cancelled.'
                   : 'Packet Tracer file: not completed; see the build status above.',
             );
             final currentPlan = _lastIntent;
@@ -5433,6 +5962,14 @@ class _ChatScreenState extends State<ChatScreen> {
         _skillMenu = const [];
       });
     }
+    final troubleshoot = editingMessage == null && _pending.isEmpty
+        ? DhcpTroubleshooter.read(text)
+        : null;
+    if (troubleshoot != null) {
+      _input.clear();
+      await _runDhcpTroubleshooting(text, troubleshoot);
+      return;
+    }
     // Slash commands answer in the chat itself - there is no settings
     // screen to go to any more.
     for (final handler in earlySelection.handlers) {
@@ -5489,6 +6026,9 @@ class _ChatScreenState extends State<ChatScreen> {
     final settings = _settings;
     final mem = _memory;
     final attachments = List<ChatImage>.from(_pending);
+    final campusBrief = attachments.isEmpty && _target == 'packet-tracer'
+        ? GradedLabCatalog.readCampusBuildBrief(text)
+        : null;
     _input.clear();
     setState(() {
       _busy = true;
@@ -5545,22 +6085,24 @@ class _ChatScreenState extends State<ChatScreen> {
     // stays exactly as it is - a wrong mutation is the most expensive
     // misunderstanding this app can make.
     final exploring =
+        campusBrief == null &&
         !smallTalk &&
         !ScopeGate.isOffTopic(text) &&
         TentativeLanguageService.analyze(
           CasualEnglish.normalize(text).trim(),
         ).tentative;
     final helpOnly =
-        RequestRouteSelector.isHelpOnly(text) ||
+        (campusBrief == null && RequestRouteSelector.isHelpOnly(text)) ||
         (attachments.isNotEmpty &&
             !AttachmentIntent.read(text).mutationRequested);
-    final requestedLayout = helpOnly
+    final requestedLayout = helpOnly || campusBrief != null
         ? null
         : LayoutRequest.read(text, currentStyle: _layoutStyleOf(_artifactPath));
     // A clear reply to an active clarification is a structured answer, not a
     // new brief to parse. Keep the standing candidate intact until the
     // clarification service has reconciled and persisted the answer.
     final clarificationReply =
+        campusBrief == null &&
         _state.pendingQuestionIds.isNotEmpty &&
         !NetworkingHelpReader.asksForExplanation(text) &&
         !ScopeGate.isOffTopic(text) &&
@@ -5568,7 +6110,7 @@ class _ChatScreenState extends State<ChatScreen> {
         (await _resolvePendingClarification(
           CasualEnglish.normalize(text),
         )).isNotEmpty;
-    if (!ScopeGate.isOffTopic(text) &&
+    if ((campusBrief != null || !ScopeGate.isOffTopic(text)) &&
         !helpOnly &&
         !smallTalk &&
         !exploring &&
@@ -5591,24 +6133,30 @@ class _ChatScreenState extends State<ChatScreen> {
         final planProject = requestedName == null || requestedName.isEmpty
             ? 'chat'
             : requestedName;
-        final parsed = await NetworkIntent.parseSimpleAsync(planProject, text);
-        final withMemory = PlannerMemoryService.apply(
-          parsed,
-          rules: rules,
-          preferences: prefs,
-          instruction: text,
-        );
-        final legacyOutcome = NetworkIntent.followUp(
-          previous: _previousIntent,
-          previousBrief: _lastBrief,
-          brief: brief,
-          // Keep the user's original punctuation and line breaks for the
-          // topology reader. The normalized brief is still used to classify
-          // the turn, but flattening it here destroys inventory lists such as
-          // "3 routers: R1, R2, R3" and can add duplicate generated devices.
-          parsed: withMemory,
-          project: planProject,
-        );
+        final parsed =
+            campusBrief?.plan ??
+            await NetworkIntent.parseSimpleAsync(planProject, text);
+        final withMemory = campusBrief != null
+            ? parsed
+            : PlannerMemoryService.apply(
+                parsed,
+                rules: rules,
+                preferences: prefs,
+                instruction: text,
+              );
+        final legacyOutcome = campusBrief != null
+            ? (plan: parsed, brief: brief)
+            : NetworkIntent.followUp(
+                previous: _previousIntent,
+                previousBrief: _lastBrief,
+                brief: brief,
+                // Keep the user's original punctuation and line breaks for the
+                // topology reader. The normalized brief is still used to classify
+                // the turn, but flattening it here destroys inventory lists such as
+                // "3 routers: R1, R2, R3" and can add duplicate generated devices.
+                parsed: withMemory,
+                project: planProject,
+              );
         if (!mounted || !_generation.isCurrent(token)) return;
         // Re-apply defaults after a follow-up merge so the online and offline
         // paths start from the same candidate. Explicit project/current-turn
@@ -5626,7 +6174,9 @@ class _ChatScreenState extends State<ChatScreen> {
         final existingRequirements = RequestCoordinator.requirementsFromSession(
           _state.requestOutcomeJson,
         );
-        final designedLegacy = DesignApplier.applyNamed(reconciled, brief);
+        final designedLegacy = campusBrief == null
+            ? DesignApplier.applyNamed(reconciled, brief)
+            : null;
         final routeSelection = RequestRouteSelector.select(
           text: text,
           designText: brief,
@@ -5634,25 +6184,32 @@ class _ChatScreenState extends State<ChatScreen> {
           artifactCandidates: _state.knownArtifacts.length,
           currentLayoutStyle: _layoutStyleOf(_artifactPath),
         );
-        var requestOutcome = !routeSelection.coordinatorOwnsPlan
+        var requestOutcome =
+            campusBrief == null && !routeSelection.coordinatorOwnsPlan
             ? null
             : RequestCoordinator.coordinate(
-                text: text,
+                text: campusBrief == null
+                    ? text
+                    : 'Create a new network with 2 switches and 4 PCs, with VLAN 10 and VLAN 20.',
                 turnId: turnId,
                 conversationId: _conversation,
                 projectId: _conversation,
                 target: _target,
-                base: _previousIntent,
+                base: campusBrief == null ? _previousIntent : null,
                 legacyCandidate: reconciled,
                 legacyBrief: legacyOutcome.brief,
                 baseBrief: _previousBrief,
-                existingRequirements: existingRequirements,
-                existingPendingQuestions:
-                    _recordedOutcome?.interpretation.pendingQuestions ??
-                    const [],
+                existingRequirements: campusBrief == null
+                    ? existingRequirements
+                    : const [],
+                existingPendingQuestions: campusBrief != null
+                    ? const []
+                    : _recordedOutcome?.interpretation.pendingQuestions ??
+                          const [],
                 messageId: turnId,
               );
         if (requestOutcome != null &&
+            campusBrief == null &&
             _previousIntent != null &&
             settings?.privateMode != true &&
             _chat != null) {
@@ -5724,7 +6281,9 @@ class _ChatScreenState extends State<ChatScreen> {
           // range), and refusing silently is its own lie - the user asked
           // for something and nothing happened. Say what was not applied
           // and why, in the numbers the catalog states.
-          final named = DesignApplier.namedIn(brief);
+          final named = campusBrief == null
+              ? DesignApplier.namedIn(brief)
+              : null;
           if (named != null && _lastIntent != null) {
             final hosts = _lastIntent!.nodes
                 .where(
@@ -5883,7 +6442,9 @@ class _ChatScreenState extends State<ChatScreen> {
     }
 
     final files = _state.knownArtifacts;
-    final namedArtifact = _resolveNamedArtifact(text);
+    final namedArtifact = campusBrief == null
+        ? _resolveNamedArtifact(text)
+        : '';
     // A count correction of the standing lab ("make it 60 PCs", "actually 8")
     // is about the PLAN, not the .pkt file: reading it as a file edit sent
     // the correction's fragment to the file editor alone, which replaced an
@@ -5895,7 +6456,7 @@ class _ChatScreenState extends State<ChatScreen> {
         _lastIntent != null &&
         _lastIntent!.nodes.isNotEmpty &&
         NetworkIntent.readsAsCountCorrection(text);
-    final fileIntent = helpOnly
+    final fileIntent = helpOnly || campusBrief != null
         ? FileEditIntent.none
         : namedArtifact.isNotEmpty
         ? FileEditIntent.editExisting
@@ -6112,6 +6673,25 @@ class _ChatScreenState extends State<ChatScreen> {
 
     if (mem == null || !mem.ready) {
       _publishActiveContext(conversationId: conversationId);
+    }
+    if (campusBrief != null &&
+        coordinatedForTurn?.disposition == RequestDisposition.commit &&
+        _lastIntent?.revision == campusBrief.plan.revision) {
+      await _appendOfflineAnswer(
+        campusBrief.arabic
+            ? 'أعددت تصميماً مرجعياً من سويتشين وأربعة حواسيب. لكل سويتش '
+                  'منفذ للموظفين في VLAN 10 وآخر للضيوف في VLAN 20. يحمل '
+                  'رابط الـ Trunk الشبكتين. يمكنك عرض خطوات التوصيل والإعداد '
+                  'أو إنشاء ملف Packet Tracer من التصميم.'
+            : 'I prepared a reference plan with two switches and four PCs. '
+                  'Each switch has a staff access port in VLAN 10 and a guest '
+                  'access port in VLAN 20. The trunk carries both VLANs. '
+                  'Use the build guide for the wiring and configuration, '
+                  'or build the Packet Tracer file here.',
+        actions: _planActions(_lastIntent!),
+      );
+      _failedText = null;
+      return;
     }
     if (coordinatedForTurn != null &&
         !coordinatedForTurn.isBlocked &&
@@ -7669,7 +8249,14 @@ class _ChatScreenState extends State<ChatScreen> {
           // Smart route: Packet Tracer when the machine has it, the
           // built-in viewer when it does not - so the card works honestly
           // on machines the label could not know about when it was written.
-          final openResult = await _openPktArtifact(openPath);
+          final openResult = await _openPktArtifact(
+            openPath,
+            buildWarnings: [
+              for (final warning
+                  in (action.payload['warnings'] as List? ?? const []))
+                warning.toString(),
+            ],
+          );
           outcome = openResult.message;
           break;
         case 'pkt_export':
@@ -8002,6 +8589,24 @@ class _ChatScreenState extends State<ChatScreen> {
     if (_pending.isNotEmpty) return false;
     final analysis = PktAnalysisChat.decode(_state.captureAnalysisJson);
     if (analysis == null) return false;
+    final labReview = '${analysis['labReview'] ?? ''}';
+    if (labReview.isNotEmpty &&
+        RegExp(
+          r'^(?:what should i fix(?: in this file)?|how (?:do|can) i (?:fix|repair) (?:it|this|this file)|what do i do to fix it|ما الذي يجب إصلاحه في هذا الملف|كيف أصلح(?: هذا الملف)?)\s*[?؟.!]*$',
+          caseSensitive: false,
+        ).hasMatch(text.trim())) {
+      final conversation = _conversation;
+      final user = await _commitUserTurn(_makeUserTurn(text, const []));
+      if (!mounted || conversation != _conversation) return true;
+      _state.observe(user);
+      final hash = '${analysis['artifactHash'] ?? ''}';
+      await _appendOfflineAnswer(
+        '**${analysis['name']}** · `${hash.length > 12 ? hash.substring(0, 12) : hash}`\n\n'
+        '$labReview\n\n'
+        'Verify traffic in Packet Tracer after making the change.',
+      );
+      return true;
+    }
     // "USE THIS FILE AS MY LAB" - adopt the scanned capture as the standing
     // plan. Read before the Q&A engine: the phrase is about the file's
     // ROLE, not a question about its contents.
@@ -8731,6 +9336,7 @@ class _ChatScreenState extends State<ChatScreen> {
     return Column(
       children: [
         _conversationHeader(roomForSidebar),
+        _reviewedFileBar(),
         if (showReadiness)
           ReadinessPanel(
             items: _readinessItems(settings),
@@ -9071,6 +9677,18 @@ class _ChatScreenState extends State<ChatScreen> {
             onPressed: _openSearch,
           ),
           IconButton(
+            tooltip: 'Export all chats for training',
+            visualDensity: VisualDensity.compact,
+            icon: _exportingChats
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.download_outlined, size: 18),
+            onPressed: _exportingChats ? null : _exportAllChatsForTraining,
+          ),
+          IconButton(
             tooltip: 'New chat',
             visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.add_comment_outlined, size: 18),
@@ -9079,6 +9697,94 @@ class _ChatScreenState extends State<ChatScreen> {
         ],
       ),
     );
+  }
+
+  /// Export every conversation, the plans and builds behind them, generated
+  /// files, open questions and a redacted app log as one local JSON document.
+  ///
+  /// This is deliberately a user action with a review dialog, not a background
+  /// upload: the file is handed to the platform save dialog and nothing leaves
+  /// the machine unless the user sends it. Generated .pkt files can contain
+  /// lab credentials, so the dialog says to review the file before sharing it.
+  Future<void> _exportAllChatsForTraining() async {
+    if (_exportingChats) return;
+    final memory = _memory;
+    if (memory == null || !memory.ready) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Memory is still opening. Try the export again in a moment.',
+          ),
+        ),
+      );
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Export all chats for training?'),
+        content: const SingleChildScrollView(
+          child: Text(
+            'Creates one JSON file on this device. It includes every '
+            'conversation, the plans and builds it produced, generated .pkt '
+            'files, chat attachments, questions the offline material could '
+            'not answer, and a redacted app log. Nothing is uploaded by the '
+            'app.\n\n'
+            'Review the file before sending it: chats can contain network '
+            'details, and generated .pkt files can contain lab credentials. '
+            'API keys and secure-storage values are never included.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            icon: const Icon(Icons.download_outlined, size: 18),
+            label: const Text('Export'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _exportingChats = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final result = await ChatExportService.export(
+        memory: memory,
+        buildJobs: PktBuildJobService.instance,
+        diagnostics: () => AppDiagnostics.instance.exportText(),
+      );
+      if (!mounted) return;
+      final path = await FilePicker.platform.saveFile(
+        dialogTitle: 'Save NetBuilder chat export',
+        fileName: result.fileName,
+        type: FileType.custom,
+        allowedExtensions: const ['json'],
+        bytes: result.bytes,
+      );
+      if (path == null || path.trim().isEmpty) return;
+      if (!Platform.isAndroid && !Platform.isIOS) {
+        await File(path).writeAsBytes(result.bytes, flush: true);
+      }
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 8),
+          content: Text(
+            'Exported ${result.messages} messages, ${result.conversations} '
+            'conversations and ${result.files} files to $path. Nothing was '
+            'uploaded.',
+          ),
+        ),
+      );
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Chat export failed: $e')));
+    } finally {
+      if (mounted) setState(() => _exportingChats = false);
+    }
   }
 
   /// Open a fresh conversation. The old one keeps its own transcript in
@@ -9890,7 +10596,10 @@ class _ChatScreenState extends State<ChatScreen> {
   /// machine without the app was a shell dialog asking how to open a file
   /// type it does not know, which reads as the app being broken. Returns
   /// what happened, in the words the chat (or a snackbar) reports.
-  Future<({bool handled, String message})> _openPktArtifact(String path) async {
+  Future<({bool handled, String message})> _openPktArtifact(
+    String path, {
+    List<String> buildWarnings = const [],
+  }) async {
     final name = path.split(RegExp(r'[\\/]')).last;
     bool installed;
     try {
@@ -9920,6 +10629,7 @@ class _ChatScreenState extends State<ChatScreen> {
           filePath: path,
           intent: _lastIntent,
           positions: _layoutPositions(),
+          buildWarnings: buildWarnings,
         ),
       ),
     );

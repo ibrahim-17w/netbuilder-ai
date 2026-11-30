@@ -1,0 +1,2 @@
+participant_id,session_date,mode,found_starter,submitted_repair,explained_deduction,opened_followup,timed_exam_gate,notes
+dry-run-facilitator,2026-11-30,dry-run,yes,yes,yes,yes,yes,"Facilitator rehearsal only; not a participant result."

@@ -41,7 +41,7 @@ class ConfigReport {
     required this.findings,
   });
 
-  String toMarkdown() {
+  String toMarkdown({bool readOnly = false}) {
     final b = StringBuffer()
       ..writeln(
         '**Config review - $device** '
@@ -58,8 +58,11 @@ class ConfigReport {
       b
         ..writeln()
         ..writeln(
-          'No classic-mistake findings. Apply it and test with '
-          '`show ip interface brief` and a ping.',
+          readOnly
+              ? 'No findings in the supplied configuration. Check current '
+                    'interface state and confirm reachability where expected.'
+              : 'No classic-mistake findings. Apply it and test with '
+                    '`show ip interface brief` and a ping.',
         );
       return b.toString().trimRight();
     }

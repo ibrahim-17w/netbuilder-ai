@@ -41,6 +41,60 @@ blocker, not the workaround you suggest.
 If Packet Tracer is available, add one guided autopilot task after T4. Keep its
 result separate: it exercises the GUI bridge, not offline planning.
 
+### Optional guided troubleshooting task
+
+Ask the tester to repair guest VLAN connectivity using **Practice Labs →
+Guided troubleshooting**. Record whether they can find the starter, open the
+saved repair, explain the failed objective, and use **Ask about this file**
+without a prompt from the facilitator. After they restart NetBuilder, ask them
+to reopen the case and identify which revision their evidence belongs to.
+
+In Packet Tracer, record guest-to-guest ping results before and after the repair
+and run a staff-to-staff control ping. The starter contains guest peers
+`192.168.20.11` and `192.168.20.12`, and staff peers `192.168.10.11` and
+`192.168.10.12`. Save these observations separately from the app's file score.
+When recording a Chat issue, use the tester's exact phrasing. Have the tester
+review any local export before sharing it.
+
+## Short learner session (3-5 learners)
+
+This 25-30 minute session is the learner-facing gate. Run it with a fresh app
+profile for each person, after the install check. Do not use the tester's own
+repository or Packet Tracer files.
+
+Give one prompt at a time. Do not point at menus. Record the first independent
+attempt; if the facilitator has to help, record `helped` and the exact step.
+
+| Step | Prompt | Budget | Pass without help |
+| --- | --- | --- | --- |
+| 1. Find the starter | "Open Practice Labs and find the broken trunk starter you are asked to repair." | 3 min | The guided **Restore guest VLAN connectivity** case is open on its starter, with **Generate starting .pkt** visible. |
+| 2. Explain a deduction | "Before repairing, explain one objective the starter misses or cannot prove, and the evidence you would need." | 4 min | Names a specific objective and its evidence without the facilitator reading the screen. |
+| 3. Submit a repair | "Make the supported repair and submit a separate copy. Leave the original alone." | 10 min | **Create verified repair copy** completes; the result is saved as `*-repaired.pkt`; the original file is still listed. |
+| 4. Timed exam | "Start the short CCNA practice exam. Stop when the timer ends; we are checking the gate, not your score." | remaining | While the attempt is active, scores, objective results, repair advice and explanations stay hidden. They appear only after **Finish exam** or timeout. |
+| 5. Open a follow-up | "Open the follow-up lab the exam report recommends for your result." | 3 min | A recommended lab opens from the exam report; no search or facilitator help. |
+
+Use **CCNA practice exam** for step 5 and choose the shortest form available.
+The timed-lab path also hides the score until the attempt is finished. If
+the learner finds a real defect, record it as a blocker, not as a failed
+person.
+
+Record these checks in `learner-checklist.csv` (one row per learner and
+session). `dry-run-facilitator` is the local rehearsal row; it is not a
+participant result and must not be counted in pilot totals. Keep using
+`scorecard.csv` and `summarize_metrics.py` for the T0-T6 release gate; the
+learner checklist does not replace them.
+
+### Local dry run
+
+The facilitator dry run on Windows used the bundled trunk starter and the
+same app build as the release gate. It verified that the starter is reachable
+from **Practice Labs**, that **Create verified repair copy** produces a
+separate `*-repaired.pkt`, that the missed objective names FastEthernet0/24
+and its allowed VLANs, that the timed exam hides the score and objective
+detail until the attempt is finished, and that the exam report opens the
+recommended **Repair the guest VLAN trunk** lab. It did not recruit learners,
+contact anyone, or produce participant feedback; those rows stay empty.
+
 ## Metrics
 
 Definitions are fixed before the first session so results are comparable.

@@ -107,10 +107,13 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
 
-    // Three 'Next' pages, then a final button that says what it does. The
+    // Four 'Next' pages, then a final button that says what it does. The
     // last page must finish the tour rather than trapping the user.
-    for (var i = 0; i < 3; i++) {
+    for (var i = 0; i < 4; i++) {
       expect(find.text('Next'), findsOneWidget);
+      if (i == 3) {
+        expect(find.text('Practice with Packet Tracer labs'), findsOneWidget);
+      }
       await tester.tap(find.text('Next'));
       await tester.pumpAndSettle();
     }

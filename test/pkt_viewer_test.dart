@@ -34,7 +34,7 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await _finishReading(tester);
 
     expect(find.text('office-lab.pkt'), findsOneWidget);
     expect(find.text('3 devices'), findsOneWidget);
@@ -42,7 +42,7 @@ void main() {
     // The canvas draws the PT-style view (labels are painted, not Text
     // widgets), with the positions the build echoed.
     expect(find.byType(TopologyCanvas), findsOneWidget);
-    expect(find.textContaining('Packet Tracer was not found'), findsOneWidget);
+    expect(find.text('Plan preview'), findsOneWidget);
   });
 
   testWidgets('fits off-screen desktop coordinates into a phone preview', (
@@ -83,7 +83,7 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await _finishReading(tester);
     final semantics = tester.ensureSemantics();
 
     for (final name in ['R1', 'SW1', 'PC1', 'PC2', 'PC3', 'PC4']) {
@@ -110,7 +110,50 @@ void main() {
         home: PktViewerScreen(filePath: '/tmp/lab.pkt', intent: null),
       ),
     );
-    expect(find.text('Nothing to draw yet'), findsOneWidget);
+    await _finishReading(tester);
+    expect(
+      find.text('Open a readable .pkt to view its topology.'),
+      findsOneWidget,
+    );
     expect(find.textContaining('lab.pkt'), findsWidgets);
   });
+
+  testWidgets('decoded file inventory takes precedence over the plan', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: PktViewerScreen(
+          filePath: 'assets/labs/starter-trunk-repair.pkt',
+          intent: NetworkIntent(
+            projectName: 'unrelated',
+            nodes: [NetNode(name: 'Unused node', type: 'pc')],
+          ),
+          buildWarnings: ['Sample build warning'],
+        ),
+      ),
+    );
+    await _finishReading(tester);
+    expect(find.text('Decoded file'), findsOneWidget);
+    expect(find.text('6 devices'), findsOneWidget);
+    expect(find.text('5 cables'), findsOneWidget);
+    await tester.tap(find.textContaining('File and build findings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sample build warning'), findsOneWidget);
+  });
+}
+
+Future<void> _finishReading(WidgetTester tester) async {
+  for (
+    var i = 0;
+    i < 200 && find.byType(CircularProgressIndicator).evaluate().isNotEmpty;
+    i++
+  ) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump(const Duration(milliseconds: 20));
+  }
+  expect(find.byType(CircularProgressIndicator), findsNothing);
+  await tester.pumpAndSettle();
 }

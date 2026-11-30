@@ -9,6 +9,7 @@ import '../services/validator_service.dart';
 import '../theme/app_kit.dart';
 import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
+import 'network_evidence_review_screen.dart';
 
 /// Read-only network review with an explicit approval gate before fixes.
 class AnalyzeScreen extends StatefulWidget {
@@ -422,6 +423,18 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
                     'addressing, server service panels, and red link '
                     'indicators. Connectivity is tested with real Packet '
                     'Tracer pings from endpoint command prompts.',
+              ),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const NetworkEvidenceReviewScreen(),
+                    ),
+                  ),
+                  icon: const Icon(Icons.description_outlined),
+                  label: const Text('Review configuration or command output'),
+                ),
               ),
               // A screen reader has to be told when a multi-minute analysis
               // starts and finishes: this line is the only place the state is
@@ -962,6 +975,7 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
     final error = (reachability['error'] ?? '').toString();
     final passed = reachability['passed'] ?? 0;
     final failed = reachability['failed'] ?? 0;
+    final inconclusive = reachability['inconclusive'] ?? 0;
     final bad = failed is num && failed > 0;
     return AppPanel(
       icon: bad ? Icons.wifi_tethering_error : Icons.wifi_tethering,
@@ -970,7 +984,8 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
       title: 'Live connectivity tests',
       subtitle:
           'Attempted ${reachability['attempted'] ?? 0}  ·  '
-          'passed $passed  ·  failed $failed  ·  skipped ${skipped.length}',
+          'passed $passed  ·  failed $failed  ·  '
+          'inconclusive $inconclusive  ·  skipped ${skipped.length}',
       children: [
         if (error.isNotEmpty)
           AppBanner(tone: AppTone.danger, message: error, dense: true),
@@ -983,8 +998,14 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
                 AppIconBubble(
                   icon: result['ok'] == true
                       ? Icons.check_circle_outline
+                      : result['status'] == 'inconclusive'
+                      ? Icons.help_outline
                       : Icons.error_outline,
-                  tone: result['ok'] == true ? AppTone.success : AppTone.danger,
+                  tone: result['ok'] == true
+                      ? AppTone.success
+                      : result['status'] == 'inconclusive'
+                      ? AppTone.warning
+                      : AppTone.danger,
                   size: 26,
                 ),
                 const SizedBox(width: AppTheme.s10),
@@ -997,8 +1018,13 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
                         style: Theme.of(context).textTheme.titleSmall,
                       ),
                       Text(
-                        '${result['ok'] == true ? 'Reply received' : 'No verified reply'}  ·  '
+                        '${result['ok'] == true
+                            ? 'Reply received'
+                            : result['status'] == 'inconclusive'
+                            ? 'Inconclusive'
+                            : 'No verified reply'}  ·  '
                         'attempts ${result['attempts'] ?? '?'}'
+                        '${(result['note'] ?? '').toString().isEmpty ? '' : '  ·  ${result['note']}'}'
                         '${(result['evidence'] ?? '').toString().isEmpty ? '' : '\n${result['evidence']}'}',
                         maxLines: 4,
                         overflow: TextOverflow.ellipsis,

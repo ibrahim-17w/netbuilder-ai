@@ -103,6 +103,14 @@ class FirstRunTour extends StatelessWidget {
         icon: Icons.verified_outlined,
       ),
       (
+        title: 'Practice with Packet Tracer labs',
+        body:
+            'Open Practice Labs to build a topology, repair a broken file, '
+            'or take a timed CCNA or ENCOR practice exam. Save both revisions '
+            'of a repair to review the evidence later.',
+        icon: Icons.school_outlined,
+      ),
+      (
         title: 'Everything is a button',
         body:
             'Every feature in the app - planning, tools, audits, corrections '

@@ -44,6 +44,9 @@ jobs:
       - name: Pilot scorecard tool tests
         run: python3 -m unittest pilot.test_summarize_metrics -v
 
+      - name: Packet Tracer catalog consistency
+        run: python3 tool/generate_pt_catalog.py --check
+
       - name: Formatting
         run: dart format --output=none --set-exit-if-changed .
 
@@ -130,7 +133,7 @@ jobs:
         run: flutter test integration_test -d windows
 
   android-integration:
-    name: offline workflow integration test (Android API 35)
+    name: offline workflows and saved cases (Android API 35)
     timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
@@ -153,14 +156,14 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       # Setup follows https://github.com/ReactiveCircus/android-emulator-runner.
       # The same test runs on Windows above; only the device changes.
-      - name: Offline workflow integration test
+      - name: Run Android integration tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: flutter test integration_test/offline_workflow_test.dart -d emulator-5554 --reporter expanded
+          script: flutter test integration_test/ -d emulator-5554 --reporter expanded
 
   windows-package:
     name: signed Windows package (tags)

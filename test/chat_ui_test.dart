@@ -687,6 +687,23 @@ void main() {
       );
     });
 
+    testWidgets('offers a local training export from the header', (
+      tester,
+    ) async {
+      _wide(tester);
+      await tester.pumpWidget(_chat(_seeded()));
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip('Export all chats for training'), findsOneWidget);
+      await tester.tap(find.byTooltip('Export all chats for training'));
+      await tester.pumpAndSettle();
+      expect(find.text('Export all chats for training?'), findsOneWidget);
+      expect(find.textContaining('Nothing is uploaded'), findsOneWidget);
+      expect(find.textContaining('API keys'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('searches by message text, not just by title', (tester) async {
       _wide(tester);
       await tester.pumpWidget(_chat(_seeded()));
@@ -2435,10 +2452,7 @@ void main() {
       await tester.testTextInput.receiveAction(TextInputAction.send);
       await tester.pumpAndSettle();
 
-      expect(
-        find.textContaining('I did not apply that answer'),
-        findsNothing,
-      );
+      expect(find.textContaining('I did not apply that answer'), findsNothing);
       final reopened = SessionState.decode(store.savedState!);
       final planned = NetworkIntent.fromJson(jsonDecode(reopened.intentJson));
       expect(planned.nodes.where((node) => node.type == 'server').length, 3);
@@ -2528,7 +2542,10 @@ void main() {
       for (
         var i = 0;
         i < 20 &&
-            find.textContaining('Nothing in your lab changed').evaluate().isEmpty;
+            find
+                .textContaining('Nothing in your lab changed')
+                .evaluate()
+                .isEmpty;
         i++
       ) {
         await tester.pump(const Duration(milliseconds: 100));
@@ -3672,7 +3689,9 @@ void main() {
 
       await tester.enterText(_composer(), '/');
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Undo the last change'));
+      final undoSkill = find.text('Undo the last change');
+      await tester.ensureVisible(undoSkill);
+      await tester.tap(undoSkill);
       await tester.pumpAndSettle();
 
       // Inserted, not sent: the user still decides when it goes.
