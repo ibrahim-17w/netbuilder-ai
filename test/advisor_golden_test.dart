@@ -249,4 +249,29 @@ void main() {
       expect(prompt, contains('choose this when'));
     });
   });
+
+  group('sizing turns a stated scale into arithmetic', () {
+    test('access points use area and client count', () {
+      final area = AdvisorService.advise(
+        'how many access points for 5000 square meters',
+      )!;
+      expect(area.recommendation, contains('42'));
+      expect(area.recommendation, contains('5000 m2'));
+
+      final students = AdvisorService.advise(
+        'how many access points do i need for 300 students',
+      )!;
+      expect(students.recommendation, contains('12'));
+      expect(students.recommendation, contains('300 active clients'));
+    });
+
+    test('WAN bandwidth totals the user count and adds headroom', () {
+      final answer = AdvisorService.advise(
+        'how much bandwidth for 1000 users',
+      )!;
+      expect(answer.recommendation, contains('7.5 Gbit/s'));
+      expect(answer.recommendation, contains('25.0 Gbit/s'));
+      expect(answer.recommendation, contains('31.3 Gbit/s'));
+    });
+  });
 }

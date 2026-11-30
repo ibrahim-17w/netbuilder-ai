@@ -44,6 +44,26 @@ class SkillCatalog {
       send: '/scan ',
     ),
     Skill(
+      command: '/cases',
+      title: 'Reopen a saved case',
+      detail:
+          'List saved Packet Tracer troubleshooting cases by name and '
+          'last-updated date; `/case <number>` binds this chat to both file '
+          'revisions.',
+      category: 'Packet Tracer: read',
+      send: '/cases',
+      sendNow: true,
+    ),
+    Skill(
+      command: '/troubleshoot dhcp vlan ',
+      title: 'Troubleshoot DHCP',
+      detail:
+          'Check VLAN trunks, relay and address pools in the selected '
+          'Packet Tracer save.',
+      category: 'Packet Tracer: read',
+      send: '/troubleshoot dhcp vlan ',
+    ),
+    Skill(
       command: '',
       title: 'Audit and fix a .pkt',
       detail:

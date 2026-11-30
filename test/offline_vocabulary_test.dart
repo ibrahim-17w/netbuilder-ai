@@ -12,22 +12,33 @@ void main() {
 
   group('English casual spellings', () {
     test('shorthand and dropped apostrophes reach the parser words', () {
-      expect(NetworkIntent.bridgeBrief('4 puters and 2 rtrs'),
-          contains('4 pcs'));
-      expect(NetworkIntent.bridgeBrief('4 puters and 2 rtrs'),
-          contains('2 routers'));
+      expect(
+        NetworkIntent.bridgeBrief('4 puters and 2 rtrs'),
+        contains('4 pcs'),
+      );
+      expect(
+        NetworkIntent.bridgeBrief('4 puters and 2 rtrs'),
+        contains('2 routers'),
+      );
       expect(
         NetworkIntent.bridgeBrief('i didnt add the swtches'),
         contains('did not add the switches'),
       );
-      expect(NetworkIntent.bridgeBrief('nvm, turn off the vpn'),
-          contains('never mind'));
+      expect(
+        NetworkIntent.bridgeBrief('nvm, turn off the vpn'),
+        contains('never mind'),
+      );
     });
 
     test('common typos are corrected whole-token only', () {
-      expect(NetworkIntent.bridgeBrief('the ruter is down'), contains('router'));
-      expect(NetworkIntent.bridgeBrief('one swicth and two cabels'),
-          contains('switch'));
+      expect(
+        NetworkIntent.bridgeBrief('the ruter is down'),
+        contains('router'),
+      );
+      expect(
+        NetworkIntent.bridgeBrief('one swicth and two cabels'),
+        contains('switch'),
+      );
       expect(NetworkIntent.bridgeBrief('the dhpc server'), contains('dhcp'));
       // Literal values are still never rewritten.
       expect(
@@ -37,11 +48,15 @@ void main() {
     });
 
     test('spelled-out numbers go past twelve', () {
-      expect(NetworkIntent.bridgeBrief('thirteen switches'),
-          contains('13 switches'));
+      expect(
+        NetworkIntent.bridgeBrief('thirteen switches'),
+        contains('13 switches'),
+      );
       expect(NetworkIntent.bridgeBrief('a hundred pcs'), contains('100 pcs'));
-      expect(NetworkIntent.bridgeBrief('one thousand hosts'),
-          contains('1000 hosts'));
+      expect(
+        NetworkIntent.bridgeBrief('one thousand hosts'),
+        contains('1000 hosts'),
+      );
     });
 
     test('dual homes, extenders and computers are real devices', () {
@@ -91,10 +106,7 @@ void main() {
     });
 
     test('spelled Arabic compounds are summed, not split', () {
-      expect(
-        NetworkIntent.bridgeBrief('خمسة وعشرين جهاز'),
-        contains('25 pc'),
-      );
+      expect(NetworkIntent.bridgeBrief('خمسة وعشرين جهاز'), contains('25 pc'));
       expect(
         NetworkIntent.bridgeBrief('احد وعشرين راوتر'),
         contains('21 router'),
@@ -103,10 +115,7 @@ void main() {
         NetworkIntent.bridgeBrief('خمسة عشر سويتش'),
         contains('15 switch'),
       );
-      expect(
-        NetworkIntent.bridgeBrief('خمسة و عشرين جهاز'),
-        contains('25 pc'),
-      );
+      expect(NetworkIntent.bridgeBrief('خمسة و عشرين جهاز'), contains('25 pc'));
     });
 
     test('Egyptian and Gulf numbers and verbs are understood', () {
@@ -132,9 +141,7 @@ void main() {
       // Technical names keep their case through the bridge on purpose.
       expect(question, contains('OSPF'));
 
-      final fault = NetworkIntent.bridgeBrief(
-        'النت مقطوع وما بيلاقي الايبي',
-      );
+      final fault = NetworkIntent.bridgeBrief('النت مقطوع وما بيلاقي الايبي');
       expect(fault, contains('no internet'));
       expect(fault, contains('cannot find'));
       expect(fault, contains('ip address'));

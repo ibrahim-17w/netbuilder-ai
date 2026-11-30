@@ -1036,7 +1036,6 @@ final List<GoldenCase> contract = [
 // instead. Every one of these is a bug, not a design choice. When a fix
 // lands the case goes red and moves up into `contract`.
 final List<GoldenCase> knownGaps = [
-
   // --- "both" IS NOT A COUNT ---------------------------------------------------
   // "both routers" names exactly two. The app builds one.
   (

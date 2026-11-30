@@ -395,4 +395,70 @@ void main() {
       expect(r.quickReplies, isNotEmpty, reason: 'near-miss chips guide on');
     });
   });
+
+  group('the definitions people ask first, and the app about itself', () {
+    test('a MAC address is defined, not declared missing', () {
+      final r = ask("what's a mac address?");
+      expect(r.intent, isNot('missing'));
+      expect(r.text, contains('48-bit'));
+      expect(r.text.toLowerCase(), contains('hardware address'));
+      expect(r.text.toLowerCase(), contains('arp'));
+    });
+
+    test('an IP address is defined with mask and gateway', () {
+      final r = ask("what's an ip address");
+      expect(r.intent, isNot('missing'));
+      expect(r.text.toLowerCase(), contains('logical address'));
+      expect(r.text.toLowerCase(), contains('default gateway'));
+    });
+
+    test('an API key is explained, and the app says it needs none', () {
+      final r = ask('what is an api key');
+      expect(r.intent, isNot('missing'));
+      expect(r.text.toLowerCase(), contains('does not need one'));
+      expect(r.text.toLowerCase(), contains('settings'));
+    });
+
+    test('"what can this app do" is an identity question', () {
+      final r = ask('what can this app do ?');
+      expect(r.intent, 'identity');
+      expect(r.text, contains('.pkt'));
+    });
+
+    test(
+      "the honest gap list is given for \"what features aren't implemented\"",
+      () {
+        final r = ask("what features aren't implemented?");
+        expect(r.intent, 'identity');
+        expect(r.text.toLowerCase(), contains('desktop only'));
+        expect(r.text.toLowerCase(), contains('api key'));
+      },
+    );
+
+    test("the export's own phrasings are answered, not logged as gaps", () {
+      // These four are exactly what the training export recorded as
+      // unanswered ("what's a mac address", "what is an ip address", "what's
+      // an ip", "what's an api key"), so they are pinned as typed.
+      for (final question in [
+        "what's a mac address",
+        'what is an ip address',
+        "what's an ip",
+        "what's an api key",
+      ]) {
+        final r = ask(question);
+        expect(r.intent, isNot('missing'), reason: question);
+        expect(
+          r.text.toLowerCase(),
+          isNot(contains('nearby questions')),
+          reason: question,
+        );
+      }
+    });
+
+    test('a MAC question is no longer turned away with an IPv6 pointer', () {
+      final r = ask('what meaning does a mac address have');
+      expect(r.text.toLowerCase(), isNot(contains('nearby questions')));
+      expect(r.text.toLowerCase(), contains('mac address'));
+    });
+  });
 }

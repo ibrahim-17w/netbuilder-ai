@@ -188,6 +188,8 @@ class CasualEnglish {
     'cluod': 'cloud', 'clould': 'cloud',
     'guets': 'guest', 'guestt': 'guest', 'vnp': 'vpn',
     'consol': 'console', 'consoel': 'console',
+    'droping': 'dropping', 'intenet': 'internet', 'interent': 'internet',
+    'disconect': 'disconnect', 'disconets': 'disconnects', 'wifis': 'wifi',
   };
 
   static const List<String> _filler = [
