@@ -113,8 +113,9 @@ except ImportError:  # pragma: no cover - package import fallback
 try:
     import pkt_builder
     import pkt_template_build
+    import pt_verify
 except ImportError:  # pragma: no cover - package import fallback
-    from . import pkt_builder, pkt_template_build
+    from . import pkt_builder, pkt_template_build, pt_verify
 
 try:
     import pkt_learning
@@ -3444,6 +3445,7 @@ def _run_reset():
               "errors_unrecovered", "setup_no", "saves_retried",
               "model_autotunes", "links_red", "admin_heals",
               "pcs_configured", "pings_ok", "pings_failed",
+              "pings_partial",
               "srv_configured", "srv_failed", "devices_reused",
               "srv_rules_unverified",
               "srv_rules_verified",
@@ -10984,8 +10986,13 @@ def _pc_ping(rect, dev: str, slot: int, targets: list,
 
     Fixes: clicks the console BODY first (keystrokes were going nowhere
     - the user's screenshot showed an empty C:\>), and verifies each
-    ping by OCR (the 'Pinging x.x.x.x' echo / 'Reply from') with one
-    re-click + retype retry.
+    ping by OCR with one re-click + retype retry.
+
+    Verification uses :func:`pt_verify.parse_ping_output`: only an echo
+    reply from the requested address inside the current attempt counts.
+    The command echo, the header, a router's "destination host
+    unreachable" line and stale screen output never count.  Partial loss
+    is reported on the row instead of being flattened to a timeout.
     """
     targets = [str(target).strip() for target in (targets or []) if str(target).strip()]
     if count_run:
@@ -11029,49 +11036,67 @@ def _pc_ping(rect, dev: str, slot: int, targets: list,
         for t in targets:
             if stopped():
                 break
-            ok = False
-            tail = ""
+            parsed = pt_verify.parse_ping_output("", t)
+            attempt = 0
             for attempt in (1, 2):
                 if stopped():
                     break
+                _OCR_CACHE.clear()
+                before = (_ocr_region(win, 0.10, 0.92) or "").lower()
                 typed = _type_line(f"ping {t}", 25, win=win, dev=dev)
                 _interruptible_sleep(3.5)  # let the 4 echo requests finish
                 _OCR_CACHE.clear()
                 txt = (_ocr_region(win, 0.10, 0.92) or "").lower() \
                     if typed else ""
-                tail = txt[txt.rfind("pinging"):] if "pinging" in txt \
-                    else txt[-600:]
-                tdig = _digits(t)
-                got = (typed and "reply from" in tail and
-                       tdig in _digits(tail) and
-                       ("ttl" in tail or "bytes" in tail) and
-                       "request timed out" not in tail)
-                # A typed command or echoed IP is not reachability evidence;
-                # require a real reply line from the current ping output.
-                if got:
-                    ok = True
-                    log(f"{dev}: ping {t} -> SUCCESS (attempt {attempt})")
+                # Slice from this attempt's command echo.  The parser rejects a
+                # missing or repeated echo, so older output cannot be credited.
+                starts = [m.start() for m in re.finditer(
+                    rf"ping\s+{re.escape(str(t))}", txt)]
+                tail = txt[starts[-1]:] if starts else txt[-600:]
+                stale = bool(typed and before and
+                             txt.strip() == before.strip())
+                parsed = pt_verify.parse_ping_output(tail, t, stale=stale)
+                if parsed.get("ok"):
+                    log(f"{dev}: ping {t} -> SUCCESS "
+                        f"({parsed.get('note')}, attempt {attempt})")
                     break
-                log(f"{dev}: ping {t} no result (attempt {attempt}) - "
+                log(f"{dev}: ping {t} {parsed.get('status')} "
+                    f"({parsed.get('note')}, attempt {attempt}) - "
                     f"re-clicking console and retrying")
                 click_body()
+            ok = bool(parsed.get("ok"))
+            if stopped() and not ok:
+                parsed["status"] = "cancelled"
+                parsed["note"] = parsed.get("note") or "Ping cancelled."
             if ok:
                 successes += 1
             if count_run:
                 RUN["pings_ok" if ok else "pings_failed"] = \
                     RUN.get("pings_ok" if ok else "pings_failed", 0) + 1
+                if parsed.get("partial"):
+                    RUN["pings_partial"] = RUN.get("pings_partial", 0) + 1
             if results is not None:
-                results.append({
+                row = {
                     "source": dev,
                     "target": t,
                     "ok": ok,
-                    "status": "cancelled" if stopped() else "passed" if ok else
-                              "timeout" if "timed out" in tail.lower() else "failed",
+                    "status": parsed.get("status") or "inconclusive",
                     "attempts": attempt,
-                    "evidence": tail[-260:],
-                })
+                    "evidence": (parsed.get("evidence") or tail)[-260:],
+                    "note": parsed.get("note") or "",
+                    "sent": parsed.get("sent"),
+                    "received": parsed.get("received"),
+                    "lost": parsed.get("lost"),
+                    "lossPercent": parsed.get("lossPercent"),
+                    "echoReplies": parsed.get("echoReplies", 0),
+                    "partial": bool(parsed.get("partial")),
+                    # Full readable tail for the run record; consumers use
+                    # evidence/note and may ignore this field.
+                    "rawOutput": (parsed.get("evidence") or tail)[-4000:],
+                }
+                results.append(row)
             record_event("ping_test" if count_run else "audit_ping",
-                         f"ping {t} from {dev}",
+                         f"ping {t} from {dev}: {parsed.get('status')}",
                          device=dev, recovered=ok)
     except Exception as e:
         log(f"{dev}: ping stage failed: {e}")
@@ -11209,15 +11234,18 @@ def _audit_reachability(rect, devices: list, names: list, project: str) -> dict:
         _pc_ping(rect, source, slot, targets, project,
                  results=results, count_run=False)
     passed = sum(1 for result in results if result.get("ok"))
+    inconclusive = sum(1 for result in results
+                       if result.get("status") == "inconclusive")
     failed = len(results) - passed
     return {
         "enabled": True,
         "attempted": len(results),
         "passed": passed,
         "failed": failed,
+        "inconclusive": inconclusive,
         "skipped": skipped,
         "results": results,
-        "note": "Ping results are live Packet Tracer evidence; a skipped test means the endpoint IP/gateway or slot was unreadable.",
+        "note": "Ping results are live Packet Tracer evidence; a skipped test means the endpoint IP/gateway or slot was unreadable, and an inconclusive result means the console never proved a reply from the requested host.",
     }
 
 
@@ -14455,12 +14483,21 @@ def pkt_audit_network(path: str, project: str = "") -> dict:
             rb'<NAME translate="true">([^<]*)</NAME>', block)
         name = name_match.group(1).decode("utf-8", "replace") \
             if name_match else ""
-        type_match = re.search(
-            rb'<TYPE customModel="[^"]*" model="([^"]*)">([^<]*)<', block)
-        model = type_match.group(1).decode("utf-8", "replace") \
-            if type_match else ""
-        kind = type_match.group(2).decode("utf-8", "replace") \
-            if type_match else ""
+        type_match = re.search(rb"<TYPE ([^>]*)>([^<]*)<", block)
+        model = ""
+        kind = ""
+        if type_match:
+            attrs = type_match.group(1)
+            kind = type_match.group(2).decode("utf-8", "replace")
+            # The attributes come in either order depending on the version
+            # that saved the file.
+            attr = re.search(rb'(?<![A-Za-z])model="([^"]*)"', attrs)
+            if attr:
+                model = attr.group(1).decode("utf-8", "replace")
+            if not model:
+                attr = re.search(rb'customModel="([^"]*)"', attrs)
+                if attr:
+                    model = attr.group(1).decode("utf-8", "replace")
         config_lines = _pkt_config_lines(block)
         config_lines_by_device[name] = config_lines
         facts = _pkt_interface_facts(block)

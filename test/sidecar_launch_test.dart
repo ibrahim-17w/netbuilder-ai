@@ -13,9 +13,7 @@ import 'package:path/path.dart' as p;
 ///
 /// The stand-in engine is a tiny Python HTTP server on its own port, so
 /// nothing here touches the user's real installation or its port.
-const _testPort = 5099;
-
-String _fakeEngine() =>
+String _fakeEngine(int port) =>
     '''
 import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -35,20 +33,25 @@ class H(BaseHTTPRequestHandler):
         pass
 
 
-print("test engine listening on $_testPort", flush=True)
-HTTPServer(("127.0.0.1", $_testPort), H).serve_forever()
+server = HTTPServer(("127.0.0.1", $port), H)
+print("test engine listening on $port", flush=True)
+server.serve_forever()
 ''';
 
 void main() {
   late Directory root;
   late String logPath;
+  late int port;
 
-  setUp(() {
+  setUp(() async {
+    final listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    port = listener.port;
+    await listener.close();
     root = Directory.systemTemp.createTempSync('netbuilder-launch');
     Directory(p.join(root.path, 'sidecar')).createSync();
     File(
       p.join(root.path, 'sidecar', 'pt_autopilot.py'),
-    ).writeAsStringSync(_fakeEngine());
+    ).writeAsStringSync(_fakeEngine(port));
     logPath = p.join(root.path, 'engine.log');
   });
 
@@ -99,7 +102,7 @@ void main() {
       final engine = EngineStatus(
         // The stand-in answers on its own port, so point the probe there.
         healthProbe: (base, timeout) => AutopilotService(
-          base: 'http://127.0.0.1:$_testPort',
+          base: 'http://127.0.0.1:$port',
         ).healthDetails(timeout: timeout),
         launcher: () => SidecarSupervisor.ensureStarted(
           force: true,
@@ -109,7 +112,7 @@ void main() {
         ),
         probeTimeout: const Duration(seconds: 2),
         startWait: const Duration(seconds: 40),
-      )..setBase('http://127.0.0.1:$_testPort');
+      )..setBase('http://127.0.0.1:$port');
 
       final result = await SidecarSupervisor.ensureStarted(
         force: true,
@@ -127,8 +130,12 @@ void main() {
       expect(engine.version, 'test-engine');
       expect(engine.hasRpa, isFalse);
 
-      // Its output was captured, which is what makes a failed start fixable.
-      final log = await engine.readLogTail();
+      // The HTTP listener and the stdout reader become ready independently.
+      var log = await engine.readLogTail();
+      for (var i = 0; i < 50 && !log.contains('test engine listening'); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        log = await engine.readLogTail();
+      }
       expect(log, contains('test engine listening'));
 
       await engine.stop();

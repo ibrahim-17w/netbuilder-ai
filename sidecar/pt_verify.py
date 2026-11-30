@@ -16,6 +16,7 @@ Plan schema (what the Dart adapters emit):
 from __future__ import annotations
 
 import ipaddress
+import re
 from typing import Any, Dict, List, Optional
 
 # Services that imply a client->server reachability test.  DHCP is excluded:
@@ -386,7 +387,8 @@ def shape_results(rows: List[dict], tests: List[dict],
                 out.append({
                     **t,
                     "status": row.get("status") if row.get("status") in
-                              ("passed", "failed", "timeout", "cancelled", "skipped") else
+                              ("passed", "failed", "timeout", "cancelled",
+                               "inconclusive", "skipped") else
                               "passed" if row.get("ok") else "failed",
                     "detail": str(row.get("evidence") or
                                   (f"{query} resolved to {t.get('expectedIp')}" if row.get("ok")
@@ -402,10 +404,14 @@ def shape_results(rows: List[dict], tests: List[dict],
                 **t,
                 "status": "skipped" if row.get("available") is False else
                           row.get("status") if row.get("status") in
-                          ("passed", "failed", "timeout", "cancelled", "skipped") else
+                          ("passed", "failed", "timeout", "cancelled",
+                           "inconclusive", "skipped") else
                           "passed" if row.get("ok") else "failed",
                 "detail": (f"ping {row.get('target')}: "
-                           + ("replies" if row.get("ok") else "no reply")
+                           + (("replies" + (f", {row.get('note')}" if row.get("note") else ""))
+                              if row.get("ok") else
+                              (str(row.get("note")) if row.get("status") == "inconclusive"
+                               and row.get("note") else "no reply"))
                            + f" ({int(row.get('attempts') or 1)} attempt(s))"),
                 "evidence": str(row.get("evidence") or "")[-200:],
             })
@@ -424,10 +430,228 @@ def summarize(results: List[dict]) -> dict:
                  (r.get("status") == "skipped" and r.get("kind") == "custom"))
     timeout = sum(1 for r in results if r.get("status") == "timeout")
     cancelled = sum(1 for r in results if r.get("status") == "cancelled")
+    inconclusive = sum(1 for r in results if r.get("status") == "inconclusive")
+    summary = f"{passed} passed, {failed} failed, {skipped} skipped, {manual} manual"
+    if inconclusive:
+        summary += f", {inconclusive} inconclusive"
     return {
         "passed": passed, "failed": failed, "skipped": skipped, "manual": manual,
-        "timeout": timeout, "cancelled": cancelled, "total": len(results),
-        "summary": f"{passed} passed, {failed} failed, {skipped} skipped, {manual} manual",
-        # Partial, manual-only and zero-test reports are never a global pass.
+        "timeout": timeout, "cancelled": cancelled,
+        "inconclusive": inconclusive, "total": len(results),
+        "summary": summary,
+        # Partial, manual-only, inconclusive and zero-test reports are never a
+        # global pass.
         "ok": bool(results) and passed == len(results),
     }
+
+
+# --------------------------------------------------------------------------
+# Ping output parsing (pure)
+#
+# Packet Tracer prints four things that look like evidence but are not an
+# echo reply from the requested host: the typed command, the "Pinging x with
+# 32 bytes" header, a router's "Destination host unreachable" line, and any
+# output left over from an earlier attempt.  A pass therefore requires an
+# actual "Reply from <target>: bytes=... TTL=..." (or time=...) line inside
+# this attempt.
+# --------------------------------------------------------------------------
+
+_IPV4_TEXT = r"(?:\d{1,3}\.){3}\d{1,3}"
+_PING_HEADER = re.compile(
+    rf"(?im)^\s*pinging\s+({_IPV4_TEXT})\s+with\s+(\d+)\s+bytes")
+_PING_REPLY = re.compile(
+    rf"(?im)^\s*reply\s+from\s+({_IPV4_TEXT})\s*:\s*(.*?)\s*$")
+_PING_TIMEOUT = re.compile(r"(?im)^\s*request\s+timed\s+out\.?\s*$")
+_PING_STATS = re.compile(
+    r"(?is)\b(?:packets?\s*:\s*)?sent\s*=\s*(\d+)\s*,\s*"
+    r"received\s*=\s*(\d+)\s*,\s*lost\s*=\s*(\d+)"
+    r"(?:\s*\(\s*(\d+)%\s*loss\s*\))?")
+_PING_PROMPT = re.compile(
+    r"(?im)^\s*(?:[a-z]:\\[^\n>]*>|[a-z0-9_.-]+[>#])\s*$")
+
+
+def _ping_command_pattern(target: str) -> re.Pattern:
+    return re.compile(
+        rf"(?im)^[^\n]*?\bping\s+{re.escape(target)}(?![0-9.])\s*$")
+
+
+def _ping_result(state: str, status: str, ok: bool, **extra) -> dict:
+    result = {
+        "state": state,
+        "status": status,
+        "ok": ok,
+        "sent": None,
+        "received": None,
+        "lost": None,
+        "lossPercent": None,
+        "echoReplies": 0,
+        "partial": False,
+        "note": "",
+        "evidence": "",
+    }
+    result.update(extra)
+    return result
+
+
+def parse_ping_output(text: str, target: str, *, stale: bool = False) -> dict:
+    """Judge one Packet Tracer ping attempt from its console output.
+
+    ``text`` must include the typed ``ping <target>`` line and the output that
+    followed it.  A second command echo, a missing header, a truncated attempt
+    or output that did not change after the command was typed is
+    ``inconclusive`` - never a pass and never counted as a timeout.
+
+    A completed attempt with at least one echo reply from ``target`` passes,
+    even when packets were lost; ``received``/``sent``/``lossPercent`` and the
+    note make that loss explicit.  Zero replies after a completed attempt is a
+    failure: ``timeout`` for silent losses, ``failed`` for an unreachable or
+    wrong-host reply.
+    """
+    target = str(target or "").strip()
+    raw = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    evidence = raw.strip()[-600:]
+    if not re.fullmatch(_IPV4_TEXT, target):
+        return _ping_result("inconclusive", "inconclusive", False,
+                            note="The ping target is not a valid IPv4 "
+                                 "address, so its replies cannot be told "
+                                 "apart from other hosts.",
+                            evidence=evidence)
+    if stale:
+        return _ping_result("inconclusive", "inconclusive", False,
+                            note="The console did not change after the "
+                                 "command was typed; this is output from an "
+                                 "earlier attempt.",
+                            evidence=evidence)
+    commands = list(_ping_command_pattern(target).finditer(raw))
+    if not commands:
+        return _ping_result("inconclusive", "inconclusive", False,
+                            note="The command echo for this attempt is "
+                                 "missing, so the output cannot be tied to "
+                                 "it.",
+                            evidence=evidence)
+    if len(commands) > 1:
+        return _ping_result("inconclusive", "inconclusive", False,
+                            note="The output holds more than one ping "
+                                 "attempt, so the latest result is "
+                                 "ambiguous.",
+                            evidence=evidence)
+    attempt = raw[commands[0].start():]
+    headers = list(_PING_HEADER.finditer(attempt))
+    if len(headers) != 1:
+        return _ping_result("inconclusive", "inconclusive", False,
+                            note="The ping header is missing or repeated; "
+                                 "the attempt is incomplete.",
+                            evidence=evidence)
+    if headers[0].group(1) != target:
+        return _ping_result("inconclusive", "inconclusive", False,
+                            note=f"The header names {headers[0].group(1)}, "
+                                 f"not {target}; this output is stale.",
+                            evidence=evidence)
+
+    section = attempt[headers[0].end():]
+    echo = 0
+    wrong_host: List[str] = []
+    unreachable: List[str] = []
+    timeouts = 0
+    last_outcome_end = headers[0].end()
+    for line in _PING_REPLY.finditer(section):
+        source, detail = line.group(1), line.group(2).lower()
+        last_outcome_end = headers[0].end() + line.end()
+        if "unreachable" in detail:
+            unreachable.append(source)
+        elif ("ttl" in detail or "bytes=" in detail or
+              re.search(r"\btime\s*[<=]", detail)):
+            if source == target:
+                echo += 1
+            else:
+                wrong_host.append(source)
+        else:
+            # A reply-shaped line with no echo fields is not usable evidence.
+            wrong_host.append(source)
+    for line in _PING_TIMEOUT.finditer(section):
+        timeouts += 1
+        last_outcome_end = headers[0].end() + line.end()
+
+    stats = list(_PING_STATS.finditer(section))
+    stats_sent = stats_received = stats_lost = None
+    loss_percent = None
+    if stats:
+        sent, received, lost, percent = stats[-1].groups()
+        stats_sent, stats_received, stats_lost = int(sent), int(received), int(lost)
+        loss_percent = (int(percent) if percent is not None else
+                        (round(stats_lost * 100 / stats_sent)
+                         if stats_sent else None))
+    prompt_after_last = bool(
+        _PING_PROMPT.search(section[max(0, last_outcome_end - headers[0].end()):]))
+    outcome_lines = echo + len(wrong_host) + len(unreachable) + timeouts
+    completed = bool(stats) or (outcome_lines >= 4 and prompt_after_last)
+
+    if not completed:
+        return _ping_result("inconclusive", "inconclusive", False,
+                            echoReplies=echo,
+                            note="The output ended before the ping "
+                                 "finished (no summary and no complete set "
+                                 "of replies), so reachability is not "
+                                 "proven.",
+                            evidence=evidence)
+
+    sent = stats_sent if stats_sent is not None else max(outcome_lines, 4)
+    received = stats_received if stats_received is not None else echo
+    lost = stats_lost if stats_lost is not None else max(sent - received, 0)
+    if loss_percent is None:
+        loss_percent = round(lost * 100 / sent) if sent else None
+
+    if echo:
+        if stats_received == 0:
+            return _ping_result("inconclusive", "inconclusive", False,
+                                sent=sent, received=0, lost=sent,
+                                lossPercent=100, echoReplies=echo,
+                                note="Reply lines and the summary disagree; "
+                                     "the output is ambiguous.",
+                                evidence=evidence)
+        note = f"{received} of {sent} replies"
+        if lost:
+            note += f" ({loss_percent}% packet loss)"
+            if unreachable:
+                note += "; an unreachable line came from " + ", ".join(
+                    sorted(set(unreachable)))
+        if stats_received is not None and stats_received > echo:
+            note += f"; OCR read {echo} reply line(s)"
+        return _ping_result("reply", "passed", True,
+                            sent=sent, received=received, lost=lost,
+                            lossPercent=loss_percent, echoReplies=echo,
+                            partial=bool(lost), note=note,
+                            evidence=evidence)
+
+    if unreachable:
+        routers = ", ".join(sorted(set(unreachable)))
+        return _ping_result("unreachable", "failed", False,
+                            sent=sent, received=received, lost=lost,
+                            lossPercent=loss_percent,
+                            note=f"No echo reply from {target}; "
+                                 f"destination host unreachable from "
+                                 f"{routers}.",
+                            evidence=evidence)
+    if wrong_host:
+        hosts = ", ".join(sorted(set(wrong_host)))
+        return _ping_result("wrong-host", "failed", False,
+                            sent=sent, received=received, lost=lost,
+                            lossPercent=loss_percent,
+                            note=f"Replies came from {hosts}, not the "
+                                 f"requested destination {target}.",
+                            evidence=evidence)
+    if received == 0:
+        state = "timeout" if stats or timeouts >= 4 else "failed"
+        return _ping_result(state,
+                            "timeout" if state == "timeout" else "failed",
+                            False, sent=sent, received=0, lost=sent,
+                            lossPercent=100,
+                            note=f"No reply from {target} after a completed "
+                                 f"attempt ({sent} sent, 0 received).",
+                            evidence=evidence)
+    return _ping_result("inconclusive", "inconclusive", False,
+                        sent=sent, received=received, lost=lost,
+                        lossPercent=loss_percent,
+                        note="The summary reports replies, but no echo "
+                             "reply from the target is readable.",
+                        evidence=evidence)

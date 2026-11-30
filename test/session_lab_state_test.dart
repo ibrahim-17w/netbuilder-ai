@@ -41,6 +41,30 @@ void main() {
     final restored = SessionState.decode(SessionState().encode());
     expect(restored.guideChecksJson, '');
   });
+
+  test(
+    'a comparison stays with its file until the conversation opens another',
+    () {
+      final state = SessionState(
+        examFile: {
+          'name': 'old.pkt',
+          'hash': 'old hash',
+          'lab': 'labs-trunk-repair',
+        },
+        fileComparison: 'VLAN 20 · Missed → Passed',
+      );
+      final restored = SessionState.decode(state.encode());
+      expect(restored.examFile['name'], 'old.pkt');
+      expect(restored.fileComparison, contains('Missed → Passed'));
+      restored.withCaptureAnalysis(
+        path: 'new.pkt',
+        name: 'new.pkt',
+        analysisJson: '{}',
+      );
+      expect(restored.examFile, isEmpty);
+      expect(restored.fileComparison, isEmpty);
+    },
+  );
 }
 
 /// The same decode the chat screen uses to find the running lab.

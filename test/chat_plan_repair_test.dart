@@ -504,29 +504,30 @@ void main() {
       expect(reply.repairedPlan, isNull, reason: 'advice remains read-only');
     });
 
-    test('a conflicting stated total is shown and the inventory stays short', () {
-      final reply = OfflineAssistantService.reply(
-        rawText: 'Build a 28-device design with printers.',
-        normalized: 'build a 28-device design with printers.',
-        target: 'packet-tracer',
-        plan: plan,
-        history: const [
-          ChatMessage(
-            role: 'user',
-            text: 'Create a 28-device design with redundant links.',
-          ),
-        ],
-        modelError: 'HTTP 503: {}',
-      );
-      expect(
-        reply.text,
-        contains(
-          'Your brief says 28 devices but this plan has 60.',
-        ),
-      );
-      expect(reply.text, contains('60 printers'));
-      expect(reply.text.length, lessThan(5000));
-      expect(reply.text, isNot(contains('PRINTER60')));
-    });
+    test(
+      'a conflicting stated total is shown and the inventory stays short',
+      () {
+        final reply = OfflineAssistantService.reply(
+          rawText: 'Build a 28-device design with printers.',
+          normalized: 'build a 28-device design with printers.',
+          target: 'packet-tracer',
+          plan: plan,
+          history: const [
+            ChatMessage(
+              role: 'user',
+              text: 'Create a 28-device design with redundant links.',
+            ),
+          ],
+          modelError: 'HTTP 503: {}',
+        );
+        expect(
+          reply.text,
+          contains('Your brief says 28 devices but this plan has 60.'),
+        );
+        expect(reply.text, contains('60 printers'));
+        expect(reply.text.length, lessThan(5000));
+        expect(reply.text, isNot(contains('PRINTER60')));
+      },
+    );
   });
 }

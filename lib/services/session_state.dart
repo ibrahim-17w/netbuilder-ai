@@ -135,6 +135,17 @@ class SessionState {
   String capturePath;
   String captureName;
   String captureAnalysisJson;
+  Map<String, String> examFile;
+  String fileComparison;
+
+  /// The saved troubleshooting case this conversation is bound to.
+  ///
+  /// Both revision hashes are stored with the case id so a different scan
+  /// cannot lend its comparison to this conversation later. Empty on older
+  /// sessions, which keep working through [fileComparison].
+  String labCaseId;
+  String labCaseOriginalHash;
+  String labCaseRepairedHash;
 
   /// Checked items of the build guide's verification checklist, as JSON
   /// (plan revision -> list of step titles). A long build can be put
@@ -193,6 +204,11 @@ class SessionState {
     this.capturePath = '',
     this.captureName = '',
     this.captureAnalysisJson = '',
+    this.examFile = const {},
+    this.fileComparison = '',
+    this.labCaseId = '',
+    this.labCaseOriginalHash = '',
+    this.labCaseRepairedHash = '',
     this.labJson = '',
     this.guideChecksJson = '',
     this.lastBrief = '',
@@ -359,6 +375,39 @@ class SessionState {
     capturePath = path.trim();
     captureName = name.trim();
     captureAnalysisJson = analysisJson;
+    examFile = const {};
+    fileComparison = '';
+    labCaseId = '';
+    labCaseOriginalHash = '';
+    labCaseRepairedHash = '';
+    return this;
+  }
+
+  bool get hasLabCase => labCaseId.trim().isNotEmpty;
+
+  /// Bind this conversation to one saved case and both of its revisions.
+  SessionState withLabCase({
+    required String caseId,
+    required String originalHash,
+    required String repairedHash,
+    String comparison = '',
+  }) {
+    labCaseId = caseId.trim();
+    labCaseOriginalHash = originalHash.trim();
+    labCaseRepairedHash = repairedHash.trim();
+    fileComparison = comparison.trim();
+    capturePath = '';
+    captureName = '';
+    captureAnalysisJson = '';
+    examFile = const {};
+    return this;
+  }
+
+  SessionState clearLabCase() {
+    labCaseId = '';
+    labCaseOriginalHash = '';
+    labCaseRepairedHash = '';
+    fileComparison = '';
     return this;
   }
 
@@ -851,6 +900,13 @@ class SessionState {
     if (captureName.isNotEmpty) 'captureName': captureName,
     if (captureAnalysisJson.isNotEmpty)
       'captureAnalysisJson': captureAnalysisJson,
+    if (examFile.isNotEmpty) 'examFile': examFile,
+    if (fileComparison.isNotEmpty) 'fileComparison': fileComparison,
+    if (labCaseId.isNotEmpty) 'labCaseId': labCaseId,
+    if (labCaseOriginalHash.isNotEmpty)
+      'labCaseOriginalHash': labCaseOriginalHash,
+    if (labCaseRepairedHash.isNotEmpty)
+      'labCaseRepairedHash': labCaseRepairedHash,
     if (labJson.isNotEmpty) 'labJson': labJson,
     if (guideChecksJson.isNotEmpty) 'guideChecksJson': guideChecksJson,
     if (lastBrief.isNotEmpty) 'lastBrief': lastBrief,
@@ -903,6 +959,15 @@ class SessionState {
       capturePath: (j['capturePath'] ?? '').toString(),
       captureName: (j['captureName'] ?? '').toString(),
       captureAnalysisJson: (j['captureAnalysisJson'] ?? '').toString(),
+      examFile: j['examFile'] is Map
+          ? (j['examFile'] as Map).map(
+              (key, value) => MapEntry('$key', '$value'),
+            )
+          : const {},
+      fileComparison: (j['fileComparison'] ?? '').toString(),
+      labCaseId: (j['labCaseId'] ?? '').toString(),
+      labCaseOriginalHash: (j['labCaseOriginalHash'] ?? '').toString(),
+      labCaseRepairedHash: (j['labCaseRepairedHash'] ?? '').toString(),
       labJson: (j['labJson'] ?? '').toString(),
       guideChecksJson: (j['guideChecksJson'] ?? '').toString(),
       lastBrief: (j['lastBrief'] ?? '').toString(),

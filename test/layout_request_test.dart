@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:net_builder/services/labs/graded_lab_catalog.dart';
 import 'package:net_builder/services/layout_intent.dart';
 
 /// The devices a request moves, flattened out of whichever shape it used, so
@@ -395,6 +396,16 @@ void main() {
   // reader can name, phrase, stamp into a note and read back - or the pick
   // silently reverts to the default on the next build.
   group('the engineer drawings: backbone, campus, star, ring', () {
+    test('the copied Campus VLAN build assignment is not a redraw', () {
+      final lab = GradedLabCatalog.campusVlanBuild;
+      final paste =
+          '${lab.title}\n\n${lab.briefEn}\n\nRequired outcomes\n\n'
+          '· ${lab.outcomesEn.join(' · ')}';
+      expect(LayoutRequest.read(paste), isNull);
+      expect(LayoutRequest.read('Campus VLAN build'), isNull);
+      expect(LayoutRequest.read('Draw it as campus tiers')?.style, 'campus');
+    });
+
     test('the gallery chip phrasing reads back as its style', () {
       for (final style in const ['backbone', 'campus', 'star', 'ring']) {
         final phrase = LayoutRequest.phraseFor(style);

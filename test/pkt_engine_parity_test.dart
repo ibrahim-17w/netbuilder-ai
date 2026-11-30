@@ -150,24 +150,23 @@ void main() {
       expect(built.linkCount, 4);
       Map<String, dynamic> device(String name) =>
           built.devices.firstWhere((d) => d['name'] == name);
-      // The hinted 2911/1941 have no serial port in this library, so the build
-      // falls back to the 2811 and says why; the 2960 hint resolves exactly.
-      expect(device('R1')['model'], '2811');
+      // The sample labs taught the library a serial 2911, so that hint now
+      // resolves; the 1941 still has no serial template and falls back to the
+      // 2811 with a warning. The 2960 hint resolves exactly.
+      expect(device('R1')['model'], '2911');
       expect(device('R2')['model'], '2811');
       expect(device('SW1')['model'], '2960-24TT');
       expect(device('R1')['ports'], {
-        'Serial0/1/0': 'Serial0/2/0',
-        'GigabitEthernet0/0': 'FastEthernet0/0',
+        'Serial0/1/0': 'Serial0/0/0',
+        'GigabitEthernet0/0': 'GigabitEthernet0/0',
       });
       expect(built.warnings, [
-        'R1: used 2811 instead of 2911 (its template has no port for '
-            'Serial0/1/0)',
         'R1: dropped exec-only line(s) from the saved config: end',
-        'config: Serial0/1/0 -> Serial0/2/0 (slot remap)',
-        'config: GigabitEthernet0/0 -> FastEthernet0/0 (slot remap)',
+        'config: Serial0/1/0 -> Serial0/0/0 (slot remap)',
         'R2: used 2811 instead of 1941 (its template has no port for '
             'Serial0/1/0)',
         'R2: dropped exec-only line(s) from the saved config: end',
+        'config: Serial0/1/0 -> Serial0/2/0 (slot remap)',
       ]);
       final bytes = encryptPkt(built.xml);
       try {

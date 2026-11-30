@@ -104,25 +104,22 @@ void main() {
       );
     });
 
-    test(
-      'the reply describes this plan, by content, and offers the build',
-      () {
-        final reply = OfflineAssistantService.reply(
-          rawText: brief,
-          normalized: brief,
-          target: 'packet-tracer',
-          plan: plan,
-          modelError: 'HTTP 503',
-        );
-        expect(reply.text, contains('17'));
-        // The paragraph deliberately carries no revision hash - the user
-        // cannot check one - so the counts are what makes it THIS plan.
-        expect(reply.text, contains('16 links'));
-        expect(reply.text, isNot(contains(plan.revision)));
-        expect(reply.text, contains('Build the .pkt'));
-        expect(reply.quickReplies, contains('Build the .pkt'));
-      },
-    );
+    test('the reply describes this plan, by content, and offers the build', () {
+      final reply = OfflineAssistantService.reply(
+        rawText: brief,
+        normalized: brief,
+        target: 'packet-tracer',
+        plan: plan,
+        modelError: 'HTTP 503',
+      );
+      expect(reply.text, contains('17'));
+      // The paragraph deliberately carries no revision hash - the user
+      // cannot check one - so the counts are what makes it THIS plan.
+      expect(reply.text, contains('16 links'));
+      expect(reply.text, isNot(contains(plan.revision)));
+      expect(reply.text, contains('Build the .pkt'));
+      expect(reply.quickReplies, contains('Build the .pkt'));
+    });
 
     test('the .pkt the builder receives carries the same counts', () {
       final steps = PacketTracerAdapter.autopilotPlan(plan)['steps'] as List;

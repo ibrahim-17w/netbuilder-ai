@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/main.dart';
+import 'package:net_builder/services/labs/graded_lab_catalog.dart';
 import 'package:net_builder/services/memory_service.dart';
 import 'package:net_builder/services/settings_service.dart';
 import 'package:provider/provider.dart';
@@ -44,6 +45,27 @@ Future<void> _send(WidgetTester tester, String text) async {
 }
 
 void main() {
+  testWidgets('the Android-style campus assignment paste opens a build plan', (
+    tester,
+  ) async {
+    _wide(tester);
+    await tester.pumpWidget(_app());
+    await tester.pumpAndSettle();
+    final lab = GradedLabCatalog.campusVlanBuild;
+    final brief = lab.briefEn.replaceFirst('and submit', 'an submit');
+    await _send(
+      tester,
+      '${lab.title}\n\n$brief\n\nRequired outcomes\n\n'
+      '· ${lab.outcomesEn.join(' · ')}',
+    );
+    expect(
+      find.textContaining('There is no network plan to rearrange yet'),
+      findsNothing,
+    );
+    expect(find.textContaining('I prepared a reference plan'), findsOneWidget);
+    expect(find.text('Choose network design'), findsWidgets);
+  });
+
   testWidgets('a parsed turn shows what was understood, as chips', (
     tester,
   ) async {

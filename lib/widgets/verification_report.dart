@@ -106,6 +106,9 @@ class VerificationReport extends StatelessWidget {
     final glyph = switch (status) {
       'passed' => 'PASS',
       'failed' => 'FAIL',
+      'inconclusive' => 'UNPROVEN',
+      'timeout' => 'TIMEOUT',
+      'cancelled' => 'CANCELLED',
       'manual' => 'MANUAL',
       _ => t['kind'] == 'custom' ? 'MANUAL' : 'SKIP',
     };
@@ -119,6 +122,9 @@ class VerificationReport extends StatelessWidget {
             tone: switch (status) {
               'passed' => AppTone.success,
               'failed' => AppTone.danger,
+              'timeout' => AppTone.danger,
+              'inconclusive' => AppTone.warning,
+              'cancelled' => AppTone.neutral,
               'manual' => AppTone.warning,
               _ => t['kind'] == 'custom' ? AppTone.warning : AppTone.neutral,
             },

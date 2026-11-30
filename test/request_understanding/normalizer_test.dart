@@ -109,9 +109,7 @@ void main() {
       result.operations.any(
         (op) =>
             op.kind == PlanOperationKind.preserve &&
-            (op.payload['properties'] ?? '')
-                .toString()
-                .contains('addressing'),
+            (op.payload['properties'] ?? '').toString().contains('addressing'),
       ),
       isTrue,
       reason: 'not changing the rest of the addressing must be recorded',

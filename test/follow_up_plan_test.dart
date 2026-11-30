@@ -97,11 +97,36 @@ void main() {
       expect(after.brief, lab.brief);
     });
 
-    test('a rebuild that names devices re-plans on purpose', () {
+    test('counts stated about "it" edit that lab, never replace it', () {
       final lab = start(firstBrief);
       final after = next(lab, 'make it 2 routers and 4 pcs');
       expect(after.plan.nodes.where((n) => n.type == 'pc').length, 4);
-      expect(after.plan.nodes.length, lessThan(lab.plan.nodes.length));
+      expect(
+        after.plan.nodes.where((n) => n.type == 'switch').length,
+        lab.plan.nodes.where((n) => n.type == 'switch').length,
+        reason: 'the sentence never mentioned the switches',
+      );
+      expect(
+        after.plan.nodes.where((n) => n.type == 'server').length,
+        lab.plan.nodes.where((n) => n.type == 'server').length,
+        reason: 'and it never mentioned the servers either',
+      );
+      expect(
+        after.plan.links.isNotEmpty,
+        isTrue,
+        reason: 'an edit leaves a buildable lab, not loose devices',
+      );
+    });
+
+    test('a request for a NEW lab still replaces the old one', () {
+      final lab = start(firstBrief);
+      final after = next(lab, 'build a new network with 2 routers and 4 pcs');
+      expect(after.plan.nodes.where((n) => n.type == 'pc').length, 4);
+      expect(
+        after.plan.nodes.where((n) => n.type == 'switch').length,
+        0,
+        reason: 'a new brief is a new lab',
+      );
     });
 
     test('a protocol change is applied and the devices stay', () {
@@ -275,15 +300,16 @@ void main() {
       );
     });
 
-    test('a rebuild that names devices still re-plans on purpose', () {
+    test('a multi-kind \'make it\' edit keeps the kinds it did not name', () {
       final after = next(base, 'make it 2 routers and 4 pcs');
       expect(after.plan.nodes.where((n) => n.type == 'pc').length, 4);
       expect(after.plan.nodes.where((n) => n.type == 'router').length, 2);
       expect(
         after.plan.nodes.where((n) => n.type == 'switch').length,
-        0,
-        reason: 'the documented re-plan reading is unchanged',
+        2,
+        reason: 'the switches were not part of the correction',
       );
+      expect(after.plan.routing, 'ospf');
     });
 
     test('a corrected floor restates the bound instead of growing to it', () {
@@ -294,6 +320,103 @@ void main() {
         9,
         reason: 'the new bound replaces the old one',
       );
+    });
+  });
+
+  group('removals edit the standing lab', () {
+    final base = start('2 routers, 2 switches and 20 PCs with OSPF');
+
+    test('"remove 2 pcs" takes two PCs and nothing else', () {
+      final after = next(base, 'remove 2 pcs');
+      expect(after.plan.nodes.where((n) => n.type == 'pc').length, 18);
+      expect(after.plan.nodes.where((n) => n.type == 'router').length, 2);
+      expect(after.plan.nodes.where((n) => n.type == 'switch').length, 2);
+      expect(after.plan.routing, 'ospf');
+      expect(
+        after.plan.links.any(
+          (l) =>
+              l.a == 'PC19' || l.b == 'PC19' || l.a == 'PC20' || l.b == 'PC20',
+        ),
+        isFalse,
+        reason: 'a cable to a removed device is not kept',
+      );
+    });
+
+    test('"delete the server" removes one, it does not add one', () {
+      final withServer = next(base, 'add a server too');
+      expect(withServer.plan.nodes.where((n) => n.type == 'server').length, 1);
+      final after = next(withServer, 'delete the server');
+      expect(after.plan.nodes.where((n) => n.type == 'server'), isEmpty);
+      expect(after.plan.nodes.where((n) => n.type == 'pc').length, 20);
+      expect(after.plan.nodes.where((n) => n.type == 'router').length, 2);
+    });
+
+    test('"remove a switch" keeps the router and the PCs', () {
+      final after = next(base, 'remove a switch');
+      expect(after.plan.nodes.where((n) => n.type == 'switch').length, 1);
+      expect(after.plan.nodes.where((n) => n.type == 'pc').length, 20);
+      expect(after.plan.nodes.where((n) => n.type == 'router').length, 2);
+    });
+
+    test('a named device is the one that leaves', () {
+      final after = next(base, 'remove PC7');
+      expect(after.plan.nodes.where((n) => n.name == 'PC7'), isEmpty);
+      expect(after.plan.nodes.where((n) => n.type == 'pc').length, 19);
+    });
+  });
+
+  group('counts stated as edits apply to the standing lab', () {
+    final base = start('2 routers, 2 switches and 20 PCs with OSPF');
+
+    test('"change the pcs to 30" grows them and keeps the rest', () {
+      final after = next(base, 'change the pcs to 30');
+      expect(after.plan.nodes.where((n) => n.type == 'pc').length, 30);
+      expect(after.plan.nodes.where((n) => n.type == 'switch').length, 2);
+      expect(after.plan.routing, 'ospf');
+    });
+
+    test('"make the routers 3" and "update the routers to 3" agree', () {
+      for (final words in ['make the routers 3', 'update the routers to 3']) {
+        final after = next(base, words);
+        expect(
+          after.plan.nodes.where((n) => n.type == 'router').length,
+          3,
+          reason: words,
+        );
+        expect(
+          after.plan.nodes.where((n) => n.type == 'pc').length,
+          20,
+          reason: words,
+        );
+      }
+    });
+
+    test('"we need 2 more switches" adds two, it does not replace the lab', () {
+      final after = next(base, 'we need 2 more switches');
+      expect(after.plan.nodes.where((n) => n.type == 'switch').length, 4);
+      expect(after.plan.nodes.where((n) => n.type == 'pc').length, 20);
+      expect(after.plan.nodes.where((n) => n.type == 'router').length, 2);
+    });
+
+    test('"give it 2 servers" keeps everything else', () {
+      final after = next(
+        base,
+        'can you edit the network and give it 2 servers',
+      );
+      expect(after.plan.nodes.where((n) => n.type == 'server').length, 2);
+      expect(after.plan.nodes.where((n) => n.type == 'pc').length, 20);
+      expect(after.plan.nodes.where((n) => n.type == 'switch').length, 2);
+    });
+
+    test('the edit survives the next turn', () {
+      final after = next(base, 'remove 2 pcs');
+      final more = next(after, 'add a server too');
+      expect(
+        more.plan.nodes.where((n) => n.type == 'pc').length,
+        18,
+        reason: 'the removal is part of what the conversation holds now',
+      );
+      expect(more.plan.nodes.where((n) => n.type == 'server').length, 1);
     });
   });
 }

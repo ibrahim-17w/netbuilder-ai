@@ -2,11 +2,31 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/models/network_intent.dart';
 import 'package:net_builder/services/adapters/packet_tracer_adapter.dart';
+import 'package:net_builder/services/labs/graded_lab_catalog.dart';
+import 'package:net_builder/services/labs/lab_starter_export.dart';
 import 'package:net_builder/services/pkt/on_device_pkt_builder.dart';
 import 'package:net_builder/services/pkt/pkt_export_service.dart';
+
+class _DesktopSavePicker extends FilePicker {
+  _DesktopSavePicker(this.path);
+
+  final String path;
+
+  @override
+  Future<String?> saveFile({
+    String? dialogTitle,
+    String? fileName,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Uint8List? bytes,
+    bool lockParentWindow = false,
+  }) async => path;
+}
 
 /// Where a built .pkt actually lands on a phone.
 ///
@@ -24,6 +44,7 @@ import 'package:net_builder/services/pkt/pkt_export_service.dart';
 /// * when there is no folder, the system save dialog is the only way out, and
 ///   the app reports where it really wrote - or says it was cancelled.
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late Directory tmp;
 
   setUp(() {
@@ -134,6 +155,56 @@ void main() {
       reason: 'a cancelled save must not report a location',
     );
     expect(result.message, contains('still on this device'));
+  });
+
+  test('a desktop picker only selects the starter destination', () async {
+    final lab = GradedLabCatalog.byId('labs-trunk-repair')!;
+    final destination = File('${tmp.path}${Platform.pathSeparator}repair.pkt');
+    FilePicker.platform = _DesktopSavePicker(destination.path);
+
+    final export = await saveLabStarter(lab);
+
+    expect(export.path, destination.path);
+    expect(export.failed, isFalse);
+    expect(
+      await destination.readAsBytes(),
+      await File(lab.starterAsset!).readAsBytes(),
+    );
+  });
+
+  test(
+    'a desktop path that cannot be written is never reported as saved',
+    () async {
+      final file = write('repair.pkt', 'pkt bytes');
+      FilePicker.platform = _DesktopSavePicker(tmp.path);
+
+      final export = await PktExportService.saveToChosenFolder(file);
+
+      expect(export.path, isEmpty);
+      expect(export.failed, isTrue);
+    },
+  );
+
+  test('a companion write failure keeps the successful .pkt save', () async {
+    final file = write('with-manifest.pkt', 'pkt bytes');
+    final companion = write('with-manifest.json', '{}');
+    final result = await PktExportService.saveToChosenFolder(
+      file,
+      companion: companion,
+      saveBytes:
+          ({required fileName, required bytes, type, dialogTitle}) async {
+            if (fileName.endsWith('.json')) {
+              throw StateError('companion unavailable');
+            }
+            final out = File('${tmp.path}${Platform.pathSeparator}saved.pkt');
+            await out.writeAsBytes(bytes);
+            return out.path;
+          },
+    );
+    expect(result.path, isNotEmpty);
+    expect(result.cancelled, isFalse);
+    expect(result.companionPath, isNull);
+    expect(result.message, contains('companion unavailable'));
   });
 
   test('a failed save says so instead of claiming a location', () async {

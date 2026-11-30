@@ -73,7 +73,7 @@ void main() {
     final plan = NetworkIntent.parseSimple(
       'lab',
       'build me an office network 30 pc 2 switches an AAA server name admin '
-      'password Net@99 dhcp server and http server and 2 routers',
+          'password Net@99 dhcp server and http server and 2 routers',
     );
     expect(count(plan, 'router'), 2);
     expect(count(plan, 'switch'), 2);
@@ -88,7 +88,7 @@ void main() {
     final plan = NetworkIntent.parseSimple(
       'lab',
       'an office network 30 pc 2 switches and 2 routers. '
-      'not 99 servers 3 servers AAA, dhcp, and http',
+          'not 99 servers 3 servers AAA, dhcp, and http',
     );
     expect(count(plan, 'server'), 3);
     expect(

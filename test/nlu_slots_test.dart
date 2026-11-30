@@ -104,7 +104,7 @@ void main() {
       final s = BriefSlotPipeline.extract(
         't',
         'an office network 30 pc 2 switches an AAA server name admin password '
-        'Net@99 dhcp server and http server and 2 routers',
+            'Net@99 dhcp server and http server and 2 routers',
       );
       expect(s.count('router'), 2);
       expect(s.count('switch'), 2);
@@ -124,7 +124,7 @@ void main() {
       final s = BriefSlotPipeline.extract(
         't',
         'an office network 30 pc 2 switches and 2 routers. '
-        'not 99 servers 3 servers AAA, dhcp, and http',
+            'not 99 servers 3 servers AAA, dhcp, and http',
       );
       expect(s.count('server'), 3);
     });

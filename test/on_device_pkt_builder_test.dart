@@ -234,11 +234,12 @@ void main() {
     // <LINE> per config line inside <RUNNINGCONFIG>. Encrypted with the same
     // codec the app writes, so the audit reads it exactly as it reads a real
     // build's bytes.
-    String device(String name, List<String> addressLines) =>
+    String device(String name, List<String> addressLines, {String ref = ''}) =>
         '<DEVICE>\n'
         ' <ENGINE>\n'
         '  <TYPE customModel="" model="2811">Router</TYPE>\n'
         '  <NAME translate="true">$name</NAME>\n'
+        '${ref.isEmpty ? '' : '  <SAVE_REF_ID>save-ref-id:$ref</SAVE_REF_ID>\n'}'
         '  <RUNNINGCONFIG>\n'
         '${addressLines.map((l) => '   <LINE>$l</LINE>').join('\n')}\n'
         '  </RUNNINGCONFIG>\n'
@@ -297,11 +298,21 @@ void main() {
     test('two interfaces claiming one /25 address are caught', () {
       // The whole point of reading the addresses back: the duplicate lives on
       // a subnet the old table did not know, and the check reported clean.
-      final r1 = device('R1', ['ip address 10.9.9.9 255.255.255.128']);
-      final r2 = device('R2', ['ip address 10.9.9.9 255.255.255.128']);
+      final r1 = device('R1', [
+        'ip address 10.9.9.9 255.255.255.128',
+      ], ref: '1');
+      final r2 = device('R2', [
+        'ip address 10.9.9.9 255.255.255.128',
+      ], ref: '2');
+      // A cable joins them: an address only collides inside one segment.
+      const link =
+          '<LINK><FROM>save-ref-id:1</FROM><PORT>GigabitEthernet0/0</PORT>'
+          '<TO>save-ref-id:2</TO><PORT>GigabitEthernet0/0</PORT>'
+          '<TYPE>eCrossOver</TYPE></LINK>';
       final report = auditOf(
         '<PACKETTRACER5><NETWORK>'
         '<DEVICES>$r1$r2</DEVICES>'
+        '<LINKS>$link</LINKS>'
         '</NETWORK></PACKETTRACER5>',
       );
       final findings = (report['findings'] as List).cast<String>();
@@ -328,6 +339,139 @@ void main() {
       final devices = report['devices'] as List;
       final ipcfg = (devices.first as Map)['ipcfg'] as Map;
       expect(ipcfg['addresses'], ['10.0.0.1/24']);
+    });
+  });
+
+  group('findings name a device and leave connected hardware alone', () {
+    String port(String type, String name) =>
+        '<PORT><TYPE>$type</TYPE><NAME>$name</NAME></PORT>';
+
+    String device(
+      String name,
+      String type, {
+      List<String> ports = const [],
+      List<String> lines = const [],
+      String ref = '',
+    }) =>
+        '<DEVICE><ENGINE><TYPE customModel="" model="$type">Router</TYPE>'
+        '<NAME translate="true">$name</NAME>'
+        '${ref.isEmpty ? '' : '<SAVE_REF_ID>save-ref-id:$ref</SAVE_REF_ID>'}'
+        '<RUNNINGCONFIG>${lines.map((l) => '<LINE>$l</LINE>').join()}</RUNNINGCONFIG>'
+        '${ports.map((p) => '<SLOT>$p</SLOT>').join()}'
+        '</ENGINE></DEVICE>';
+
+    test('a device with no data ports is not reported as uncabled', () {
+      // A power distribution strip appears in most real labs and is wired to
+      // nothing by design. Reporting it made every lab with a PDU look faulty.
+      final pdu = device(
+        'Power Distribution Device0',
+        'Power Distribution Device',
+      );
+      final r1 = device(
+        'R1',
+        '2911',
+        ports: [port('eCopperGigabitEthernet', 'GigabitEthernet0/0')],
+        lines: ['interface g0/0', ' ip address 10.0.0.1 255.255.255.0'],
+      );
+      final report = OnDevicePktBuilder.auditReport(
+        encryptPkt(
+          '<PACKETTRACER5><NETWORK><DEVICES>$pdu$r1</DEVICES>'
+          '<LINKS></LINKS></NETWORK></PACKETTRACER5>',
+        ),
+      );
+      final findings = (report['findings'] as List).cast<String>();
+      // The router with an unused port is a real finding; the strip is not.
+      expect(
+        findings.where((f) => f.contains('Power Distribution')),
+        isEmpty,
+        reason: findings.join('; '),
+      );
+      expect(findings.any((f) => f.contains('R1')), isTrue);
+    });
+
+    test('a router with a port and no cable is reported in the singular', () {
+      final r1 = device(
+        'R1',
+        '2911',
+        ports: [port('eCopperGigabitEthernet', 'GigabitEthernet0/0')],
+      );
+      final report = OnDevicePktBuilder.auditReport(
+        encryptPkt(
+          '<PACKETTRACER5><NETWORK><DEVICES>$r1</DEVICES>'
+          '<LINKS></LINKS></NETWORK></PACKETTRACER5>',
+        ),
+      );
+      final rows = (report['findingRows'] as List).cast<Map>();
+      final uncabled = rows.firstWhere((r) => r['kind'] == 'uncabled_device');
+      expect(uncabled['device'], 'R1');
+      expect(uncabled['severity'], 'high');
+      expect('${uncabled['text']}', contains('R1'));
+      expect('${uncabled['text']}', contains('no cable ends on it'));
+    });
+
+    test('the same address on two separate segments is not a duplicate', () {
+      // Day 1 of a course ships two firewalls that each keep the factory
+      // 192.168.1.1 inside their own VLAN. They never meet, so nothing is
+      // misconfigured and the scan must not say otherwise.
+      final r1 = device(
+        'R1',
+        '2911',
+        ports: [port('eCopperGigabitEthernet', 'GigabitEthernet0/0')],
+        lines: ['interface g0/0', ' ip address 10.7.7.7 255.255.255.0'],
+      );
+      final r2 = device(
+        'R2',
+        '2911',
+        ports: [port('eCopperGigabitEthernet', 'GigabitEthernet0/0')],
+        lines: ['interface g0/0', ' ip address 10.7.7.7 255.255.255.0'],
+      );
+      final report = OnDevicePktBuilder.auditReport(
+        encryptPkt(
+          '<PACKETTRACER5><NETWORK><DEVICES>$r1$r2</DEVICES>'
+          '<LINKS></LINKS></NETWORK></PACKETTRACER5>',
+        ),
+      );
+      final rows = (report['findingRows'] as List).cast<Map>();
+      expect(
+        rows.where((r) => r['kind'] == 'duplicate_interface_address'),
+        isEmpty,
+      );
+    });
+
+    test('a /32 shared by two routers is information, not a high finding', () {
+      // Lab saves reuse a /32 for a router id or a simulated internet address.
+      final r1 = device(
+        'R1',
+        '2911',
+        ports: [port('eCopperGigabitEthernet', 'GigabitEthernet0/0')],
+        lines: ['interface Loopback0', ' ip address 1.1.1.1 255.255.255.255'],
+        ref: '1',
+      );
+      final r2 = device(
+        'R2',
+        '2911',
+        ports: [port('eCopperGigabitEthernet', 'GigabitEthernet0/0')],
+        lines: ['interface Loopback0', ' ip address 1.1.1.1 255.255.255.255'],
+        ref: '2',
+      );
+      const link =
+          '<LINK><FROM>save-ref-id:1</FROM>'
+          '<PORT>GigabitEthernet0/0</PORT>'
+          '<TO>save-ref-id:2</TO><PORT>GigabitEthernet0/0</PORT>'
+          '<TYPE>eCopperGigabitEthernet</TYPE></LINK>';
+      final report = OnDevicePktBuilder.auditReport(
+        encryptPkt(
+          '<PACKETTRACER5><NETWORK><DEVICES>$r1$r2</DEVICES>'
+          '<LINKS>$link</LINKS></NETWORK></PACKETTRACER5>',
+        ),
+      );
+      final rows = (report['findingRows'] as List).cast<Map>();
+      final dup = rows.firstWhere(
+        (r) => r['kind'] == 'duplicate_interface_address',
+      );
+      expect(dup['severity'], 'info');
+      expect('${dup['text']}', contains('1.1.1.1/32'));
+      expect((report['summary'] as Map)['high'], 0);
     });
   });
 

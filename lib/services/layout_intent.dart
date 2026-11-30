@@ -376,6 +376,12 @@ class LayoutRequest {
     r'distribution\s+(?:layer|switches?))\b',
     caseSensitive: false,
   );
+  static final RegExp _campusLayoutCue = RegExp(
+    r'^(?:campus|two-?\s*tier|three-?\s*tier)(?:[.!?])?$|'
+    r'\b(?:draw|redraw|drawing|diagram|layout|arrange|rearrange)\b|'
+    r'\bmake\s+it\s+(?:an?\s+)?(?:campus|two-?\s*tier|three-?\s*tier)\b',
+    caseSensitive: false,
+  );
   // The universal designs. Each stays narrow enough that an ordinary
   // networking sentence cannot trip it: "mesh wifi" is a build brief, and
   // "hub and spoke" stays with `star` (pinned by test), so the WAN map is
@@ -593,7 +599,7 @@ class LayoutRequest {
       named = 'layered';
     } else if (_namedBackbone.hasMatch(t)) {
       named = 'backbone';
-    } else if (_namedCampus.hasMatch(t)) {
+    } else if (_namedCampus.hasMatch(t) && _campusLayoutCue.hasMatch(t)) {
       named = 'campus';
     } else if (_namedSpineLeaf.hasMatch(t)) {
       named = 'spine-leaf';

@@ -12306,6 +12306,558 @@
       "hasConfig": false,
       "hasPhysical": true,
       "warnings": []
+    },
+    {
+      "key": "Router-PT-Empty+PT-ROUTER-NM-1CFE+PT-ROUTER-NM-1FGE",
+      "model": "Router-PT-Empty",
+      "kind": "Router",
+      "modules": [
+        "PT-ROUTER-NM-1CFE",
+        "PT-ROUTER-NM-1FGE"
+      ],
+      "file": "devices/Router-PT-Empty+PT-ROUTER-NM-1CFE+PT-ROUTER-NM-1FGE.xml",
+      "ports": [
+        {
+          "index": 0,
+          "type": "eCopperFastEthernet",
+          "family": "fastethernet",
+          "name": "FastEthernet0/0"
+        },
+        {
+          "index": 1,
+          "type": "eCopperFastEthernet",
+          "family": "fastethernet",
+          "name": "FastEthernet1/0"
+        },
+        {
+          "index": 2,
+          "type": "eCopperFastEthernet",
+          "family": "fastethernet",
+          "name": "FastEthernet2/0"
+        },
+        {
+          "index": 3,
+          "type": "eFiberGigabitEthernet",
+          "family": "",
+          "name": ""
+        }
+      ],
+      "source": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 02 Lab - Connecting Devices.pkt",
+      "sourceVersion": "9.0.0.0810",
+      "sourceName": "R1",
+      "hasConfig": true,
+      "hasPhysical": true,
+      "warnings": []
+    },
+    {
+      "key": "Switch-PT-Empty+PT-SWITCH-NM-1CFE",
+      "model": "Switch-PT-Empty",
+      "kind": "Switch",
+      "modules": [
+        "PT-SWITCH-NM-1CFE"
+      ],
+      "file": "devices/Switch-PT-Empty+PT-SWITCH-NM-1CFE.xml",
+      "ports": [
+        {
+          "index": 0,
+          "type": "eCopperFastEthernet",
+          "family": "fastethernet",
+          "name": "FastEthernet0/1"
+        },
+        {
+          "index": 1,
+          "type": "eCopperFastEthernet",
+          "family": "fastethernet",
+          "name": "FastEthernet1/1"
+        },
+        {
+          "index": 2,
+          "type": "eCopperFastEthernet",
+          "family": "fastethernet",
+          "name": "FastEthernet2/1"
+        },
+        {
+          "index": 3,
+          "type": "eCopperFastEthernet",
+          "family": "fastethernet",
+          "name": "FastEthernet3/1"
+        },
+        {
+          "index": 4,
+          "type": "eCopperFastEthernet",
+          "family": "fastethernet",
+          "name": "FastEthernet4/1"
+        },
+        {
+          "index": 5,
+          "type": "eCopperFastEthernet",
+          "family": "fastethernet",
+          "name": "FastEthernet5/1"
+        },
+        {
+          "index": 6,
+          "type": "eCopperFastEthernet",
+          "family": "fastethernet",
+          "name": "FastEthernet6/1"
+        },
+        {
+          "index": 7,
+          "type": "eCopperFastEthernet",
+          "family": "fastethernet",
+          "name": "FastEthernet7/1"
+        },
+        {
+          "index": 8,
+          "type": "eCopperFastEthernet",
+          "family": "fastethernet",
+          "name": "FastEthernet8/1"
+        },
+        {
+          "index": 9,
+          "type": "eCopperFastEthernet",
+          "family": "fastethernet",
+          "name": "FastEthernet9/1"
+        }
+      ],
+      "source": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 02 Lab - Connecting Devices.pkt",
+      "sourceVersion": "9.0.0.0810",
+      "sourceName": "SW1",
+      "hasConfig": true,
+      "hasPhysical": true,
+      "warnings": []
+    },
+    {
+      "key": "2911+HWIC-1GE-SFP+GLC-LH-SMD",
+      "model": "2911",
+      "kind": "Router",
+      "modules": [
+        "HWIC-1GE-SFP",
+        "GLC-LH-SMD"
+      ],
+      "file": "devices/2911+HWIC-1GE-SFP+GLC-LH-SMD.xml",
+      "ports": [
+        {
+          "index": 0,
+          "type": "eFiberGigabitEthernet",
+          "family": "",
+          "name": ""
+        },
+        {
+          "index": 1,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet0/0"
+        },
+        {
+          "index": 2,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet0/1"
+        },
+        {
+          "index": 3,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet0/2"
+        }
+      ],
+      "source": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 15 Lab - VLSM.pkt",
+      "sourceVersion": "9.0.0.0810",
+      "sourceName": "R1",
+      "hasConfig": true,
+      "hasPhysical": true,
+      "warnings": []
+    },
+    {
+      "key": "Switch-PT-Empty+PT-SWITCH-NM-1CGE+PT-SWITCH-NM-1CFE",
+      "model": "Switch-PT-Empty",
+      "kind": "Switch",
+      "modules": [
+        "PT-SWITCH-NM-1CGE",
+        "PT-SWITCH-NM-1CFE"
+      ],
+      "file": "devices/Switch-PT-Empty+PT-SWITCH-NM-1CGE+PT-SWITCH-NM-1CFE.xml",
+      "ports": [
+        {
+          "index": 0,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet0/1"
+        },
+        {
+          "index": 1,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/1"
+        },
+        {
+          "index": 2,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet2/1"
+        },
+        {
+          "index": 3,
+          "type": "eCopperFastEthernet",
+          "family": "fastethernet",
+          "name": "FastEthernet3/1"
+        },
+        {
+          "index": 4,
+          "type": "eCopperFastEthernet",
+          "family": "fastethernet",
+          "name": "FastEthernet4/1"
+        },
+        {
+          "index": 5,
+          "type": "eCopperFastEthernet",
+          "family": "fastethernet",
+          "name": "FastEthernet5/1"
+        },
+        {
+          "index": 6,
+          "type": "eCopperFastEthernet",
+          "family": "fastethernet",
+          "name": "FastEthernet6/1"
+        },
+        {
+          "index": 7,
+          "type": "eCopperFastEthernet",
+          "family": "fastethernet",
+          "name": "FastEthernet7/1"
+        },
+        {
+          "index": 8,
+          "type": "eCopperFastEthernet",
+          "family": "fastethernet",
+          "name": "FastEthernet8/1"
+        },
+        {
+          "index": 9,
+          "type": "eCopperFastEthernet",
+          "family": "fastethernet",
+          "name": "FastEthernet9/1"
+        }
+      ],
+      "source": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 16 Lab - VLANs (Part 1).pkt",
+      "sourceVersion": "9.0.0.0810",
+      "sourceName": "SW1",
+      "hasConfig": true,
+      "hasPhysical": true,
+      "warnings": []
+    },
+    {
+      "key": "3650-24PS+C3650-BUILTIN+C3650-SFP-BUILTIN+AC-POWER-SUPPLY",
+      "model": "3650-24PS",
+      "kind": "MultiLayerSwitch",
+      "modules": [
+        "C3650-BUILTIN",
+        "C3650-SFP-BUILTIN",
+        "AC-POWER-SUPPLY"
+      ],
+      "file": "devices/3650-24PS+C3650-BUILTIN+C3650-SFP-BUILTIN+AC-POWER-SUPPLY.xml",
+      "ports": [
+        {
+          "index": 0,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/0/1"
+        },
+        {
+          "index": 1,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/0/2"
+        },
+        {
+          "index": 2,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/0/3"
+        },
+        {
+          "index": 3,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/0/4"
+        },
+        {
+          "index": 4,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/0/5"
+        },
+        {
+          "index": 5,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/0/6"
+        },
+        {
+          "index": 6,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/0/7"
+        },
+        {
+          "index": 7,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/0/8"
+        },
+        {
+          "index": 8,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/0/9"
+        },
+        {
+          "index": 9,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/0/10"
+        },
+        {
+          "index": 10,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/0/11"
+        },
+        {
+          "index": 11,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/0/12"
+        },
+        {
+          "index": 12,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/0/13"
+        },
+        {
+          "index": 13,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/0/14"
+        },
+        {
+          "index": 14,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/0/15"
+        },
+        {
+          "index": 15,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/0/16"
+        },
+        {
+          "index": 16,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/0/17"
+        },
+        {
+          "index": 17,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/0/18"
+        },
+        {
+          "index": 18,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/0/19"
+        },
+        {
+          "index": 19,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/0/20"
+        },
+        {
+          "index": 20,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/0/21"
+        },
+        {
+          "index": 21,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/0/22"
+        },
+        {
+          "index": 22,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/0/23"
+        },
+        {
+          "index": 23,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/0/24"
+        },
+        {
+          "index": 24,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/1/1"
+        },
+        {
+          "index": 25,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/1/2"
+        },
+        {
+          "index": 26,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/1/3"
+        },
+        {
+          "index": 27,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet1/1/4"
+        }
+      ],
+      "source": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 18 Lab - Multilayer Switching.pkt",
+      "sourceVersion": "9.0.0.0810",
+      "sourceName": "SW2",
+      "hasConfig": true,
+      "hasPhysical": true,
+      "warnings": []
+    },
+    {
+      "key": "Router-PT-Empty+PT-ROUTER-NM-1CGE+PT-ROUTER-NM-1CFE",
+      "model": "Router-PT-Empty",
+      "kind": "Router",
+      "modules": [
+        "PT-ROUTER-NM-1CGE",
+        "PT-ROUTER-NM-1CFE"
+      ],
+      "file": "devices/Router-PT-Empty+PT-ROUTER-NM-1CGE+PT-ROUTER-NM-1CFE.xml",
+      "ports": [
+        {
+          "index": 0,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet0/0"
+        },
+        {
+          "index": 1,
+          "type": "eCopperFastEthernet",
+          "family": "fastethernet",
+          "name": "FastEthernet1/0"
+        },
+        {
+          "index": 2,
+          "type": "eCopperFastEthernet",
+          "family": "fastethernet",
+          "name": "FastEthernet2/0"
+        }
+      ],
+      "source": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 26 Lab - OSPF (Part 1).pkt",
+      "sourceVersion": "9.0.0.0810",
+      "sourceName": "R4",
+      "hasConfig": true,
+      "hasPhysical": true,
+      "warnings": []
+    },
+    {
+      "key": "Router-PT-Empty+PT-ROUTER-NM-1CGE+PT-ROUTER-NM-1CFE+PT-ROUTER-NM-1FGE-SM",
+      "model": "Router-PT-Empty",
+      "kind": "Router",
+      "modules": [
+        "PT-ROUTER-NM-1CGE",
+        "PT-ROUTER-NM-1CFE",
+        "PT-ROUTER-NM-1FGE-SM"
+      ],
+      "file": "devices/Router-PT-Empty+PT-ROUTER-NM-1CGE+PT-ROUTER-NM-1CFE+PT-ROUTER-NM-1FGE-SM.xml",
+      "ports": [
+        {
+          "index": 0,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet0/0"
+        },
+        {
+          "index": 1,
+          "type": "eCopperFastEthernet",
+          "family": "fastethernet",
+          "name": "FastEthernet1/0"
+        },
+        {
+          "index": 2,
+          "type": "eCopperFastEthernet",
+          "family": "fastethernet",
+          "name": "FastEthernet2/0"
+        },
+        {
+          "index": 3,
+          "type": "eFiberGigabitEthernet",
+          "family": "",
+          "name": ""
+        }
+      ],
+      "source": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 26 Lab - OSPF (Part 1).pkt",
+      "sourceVersion": "9.0.0.0810",
+      "sourceName": "R1",
+      "hasConfig": true,
+      "hasPhysical": true,
+      "warnings": []
+    },
+    {
+      "key": "2911+HWIC-2T",
+      "model": "2911",
+      "kind": "Router",
+      "modules": [
+        "HWIC-2T"
+      ],
+      "file": "devices/2911+HWIC-2T.xml",
+      "ports": [
+        {
+          "index": 0,
+          "type": "eSmartSerial",
+          "family": "serial",
+          "name": "Serial0/0/0"
+        },
+        {
+          "index": 1,
+          "type": "eSmartSerial",
+          "family": "serial",
+          "name": "Serial0/0/1"
+        },
+        {
+          "index": 2,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet0/0"
+        },
+        {
+          "index": 3,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet0/1"
+        },
+        {
+          "index": 4,
+          "type": "eCopperGigabitEthernet",
+          "family": "gigabitethernet",
+          "name": "GigabitEthernet0/2"
+        }
+      ],
+      "source": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 28 Lab - OSPF (Part 3).pkt",
+      "sourceVersion": "7.3.1.0362",
+      "sourceName": "R2",
+      "hasConfig": true,
+      "hasPhysical": true,
+      "warnings": []
     }
   ],
   "links": [
@@ -12368,6 +12920,18 @@
       "type": "eFiber",
       "cable": "eMultiMode",
       "file": "links/eFiber-eMultiMode.xml"
+    },
+    {
+      "key": "eFiber",
+      "type": "eFiber",
+      "cable": "",
+      "file": "links/eFiber.xml"
+    },
+    {
+      "key": "eCopper-eRollOver",
+      "type": "eCopper",
+      "cable": "eRollOver",
+      "file": "links/eCopper-eRollOver.xml"
     }
   ],
   "sources": [
@@ -14330,6 +14894,342 @@
       "version": "9.0.0.0810",
       "devices": 145,
       "links": 0
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 01 Lab - Packet Tracer Introduction.pkt",
+      "sha256": "65805644a93d0668233e536f8045bca4064f733ef0d44a2504f4bb500e4ad745",
+      "version": "9.0.0.0810",
+      "devices": 13,
+      "links": 11
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 02 Lab - Connecting Devices.pkt",
+      "sha256": "1ffdb3c1c3a72e87cb9d9b0aa18b3b0e02d6ea79bf09c259d8b91c27c9e32adf",
+      "version": "9.0.0.0810",
+      "devices": 18,
+      "links": 17
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 03 Lab - OSI Model.pkt",
+      "sha256": "59b37b531a57d76ef91fea9c3beb871904dbbfabd8b3ab187b7baa08525ee49c",
+      "version": "9.0.0.0810",
+      "devices": 7,
+      "links": 5
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 04 Lab - Basic Device Security.pkt",
+      "sha256": "d0348908c35557ce586e9031872a2a8508e9d833cbe6b7308e69ea455a0d2714",
+      "version": "9.0.0.0810",
+      "devices": 6,
+      "links": 4
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 06 Lab - Ethernet LAN Switching.pkt",
+      "sha256": "a267dc5f956a311d30c5bdf21de34d63d7cf727d2e183074bdf2beaf762a8572",
+      "version": "9.0.0.0810",
+      "devices": 7,
+      "links": 5
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 08 Lab - IPv4 Addresses.pkt",
+      "sha256": "0893e455fc2e1f6a6fbc7269155a09d53e89b3d08f542d1715b59ed5c1bce1ba",
+      "version": "9.0.0.0810",
+      "devices": 8,
+      "links": 6
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 09 Lab - Interface Configuration.pkt",
+      "sha256": "1227bd5bba54721fc2f03a9ae75e323476bbfb69345e6616c34657509cf224fe",
+      "version": "9.0.0.0810",
+      "devices": 8,
+      "links": 6
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 11 Lab - Configuring Static Routes.pkt",
+      "sha256": "77287731b5d1ad2c9c93538abc901036d9819298cd04b5c4ce7725319ab97832",
+      "version": "9.0.0.0810",
+      "devices": 8,
+      "links": 6
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 11 Lab - Troubleshooting Static Routes.pkt",
+      "sha256": "60169ab3b167a2ad70f95460b6285ab9c589f30b5a244729f514ad72e848579c",
+      "version": "9.0.0.0810",
+      "devices": 8,
+      "links": 6
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 12 Lab - Life of a Packet.pkt",
+      "sha256": "2cd9435ac1a444d4b6d94ab51d13906717f8ebb721a2713af09ce430bd68beef",
+      "version": "9.0.0.0810",
+      "devices": 12,
+      "links": 10
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 15 Lab - VLSM.pkt",
+      "sha256": "b4ea1a64ac852a2e1542d0e709bdf801ab50c308b4f57ee6d33519f0731657b0",
+      "version": "9.0.0.0810",
+      "devices": 11,
+      "links": 9
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 16 Lab - VLANs (Part 1).pkt",
+      "sha256": "3c368c5de7be0dc279fc580f30fa4bae6fda3789db08c0d72662293cbf7a9df0",
+      "version": "9.0.0.0810",
+      "devices": 9,
+      "links": 9
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 17 Lab - VLANs (Part 2).pkt",
+      "sha256": "d8423a2efdb5d41160276796a5cd927a7d5c1314076219fe2c6b994033b0d49a",
+      "version": "9.0.0.0810",
+      "devices": 11,
+      "links": 9
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 18 Lab - Multilayer Switching.pkt",
+      "sha256": "e2f1e39cd1f2f1fc2e957b904494fb1749dcdcd94277d79c1739ada099891d74",
+      "version": "9.0.0.0810",
+      "devices": 12,
+      "links": 10
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 19 Lab - DTP & VTP.pkt",
+      "sha256": "0af493a460d44bd096061e3c559f237260ab5fdd1b0717671186a29608c6f5ba",
+      "version": "9.0.0.0810",
+      "devices": 13,
+      "links": 11
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 20 Lab - Analyzing STP.pkt",
+      "sha256": "6cc8d69468afe9b1dbd15ba71a8bd2e542a79d5056b931ddc66abd5084cdbb7c",
+      "version": "9.0.0.0810",
+      "devices": 5,
+      "links": 7
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 21 Lab - Configuring Spanning Tree.pkt",
+      "sha256": "50bd0855ff735addb8108c4e4af5149a6dba202dbe1a4e1322ae1f8d9b5ca52a",
+      "version": "7.3.0.0838",
+      "devices": 7,
+      "links": 7
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 22 Lab - Rapid STP.pkt",
+      "sha256": "34483b88a173227f183e434c00168bf438c714e9c7f094b90a720ee3f78bf4c3",
+      "version": "7.3.0.0838",
+      "devices": 13,
+      "links": 14
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 23 Lab - EtherChannel.pkt",
+      "sha256": "61cb0335839c27b885b30fd4ea7044bbd480a31a3715ce1fa398bb0b9f3fbd90",
+      "version": "7.3.0.0838",
+      "devices": 8,
+      "links": 9
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 24 Lab - Floating Static Routes.pkt",
+      "sha256": "35435acb1a85fc35ea28fbc85a6409745fee2be3a41d02efe2817be3452e78b9",
+      "version": "7.3.0.0838",
+      "devices": 11,
+      "links": 10
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 25 Lab - EIGRP Configuration.pkt",
+      "sha256": "f3cd296945d0bd97c7577a7a665dd46859d95d874586fc91e341c4079f58854f",
+      "version": "8.0.1.0064",
+      "devices": 7,
+      "links": 6
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 26 Lab - OSPF (Part 1).pkt",
+      "sha256": "14b3bbba29866311b05c436b1a3a228bc5b5aab27323eb87f23f0327c23741a7",
+      "version": "9.0.0.0810",
+      "devices": 8,
+      "links": 7
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 27 Lab - OSPF (Part 2).pkt",
+      "sha256": "303cc837f8332253dc75c6a532674e27006b9eb754bd2aa2e55f85ae5c0d3a0d",
+      "version": "9.0.0.0810",
+      "devices": 8,
+      "links": 7
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 28 Lab - OSPF (Part 3).pkt",
+      "sha256": "7066d3bc48ab03c9251ecaea1668cec179c0e27f731a8b863bea814e02120f11",
+      "version": "7.3.1.0362",
+      "devices": 12,
+      "links": 10
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 29 Lab - HSRP Configuration.pkt",
+      "sha256": "ac70ff4ff8abad3bc7c2af76d54fec58996739587203e0be2640766860ea41e7",
+      "version": "7.3.1.0362",
+      "devices": 10,
+      "links": 11
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 31 Lab - IPv6 Configuration (Part 1).pkt",
+      "sha256": "34dec1f112b3610bd7f6b06feb146f7a2a55430cd32bcd41bdbfc38c56eed15c",
+      "version": "7.3.1.0362",
+      "devices": 8,
+      "links": 6
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 32 Lab - IPv6 Configuration (Part 2).pkt",
+      "sha256": "02186fc41a1dcee3a3c8454c76b64b9506ffabb2c3f0048659d3b8cb6e152c62",
+      "version": "8.2.0.0162",
+      "devices": 7,
+      "links": 5
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 33 Lab - IPv6 Static Routes.pkt",
+      "sha256": "946740c680d5dcf03a28fa2baec6623bc0037e8be0376a16d01a7cdf5b521358",
+      "version": "7.3.1.0362",
+      "devices": 8,
+      "links": 7
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 34 Lab - Standard ACLs.pkt",
+      "sha256": "44e9585954fd4146461eb036b62958de280cf055d6e83fc88ef9042a89af04e4",
+      "version": "7.3.1.0362",
+      "devices": 13,
+      "links": 11
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 35 Lab - Extended ACLs.pkt",
+      "sha256": "754b097498fe4e44798458b82e104f12735b43c397c64f21e5b87d6c698ee2e8",
+      "version": "7.3.1.0362",
+      "devices": 13,
+      "links": 11
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 36 Lab - CDP & LLDP.pkt",
+      "sha256": "99a12142e2d092c2e2f5835fbd57f66cc58b6bd7c517a883920fc06e5b98ca32",
+      "version": "7.3.1.0362",
+      "devices": 10,
+      "links": 9
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 37 Lab - NTP.pkt",
+      "sha256": "6f8c7ee41fd640454a706c662095ea7c74d522f435e78bc5ddaaa0225be1668e",
+      "version": "7.3.1.0362",
+      "devices": 6,
+      "links": 5
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 38 Lab - DNS.pkt",
+      "sha256": "efa751aeb82f10a860ccde169a1928b1fb1bac799b66d9b467eb16cc6d30cd39",
+      "version": "7.3.1.0362",
+      "devices": 9,
+      "links": 7
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 39 Lab - DHCP.pkt",
+      "sha256": "be668994e88ad355295e5ac7f7e7469e30acaaea03f22dd8e435225e2a6aae2f",
+      "version": "8.0.0.0212",
+      "devices": 7,
+      "links": 5
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 40 Lab - SNMP.pkt",
+      "sha256": "1311a2133f46e91f8bd1db97429b659aa6dda70cd8afd5b7cb1afd7af3a931cf",
+      "version": "8.0.0.0212",
+      "devices": 4,
+      "links": 2
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 41 Lab - Syslog.pkt",
+      "sha256": "a04b65638c7888e411c28b2e3565b8dcb5645bf1b7d82effcb8d8b71fb7a830f",
+      "version": "8.0.0.0212",
+      "devices": 6,
+      "links": 4
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 42 Lab - SSH.pkt",
+      "sha256": "c503dbeeeba65028f942dec3aaef311e92401c57ea2006b4247210239a3459c1",
+      "version": "8.0.0.0212",
+      "devices": 7,
+      "links": 4
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 43 Lab - FTP & TFTP.pkt",
+      "sha256": "4123c2c0f0942eee5b43dfc34d0a8d57d6e5c7f7fb8e7814b7756ad8af80c623",
+      "version": "8.0.0.0212",
+      "devices": 5,
+      "links": 3
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 44 Lab - Static NAT.pkt",
+      "sha256": "1e008e6b10b8940f2d0cbcd8a4d6fef2f4b29926c38b49122e7866838349327b",
+      "version": "8.0.0.0212",
+      "devices": 8,
+      "links": 6
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 45 Lab - Dynamic NAT.pkt",
+      "sha256": "b635aad7fcc5586520a24f38799c907a6a602c5df78172f9c85b126e556326aa",
+      "version": "8.0.0.0212",
+      "devices": 8,
+      "links": 6
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 46 Lab - Voice VLANs.pkt",
+      "sha256": "2bf522988de497ca19f4e62e5ff28ac2b08c9a7a4335289eb11fb8d64f00e655",
+      "version": "8.0.0.0212",
+      "devices": 7,
+      "links": 5
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 47 Lab - QoS.pkt",
+      "sha256": "adb8bc70dd100b8a2d21c7b8749dd306081edb4460d318261d2fa0b8af7dcba1",
+      "version": "8.0.0.0212",
+      "devices": 7,
+      "links": 5
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 49 Lab - Port Security.pkt",
+      "sha256": "92c9bcab49f0d82f534d62d50e9a11e64081fd178d05a5bedc8a49bb936d265d",
+      "version": "8.0.0.0212",
+      "devices": 7,
+      "links": 5
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 50 Lab - DHCP Snooping.pkt",
+      "sha256": "6df09aac723c35a23044054ba258672b3ff76831562d91793ce5f7fe5d6f91f0",
+      "version": "8.0.0.0212",
+      "devices": 7,
+      "links": 5
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 51 Lab - Dynamic ARP Inspection.pkt",
+      "sha256": "4a97212e57ccde5a417e0296bc5c8913eb1136cb50bf9399b0ce763a138ffc7b",
+      "version": "8.0.0.0212",
+      "devices": 7,
+      "links": 5
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 52 Lab - STP & HSRP Synchronization.pkt",
+      "sha256": "70f02da0cbbdedf726a5a82b82eae923feb2dba9b4962a25fec5d94151f27338",
+      "version": "8.0.0.0212",
+      "devices": 7,
+      "links": 7
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 53 Lab - GRE Tunnels.pkt",
+      "sha256": "928f4fa4fceed1abf4ccaacef2998632a68f0088bc0d69580515a602d862fb51",
+      "version": "8.0.0.0212",
+      "devices": 10,
+      "links": 7
+    },
+    {
+      "path": "C:\\Users\\L\\Desktop\\test\\pkt\\Day 58 Lab - Wireless LANs.pkt",
+      "sha256": "adb07a7522e381eaf707dee7a1cdf9864476f5bc99af27ce84cbbead425623f6",
+      "version": "8.0.1.0064",
+      "devices": 7,
+      "links": 4
     }
   ],
   "warnings": [

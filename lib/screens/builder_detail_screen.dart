@@ -948,6 +948,7 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
         .whereType<Map>()
         .toList();
     final failed = reachability['failed'] ?? 0;
+    final inconclusive = reachability['inconclusive'] ?? 0;
     final anyFailed = failed is num && failed > 0;
     return AppPanel(
       dense: true,
@@ -958,19 +959,30 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
       subtitle:
           'Attempted ${reachability['attempted'] ?? 0} · '
           'passed ${reachability['passed'] ?? 0} · failed $failed · '
-          'skipped ${skipped.length}',
+          'inconclusive $inconclusive · skipped ${skipped.length}',
       children: [
         for (final result in results)
           AppRowTile(
             dense: true,
             icon: result['ok'] == true
                 ? Icons.check_circle_outline
+                : result['status'] == 'inconclusive'
+                ? Icons.help_outline
                 : Icons.error_outline,
-            tone: result['ok'] == true ? AppTone.success : AppTone.danger,
+            tone: result['ok'] == true
+                ? AppTone.success
+                : result['status'] == 'inconclusive'
+                ? AppTone.warning
+                : AppTone.danger,
             title: '${result['source']} → ${result['target']}',
             subtitle:
-                '${result['ok'] == true ? 'Reply received' : 'No verified reply'} · '
+                '${result['ok'] == true
+                    ? 'Reply received'
+                    : result['status'] == 'inconclusive'
+                    ? 'Inconclusive'
+                    : 'No verified reply'} · '
                 'attempts ${result['attempts'] ?? '?'}'
+                '${(result['note'] ?? '').toString().isEmpty ? '' : ' · ${result['note']}'}'
                 '${(result['evidence'] ?? '').toString().isEmpty ? '' : '\n${result['evidence']}'}',
           ),
         for (final item in skipped)

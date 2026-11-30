@@ -280,3 +280,171 @@ def test_summarize_counts_and_ok():
     assert s["ok"] is False
     assert pt_verify.summarize([{"status": "passed"}])["ok"] is True
     assert pt_verify.summarize([])["ok"] is False
+
+
+def test_summarize_keeps_inconclusive_out_of_pass_and_fail_counts():
+    s = pt_verify.summarize([
+        {"status": "passed"}, {"status": "inconclusive"},
+        {"status": "timeout"},
+    ])
+    assert s["passed"] == 1 and s["failed"] == 0
+    assert s["inconclusive"] == 1 and s["timeout"] == 1
+    assert s["ok"] is False
+    assert "inconclusive" in s["summary"]
+
+
+# --------------------------------------------------------------------------
+# parse_ping_output
+# --------------------------------------------------------------------------
+
+def _attempt(*, header="192.168.20.10", lines=(), stats=None, prompt=True,
+             command="192.168.20.10"):
+    body = "\n".join(lines)
+    tail = f"\n{stats}" if stats else ""
+    return (f"C:\\>ping {command}\n"
+            f"Pinging {header} with 32 bytes of data:\n{body}{tail}\n"
+            f"{'C:\\>' if prompt else ''}")
+
+
+def test_ping_four_of_four_passes_cleanly():
+    text = _attempt(lines=[
+        "Reply from 192.168.20.10: bytes=32 time=1ms TTL=126",
+        "Reply from 192.168.20.10: bytes=32 time=1ms TTL=126",
+        "Reply from 192.168.20.10: bytes=32 time=1ms TTL=126",
+        "Reply from 192.168.20.10: bytes=32 time=1ms TTL=126",
+    ], stats="Packets: Sent = 4, Received = 4, Lost = 0 (0% loss)")
+    result = pt_verify.parse_ping_output(text, "192.168.20.10")
+    assert result["ok"] is True and result["status"] == "passed"
+    assert result["sent"] == 4 and result["received"] == 4
+    assert result["partial"] is False
+
+
+def test_ping_three_of_four_passes_with_explicit_loss():
+    text = _attempt(lines=[
+        "Reply from 192.168.20.10: bytes=32 time=12ms TTL=126",
+        "Request timed out.",
+        "Reply from 192.168.20.10: bytes=32 time=1ms TTL=126",
+        "Reply from 192.168.20.10: bytes=32 time=1ms TTL=126",
+    ], stats="Packets: Sent = 4, Received = 3, Lost = 1 (25% loss)")
+    result = pt_verify.parse_ping_output(text, "192.168.20.10")
+    assert result["ok"] is True and result["status"] == "passed"
+    assert result["received"] == 3 and result["sent"] == 4
+    assert result["lossPercent"] == 25 and result["partial"] is True
+    assert "3 of 4" in result["note"] and "25%" in result["note"]
+
+
+def test_ping_three_of_four_with_a_mangled_ocr_reply_still_passes():
+    # The first captured reply line lost its prefix to OCR; the summary still
+    # proves 3 of 4 arrived and two full reply lines name the destination.
+    text = _attempt(lines=[
+        "32 time=12ms TTL=126",
+        "Reply from 192.168.20.10: bytes=32 time=1ms TTL=126",
+        "Reply from 192.168.20.10: bytes=32 time=1ms TTL=126",
+    ], stats="Packets: Sent = 4, Received = 3, Lost = 1 (25% loss)")
+    result = pt_verify.parse_ping_output(text, "192.168.20.10")
+    assert result["ok"] is True and result["status"] == "passed"
+    assert result["partial"] is True
+
+
+def test_ping_zero_of_four_is_a_timeout():
+    text = _attempt(lines=["Request timed out."] * 4,
+                    stats="Packets: Sent = 4, Received = 0, Lost = 4 (100% loss)")
+    result = pt_verify.parse_ping_output(text, "192.168.20.10")
+    assert result["ok"] is False and result["status"] == "timeout"
+    assert result["received"] == 0 and result["state"] == "timeout"
+    assert "completed attempt" in result["note"]
+
+
+def test_ping_destination_host_unreachable_is_not_a_pass():
+    text = _attempt(lines=[
+        "Reply from 192.168.10.1: Destination host unreachable.",
+        "Reply from 192.168.10.1: Destination host unreachable.",
+        "Reply from 192.168.10.1: Destination host unreachable.",
+        "Reply from 192.168.10.1: Destination host unreachable.",
+    ], stats="Packets: Sent = 4, Received = 0, Lost = 4 (100% loss)")
+    result = pt_verify.parse_ping_output(text, "192.168.20.10")
+    assert result["ok"] is False
+    assert result["status"] == "failed" and result["state"] == "unreachable"
+    assert "unreachable" in result["note"]
+    assert "192.168.10.1" in result["note"]
+
+
+def test_ping_reply_from_the_wrong_ip_is_not_a_pass():
+    text = _attempt(lines=[
+        "Reply from 192.168.10.99: bytes=32 time=1ms TTL=126",
+        "Reply from 192.168.10.99: bytes=32 time=1ms TTL=126",
+        "Reply from 192.168.10.99: bytes=32 time=1ms TTL=126",
+        "Reply from 192.168.10.99: bytes=32 time=1ms TTL=126",
+    ], stats="Packets: Sent = 4, Received = 4, Lost = 0 (0% loss)")
+    result = pt_verify.parse_ping_output(text, "192.168.20.10")
+    assert result["ok"] is False and result["status"] == "failed"
+    assert result["state"] == "wrong-host"
+    assert "192.168.10.99" in result["note"]
+
+
+def test_ping_stale_output_from_an_earlier_attempt_is_inconclusive():
+    first = _attempt(lines=[
+        "Reply from 192.168.20.10: bytes=32 time=1ms TTL=126",
+    ] * 4, stats="Packets: Sent = 4, Received = 4, Lost = 0 (0% loss)")
+    two_attempts = first + "\n" + first
+    result = pt_verify.parse_ping_output(two_attempts, "192.168.20.10")
+    assert result["ok"] is False and result["status"] == "inconclusive"
+    assert "more than one" in result["note"]
+    stale = pt_verify.parse_ping_output(first, "192.168.20.10", stale=True)
+    assert stale["ok"] is False and stale["status"] == "inconclusive"
+    assert "earlier attempt" in stale["note"]
+
+
+def test_ping_incomplete_or_noisy_ocr_is_inconclusive():
+    # Header and one reply, but no summary and no returned prompt.
+    cut = ("C:\\>ping 192.168.20.10\n"
+           "Pinging 192.168.20.10 with 32 bytes of data:\n"
+           "Reply from 192.168.20.10: bytes=32 time=1ms TTL=126\n")
+    result = pt_verify.parse_ping_output(cut, "192.168.20.10")
+    assert result["ok"] is False and result["status"] == "inconclusive"
+    # The command echo alone, with the target in a stale header, is not proof.
+    no_header = "C:\\>ping 192.168.20.10\n192.168.20.10\nC:\\>"
+    assert pt_verify.parse_ping_output(
+        no_header, "192.168.20.10")["status"] == "inconclusive"
+    # A header for a different target is stale output, not this attempt.
+    other = _attempt(header="192.168.10.10", lines=[
+        "Reply from 192.168.10.10: bytes=32 time=1ms TTL=126",
+    ] * 4, stats="Packets: Sent = 4, Received = 4, Lost = 0 (0% loss)")
+    assert pt_verify.parse_ping_output(
+        other, "192.168.20.10")["status"] == "inconclusive"
+
+
+def test_ping_summary_replies_without_a_readable_echo_line_are_inconclusive():
+    text = _attempt(lines=["Reply from 192.168.20.10: bytes=32 time=1ms TTL=126"],
+                    stats="Packets: Sent = 4, Received = 4, Lost = 0 (0% loss)")
+    # One full reply plus a summary that claims four is still positive
+    # reachability; the note says OCR read fewer lines than the summary.
+    result = pt_verify.parse_ping_output(text, "192.168.20.10")
+    assert result["ok"] is True
+    assert "OCR read 1" in result["note"]
+    no_reply = _attempt(lines=["Request timed out."],
+                        stats="Packets: Sent = 4, Received = 4, Lost = 0 (0% loss)")
+    ambiguous = pt_verify.parse_ping_output(no_reply, "192.168.20.10")
+    assert ambiguous["ok"] is False
+    assert ambiguous["status"] == "inconclusive"
+
+
+def test_shape_results_keeps_partial_pass_and_inconclusive_apart():
+    tests = pt_verify.derive_tests(_plan())
+    rows = [
+        {"source": "PC1", "target": "192.168.1.1", "ok": True,
+         "status": "passed", "attempts": 1, "received": 3, "sent": 4,
+         "note": "3 of 4 replies (25% packet loss)",
+         "evidence": "Reply from 192.168.1.1: bytes=32 TTL=128"},
+        {"source": "PC1", "target": "192.168.1.20", "ok": False,
+         "status": "inconclusive", "attempts": 2,
+         "note": "the console did not change", "evidence": "stale"},
+    ]
+    shaped = pt_verify.shape_results(rows, tests, plan=_plan())
+    by_pair = {(r["src"], r["dst"]): r for r in shaped}
+    assert by_pair[("PC1", "R1")]["status"] == "passed"
+    assert "3 of 4" in by_pair[("PC1", "R1")]["detail"]
+    assert by_pair[("PC1", "SRV1")]["status"] == "inconclusive"
+    counts = pt_verify.summarize(shaped)
+    assert counts["inconclusive"] == 1
+    assert counts["ok"] is False

@@ -223,6 +223,69 @@ void main() {
     );
   });
 
+  group('an edit keeps the lab it was said about', () {
+    const brief = '2 routers, 2 switches, 10 PCs; use static routing';
+    RequestCoordinatorOutcome edit(NetworkIntent base, String text) {
+      final legacy = NetworkIntent.followUp(
+        previous: base,
+        previousBrief: brief,
+        brief: text,
+        parsed: NetworkIntent.parseSimple('P1', text),
+        project: 'P1',
+      );
+      return RequestCoordinator.coordinate(
+        text: text,
+        turnId: 'turn-edit-${text.hashCode}',
+        conversationId: 'P1',
+        projectId: 'P1',
+        target: 'packet-tracer',
+        base: base,
+        legacyCandidate: legacy.plan,
+        legacyBrief: legacy.brief,
+        baseBrief: brief,
+      );
+    }
+
+    test('growing a count commits instead of holding the turn', () {
+      final base = NetworkIntent.parseSimple('P1', brief);
+      final outcome = edit(base, 'make it 30 PCs');
+
+      expect(
+        outcome.isBlocked,
+        isFalse,
+        reason: outcome.interpretation.issues
+            .map((issue) => '${issue.code}: ${issue.message}')
+            .join('\n'),
+      );
+      final candidate = outcome.candidate!;
+      expect(candidate.nodes.where((node) => node.type == 'pc'), hasLength(30));
+      for (final type in const ['router', 'switch', 'server']) {
+        expect(
+          candidate.nodes.where((node) => node.type == type).length,
+          base.nodes.where((node) => node.type == type).length,
+          reason: 'the edit never mentioned the ${type}s',
+        );
+      }
+    });
+
+    test('"remove 2 pcs" subtracts and keeps everything else', () {
+      final base = basePlan();
+      final outcome = edit(base, 'remove 2 pcs');
+
+      expect(outcome.isBlocked, isFalse);
+      final candidate = outcome.candidate!;
+      expect(candidate.nodes.where((node) => node.type == 'pc'), hasLength(8));
+      for (final type in const ['router', 'switch', 'server']) {
+        expect(
+          candidate.nodes.where((node) => node.type == type).length,
+          base.nodes.where((node) => node.type == type).length,
+          reason: 'removing PCs is not removing the ${type}s',
+        );
+      }
+      expect(candidate.routing, base.routing);
+    });
+  });
+
   test('A50 coordinator holds a printer addition when SRV9 is unresolved', () {
     final base = basePlan();
     const request = 'add a printer and change only SRV9 to DNS';

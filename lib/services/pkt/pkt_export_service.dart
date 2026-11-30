@@ -14,6 +14,7 @@ class PktExport {
 
   final bool prompted;
   final bool cancelled;
+  final bool failed;
 
   /// The companion manifest, when one went out with it.
   final String? companionPath;
@@ -26,6 +27,7 @@ class PktExport {
     this.inConfiguredFolder = false,
     this.prompted = false,
     this.cancelled = false,
+    this.failed = false,
     this.companionPath,
     required this.message,
   });
@@ -114,8 +116,8 @@ class PktExportService {
   /// Put [file] somewhere the user can browse themselves.
   ///
   /// [saveBytes] is the seam the tests replace; on a device it is
-  /// [FilePicker.platform.saveFile], whose Android implementation shows the
-  /// system save dialog and writes through the content resolver.
+  /// [_platformSave], which writes the bytes on desktop after the picker
+  /// returns. On mobile the picker writes through the OS document provider.
   static Future<PktExport> saveToChosenFolder(
     File file, {
     File? companion,
@@ -149,15 +151,24 @@ class PktExportService {
         // The manifest is what tells a generated file apart from a real save,
         // so it goes out too - but a cancelled second dialog must never undo
         // a .pkt the user already saved.
-        final companionSaved = await saver(
-          fileName: companion.uri.pathSegments.last,
-          bytes: await companion.readAsBytes(),
-          type: '.json',
-          dialogTitle: 'Save the companion manifest too?',
-        );
-        manifestPath = companionSaved?.trim().isEmpty ?? true
-            ? null
-            : companionSaved;
+        try {
+          final companionSaved = await saver(
+            fileName: companion.uri.pathSegments.last,
+            bytes: await companion.readAsBytes(),
+            type: '.json',
+            dialogTitle: 'Save the companion manifest too?',
+          );
+          manifestPath = companionSaved?.trim().isEmpty ?? true
+              ? null
+              : companionSaved;
+        } catch (error) {
+          return PktExport(
+            path: saved,
+            prompted: true,
+            message:
+                'Saved to $saved. The companion manifest could not be saved: $error.',
+          );
+        }
       }
       return PktExport(
         path: saved,
@@ -165,13 +176,14 @@ class PktExportService {
         companionPath: manifestPath,
         message:
             'Saved to $saved'
-            '${manifestPath == null ? '' : ' (manifest alongside it)'}.',
+            '${manifestPath == null ? '' : '. Manifest saved to $manifestPath'}.',
       );
     } catch (e) {
       return PktExport(
         cancelled: true,
+        failed: true,
         prompted: true,
-        message: 'Could not save it: $e. The file is still on this device.',
+        message: 'Could not save the file: $e.',
       );
     }
   }
@@ -181,15 +193,24 @@ class PktExportService {
     required Uint8List bytes,
     String? type,
     String? dialogTitle,
-  }) => FilePicker.platform.saveFile(
-    fileName: fileName,
-    bytes: bytes,
-    // The extension is carried by the file name; `FileType.any` keeps the
-    // system dialog from filtering out .pkt on devices that only know
-    // common types.
-    type: FileType.any,
-    dialogTitle: dialogTitle,
-  );
+  }) async {
+    final pickerWrites = Platform.isAndroid || Platform.isIOS;
+    final path = await FilePicker.platform.saveFile(
+      fileName: fileName,
+      bytes: pickerWrites ? bytes : null,
+      // The extension is carried by the name. FileType.any lets the document
+      // provider handle .pkt even where it does not recognize that extension.
+      type: FileType.any,
+      dialogTitle: dialogTitle,
+    );
+    if (!pickerWrites && path != null && path.trim().isNotEmpty) {
+      final file = await File(path).writeAsBytes(bytes, flush: true);
+      if (await file.length() != bytes.length) {
+        throw FileSystemException('The saved file is incomplete', path);
+      }
+    }
+    return path;
+  }
 
   static String _stem(String name) {
     final dot = name.lastIndexOf('.');

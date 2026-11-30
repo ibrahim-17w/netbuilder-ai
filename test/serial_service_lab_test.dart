@@ -292,26 +292,17 @@ void main() {
     });
 
     test(
-      'preserves exact 2911 serial requests and reports unavailable hardware',
+      'accepts the cataloged 2911 serial variants for exact hardware requests',
       () {
         final issues = ValidatorService.validate(
           intent,
           target: 'packet-tracer',
         );
         final errors = issues.where((i) => i.severity == 'error').toList();
-        // The bundled 2911 has no serial module. Explicit hardware requests
-        // must stay blocked rather than silently becoming a different router.
-        expect(errors, hasLength(2));
         expect(
-          errors.map((e) => e.message),
-          containsAll([
-            startsWith(
-              'R1: no 2911 variant has all requested ports and modules.',
-            ),
-            startsWith(
-              'R2: no 2911 variant has all requested ports and modules.',
-            ),
-          ]),
+          errors,
+          isEmpty,
+          reason: errors.map((e) => e.message).join('\n'),
         );
       },
     );

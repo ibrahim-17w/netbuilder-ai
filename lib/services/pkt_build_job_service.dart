@@ -213,6 +213,7 @@ class PktBuildJobService extends ChangeNotifier {
     _actionIdentity = null;
     notifyListeners();
   }
+
   static const _storageKey = 'netbuilder.pkt_build_jobs.v1';
   static const _historyLimit = 30;
 
