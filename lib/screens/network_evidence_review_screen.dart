@@ -106,8 +106,9 @@ class _NetworkEvidenceReviewScreenState
     } on LabSubmitError catch (error) {
       if (mounted) setState(() => _error = error.message);
     } on Object {
-      if (mounted)
+      if (mounted) {
         setState(() => _error = 'The selected file could not be read.');
+      }
     } finally {
       if (mounted) setState(() => _reading = false);
     }
@@ -194,8 +195,9 @@ class _NetworkEvidenceReviewScreenState
     } on LabSubmitError catch (error) {
       if (mounted) setState(() => _error = error.message);
     } on Object {
-      if (mounted)
+      if (mounted) {
         setState(() => _error = 'The repaired copy could not be saved.');
+      }
     } finally {
       if (mounted) setState(() => _reading = false);
     }

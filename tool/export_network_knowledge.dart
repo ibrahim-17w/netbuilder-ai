@@ -3,10 +3,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../lib/services/diagnostic_playbooks.dart';
-import '../lib/services/networking_catalog.dart';
-import '../lib/services/networking_facts.dart';
-import '../lib/services/networking_intellect.dart';
+import 'package:net_builder/services/diagnostic_playbooks.dart';
+import 'package:net_builder/services/networking_catalog.dart';
+import 'package:net_builder/services/networking_facts.dart';
+import 'package:net_builder/services/networking_intellect.dart';
 
 void main() {
   test('export networking corpus for the local FTS5 benchmark', _export);
