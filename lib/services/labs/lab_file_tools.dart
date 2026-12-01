@@ -20,11 +20,130 @@ import 'lab_submission_service.dart';
 class LabFileTools {
   const LabFileTools._();
 
-  static bool canGenerateExample(GradedLab lab) => const {
-    'labs-campus-vlan-build',
-    'labs-branch-dhcp',
-    'labs-dhcp-relay-build',
-  }.contains(lab.id);
+  static ({LabObservation observation, List<String> changes}) reviewTrunk(
+    LabFileInspection file,
+    Set<int> vlans,
+  ) {
+    final observation = _trunkObservation(file.evidence, vlans);
+    return (
+      observation: observation,
+      changes: observation.status != LabObjectiveStatus.failed
+          ? const []
+          : [
+              for (final edit in _trunkEdits(file.evidence, vlans))
+                '${edit.description}\nCurrent and rollback: ${edit.before}\n'
+                    'Proposed: ${edit.after}',
+            ],
+    );
+  }
+
+  static Future<LabFileInspection> repairTrunk(
+    LabFileInspection source,
+    Set<int> vlans,
+  ) async {
+    final requested = Set<int>.of(vlans);
+    final edits = _trunkEdits(source.evidence, requested);
+    if (edits.isEmpty ||
+        _trunkObservation(source.evidence, requested).status !=
+            LabObjectiveStatus.failed) {
+      throw const LabSubmitError('The saved trunk has no supported repair.');
+    }
+    final bytes = source.bytes;
+    final repaired = await Isolate.run(() => _applyEdits(bytes, edits));
+    final stem = source.name.replaceFirst(
+      RegExp(r'\.pkt$', caseSensitive: false),
+      '',
+    );
+    final file = await LabSubmissionService.inspectBytes(
+      repaired,
+      '$stem-repaired.pkt',
+      project: 'trunk-review',
+    );
+    if (!_sameTopology(source.evidence, file.evidence) ||
+        _trunkObservation(file.evidence, requested).status !=
+            LabObjectiveStatus.passed) {
+      throw const LabSubmitError(
+        'The repaired copy did not pass the saved configuration check.',
+      );
+    }
+    return file;
+  }
+
+  static LabObservation _trunkObservation(
+    LabEvidence evidence,
+    Set<int> vlans,
+  ) {
+    if (!evidence.inventoryComplete ||
+        evidence.switchLinks.length != 1 ||
+        vlans.isEmpty ||
+        vlans.any((id) => id < 1 || id > 4094)) {
+      return const LabObservation.notChecked(
+        'This check needs a complete inventory, one switch-to-switch cable '
+            'and the VLANs that should cross it.',
+        '',
+      );
+    }
+    final link = evidence.switchLinks.single;
+    final ids = vlans.toList()..sort();
+    for (final (device, iface) in [
+      (link.a, link.link.aIf),
+      (link.b, link.link.bIf),
+    ]) {
+      final port = device.portFor(iface);
+      if (!device.configurationUsable || port == null) {
+        return LabObservation.notChecked(
+          'Could not match ${device.name} ${iface.isEmpty ? 'switch port' : iface} '
+              'to saved configuration. Run show interfaces trunk on both switches.',
+          '',
+        );
+      }
+      if (port.isShutdown || !port.isTrunk) {
+        return LabObservation.notChecked(
+          '${device.name} ${port.name} has no enabled, explicit trunk '
+              'configuration. Run show interfaces trunk on both switches.',
+          '',
+        );
+      }
+      if (!vlans.every(device.definesVlan)) {
+        return LabObservation.notChecked(
+          '${device.name} lacks saved definitions for VLAN '
+              '${ids.where((id) => !device.definesVlan(id)).join(', ')}. '
+              'Check show vlan brief before changing the trunk.',
+          '',
+        );
+      }
+      final rules = port.lines.where(_allowLine.hasMatch).toList();
+      if (rules.isNotEmpty &&
+          (rules.length != 1 || !_simpleAllowLine.hasMatch(rules.single))) {
+        return LabObservation.notChecked(
+          '${device.name} ${port.name} has a trunk rule this check cannot '
+              'interpret safely. Run show interfaces trunk.',
+          '',
+        );
+      }
+    }
+    final objective = LabObjective(
+      id: 'imported-trunk',
+      points: 1,
+      type: LabRequirementType.trunkCarries,
+      params: {'vlans': ids},
+      title: 'Saved trunk configuration',
+      titleAr: '',
+      expected: '',
+      expectedAr: '',
+      lookHere: '',
+      lookHereAr: '',
+    );
+    return objective.buildCheck().evaluate(evidence);
+  }
+
+  static bool canGenerateExample(GradedLab lab) =>
+      const {
+        'labs-campus-vlan-build',
+        'labs-branch-dhcp',
+        'labs-dhcp-relay-build',
+      }.contains(lab.id) ||
+      FieldLabScenario.byId(lab.id) != null;
 
   static bool canGenerate(GradedLab lab) =>
       lab.hasStarter ||
@@ -36,6 +155,7 @@ class LabFileTools {
     bool workedExample = false,
     bool troubleshooting = false,
   }) async {
+    final field = FieldLabScenario.byId(lab.id);
     final brokenRelay =
         troubleshooting && !workedExample && lab.id == 'labs-dhcp-relay-build';
     final configureExample = workedExample || brokenRelay;
@@ -84,57 +204,71 @@ class LabFileTools {
         project: lab.id,
       );
     }
-    final plan = switch (lab.id) {
-      'labs-campus-vlan-build' => GradedLabCatalog.campusVlanReferencePlan,
-      'labs-branch-dhcp' => const NetworkIntent(
-        projectName: 'branch-dhcp',
-        routing: 'none',
-        nodes: [
-          NetNode(name: 'R1', type: 'router', model: '2911'),
-          NetNode(name: 'SW1', type: 'switch', model: '2960-24TT'),
-          NetNode(name: 'PC1', type: 'pc'),
-          NetNode(name: 'PC2', type: 'pc'),
-        ],
-        links: [
-          NetLink(a: 'R1', aIf: 'g0/0', b: 'SW1', bIf: 'f0/24'),
-          NetLink(a: 'SW1', aIf: 'f0/1', b: 'PC1', bIf: 'f0'),
-          NetLink(a: 'SW1', aIf: 'f0/2', b: 'PC2', bIf: 'f0'),
-        ],
-        addressing: [
-          InterfaceAddr(node: 'R1', iface: 'g0/0', ipCidr: '192.168.50.1/24'),
-        ],
-      ),
-      'labs-dhcp-relay-build' => const NetworkIntent(
-        projectName: 'dhcp-relay',
-        routing: 'none',
-        nodes: [
-          NetNode(name: 'R1', type: 'router', model: '2911'),
-          NetNode(name: 'SW1', type: 'switch', model: '2960-24TT'),
-          NetNode(name: 'SW2', type: 'switch', model: '2960-24TT'),
-          NetNode(name: 'PC1', type: 'pc'),
-          NetNode(name: 'DHCP-SRV', type: 'server'),
-        ],
-        links: [
-          NetLink(a: 'R1', aIf: 'g0/0', b: 'SW1', bIf: 'f0/24'),
-          NetLink(a: 'R1', aIf: 'g0/1', b: 'SW2', bIf: 'f0/24'),
-          NetLink(a: 'SW1', aIf: 'f0/1', b: 'PC1', bIf: 'f0'),
-          NetLink(a: 'SW2', aIf: 'f0/1', b: 'DHCP-SRV', bIf: 'f0'),
-        ],
-        addressing: [
-          InterfaceAddr(node: 'R1', iface: 'g0/0', ipCidr: '192.168.60.1/24'),
-          InterfaceAddr(node: 'R1', iface: 'g0/1', ipCidr: '192.168.70.1/24'),
-          InterfaceAddr(
-            node: 'DHCP-SRV',
-            iface: 'f0',
-            ipCidr: '192.168.70.2/24',
+    final plan =
+        field?.topology ??
+        switch (lab.id) {
+          'labs-campus-vlan-build' => GradedLabCatalog.campusVlanReferencePlan,
+          'labs-branch-dhcp' => const NetworkIntent(
+            projectName: 'branch-dhcp',
+            routing: 'none',
+            nodes: [
+              NetNode(name: 'R1', type: 'router', model: '2911'),
+              NetNode(name: 'SW1', type: 'switch', model: '2960-24TT'),
+              NetNode(name: 'PC1', type: 'pc'),
+              NetNode(name: 'PC2', type: 'pc'),
+            ],
+            links: [
+              NetLink(a: 'R1', aIf: 'g0/0', b: 'SW1', bIf: 'f0/24'),
+              NetLink(a: 'SW1', aIf: 'f0/1', b: 'PC1', bIf: 'f0'),
+              NetLink(a: 'SW1', aIf: 'f0/2', b: 'PC2', bIf: 'f0'),
+            ],
+            addressing: [
+              InterfaceAddr(
+                node: 'R1',
+                iface: 'g0/0',
+                ipCidr: '192.168.50.1/24',
+              ),
+            ],
           ),
-        ],
-      ),
-      'labs-ospf-multi-area' => _multiAreaStarter,
-      _ => throw const LabSubmitError(
-        'No starting topology is defined for this lab.',
-      ),
-    };
+          'labs-dhcp-relay-build' => const NetworkIntent(
+            projectName: 'dhcp-relay',
+            routing: 'none',
+            nodes: [
+              NetNode(name: 'R1', type: 'router', model: '2911'),
+              NetNode(name: 'SW1', type: 'switch', model: '2960-24TT'),
+              NetNode(name: 'SW2', type: 'switch', model: '2960-24TT'),
+              NetNode(name: 'PC1', type: 'pc'),
+              NetNode(name: 'DHCP-SRV', type: 'server'),
+            ],
+            links: [
+              NetLink(a: 'R1', aIf: 'g0/0', b: 'SW1', bIf: 'f0/24'),
+              NetLink(a: 'R1', aIf: 'g0/1', b: 'SW2', bIf: 'f0/24'),
+              NetLink(a: 'SW1', aIf: 'f0/1', b: 'PC1', bIf: 'f0'),
+              NetLink(a: 'SW2', aIf: 'f0/1', b: 'DHCP-SRV', bIf: 'f0'),
+            ],
+            addressing: [
+              InterfaceAddr(
+                node: 'R1',
+                iface: 'g0/0',
+                ipCidr: '192.168.60.1/24',
+              ),
+              InterfaceAddr(
+                node: 'R1',
+                iface: 'g0/1',
+                ipCidr: '192.168.70.1/24',
+              ),
+              InterfaceAddr(
+                node: 'DHCP-SRV',
+                iface: 'f0',
+                ipCidr: '192.168.70.2/24',
+              ),
+            ],
+          ),
+          'labs-ospf-multi-area' => _multiAreaStarter,
+          _ => throw const LabSubmitError(
+            'No starting topology is defined for this lab.',
+          ),
+        };
     // Supply the hardware and cables without completing assessed configuration.
     final scaffold = plan.copyWith(
       vlans: const [],
@@ -142,8 +276,22 @@ class LabFileTools {
       routing: 'none',
     );
     final payload = PacketTracerAdapter.autopilotPlan(
-      lab.id == 'labs-ospf-multi-area' || configureExample ? plan : scaffold,
+      field != null || lab.id == 'labs-ospf-multi-area' || configureExample
+          ? plan
+          : scaffold,
     );
+    if (field != null) {
+      final steps = (payload['steps'] as List).cast<Map>();
+      final cli = steps
+          .where((step) => step['action'] == 'paste_cli')
+          .firstOrNull;
+      final configs = field.configs(repaired: workedExample);
+      if (cli == null) {
+        steps.add({'action': 'paste_cli', 'configs': configs});
+      } else {
+        (cli['configs'] as Map).addAll(configs);
+      }
+    }
     if (lab.id == 'labs-ospf-multi-area') {
       final steps = (payload['steps'] as List).cast<Map>();
       final configs =
@@ -158,7 +306,9 @@ class LabFileTools {
         ' area 10',
       );
     }
-    if (configureExample && lab.id != 'labs-campus-vlan-build') {
+    if (field == null &&
+        configureExample &&
+        lab.id != 'labs-campus-vlan-build') {
       final steps = (payload['steps'] as List).cast<Map>();
       Map step(String action) =>
           steps.singleWhere((row) => row['action'] == action);
@@ -218,7 +368,7 @@ class LabFileTools {
         outDir: () async => dir,
         project: lab.id,
         filename:
-            '${lab.id}-${brokenRelay ? 'fault' : (workedExample ? 'worked-example' : 'topology')}.pkt',
+            '${lab.id}-${workedExample ? 'worked-example' : (field != null || brokenRelay ? 'fault' : 'topology')}.pkt',
       );
       if (built == null) {
         throw const LabSubmitError(
@@ -233,6 +383,15 @@ class LabFileTools {
         throw const LabSubmitError(
           'The worked example failed its saved-file checks. It could not be exported.',
         );
+      }
+      if (field != null && !workedExample) {
+        final missed = inspected.grade(lab).results.where((row) => !row.earned);
+        if (missed.length != 1 ||
+            missed.single.status != LabObjectiveStatus.failed) {
+          throw const LabSubmitError(
+            'The starter did not reproduce exactly one saved configuration fault.',
+          );
+        }
       }
       if (brokenRelay) {
         final missed = inspected.grade(lab).results.where((row) => !row.earned);
@@ -341,43 +500,11 @@ class LabFileTools {
     for (final result in grade.results) {
       if (result.status != LabObjectiveStatus.failed) continue;
       final objective = result.objective;
-      if (objective.type == LabRequirementType.trunkCarries &&
-          evidence.switchLinks.length == 1) {
-        final link = evidence.switchLinks.single;
+      if (objective.type == LabRequirementType.trunkCarries) {
         final vlans = (objective.params['vlans'] as List? ?? const [])
             .whereType<int>()
             .toSet();
-        if (vlans.isEmpty || vlans.any((id) => id < 1 || id > 4094)) continue;
-        for (final (device, iface) in [
-          (link.a, link.link.aIf),
-          (link.b, link.link.bIf),
-        ]) {
-          final port = device.portFor(iface);
-          final allowed = port?.trunkAllowed;
-          if (port == null ||
-              !port.isTrunk ||
-              allowed == null ||
-              !vlans.every(device.definesVlan)) {
-            continue;
-          }
-          final missing = vlans.difference(allowed);
-          if (missing.isEmpty) continue;
-          final updated = (allowed.union(vlans).toList()..sort()).join(',');
-          final existing = port.lines.where(_allowLine.hasMatch).toList();
-          if (existing.length != 1 ||
-              !_simpleAllowLine.hasMatch(existing.single)) {
-            continue;
-          }
-          edits.add(
-            _LabConfigEdit(
-              device.name,
-              'interface ${canonicalInterface(port.name)}',
-              existing.single,
-              'switchport trunk allowed vlan $updated',
-              '${device.name} ${port.name}: allow VLAN ${missing.join(', ')}',
-            ),
-          );
-        }
+        edits.addAll(_trunkEdits(evidence, vlans));
       }
       if (objective.type == LabRequirementType.ospfAllInArea) {
         final expected = objective.params['area'];
@@ -453,6 +580,50 @@ class LabFileTools {
           ),
         );
       }
+    }
+    return edits;
+  }
+
+  static List<_LabConfigEdit> _trunkEdits(
+    LabEvidence evidence,
+    Set<int> vlans,
+  ) {
+    if (!evidence.inventoryComplete ||
+        evidence.switchLinks.length != 1 ||
+        vlans.isEmpty ||
+        vlans.any((id) => id < 1 || id > 4094)) {
+      return const [];
+    }
+    final link = evidence.switchLinks.single;
+    final edits = <_LabConfigEdit>[];
+    for (final (device, iface) in [
+      (link.a, link.link.aIf),
+      (link.b, link.link.bIf),
+    ]) {
+      final port = device.portFor(iface);
+      final allowed = port?.trunkAllowed;
+      if (port == null ||
+          !port.isTrunk ||
+          allowed == null ||
+          !vlans.every(device.definesVlan)) {
+        continue;
+      }
+      final missing = vlans.difference(allowed);
+      if (missing.isEmpty) continue;
+      final existing = port.lines.where(_allowLine.hasMatch).toList();
+      if (existing.length != 1 || !_simpleAllowLine.hasMatch(existing.single)) {
+        continue;
+      }
+      final updated = (allowed.union(vlans).toList()..sort()).join(',');
+      edits.add(
+        _LabConfigEdit(
+          device.name,
+          'interface ${canonicalInterface(port.name)}',
+          existing.single,
+          'switchport trunk allowed vlan $updated',
+          '${device.name} ${port.name}: allow VLAN ${missing.join(', ')}',
+        ),
+      );
     }
     return edits;
   }

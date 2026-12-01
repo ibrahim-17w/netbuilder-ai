@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.0 build 4 - 2026-12-01
+
+- The Windows engine exits when the NetBuilder process that launched it closes.
+- Analyze and fix reviews imported Packet Tracer files for VLAN trunk, DHCP
+  and OSPF evidence. Supported VLAN edits can be checked and saved to a
+  separate copy.
+- Practice Labs adds PAT, ACL direction and LACP fault starters. The ENCOR
+  practice pack adds six English questions and a troubleshooting form.
+- Offline English answers cover packet captures, WireGuard, Tailscale, PPPoE,
+  Docker networking, RESTCONF, HTTP/3 and firewall troubleshooting.
+
 ## 1.2.0 - 2026-11-30
 
 ### Added

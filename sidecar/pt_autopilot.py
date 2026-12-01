@@ -18153,7 +18153,43 @@ class H(BaseHTTPRequestHandler):
         pass
 
 
+def _watch_windows_owner():
+    """An app-owned engine must exit when the owning Windows process exits."""
+    raw_pid = os.environ.get("NETBUILDER_OWNER_PID")
+    if os.name != "nt" or not raw_pid:
+        return
+
+    import ctypes
+    from ctypes import wintypes
+
+    owner_pid = int(raw_pid)
+    if not 0 < owner_pid <= 0xFFFFFFFF or owner_pid == os.getpid():
+        raise ValueError("Invalid NetBuilder owner process ID")
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+    owner = kernel.OpenProcess(0x00100000, False, owner_pid)  # SYNCHRONIZE
+    if not owner:
+        error = ctypes.get_last_error()
+        if error == 87:  # ERROR_INVALID_PARAMETER: the owner has already exited.
+            raise SystemExit(0)
+        raise ctypes.WinError(error)
+
+    def wait_for_owner():
+        result = kernel.WaitForSingleObject(owner, 0xFFFFFFFF)  # INFINITE
+        kernel.CloseHandle(owner)
+        # The HTTP server and automation threads must stop even during a run.
+        os._exit(0 if result == 0 else 1)  # WAIT_OBJECT_0
+
+    threading.Thread(target=wait_for_owner, name="app-owner", daemon=True).start()
+
+
 if __name__ == "__main__":
+    _watch_windows_owner()
     print(f"PT Autopilot sidecar {VERSION} on http://{HOST}:{PORT} "
           f"rpa={HAS_RPA}")
     print(f"CLI screen reader: OCR={'ON (' + TESSERACT_CMD + ')' if TESSERACT_CMD else 'OFF - tesseract.exe not found, UIA fallback only'}")

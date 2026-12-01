@@ -536,6 +536,7 @@ class SidecarSupervisor {
         // Let /health report which app launched this engine, so a mixed
         // install can be detected instead of silently using old code.
         'NETBUILDER_APP_VERSION': AppVersion.full,
+        if (Platform.isWindows) 'NETBUILDER_OWNER_PID': '$pid',
       };
       if (target.tesseract != null) {
         environment['TESSERACT_CMD'] = target.tesseract!;

@@ -9,6 +9,7 @@
 library;
 
 part 'study_pack_extended.dart';
+part 'study_pack_encor.dart';
 
 class StudyQuestion {
   final String id;
@@ -41,6 +42,22 @@ class StudyQuestion {
     this.topology = const [],
   });
 
+  /// Use the English content when a new question has no translation yet.
+  const StudyQuestion.english({
+    required this.id,
+    required this.topic,
+    required this.level,
+    required this.objective,
+    required this.prompt,
+    required this.choices,
+    required this.answer,
+    required this.explanation,
+    this.firstDisplayedChoice = 0,
+    this.topology = const [],
+  }) : promptAr = prompt,
+       choicesAr = choices,
+       explanationAr = explanation;
+
   /// Answer indexes are stored in attempts. Rotate only the display order.
   Iterable<int> get displayedChoiceIndices sync* {
     for (var offset = 0; offset < choices.length; offset++) {
@@ -64,7 +81,7 @@ class StudyPack {
   ];
   static const levels = [ccna, ccnpPilot];
 
-  static const all = <StudyQuestion>[..._foundation, ..._expanded];
+  static const all = <StudyQuestion>[..._foundation, ..._expanded, ..._encor];
   static const _foundation = <StudyQuestion>[
     StudyQuestion(
       id: 'subnet-hosts-27',

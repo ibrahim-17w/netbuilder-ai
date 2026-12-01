@@ -84,6 +84,17 @@ participant result and must not be counted in pilot totals. Keep using
 `scorecard.csv` and `summarize_metrics.py` for the T0-T6 release gate; the
 learner checklist does not replace them.
 
+After the guided task, ask the learner to open the saved broken trunk in
+**Analyze and fix → Review configuration or command output**, select **VLAN
+trunk**, and enter VLANs 10 and 20. Ask them to name the switch and port,
+preview the repair, and say what still needs to be checked in Packet Tracer.
+If they have a lab of their own, offer the same task with that save.
+
+Record the exact English wording of any question the assistant misses. Also
+record the observed result when NetBuilder answers but the answer points to the
+wrong device, asks for unnecessary evidence, or does not help resolve the fault.
+Review the next batch against those examples before adding general topics.
+
 ### Local dry run
 
 The facilitator dry run on Windows used the bundled trunk starter and the

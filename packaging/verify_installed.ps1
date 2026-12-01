@@ -133,10 +133,15 @@ if ($health) {
     }
 }
 
-$result | ConvertTo-Json -Depth 6
-
 if ($StopAfter) {
-    Get-Process net_builder, pt_autopilot -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -eq $app -or $_.Path -eq $sidecar } |
-        Stop-Process -Force
+    $appProcess.Refresh()
+    if (-not $appProcess.CloseMainWindow() -or
+            -not $appProcess.WaitForExit(10000)) {
+        throw 'NetBuilder did not exit after closing its main window.'
+    }
+    if (-not $sidecarProcess.WaitForExit(10000)) {
+        throw 'The bundled engine stayed running after NetBuilder closed.'
+    }
 }
+
+$result | ConvertTo-Json -Depth 6

@@ -18,7 +18,7 @@ class AppVersion {
   );
   static String buildNumber = const String.fromEnvironment(
     'FLUTTER_BUILD_NUMBER',
-    defaultValue: '3',
+    defaultValue: '4',
   );
 
   /// `1.0.0+1` when a build number exists, otherwise just `1.0.0`.

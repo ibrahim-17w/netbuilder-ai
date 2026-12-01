@@ -1,6 +1,8 @@
 import '../../models/network_intent.dart';
 import 'lab_grading.dart';
 
+part 'field_labs.dart';
+
 /// A graded assignment: a brief, a starter file where one is supplied, and a
 /// deterministic rubric.
 ///
@@ -423,6 +425,7 @@ class GradedLabCatalog {
     campusVlanBuild,
     _relayBuild,
     _multiAreaRepair,
+    for (final scenario in FieldLabScenario.all) scenario.lab,
     GradedLab(
       id: 'labs-trunk-repair',
       title: 'Repair the guest VLAN trunk',

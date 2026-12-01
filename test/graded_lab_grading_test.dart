@@ -48,7 +48,7 @@ void main() {
   group('the catalog is original and weighted to 100', () {
     test('assignments have unique ids and points that sum to 100', () {
       final all = GradedLabCatalog.all;
-      expect(all, hasLength(6));
+      expect(all, hasLength(9));
       expect(all.map((lab) => lab.id).toSet(), hasLength(all.length));
       for (final lab in all) {
         expect(lab.points, 100, reason: lab.id);

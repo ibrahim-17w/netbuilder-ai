@@ -99,6 +99,22 @@ class PracticeExam {
       ],
       ['labs-ospf-multi-area'],
     ),
+    PracticeExamForm(
+      'encor-troubleshooting-pilot-1',
+      'Infrastructure troubleshooting',
+      'Infrastructure troubleshooting',
+      'CCNP ENCOR 350-401 v1.2',
+      const Duration(minutes: 35),
+      [
+        'encor-lacp-vlan-mismatch',
+        'encor-bpduguard-edge',
+        'encor-hsrp-track',
+        'encor-ospfv3-link-local',
+        'encor-netconf-candidate-review',
+        'encor-pat-evidence',
+      ],
+      ['labs-lacp-repair'],
+    ),
   ]);
 
   static PracticeExamForm? byId(String id) =>

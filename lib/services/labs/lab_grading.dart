@@ -32,6 +32,7 @@ enum LabRequirementType {
   sshConfigured,
   portSecurity,
   devicesOfType,
+  savedCommands,
 }
 
 /// What one objective asks for, in the brief's own terms.
@@ -163,6 +164,12 @@ class LabObjective {
     LabRequirementType.devicesOfType => _DevicesOfTypeCheck(
       '${params['type'] ?? 'switch'}',
       minimum: _int(params['minimum'], fallback: 1),
+    ),
+    LabRequirementType.savedCommands => _SavedCommandsCheck(
+      '${params['device'] ?? ''}',
+      interface: params['interface'] as String?,
+      commands: (params['commands'] as List? ?? const []).whereType<String>(),
+      prefix: params['prefix'] as String?,
     ),
   };
 }
@@ -407,6 +414,63 @@ class LabGrader {
 // ---------------------------------------------------------------------------
 // Checks
 // ---------------------------------------------------------------------------
+
+/// Checks the commands required by a fixed starter. Runtime operation is
+/// assessed separately in the simulator.
+class _SavedCommandsCheck extends LabCheck {
+  final String device;
+  final String? interface;
+  final Iterable<String> commands;
+  final String? prefix;
+
+  const _SavedCommandsCheck(
+    this.device, {
+    required this.interface,
+    required this.commands,
+    required this.prefix,
+  });
+
+  @override
+  LabObservation evaluate(LabEvidence evidence) {
+    final target = evidence.devices.where((row) => row.name == device);
+    final scope = [device, ?interface].join(' ');
+    if (target.length != 1 || !target.single.configurationUsable) {
+      final detail = 'Readable saved configuration for $scope is unavailable.';
+      return LabObservation.notChecked(detail, detail);
+    }
+    final row = target.single;
+    final iface = interface;
+    final saved = iface == null
+        ? row.config.split('\n')
+        : row.parsed.interfaceNamed(iface)?.lines ?? const <String>[];
+    String normalize(String line) =>
+        line.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    final actual = saved.map(normalize).toList();
+    final expected = commands.map(normalize).toList();
+    if (expected.isEmpty) {
+      const detail = 'The objective has no required commands.';
+      return const LabObservation.notChecked(detail, detail);
+    }
+    final prefix = this.prefix;
+    final matching = prefix == null
+        ? actual
+        : actual.where((line) => line.startsWith(prefix)).toList();
+    final valid = prefix == null
+        ? expected.every(matching.contains)
+        : expected.length == matching.length &&
+              Iterable<int>.generate(
+                expected.length,
+              ).every((index) => expected[index] == matching[index]);
+    if (!valid) {
+      final detail =
+          '$scope does not have the required saved configuration: '
+          '${expected.join(' / ')}.';
+      return LabObservation.failed(detail, detail);
+    }
+    final detail = '$scope has the required saved configuration.';
+    return LabObservation.passed(detail, detail);
+  }
+}
 
 String _plural(int n, String one, String many) => '$n ${n == 1 ? one : many}';
 

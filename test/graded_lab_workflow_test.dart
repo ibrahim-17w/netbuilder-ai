@@ -11,6 +11,7 @@ import 'package:net_builder/screens/labs_screen.dart';
 import 'package:net_builder/services/adapters/packet_tracer_adapter.dart';
 import 'package:net_builder/services/labs/custom_assignment.dart';
 import 'package:net_builder/services/labs/graded_lab_catalog.dart';
+import 'package:net_builder/services/labs/lab_file_tools.dart';
 import 'package:net_builder/services/labs/lab_attempt_store.dart';
 import 'package:net_builder/services/labs/lab_evidence.dart';
 import 'package:net_builder/services/labs/lab_grading.dart';
@@ -376,7 +377,22 @@ void main() {
     },
   );
 
-  test('study pack is original, bilingual and internally consistent', () {
+  for (final scenario in FieldLabScenario.all) {
+    test(
+      '${scenario.lab.id} opens with one reproducible saved fault',
+      () async {
+        final lab = scenario.lab;
+        final starter = await LabFileTools.generate(lab);
+        final corrected = await LabFileTools.generate(lab, workedExample: true);
+        final missed = starter.grade(lab).results.where((row) => !row.earned);
+        expect(missed.single.status, LabObjectiveStatus.failed);
+        expect(corrected.grade(lab).allPassed, isTrue);
+        expect(corrected.hash, isNot(starter.hash));
+      },
+    );
+  }
+
+  test('study pack is original and internally consistent', () {
     expect(StudyPack.all.length, greaterThanOrEqualTo(9));
     expect(
       StudyPack.all.map((row) => row.id).toSet().length,

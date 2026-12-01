@@ -1,11 +1,93 @@
 import 'config_explainer.dart';
+import 'dhcp_troubleshooter.dart';
 import 'labs/lab_evidence.dart';
 import 'labs/lab_show_output.dart';
+import 'labs/lab_submission_service.dart';
 import 'stored_privacy.dart';
 
 /// Offline review of IOS text supplied by the operator.
 class NetworkEvidenceReview {
   const NetworkEvidenceReview._();
+
+  static String reviewDhcpLab(LabFileInspection file, int? vlan) =>
+      DhcpTroubleshooter(
+        vlan,
+      ).review(file.evidence, fileName: file.name, readAt: '');
+
+  static String reviewOspfLab(LabEvidence evidence) {
+    final findings = <String>[];
+    for (final link in evidence.links) {
+      final left = evidence.device(link.a);
+      final right = evidence.device(link.b);
+      if (left == null || right == null || !left.isRouter || !right.isRouter) {
+        continue;
+      }
+      final a = left.portFor(link.aIf);
+      final b = right.portFor(link.bIf);
+      final ipA = LabIpv4.tryParse(a?.ipCidr ?? '');
+      final ipB = LabIpv4.tryParse(b?.ipCidr ?? '');
+      final path = '${link.a} ${link.aIf} ↔ ${link.b} ${link.bIf}';
+      if (!left.configurationUsable ||
+          !right.configurationUsable ||
+          a == null ||
+          b == null ||
+          ipA == null ||
+          ipB == null) {
+        findings.add('$path has incomplete saved interface evidence.');
+        continue;
+      }
+      if (a.isShutdown || b.isShutdown || !LabIpv4.sameSubnet(ipA, ipB)) {
+        findings.add('$path has a shut interface or differing IPv4 subnets.');
+        continue;
+      }
+      final areaA = _ospfArea(left, a, ipA);
+      final areaB = _ospfArea(right, b, ipB);
+      if (areaA == null || areaB == null) {
+        findings.add('$path has no unambiguous saved OSPF area at both ends.');
+      } else if (areaA != areaB) {
+        findings.add(
+          '$path has a saved area mismatch ($areaA and $areaB). '
+          'Confirm the intended area before changing either endpoint.',
+        );
+      } else {
+        findings.add('$path is configured for area $areaA at both ends.');
+      }
+    }
+    return [
+      '**OSPF analysis of saved configuration**',
+      if (!evidence.inventoryComplete) 'Some topology records were unreadable.',
+      if (findings.isEmpty) 'No direct router-to-router link could be checked.',
+      for (final finding in findings) '- $finding',
+      '**Live adjacency is unverified.** Compare `show ip ospf interface` '
+          'on both ends. Then check `show ip ospf neighbor` and '
+          '`show ip route ospf` in Packet Tracer.',
+    ].join('\n\n');
+  }
+
+  static int? _ospfArea(LabDevice device, LabInterface port, LabIpv4 ip) {
+    final interfaceRules = port.lines
+        .where(
+          (line) => RegExp(
+            r'^ip ospf\s+\d+\s+area\b',
+            caseSensitive: false,
+          ).hasMatch(line),
+        )
+        .toList();
+    if (interfaceRules.isNotEmpty) {
+      if (interfaceRules.length != 1) return null;
+      final match = RegExp(
+        r'^ip ospf \d+ area (\d+)$',
+        caseSensitive: false,
+      ).firstMatch(interfaceRules.single);
+      return int.tryParse(match?.group(1) ?? '');
+    }
+    if (device.parsed.ospfProcesses != 1) return null;
+    final areas = device.parsed.ospfNetworks
+        .where((rule) => rule.covers(ip.address))
+        .map((rule) => rule.area)
+        .toSet();
+    return areas.length == 1 ? areas.single : null;
+  }
 
   static String review({
     required String config,
