@@ -115,4 +115,16 @@ class HumanLanguage {
   /// [finding] so the plain label stays stable for callers that want it.
   static String findingLine(String severity, String message) =>
       '- ${finding(severity, message)}';
+
+  /// Plain-English target name for UI labels, chips, and tooltips.
+  static String targetLabel(String target) {
+    final clean = target.trim();
+    return switch (clean.toLowerCase()) {
+      'packet-tracer' || 'pt' || '' => 'Packet Tracer',
+      'gns3' => 'GNS3',
+      'cisco' => 'Cisco SSH',
+      'aws' => 'AWS VPC',
+      _ => clean,
+    };
+  }
 }

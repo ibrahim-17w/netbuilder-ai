@@ -3280,33 +3280,25 @@ class OfflineAssistantService {
     String tone = '',
     bool concise = false,
   }) {
-    if (concise) {
-      final tail = originalAsk.isEmpty
-          ? ''
-          : ' - you started with "$originalAsk"';
-      return 'I need a bit more to go on$tail. Say something like "2 '
-          'routers, 1 switch and 4 PCs with OSPF", or tap a question '
-          'below.';
+    if (originalAsk.isNotEmpty) {
+      return 'Tell me what to add to "$originalAsk" (devices, routing, or a question), or pick an example below.';
     }
-    final lead = _pickTone(
+    if (concise) {
+      return 'Tell me the devices and routing you want (for example, "2 routers, 1 switch and 4 PCs with OSPF"), or pick an example below.';
+    }
+    return _pickTone(
       tone,
-      const ['I\'m here - I just need a bit more to go on.'],
+      const [
+        'Tell me the devices and routing you want (for example, "2 routers, 1 switch and 4 PCs with OSPF"), or pick an example below.',
+      ],
       0,
-      casual: const ["I'm here - just give me a bit more to work with!"],
-      formal: const ['I am here; a little more detail is all I need.'],
+      casual: const [
+        'Tell me what gear and routing you want (like "2 routers, 1 switch and 4 PCs with OSPF"), or tap an example below!',
+      ],
+      formal: const [
+        'Please specify the devices and routing you require (for example, "2 routers, 1 switch and 4 PCs with OSPF"), or select an example below.',
+      ],
     );
-    final recall = originalAsk.isEmpty
-        ? ''
-        : 'You started with "$originalAsk". Should I build on that, or is '
-              'this something new?\n\n';
-    return '$lead\n\n'
-        '$recall'
-        'Tell me what you want in plain words - say "2 routers, 1 switch '
-        'and 4 PCs with OSPF" - and I\'ll plan it. The three things that '
-        'complete a plan in one go: the device counts, static-or-OSPF, and '
-        'any security you want; the questions below cover exactly those.\n\n'
-        'Or just ask a question, like "what is better, OSPF or static '
-        'routing?".';
   }
 
   /// The short Arabic opener answer: honest, in the user's language, without

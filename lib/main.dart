@@ -37,6 +37,7 @@ import 'services/pkt/pkt_export_service.dart';
 import 'services/pkt_build_job_service.dart';
 import 'services/settings_service.dart';
 import 'services/startup_service.dart';
+import 'theme/app_palette.dart';
 import 'theme/app_theme.dart';
 import 'widgets/app_sidebar.dart';
 import 'widgets/startup_banner.dart';
@@ -997,33 +998,34 @@ class _AiPill extends StatelessWidget {
     } catch (_) {
       return const SizedBox.shrink();
     }
-    final mobile = SettingsService.isMobile;
-    final (detail, ok, warn) = mobile
-        ? switch ((settings.privateMode, settings.aiKeyPresent)) {
-            (true, _) => ('local', true, false),
-            (false, true) => ('online', true, false),
-            (false, false) => ('local', true, false),
-          }
-        : switch ((settings.privateMode, settings.aiKeyPresent)) {
-            (true, _) => ('private', false, true),
-            (false, true) => ('on', true, false),
-            (false, false) => ('off', false, true),
-          };
+    final (detail, tone, tooltip) = switch ((
+      settings.privateMode,
+      settings.aiKeyPresent,
+    )) {
+      (true, true) => (
+        'offline (private)',
+        AppTone.info,
+        'Private mode is on — using the offline assistant (your saved API key is paused and never called).',
+      ),
+      (true, false) => (
+        'offline (private)',
+        AppTone.info,
+        'Private mode is on — using the offline assistant only.',
+      ),
+      (false, true) => (
+        'online',
+        AppTone.success,
+        'Online model active (${settings.providerName == 'openai' ? 'OpenAI-compatible' : 'Google Gemini'}) — falls back to offline tools when needed.',
+      ),
+      (false, false) => (
+        'offline',
+        AppTone.neutral,
+        'Offline assistant active — planning, troubleshooting, and .pkt tools run locally. Add an API key in Settings for online model answers.',
+      ),
+    };
     return Tooltip(
-      message: mobile
-          ? settings.aiKeyPresent && !settings.privateMode
-                ? 'Online assistant ready (${settings.providerName == 'openai' ? 'OpenAI-compatible' : 'Google Gemini'}).'
-                : 'Local assistant and offline planner are ready. Add a key for online model answers.'
-          : switch ((settings.privateMode, settings.aiKeyPresent)) {
-              (true, _) => 'Private mode is on - the model is never called',
-              (false, true) =>
-                'AI on - API key active (${settings.providerName == 'openai' ? 'OpenAI-compatible' : 'Google Gemini'})'
-                    '; questions are answered by the model and learned for offline replay',
-              _ =>
-                'AI off - no API key set; the built-in planner answers '
-                    'everything offline',
-            },
-      child: AppStatusPill(label: 'AI', detail: detail, ok: ok, warn: warn),
+      message: tooltip,
+      child: AppStatusPill(label: 'Assistant', detail: detail, tone: tone),
     );
   }
 }

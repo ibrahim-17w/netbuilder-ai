@@ -97,6 +97,7 @@ class AppPageHeader extends StatelessWidget {
   final IconData? icon;
   final List<Widget> actions;
   final Widget? trailing;
+  final bool hideHeadingInAppBar;
 
   const AppPageHeader({
     super.key,
@@ -106,16 +107,24 @@ class AppPageHeader extends StatelessWidget {
     this.icon,
     this.actions = const [],
     this.trailing,
+    this.hideHeadingInAppBar = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final hideHeading =
+        hideHeadingInAppBar && (Scaffold.maybeOf(context)?.hasAppBar ?? false);
+    final hasDescription =
+        description != null && description!.trim().isNotEmpty;
+    if (hideHeading && !hasDescription && actions.isEmpty) {
+      return const SizedBox.shrink();
+    }
     final head = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (eyebrow != null && eyebrow!.trim().isNotEmpty)
+        if (!hideHeading && eyebrow != null && eyebrow!.trim().isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: AppTheme.s6),
             child: Text(
@@ -126,23 +135,26 @@ class AppPageHeader extends StatelessWidget {
               ),
             ),
           ),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            if (icon != null) ...[
-              AppIconBubble(icon: icon!, tone: AppTone.accent, size: 38),
-              const SizedBox(width: AppTheme.s12),
+        if (!hideHeading)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              if (icon != null) ...[
+                AppIconBubble(icon: icon!, tone: AppTone.accent, size: 38),
+                const SizedBox(width: AppTheme.s12),
+              ],
+              Flexible(
+                child: Text(title, style: theme.textTheme.headlineSmall),
+              ),
+              if (trailing != null) ...[
+                const SizedBox(width: AppTheme.s10),
+                trailing!,
+              ],
             ],
-            Flexible(child: Text(title, style: theme.textTheme.headlineSmall)),
-            if (trailing != null) ...[
-              const SizedBox(width: AppTheme.s10),
-              trailing!,
-            ],
-          ],
-        ),
-        if (description != null && description!.trim().isNotEmpty)
+          ),
+        if (hasDescription)
           Padding(
-            padding: const EdgeInsets.only(top: AppTheme.s8),
+            padding: EdgeInsets.only(top: hideHeading ? 0 : AppTheme.s8),
             child: ConstrainedBox(
               constraints: const BoxConstraints(
                 maxWidth: AppTheme.readingMeasure,
@@ -158,6 +170,13 @@ class AppPageHeader extends StatelessWidget {
       ],
     );
     if (actions.isEmpty) return head;
+    if (hideHeading && !hasDescription) {
+      return Wrap(
+        spacing: AppTheme.s8,
+        runSpacing: AppTheme.s8,
+        children: actions,
+      );
+    }
     return LayoutBuilder(
       builder: (context, constraints) {
         // The actions sit beside the title when there is room and below it

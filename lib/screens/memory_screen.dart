@@ -958,6 +958,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
     return AppPage(
       maxWidth: 1000,
       header: AppPageHeader(
+        hideHeadingInAppBar: true,
         eyebrow: 'Learn',
         title: 'Memory and learning',
         description:

@@ -119,6 +119,15 @@ class _BuildWorkspaceScreenState extends State<BuildWorkspaceScreen> {
     );
   }
 
+  String _planningLabel(String rawSource) {
+    final source = rawSource.trim().toLowerCase();
+    return switch (source) {
+      '' || 'local' || 'offline' => 'Planned offline',
+      'imported' => 'Imported from file',
+      _ => 'Planned with AI',
+    };
+  }
+
   Widget _phaseBar() {
     final theme = Theme.of(context);
     return Padding(
@@ -141,7 +150,7 @@ class _BuildWorkspaceScreenState extends State<BuildWorkspaceScreen> {
                   style: theme.textTheme.titleLarge,
                 ),
                 Text(
-                  'Planner: ${_intent.planningSource}',
+                  _planningLabel(_intent.planningSource),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall?.copyWith(
@@ -212,14 +221,14 @@ class _BuildWorkspaceScreenState extends State<BuildWorkspaceScreen> {
       title: errors > 0
           ? 'Requirements or validation block this build'
           : needsDesign
-          ? 'Choose a network design'
+          ? 'Layout not selected yet'
           : 'Ready to build',
       message:
           '${intent.nodes.length} devices, ${intent.links.length} links, '
           'routing ${intent.routing.isEmpty ? 'none' : intent.routing}  ·  '
           '${HumanLanguage.count(errors, 'error')}, '
           '${HumanLanguage.count(warnings, 'warning')}  ·  '
-          'target ${widget.record.target}',
+          'for ${HumanLanguage.targetLabel(widget.record.target)}',
       actions: [
         if (errors > 0)
           TextButton(
@@ -658,10 +667,16 @@ class _ThinkingPanel extends StatelessWidget {
       target: record.target,
       offlineBuild: true,
     );
+    String normQuestion(String value) =>
+        value.trim().replaceAll(RegExp(r'[?.!]+$'), '').toLowerCase();
+    final questionKeys = intent.questions
+        .map(normQuestion)
+        .where((q) => q.isNotEmpty)
+        .toSet();
     final suggestions = PlannerSuggestionsService.forIntent(
       intent,
       target: record.target,
-    );
+    ).where((s) => !questionKeys.contains(normQuestion(s))).toList();
     final errors = _workspaceReadiness(intent, record).blockers.length;
 
     return AppPage(
@@ -726,10 +741,9 @@ class _ThinkingPanel extends StatelessWidget {
           icon: Icons.account_tree_outlined,
           title: 'What I understood',
           actions: [
-            AppTag(
-              label: 'rev ${intent.revision}',
-              tone: AppTone.neutral,
-              mono: true,
+            Tooltip(
+              message: 'Plan revision ${intent.revision}',
+              child: const AppTag(label: 'Current plan', tone: AppTone.neutral),
             ),
           ],
           children: [
@@ -810,7 +824,7 @@ class _ThinkingPanel extends StatelessWidget {
           children: [
             if (issues.isEmpty)
               Text(
-                'Validator: clean - nothing blocking.',
+                'No issues found — ready to build.',
                 style: theme.textTheme.bodyMedium,
               )
             else
@@ -863,15 +877,14 @@ class _ThinkingPanel extends StatelessWidget {
                 ),
             ],
           ),
-        AppBanner(
-          tone: AppTone.info,
-          title: hasChosenDesign
-              ? 'Design selected: ${layoutStyleLabel(_chosenLayoutStyle(intent))}'
-              : 'Choose network design',
-          message: hasChosenDesign
-              ? 'The workspace and Packet Tracer builder use this drawing.'
-              : 'Choose a drawing before opening the build controls.',
-        ),
+        if (hasChosenDesign)
+          AppBanner(
+            tone: AppTone.info,
+            title:
+                'Design selected: ${layoutStyleLabel(_chosenLayoutStyle(intent))}',
+            message:
+                'The workspace and Packet Tracer builder use this drawing.',
+          ),
       ],
     );
   }

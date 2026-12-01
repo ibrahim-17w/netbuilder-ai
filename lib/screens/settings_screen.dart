@@ -468,23 +468,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return AppPage(
       maxWidth: 900,
       header: AppPageHeader(
+        hideHeadingInAppBar: true,
         eyebrow: 'Configure',
         title: 'Settings',
         description:
-            'One place for provider, privacy, Packet Tracer, file, and appearance settings.',
-        actions: [
-          FilledButton.icon(
-            onPressed: _busy ? null : _saveAndTest,
-            icon: _busy
-                ? const SizedBox(
-                    height: 16,
-                    width: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.save_outlined),
-            label: Text(_busy ? 'Testing...' : 'Save + test provider'),
-          ),
-        ],
+            'Switches, style, and theme choices save automatically. Provider '
+            'credentials and text fields use their own Save button.',
       ),
       children: [
         if (_status.trim().isNotEmpty)
@@ -492,12 +481,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             tone: _statusTone,
             icon: _statusTone == AppTone.info ? Icons.sync : null,
             message: _status,
-          ),
-        if (_dirty)
-          AppBanner(
-            tone: AppTone.warning,
-            message:
-                'Unsaved changes - press Save + test provider to store them.',
           ),
         _modelPanel(s),
         _assistantStylePanel(),
@@ -520,7 +503,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return AppSection(
       title: 'Assistant style',
       subtitle:
-          'How the assistant writes. Applies to every new answer, offline or model.',
+          'How the assistant writes. Saves automatically and applies to every new answer.',
       children: [
         AppPanel(
           icon: Icons.format_align_left_outlined,
@@ -596,8 +579,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _modelPanel(SettingsService s) {
     final scheme = Theme.of(context).colorScheme;
+    final hasKey =
+        _key.text.trim().isNotEmpty || _openAiKey.text.trim().isNotEmpty;
     return AppSection(
-      title: 'Model access (BYOK)',
+      title: 'AI provider and API key',
       subtitle: 'Optional. Keys are stored in the OS keychain, never logged.',
       children: [
         AppPanel(
@@ -628,8 +613,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
           title: 'API key',
           subtitle: 'Gemini key · Free keys: aistudio.google.com',
           trailing: AppTag(
-            label: _key.text.trim().isEmpty ? 'offline' : 'key set',
-            tone: _key.text.trim().isEmpty ? AppTone.neutral : AppTone.success,
+            label: !hasKey
+                ? 'offline'
+                : s.privateMode
+                ? 'key saved (paused)'
+                : 'key set',
+            tone: !hasKey
+                ? AppTone.neutral
+                : s.privateMode
+                ? AppTone.warning
+                : AppTone.success,
           ),
           children: [
             TextField(
@@ -869,6 +862,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
               style: Theme.of(
                 context,
               ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+            if (_dirty) ...[
+              const SizedBox(height: AppTheme.s10),
+              const AppBanner(
+                tone: AppTone.warning,
+                message:
+                    'Unsaved provider changes — press Save + test provider to store them.',
+              ),
+            ],
+            const SizedBox(height: AppTheme.s12),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: FilledButton.icon(
+                onPressed: _busy ? null : _saveAndTest,
+                icon: _busy
+                    ? const SizedBox(
+                        height: 16,
+                        width: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.save_outlined),
+                label: Text(_busy ? 'Testing...' : 'Save + test provider'),
+              ),
             ),
           ],
         ),
@@ -1241,7 +1257,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _automationPanel(SettingsService s) {
     return AppSection(
       title: 'Privacy and automation',
-      subtitle: 'What the app may do without being asked.',
+      subtitle:
+          'What the app may do without being asked. Switches save immediately.',
       children: [
         AppPanel(
           icon: Icons.lock_outline,
@@ -1314,7 +1331,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _appearancePanel(SettingsService s) {
     return AppSection(
       title: 'Appearance',
-      subtitle: 'The theme applies everywhere at once.',
+      subtitle: 'Theme changes save and apply immediately.',
       children: [
         AppPanel(
           icon: Icons.palette_outlined,

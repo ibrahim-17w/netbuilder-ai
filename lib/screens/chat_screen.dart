@@ -9138,6 +9138,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final title = ConversationTitles.generate(firstUser.text);
     if (title.trim().isEmpty || title == 'New chat') return;
     await mem.renameConversation(_conversation, title);
+    await _refreshConversations();
   }
 
   Future<String> _runControl(ChatAction action) async {
@@ -9198,7 +9199,7 @@ class _ChatScreenState extends State<ChatScreen> {
   /// Where the conversation list and the inspector are wide enough to be
   /// columns rather than overlays. Named because the back-gesture handling
   /// above has to agree with the layout below.
-  static const double sidebarBreakpoint = 980;
+  static const double sidebarBreakpoint = 1420;
   static const double inspectorBreakpoint = 1240;
 
   Widget _conversationLayout() {
@@ -9612,90 +9613,173 @@ class _ChatScreenState extends State<ChatScreen> {
   ///
   /// This is what makes the chat feel like a chat app rather than one long
   /// scroll: a name, the network it concerns (so the same .pkt never has to be
+  String _activeConversationTitle() {
+    for (final row in _conversations) {
+      if ((row['id'] ?? '').toString() == _conversation) {
+        final rawTitle = (row['title'] ?? '').toString().trim();
+        if (rawTitle.isNotEmpty &&
+            rawTitle.toLowerCase() != 'default' &&
+            !ConversationTitles.isRawId(rawTitle)) {
+          return rawTitle;
+        }
+        break;
+      }
+    }
+    final firstUser = _messages.firstWhere(
+      (m) => m.isUser && m.text.trim().isNotEmpty,
+      orElse: () => const ChatMessage(role: 'user', text: ''),
+    );
+    if (firstUser.text.trim().isNotEmpty) {
+      final derived = ConversationTitles.generate(firstUser.text);
+      if (derived.trim().isNotEmpty && derived != 'New chat') {
+        return derived;
+      }
+    }
+    return ConversationTitles.display(_conversation);
+  }
+
   /// selected twice), a size, and the panels.
   Widget _conversationHeader(bool roomForSidebar) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final buttonStyle = TextButton.styleFrom(
+      visualDensity: VisualDensity.compact,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppTheme.s8,
+        vertical: AppTheme.s6,
+      ),
+      minimumSize: const Size(0, 34),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      foregroundColor: scheme.onSurfaceVariant,
+      textStyle: theme.textTheme.labelMedium,
+    );
+    Widget headerAction({
+      required String tooltip,
+      required Widget icon,
+      required String label,
+      required VoidCallback? onPressed,
+      required bool showLabel,
+      bool selected = false,
+    }) {
+      if (!showLabel) {
+        return IconButton(
+          tooltip: tooltip,
+          visualDensity: VisualDensity.compact,
+          isSelected: selected,
+          icon: icon,
+          onPressed: onPressed,
+        );
+      }
+      return Tooltip(
+        message: tooltip,
+        child: TextButton.icon(
+          onPressed: onPressed,
+          style: selected
+              ? buttonStyle.copyWith(
+                  foregroundColor: WidgetStatePropertyAll(scheme.primary),
+                  backgroundColor: WidgetStatePropertyAll(
+                    scheme.primary.withValues(alpha: 0.10),
+                  ),
+                )
+              : buttonStyle,
+          icon: icon,
+          label: Text(label),
+        ),
+      );
+    }
+
     // THE HEADER IS NOT A TOOLBAR. It exists to say which conversation this
     // is and to open a new one. Everything else that used to live here - the
     // model's status tag, the project chip, the message count, the clear
     // button - is state the user came here to talk, not to read. It is all
     // still reachable (the tools sheet, the sidebar, the inspector), and
     // what is left is the one bar a chat needs.
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
-      child: Row(
-        children: [
-          // The conversation list. On a wide window it collapses to a rail
-          // (and this button brings it back); on a narrow one it slides
-          // over the chat, so this is the only way in.
-          if (!roomForSidebar || !_sidebarOpen)
-            IconButton(
-              tooltip: 'Show the conversation list',
-              visualDensity: VisualDensity.compact,
-              // Not a hamburger: the app bar's drawer button already owns
-              // that icon, and two of them side by side read as one thing.
-              icon: const Icon(Icons.view_sidebar_outlined, size: 18),
-              onPressed: () {
-                _sidebarTouched = true;
-                setState(() => _sidebarOpen = true);
-              },
-            )
-          else
-            Icon(
-              Icons.forum_outlined,
-              size: 15,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          const SizedBox(width: AppTheme.s8),
-          Flexible(
-            child: Text(
-              ConversationTitles.display(_conversation),
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.titleSmall,
-            ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final showLabels = constraints.maxWidth >= 560;
+        return Container(
+          width: double.infinity,
+          padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+          child: Row(
+            children: [
+              // The conversation list. On a wide window it collapses to a rail
+              // (and this button brings it back); on a narrow one it slides
+              // over the chat, so this is the only way in.
+              if (!roomForSidebar || !_sidebarOpen)
+                headerAction(
+                  tooltip: 'Show the conversation list',
+                  icon: const Icon(Icons.view_sidebar_outlined, size: 18),
+                  label: 'Chats',
+                  showLabel: showLabels,
+                  onPressed: () {
+                    _sidebarTouched = true;
+                    setState(() => _sidebarOpen = true);
+                  },
+                )
+              else
+                Icon(
+                  Icons.forum_outlined,
+                  size: 15,
+                  color: scheme.onSurfaceVariant,
+                ),
+              const SizedBox(width: AppTheme.s8),
+              Flexible(
+                child: Text(
+                  _activeConversationTitle(),
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall,
+                ),
+              ),
+              const Spacer(),
+              // The optional network panel: real topology, addressing and
+              // validator findings for the plan on the table. A panel toggle is
+              // the one non-essential control worth a permanent place - the
+              // panel is the app's second surface, not a detail.
+              headerAction(
+                tooltip: _inspectorOpen
+                    ? 'Hide the network inspector'
+                    : 'Show the network inspector',
+                icon: Icon(
+                  _inspectorOpen ? Icons.lan : Icons.lan_outlined,
+                  size: 18,
+                ),
+                label: 'Inspector',
+                selected: _inspectorOpen,
+                showLabel: showLabels,
+                onPressed: () =>
+                    setState(() => _inspectorOpen = !_inspectorOpen),
+              ),
+              headerAction(
+                tooltip: 'Search in this conversation',
+                icon: const Icon(Icons.search, size: 18),
+                label: 'Find',
+                showLabel: showLabels,
+                onPressed: _openSearch,
+              ),
+              headerAction(
+                tooltip: 'Export all chats for training',
+                icon: _exportingChats
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.download_outlined, size: 18),
+                label: 'Export',
+                showLabel: showLabels,
+                onPressed: _exportingChats ? null : _exportAllChatsForTraining,
+              ),
+              headerAction(
+                tooltip: 'New chat',
+                icon: const Icon(Icons.add_comment_outlined, size: 18),
+                label: 'New chat',
+                showLabel: showLabels,
+                onPressed: _busy ? null : _startNewChat,
+              ),
+            ],
           ),
-          const Spacer(),
-          // The optional network panel: real topology, addressing and
-          // validator findings for the plan on the table. A panel toggle is
-          // the one non-essential control worth a permanent place - the
-          // panel is the app's second surface, not a detail.
-          IconButton(
-            tooltip: _inspectorOpen
-                ? 'Hide the network inspector'
-                : 'Show the network inspector',
-            visualDensity: VisualDensity.compact,
-            isSelected: _inspectorOpen,
-            icon: const Icon(Icons.lan_outlined, size: 18),
-            selectedIcon: const Icon(Icons.lan, size: 18),
-            onPressed: () => setState(() => _inspectorOpen = !_inspectorOpen),
-          ),
-          IconButton(
-            tooltip: 'Search in this conversation',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.search, size: 18),
-            onPressed: _openSearch,
-          ),
-          IconButton(
-            tooltip: 'Export all chats for training',
-            visualDensity: VisualDensity.compact,
-            icon: _exportingChats
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.download_outlined, size: 18),
-            onPressed: _exportingChats ? null : _exportAllChatsForTraining,
-          ),
-          IconButton(
-            tooltip: 'New chat',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.add_comment_outlined, size: 18),
-            onPressed: _busy ? null : _startNewChat,
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -10765,11 +10849,14 @@ class _ChatScreenState extends State<ChatScreen> {
       padding: const EdgeInsets.only(top: AppTheme.s4),
       child: Row(
         children: [
-          IconButton(
-            tooltip: 'Copy message',
-            visualDensity: VisualDensity.compact,
-            onPressed: () => _copyMessage(message.text),
-            icon: Icon(Icons.copy_all_outlined, size: 16, color: muted),
+          Tooltip(
+            message: 'Copy message',
+            child: TextButton.icon(
+              style: style,
+              onPressed: () => _copyMessage(message.text),
+              icon: Icon(Icons.copy_all_outlined, size: 14, color: muted),
+              label: const Text('Copy'),
+            ),
           ),
           if (isUser)
             TextButton.icon(
@@ -12823,7 +12910,7 @@ class _ChatScreenState extends State<ChatScreen> {
           HumanLanguage.count(entry.value, entry.key),
     ];
     if (parts.isEmpty) return '';
-    return 'Following: ${parts.join(' · ')}';
+    return 'Current lab: ${parts.join(' · ')}';
   }
 
   Widget _composer() {

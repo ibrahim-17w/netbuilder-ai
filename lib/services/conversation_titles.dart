@@ -20,7 +20,9 @@ class ConversationTitles {
   /// The name a person should see for [title].
   static String display(String title) {
     final t = title.trim();
-    if (t.isEmpty || _rawId.hasMatch(t)) return 'New conversation';
+    if (t.isEmpty || t.toLowerCase() == 'default' || _rawId.hasMatch(t)) {
+      return 'New conversation';
+    }
     return t;
   }
 

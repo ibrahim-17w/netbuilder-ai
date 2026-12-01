@@ -570,6 +570,7 @@ class _PktFilesScreenState extends State<PktFilesScreen> {
     return AppPage(
       maxWidth: 980,
       header: AppPageHeader(
+        hideHeadingInAppBar: true,
         eyebrow: 'Inspect',
         title: 'Packet Tracer files',
         description:

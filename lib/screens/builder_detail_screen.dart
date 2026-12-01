@@ -2311,10 +2311,9 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
         eyebrow: 'Build',
         title: widget.record.projectName,
         trailing: AppTag(
-          label: widget.record.target,
+          label: HumanLanguage.targetLabel(widget.record.target),
           tone: AppTone.info,
           icon: Icons.place_outlined,
-          mono: true,
         ),
         description: widget.record.instruction,
         actions: [
@@ -2357,7 +2356,7 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
           const AppBanner(
             tone: AppTone.success,
             icon: Icons.verified_outlined,
-            message: 'Validator: clean.',
+            message: 'No plan issues found.',
           )
         else
           AppPanel(

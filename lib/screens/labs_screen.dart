@@ -277,6 +277,7 @@ class _LabsScreenState extends State<LabsScreen> {
     return AppPage(
       maxWidth: 1050,
       header: AppPageHeader(
+        hideHeadingInAppBar: true,
         eyebrow: _t('Practice', 'التدريب'),
         title: _t(
           'Labs and graded challenges',

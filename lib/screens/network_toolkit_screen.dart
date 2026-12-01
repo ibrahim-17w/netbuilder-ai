@@ -1311,8 +1311,8 @@ class _AddressingToolState extends State<_AddressingTool> {
           const SizedBox(height: AppTheme.s12),
           _Result(
             title: issues.isEmpty
-                ? 'Validator: clean'
-                : 'Validator: ${HumanLanguage.count(issues.length, 'finding')}',
+                ? 'No issues found'
+                : '${HumanLanguage.count(issues.length, 'issue')} found',
             body: [
               for (final issue in issues)
                 HumanLanguage.finding(issue.severity, issue.message),

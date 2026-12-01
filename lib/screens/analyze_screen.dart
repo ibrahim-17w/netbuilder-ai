@@ -415,6 +415,7 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
             maxWidth: 1080,
             children: [
               AppPageHeader(
+                hideHeadingInAppBar: true,
                 eyebrow: 'Inspect',
                 title: 'Analyze and fix',
                 description:
@@ -424,16 +425,22 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
                     'indicators. Connectivity is tested with real Packet '
                     'Tracer pings from endpoint command prompts.',
               ),
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: OutlinedButton.icon(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const NetworkEvidenceReviewScreen(),
+              Padding(
+                padding: const EdgeInsets.only(
+                  top: AppTheme.s12,
+                  bottom: AppTheme.s16,
+                ),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const NetworkEvidenceReviewScreen(),
+                      ),
                     ),
+                    icon: const Icon(Icons.description_outlined),
+                    label: const Text('Review configuration or command output'),
                   ),
-                  icon: const Icon(Icons.description_outlined),
-                  label: const Text('Review configuration or command output'),
                 ),
               ),
               // A screen reader has to be told when a multi-minute analysis
@@ -461,7 +468,7 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
               if (_planIssues.isNotEmpty)
                 AppSection(
                   title: 'Current plan checks',
-                  subtitle: 'What the validator says about the open plan.',
+                  subtitle: 'Automatic checks on the open plan.',
                   children: [
                     for (final issue in _planIssues)
                       AppBanner(

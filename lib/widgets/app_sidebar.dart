@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app/destinations.dart';
 import '../services/engine_status.dart';
+import '../services/human_language.dart';
 import '../services/settings_service.dart';
 import '../theme/app_kit.dart';
 import '../theme/app_palette.dart';
@@ -65,9 +66,9 @@ class AppSidebar extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(
                 AppTheme.s16,
-                AppTheme.s16,
                 AppTheme.s12,
                 AppTheme.s12,
+                AppTheme.s8,
               ),
               child: const AppBrandMark(showWordmark: true),
             ),
@@ -75,23 +76,23 @@ class AppSidebar extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: AppTheme.s12),
               child: _HubButton(onTap: onHub),
             ),
-            const SizedBox(height: AppTheme.s10),
+            const SizedBox(height: AppTheme.s6),
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(
                   AppTheme.s10,
                   0,
                   AppTheme.s10,
-                  AppTheme.s10,
+                  AppTheme.s8,
                 ),
                 children: [
                   for (final (label, destinations) in groups) ...[
                     Padding(
                       padding: const EdgeInsets.fromLTRB(
                         AppTheme.s8,
-                        AppTheme.s12,
                         AppTheme.s8,
-                        AppTheme.s4,
+                        AppTheme.s8,
+                        AppTheme.s2,
                       ),
                       child: Text(
                         label.toUpperCase(),
@@ -118,7 +119,7 @@ class AppSidebar extends StatelessWidget {
             ),
             const Divider(height: 1),
             Padding(
-              padding: const EdgeInsets.all(AppTheme.s12),
+              padding: const EdgeInsets.all(AppTheme.s10),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -128,7 +129,7 @@ class AppSidebar extends StatelessWidget {
                     target: planTarget,
                     onOpen: onOpenWorkspace,
                   ),
-                  const SizedBox(height: AppTheme.s10),
+                  const SizedBox(height: AppTheme.s6),
                   Row(
                     children: [
                       Expanded(
@@ -245,7 +246,7 @@ class _SidebarTile extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: AppTheme.s10,
-              vertical: AppTheme.s8,
+              vertical: AppTheme.s6,
             ),
             child: Row(
               children: [
@@ -299,73 +300,69 @@ class _PlanCard extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final hasPlan = project.trim().isNotEmpty;
-    return Container(
-      padding: const EdgeInsets.all(AppTheme.s10),
-      decoration: BoxDecoration(
+    final cleanSummary = summary.trim();
+    final targetName = target.trim().isEmpty
+        ? ''
+        : HumanLanguage.targetLabel(target);
+    final tooltipText = hasPlan
+        ? [
+            project,
+            if (cleanSummary.isNotEmpty) cleanSummary,
+            if (targetName.isNotEmpty) 'for $targetName',
+          ].join(' · ')
+        : 'Describe a network in chat to open a plan.';
+    final labelText = hasPlan
+        ? (cleanSummary.isEmpty ? project : '$project · $cleanSummary')
+        : 'No open plan';
+    return Tooltip(
+      message: tooltipText,
+      child: Material(
         color: hasPlan
             ? AppPalette.tone(scheme, AppTone.accent).fill
             : AppPalette.panelAlt(scheme),
         borderRadius: BorderRadius.circular(AppTheme.rMd),
-        border: Border.all(
-          color: hasPlan
-              ? AppPalette.tone(scheme, AppTone.accent).border
-              : AppPalette.hairline(scheme),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(
-                hasPlan ? Icons.account_tree_outlined : Icons.inbox_outlined,
-                size: 14,
-                color: hasPlan ? scheme.primary : scheme.onSurfaceVariant,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppTheme.rMd),
+          onTap: hasPlan ? onOpen : null,
+          child: Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppTheme.s10,
+              vertical: AppTheme.s8,
+            ),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppTheme.rMd),
+              border: Border.all(
+                color: hasPlan
+                    ? AppPalette.tone(scheme, AppTone.accent).border
+                    : AppPalette.hairline(scheme),
               ),
-              const SizedBox(width: AppTheme.s6),
-              Expanded(
-                child: Text(
-                  hasPlan ? project : 'No open plan',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    color: hasPlan ? scheme.primary : scheme.onSurfaceVariant,
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  hasPlan ? Icons.account_tree_outlined : Icons.inbox_outlined,
+                  size: 15,
+                  color: hasPlan ? scheme.primary : scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: AppTheme.s6),
+                Expanded(
+                  child: Text(
+                    labelText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: hasPlan ? scheme.primary : scheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: AppTheme.s4),
-          Text(
-            hasPlan
-                ? [
-                    summary,
-                    if (target.trim().isNotEmpty) target,
-                  ].where((s) => s.trim().isNotEmpty).join(' - ')
-                : 'Describe a network in the chat and it appears here.',
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: scheme.onSurfaceVariant,
+                if (hasPlan && onOpen != null) ...[
+                  const SizedBox(width: AppTheme.s4),
+                  Icon(Icons.chevron_right, size: 16, color: scheme.primary),
+                ],
+              ],
             ),
           ),
-          if (hasPlan && onOpen != null) ...[
-            const SizedBox(height: AppTheme.s8),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.tonalIcon(
-                onPressed: onOpen,
-                icon: const Icon(Icons.play_arrow_rounded, size: 16),
-                label: const Text('Open workspace'),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(0, 34),
-                  padding: const EdgeInsets.symmetric(horizontal: AppTheme.s10),
-                  textStyle: theme.textTheme.labelMedium,
-                ),
-              ),
-            ),
-          ],
-        ],
+        ),
       ),
     );
   }

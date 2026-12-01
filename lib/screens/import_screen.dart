@@ -372,11 +372,12 @@ class _ImportScreenState extends State<ImportScreen> {
           Padding(
             padding: EdgeInsets.fromLTRB(
               AppTheme.gutter(context),
-              AppTheme.s20,
+              AppTheme.s12,
               AppTheme.gutter(context),
               AppTheme.s12,
             ),
             child: AppPageHeader(
+              hideHeadingInAppBar: true,
               eyebrow: 'Inspect',
               title: 'Open & inspect .pkt',
               description: mobile

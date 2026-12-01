@@ -47,7 +47,7 @@ class ConversationSidebar extends StatefulWidget {
     this.project = '',
   });
 
-  static const double width = 268;
+  static const double width = 308;
 
   @override
   State<ConversationSidebar> createState() => _ConversationSidebarState();
