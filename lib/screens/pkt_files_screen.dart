@@ -571,12 +571,12 @@ class _PktFilesScreenState extends State<PktFilesScreen> {
       maxWidth: 980,
       header: AppPageHeader(
         hideHeadingInAppBar: true,
-        eyebrow: 'Inspect',
+        eyebrow: 'Desktop Engine & Packet Tracer',
         title: 'Packet Tracer files',
         description:
-            'Inspect, open, verify, back up and report on .pkt saves. The '
-            'sidecar owns every backup; nothing rewrites a file in place '
-            'without a recoverable copy.',
+            'Drives the desktop engine and Packet Tracer window to open, '
+            'back up, and save verified .pkt files. For offline inspection, '
+            'diffing, or grading without Packet Tracer, use Open & inspect .pkt.',
         actions: [
           OutlinedButton.icon(
             onPressed: _busy ? null : _pickPkt,

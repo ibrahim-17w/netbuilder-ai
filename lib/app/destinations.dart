@@ -48,12 +48,14 @@ enum AppDestination {
     AppDestination.history =>
       'Every network this app has built, with its outcome',
     AppDestination.execution => 'Edit, rebuild, and verify the open network',
-    AppDestination.analyze => 'Audit a live lab and apply approved fixes',
+    AppDestination.analyze =>
+      'Live Packet Tracer audit, read-only IOS review, and approved fixes',
     AppDestination.memory =>
       'Corrections, learned rules and the failure journal',
-    AppDestination.files => 'Open, verify, back up and report on .pkt saves',
+    AppDestination.files =>
+      'Desktop engine: open, back up, and save .pkt files in Packet Tracer',
     AppDestination.importPkts =>
-      'Audit, diff and grade any saved .pkt - no Packet Tracer',
+      'Offline .pkt audit, diff, and grading (no Packet Tracer needed)',
     AppDestination.labs =>
       'Practice routing, services, VLANs, and security with scored goals',
     AppDestination.settings =>

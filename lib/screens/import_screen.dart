@@ -378,11 +378,11 @@ class _ImportScreenState extends State<ImportScreen> {
             ),
             child: AppPageHeader(
               hideHeadingInAppBar: true,
-              eyebrow: 'Inspect',
+              eyebrow: 'Offline (No Packet Tracer Needed)',
               title: 'Open & inspect .pkt',
               description: mobile
-                  ? 'Read a Packet Tracer save on this device and open its recognized topology as an editable plan.'
-                  : 'Inspect and compare saved .pkt files. When useful, convert recognized topology into a separate editable plan.',
+                  ? 'Runs 100% offline on this device to inspect a .pkt save and open its recognized topology as an editable plan.'
+                  : 'Runs 100% offline on desktop or phone to audit, diff, grade, or import any .pkt save without opening Packet Tracer. For live Packet Tracer window actions, use Packet Tracer files or Analyze and fix.',
             ),
           ),
           TabBar(

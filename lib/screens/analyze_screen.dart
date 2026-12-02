@@ -416,14 +416,15 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
             children: [
               AppPageHeader(
                 hideHeadingInAppBar: true,
-                eyebrow: 'Inspect',
+                eyebrow: 'Live Audit & IOS Review',
                 title: 'Analyze and fix',
                 description:
-                    'Analyze is read-only. It reads the live Packet Tracer '
+                    'Analyze is read-only. It reads live Packet Tracer '
                     'devices, interfaces, routing state, PC/server '
                     'addressing, server service panels, and red link '
-                    'indicators. Connectivity is tested with real Packet '
-                    'Tracer pings from endpoint command prompts.',
+                    'indicators, or reviews pasted IOS command output with '
+                    'explicit approval before any fix. For offline .pkt file '
+                    'audits/diffs without Packet Tracer, use Open & inspect .pkt.',
               ),
               Padding(
                 padding: const EdgeInsets.only(
