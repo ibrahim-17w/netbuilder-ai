@@ -176,21 +176,23 @@ layer. `test/senior_networking_battery_test.dart` is the depth contract,
 | --- | --- |
 | App shell, routing, startup | `lib/main.dart`, `lib/services/startup_service.dart` |
 | Plans and validation | `lib/models/network_intent.dart`, `lib/services/validator_service.dart` |
-| Chat and context | `lib/screens/chat_screen.dart`, `lib/services/chat_service.dart`, `lib/services/context_budget.dart` |
+| Chat and context | `lib/screens/chat_screen.dart`, `lib/widgets/chat_action_card.dart`, `lib/widgets/chat_context_report.dart`, `lib/services/chat_service.dart`, `lib/services/context_budget.dart` |
 | Provider transport | `lib/services/ai_provider.dart`, `lib/services/provider_chat_service.dart` |
 | Engine model calls | `sidecar/model_gateway.py` (in-process Respan Gateway), `sidecar/pt_autopilot.py` (`_llm_request`) |
 | Offline networking expertise | `lib/services/networking_intellect.dart` + `networking_language`, `networking_catalog`, `networking_facts`, `diagnostic_playbooks`, `networking_triage`, `networking_consultant`, `phrase_match` |
 | Local memory | `lib/services/memory_service.dart` |
 | Training export | `lib/services/chat_export_service.dart` |
 | On-device `.pkt` | `lib/services/pkt/` (codec, template library, builder, `pkt_capture_analysis`), `sidecar/pkt_template_build.py` |
-| Python engine | `sidecar/pt_autopilot.py` (HTTP routes, planner, executor, automation) |
+| Python engine | `sidecar/pt_autopilot.py` (HTTP routes, planner, executor, automation), `sidecar/pkt_network_audit.py` (offline `.pkt` audit) |
 | Packaging and CI | `packaging/`, `.github/workflows/ci.yml` |
 
 `chat_screen.dart` and `pt_autopilot.py` are still large. The decomposition
-direction is leaf-first: chat has already moved its composer, typing bubble
-and jump-to-latest pill into `lib/widgets/`. The intended sidecar split is
-`routes/`, `planner/`, `executor/`, `catalog/`, `llm/` and `pkt/`, one
-extraction at a time, without changing the CLI or process behavior.
+direction is leaf-first: chat has already moved its composer, typing bubble,
+jump-to-latest pill, action card, and context report into `lib/widgets/`, and
+the sidecar has extracted offline `.pkt` network auditing into
+`sidecar/pkt_network_audit.py`. The remaining sidecar split covers `routes/`,
+`planner/`, `executor/`, `catalog/`, `llm/` and `pkt/`, one extraction at a
+time, without changing the CLI or process behavior.
 
 ## Tests
 
