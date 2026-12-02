@@ -162,7 +162,13 @@ class _PktBuildHistoryPanelState extends State<PktBuildHistoryPanel> {
             ],
           ),
           const SizedBox(height: 6),
-          PktVerificationStatus(verification: entry.verification),
+          PktVerificationStatus(
+            verification: entry.verification,
+            exportStatus: entry.exportStatus,
+            missingDevices: entry.missingDevices,
+            missingLinks: entry.missingLinks,
+            diskVerified: entry.diskVerified,
+          ),
           if ((entry.planJson.isNotEmpty && widget.onOpenPlan != null) ||
               exists)
             Align(

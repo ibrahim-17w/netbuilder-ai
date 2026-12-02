@@ -617,7 +617,8 @@ class BuildPreflight {
       if (entry is Map) {
         out.add(
           '${entry['device'] ?? '?'}: '
-          '${entry['requested'] ?? '?'} -> ${entry['used'] ?? '?'}',
+          '${entry['requested'] ?? '?'} -> '
+          '${entry['used'] ?? entry['assigned'] ?? '?'}',
         );
       } else if ('$entry'.trim().isNotEmpty) {
         out.add('$entry'.trim());

@@ -2754,6 +2754,12 @@ class PktEngineBuild {
   final int linkCount;
   final int plannedDevices;
   final int plannedLinks;
+  final String status;
+  final bool complete;
+  final List<Map<String, dynamic>> missingDevices;
+  final List<Map<String, dynamic>> missingLinks;
+  final List<Map<String, dynamic>> modelSubstitutions;
+  final List<Map<String, dynamic>> interfaceRemappings;
   final Map<String, dynamic> layout;
 
   const PktEngineBuild({
@@ -2768,6 +2774,12 @@ class PktEngineBuild {
     required this.linkCount,
     required this.plannedDevices,
     required this.plannedLinks,
+    this.status = 'VALID',
+    this.complete = true,
+    this.missingDevices = const [],
+    this.missingLinks = const [],
+    this.modelSubstitutions = const [],
+    this.interfaceRemappings = const [],
     required this.layout,
   });
 }
@@ -2830,6 +2842,10 @@ Future<PktEngineBuild> buildPkt({
   final usedPorts = <(String, String)>{};
   final deviceBlocks = <String>[];
   final deviceReport = <Map<String, dynamic>>[];
+  final missingDevices = <Map<String, dynamic>>[];
+  final missingLinks = <Map<String, dynamic>>[];
+  final modelSubstitutions = <Map<String, dynamic>>[];
+  final interfaceRemappings = <Map<String, dynamic>>[];
   final variantsUsed = <String, PktTemplateDevice>{};
 
   // Every device's canvas spot. The drawing the app was shown wins spot for
@@ -2873,6 +2889,7 @@ Future<PktEngineBuild> buildPkt({
     final name = '${node['name'] ?? ''}';
     final nodeType = '${node['type'] ?? ''}'.trim().toLowerCase();
     var deviceReportServices = <String, dynamic>{};
+    final requestedModel = '${node['model'] ?? ''}'.trim();
     final (selected, notes) = await selectVariant(
       library,
       {
@@ -2890,7 +2907,31 @@ Future<PktEngineBuild> buildPkt({
       allowModuleFallback: importedPlan,
     );
     warnings.addAll(notes);
-    if (selected == null) continue;
+    if (selected == null) {
+      missingDevices.add({
+        'name': name,
+        'type': nodeType,
+        'requestedModel': requestedModel,
+        'reason': notes.firstWhere(
+          (note) => note.startsWith(name),
+          orElse: () =>
+              '$name: no ${nodeType.isEmpty ? 'device' : nodeType} template is available',
+        ),
+      });
+      continue;
+    }
+    if (requestedModel.isNotEmpty &&
+        ptIdentity(requestedModel) != ptIdentity(selected.model)) {
+      modelSubstitutions.add({
+        'device': name,
+        'requested': requestedModel,
+        'used': selected.model,
+        'reason': notes.firstWhere(
+          (note) => note.contains('instead of'),
+          orElse: () => '',
+        ),
+      });
+    }
     // Name the CHOSEN model's cableable ports only now it has won - see
     // [PktTemplateDevice.withNamedPorts]. Judging the whole library by named
     // ports changes which model is picked.
@@ -3066,6 +3107,14 @@ Future<PktEngineBuild> buildPkt({
     // save left nameless, which is [PktTemplateDevice.withNamedPorts].
     // Clocking: a serial DCE end needs the flag set on the port itself.
     planPorts.forEach((spec, port) {
+      if (normalizePortName(spec) != normalizePortName(port.name)) {
+        interfaceRemappings.add({
+          'device': name,
+          'requested': spec,
+          'used': port.name,
+          'assigned': port.name,
+        });
+      }
       final clock = _clockRateFor(configLines, port.name);
       if (clock.isNotEmpty) {
         dcePorts[(name, port.name)] = clock;
@@ -3270,6 +3319,20 @@ Future<PktEngineBuild> buildPkt({
         }
       }
     }
+    final warningsBefore = warnings.length;
+    void recordMissingLink(String fallbackReason) {
+      missingLinks.add({
+        'a': '${link['a'] ?? ''}',
+        'aIf': '${link['aIf'] ?? ''}',
+        'b': '${link['b'] ?? ''}',
+        'bIf': '${link['bIf'] ?? ''}',
+        'cable': '${link['cable'] ?? ''}',
+        'reason': warnings.length > warningsBefore
+            ? warnings.last
+            : fallbackReason,
+      });
+    }
+
     final requestedCable = '${link['cable'] ?? 'copper'}';
     final (template, note) = _pickLinkTemplate(library, requestedCable);
     if (template == null) {
@@ -3283,6 +3346,7 @@ Future<PktEngineBuild> buildPkt({
         'link ${link['a'] ?? ''}-${link['b'] ?? ''}: '
         '${note.isEmpty ? 'the library has no copper cable template' : note}',
       );
+      recordMissingLink('no cable template');
       continue;
     }
     String templateBlock;
@@ -3290,6 +3354,7 @@ Future<PktEngineBuild> buildPkt({
       templateBlock = await library.blockFor(template.file);
     } on PktBuildFailure catch (e) {
       warnings.add('link ${link['a'] ?? ''}-${link['b'] ?? ''}: ${e.message}');
+      recordMissingLink(e.message);
       continue;
     }
     final block = _buildLink(
@@ -3303,7 +3368,10 @@ Future<PktEngineBuild> buildPkt({
       usedPorts: usedPorts,
       variants: variantsUsed,
     );
-    if (block == null) continue;
+    if (block == null) {
+      recordMissingLink('link could not be built');
+      continue;
+    }
     // The link's own port claims (resolved or spare-remapped) count toward
     // the used set, so a later link cannot take them.
     for (final side in ['a', 'b']) {
@@ -3393,6 +3461,15 @@ Future<PktEngineBuild> buildPkt({
   }
 
   _validate(xmlText, refs);
+  final dedupedWarnings = _dedupe(warnings);
+  final status = nodes.isEmpty
+      ? 'INVALID'
+      : (missingDevices.isNotEmpty || missingLinks.isNotEmpty)
+      ? 'EXPORT_INCOMPLETE'
+      : dedupedWarnings.isNotEmpty
+      ? 'VALID_WITH_WARNINGS'
+      : 'VALID';
+  final complete = status == 'VALID' || status == 'VALID_WITH_WARNINGS';
   return PktEngineBuild(
     xml: xmlText,
     version: version.isNotEmpty ? version : library.version,
@@ -3400,11 +3477,17 @@ Future<PktEngineBuild> buildPkt({
     refIds: refs,
     devices: deviceReport,
     links: linkReport,
-    warnings: _dedupe(warnings),
+    warnings: dedupedWarnings,
     deviceCount: deviceBlocks.length,
     linkCount: linkBlocks.length,
     plannedDevices: nodes.length,
     plannedLinks: sections.links.length,
+    status: status,
+    complete: complete,
+    missingDevices: missingDevices,
+    missingLinks: missingLinks,
+    modelSubstitutions: modelSubstitutions,
+    interfaceRemappings: interfaceRemappings,
     layout: layoutUsed,
   );
 }

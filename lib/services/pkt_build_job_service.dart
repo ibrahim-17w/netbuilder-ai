@@ -38,6 +38,12 @@ class PktBuildJobEntry {
   final String artifactHash;
   final CoverageReport? coverage;
   final PktVerificationSummary? verification;
+  final String exportStatus;
+  final int plannedDevices;
+  final int plannedLinks;
+  final List<String> missingDevices;
+  final List<String> missingLinks;
+  final bool? diskVerified;
 
   const PktBuildJobEntry({
     required this.id,
@@ -59,6 +65,12 @@ class PktBuildJobEntry {
     this.artifactHash = '',
     this.coverage,
     this.verification,
+    this.exportStatus = '',
+    this.plannedDevices = 0,
+    this.plannedLinks = 0,
+    this.missingDevices = const [],
+    this.missingLinks = const [],
+    this.diskVerified,
   });
 
   PktBuildJobEntry copyWith({
@@ -78,6 +90,12 @@ class PktBuildJobEntry {
     String? artifactHash,
     CoverageReport? coverage,
     PktVerificationSummary? verification,
+    String? exportStatus,
+    int? plannedDevices,
+    int? plannedLinks,
+    List<String>? missingDevices,
+    List<String>? missingLinks,
+    bool? diskVerified,
   }) => PktBuildJobEntry(
     id: id,
     project: project,
@@ -98,6 +116,12 @@ class PktBuildJobEntry {
     artifactHash: artifactHash ?? this.artifactHash,
     coverage: coverage ?? this.coverage,
     verification: verification ?? this.verification,
+    exportStatus: exportStatus ?? this.exportStatus,
+    plannedDevices: plannedDevices ?? this.plannedDevices,
+    plannedLinks: plannedLinks ?? this.plannedLinks,
+    missingDevices: missingDevices ?? this.missingDevices,
+    missingLinks: missingLinks ?? this.missingLinks,
+    diskVerified: diskVerified ?? this.diskVerified,
   );
 
   Map<String, dynamic> toJson() => {
@@ -119,6 +143,13 @@ class PktBuildJobEntry {
     if (actionIdentity != null) 'actionIdentity': actionIdentity!.toJson(),
     if (artifactHash.isNotEmpty) 'artifactHash': artifactHash,
     if (coverage != null) 'coverage': coverage!.toJson(),
+    if (verification != null) 'verification': verification!.toJson(),
+    if (exportStatus.isNotEmpty) 'exportStatus': exportStatus,
+    if (plannedDevices > 0) 'plannedDevices': plannedDevices,
+    if (plannedLinks > 0) 'plannedLinks': plannedLinks,
+    if (missingDevices.isNotEmpty) 'missingDevices': missingDevices,
+    if (missingLinks.isNotEmpty) 'missingLinks': missingLinks,
+    if (diskVerified != null) 'diskVerified': diskVerified,
   };
 
   factory PktBuildJobEntry.fromJson(Map<String, dynamic> json) {
@@ -150,6 +181,17 @@ class PktBuildJobEntry {
           ? json['artifactHash'] as String
           : '',
       coverage: _readCoverage(json['coverage']),
+      verification: _readVerification(json['verification']),
+      exportStatus: json['exportStatus'] is String
+          ? json['exportStatus'] as String
+          : '',
+      plannedDevices: (json['plannedDevices'] as num?)?.toInt() ?? 0,
+      plannedLinks: (json['plannedLinks'] as num?)?.toInt() ?? 0,
+      missingDevices: _readStringList(json['missingDevices']),
+      missingLinks: _readStringList(json['missingLinks']),
+      diskVerified: json['diskVerified'] is bool
+          ? json['diskVerified'] as bool
+          : null,
     );
   }
 
@@ -169,6 +211,23 @@ class PktBuildJobEntry {
     } catch (_) {
       return null;
     }
+  }
+
+  static PktVerificationSummary? _readVerification(Object? value) {
+    if (value is! Map) return null;
+    try {
+      return PktVerificationSummary.fromJson(Map<String, dynamic>.from(value));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static List<String> _readStringList(Object? value) {
+    if (value is! List) return const [];
+    return [
+      for (final item in value)
+        if ('$item'.trim().isNotEmpty) '$item'.trim(),
+    ];
   }
 
   /// Old JSON lacking an identity/hash remains history, never current proof.
@@ -262,6 +321,15 @@ class PktBuildJobService extends ChangeNotifier {
   /// the Packet Tracer observations. Nothing here is inferred; an unchecked
   /// column stays notChecked.
   PktVerificationSummary? get currentVerification => _verification;
+
+  PktBuildJobEntry? get currentEntry {
+    final id = _currentJobId;
+    if (id == null) return null;
+    for (final entry in _history) {
+      if (entry.id == id) return entry;
+    }
+    return null;
+  }
 
   Future<OnDeviceBuild?> Function(
     void Function(String stage, double? progress) report,
@@ -694,6 +762,7 @@ class PktBuildJobService extends ChangeNotifier {
     String artifactHash = '',
     CoverageReport? coverage,
     Map<String, dynamic>? audit,
+    Map<String, dynamic>? report,
     String? expectedJobId,
   }) {
     if (filePath.trim().isEmpty) return;
@@ -709,6 +778,7 @@ class PktBuildJobService extends ChangeNotifier {
             audit: audit,
           )
         : null;
+    final parsed = _extractIntegrity(report ?? const <String, dynamic>{});
     final entry = PktBuildJobEntry(
       id: expectedJobId ?? DateTime.now().microsecondsSinceEpoch.toString(),
       project: project.trim().isEmpty ? 'Network design' : project.trim(),
@@ -734,6 +804,12 @@ class PktBuildJobService extends ChangeNotifier {
               currentArtifactHash: artifactHash,
             ),
       verification: verification,
+      exportStatus: parsed.exportStatus,
+      plannedDevices: parsed.plannedDevices,
+      plannedLinks: parsed.plannedLinks,
+      missingDevices: parsed.missingDevices,
+      missingLinks: parsed.missingLinks,
+      diskVerified: parsed.diskVerified,
       dismissed: true,
     );
     if (entry.id == _latestRunId) _verification = verification;
@@ -850,6 +926,7 @@ class PktBuildJobService extends ChangeNotifier {
     final id = _currentJobId;
     if (id == null) return;
     final report = _result?.report ?? const <String, dynamic>{};
+    final parsed = _extractIntegrity(report);
     _updateCurrent(
       PktBuildJobEntry(
         id: id,
@@ -870,7 +947,53 @@ class PktBuildJobService extends ChangeNotifier {
         artifactHash: _artifactHash,
         coverage: _coverage,
         verification: _verification,
+        exportStatus: parsed.exportStatus,
+        plannedDevices: parsed.plannedDevices,
+        plannedLinks: parsed.plannedLinks,
+        missingDevices: parsed.missingDevices,
+        missingLinks: parsed.missingLinks,
+        diskVerified: parsed.diskVerified,
       ),
+    );
+  }
+
+  static ({
+    String exportStatus,
+    int plannedDevices,
+    int plannedLinks,
+    List<String> missingDevices,
+    List<String> missingLinks,
+    bool? diskVerified,
+  })
+  _extractIntegrity(Map<String, dynamic> report) {
+    final exportStatus = '${report['status'] ?? ''}'.trim().toUpperCase();
+    final plannedDevices = (report['plannedDevices'] as num?)?.toInt() ?? 0;
+    final plannedLinks = (report['plannedLinks'] as num?)?.toInt() ?? 0;
+    final missingDevices = <String>[
+      for (final item in (report['missingDevices'] as List?) ?? const [])
+        if (item is Map && '${item['name'] ?? ''}'.trim().isNotEmpty)
+          '${item['name']}'.trim()
+        else if ('$item'.trim().isNotEmpty)
+          '$item'.trim(),
+    ];
+    final missingLinks = <String>[
+      for (final item in (report['missingLinks'] as List?) ?? const [])
+        if (item is Map)
+          '${item['a'] ?? '?'}-${item['b'] ?? '?'}'
+        else if ('$item'.trim().isNotEmpty)
+          '$item'.trim(),
+    ];
+    final verification = report['verification'];
+    final diskVerified = verification is Map && verification['ok'] is bool
+        ? verification['ok'] as bool
+        : null;
+    return (
+      exportStatus: exportStatus,
+      plannedDevices: plannedDevices,
+      plannedLinks: plannedLinks,
+      missingDevices: missingDevices,
+      missingLinks: missingLinks,
+      diskVerified: diskVerified,
     );
   }
 

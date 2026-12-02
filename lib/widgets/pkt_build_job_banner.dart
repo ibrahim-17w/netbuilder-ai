@@ -34,17 +34,24 @@ class _PktBuildJobBannerState extends State<PktBuildJobBanner> {
         final failed = status == PktBuildJobStatus.failed;
         final saved = status == PktBuildJobStatus.saved;
         final cancelled = status == PktBuildJobStatus.cancelled;
+        final entry = jobs.currentEntry;
+        final exportStatus = entry?.exportStatus ?? '';
+        final incompleteExport = exportStatus == 'EXPORT_INCOMPLETE';
         final icon = running
             ? Icons.memory_rounded
-            : ready
-            ? Icons.check_circle_outline_rounded
             : failed
             ? Icons.error_outline_rounded
+            : incompleteExport
+            ? Icons.warning_amber_rounded
+            : ready
+            ? Icons.check_circle_outline_rounded
             : saved
             ? Icons.task_alt_rounded
             : Icons.cancel_outlined;
         final color = failed
             ? theme.colorScheme.error
+            : incompleteExport
+            ? theme.colorScheme.tertiary
             : ready || saved
             ? theme.colorScheme.primary
             : theme.colorScheme.onSurfaceVariant;
@@ -74,6 +81,9 @@ class _PktBuildJobBannerState extends State<PktBuildJobBanner> {
                           Text(
                             jobs.error.isNotEmpty
                                 ? jobs.error
+                                : incompleteExport
+                                ? 'Incomplete export ($exportStatus) — '
+                                      '${entry?.missingDevices.isNotEmpty == true ? 'missing devices: ${entry!.missingDevices.join(', ')}' : 'missing cables: ${entry?.missingLinks.join(', ') ?? ''}'}'
                                 : saved && jobs.savedLocation.isNotEmpty
                                 ? 'Saved to ${jobs.savedLocation}'
                                 : jobs.stage,
@@ -82,6 +92,8 @@ class _PktBuildJobBannerState extends State<PktBuildJobBanner> {
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: failed
                                   ? theme.colorScheme.error
+                                  : incompleteExport
+                                  ? theme.colorScheme.tertiary
                                   : theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
@@ -135,6 +147,10 @@ class _PktBuildJobBannerState extends State<PktBuildJobBanner> {
                   padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 8),
                   child: PktVerificationStatus(
                     verification: jobs.currentVerification,
+                    exportStatus: exportStatus,
+                    missingDevices: entry?.missingDevices ?? const [],
+                    missingLinks: entry?.missingLinks ?? const [],
+                    diskVerified: entry?.diskVerified,
                   ),
                 ),
               if (running)

@@ -90,4 +90,21 @@ void main() {
   test('an empty report adds nothing to the message', () {
     expect(BuildPreflight.exportStatus(const <String, dynamic>{}), isEmpty);
   });
+
+  test('python interfaceRemappings using assigned key render cleanly', () {
+    final lines = BuildPreflight.exportStatus({
+      'status': 'VALID_WITH_WARNINGS',
+      'complete': true,
+      'deviceCount': 2,
+      'plannedDevices': 2,
+      'linkCount': 1,
+      'plannedLinks': 1,
+      'interfaceRemappings': [
+        {'device': 'R1', 'requested': 'g0/0', 'assigned': 'FastEthernet0/0'},
+      ],
+    });
+
+    final text = lines.join('\n');
+    expect(text, contains('R1: g0/0 -> FastEthernet0/0'));
+  });
 }

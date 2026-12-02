@@ -58,6 +58,12 @@ void _compileWorker(List<dynamic> message) {
           'linkCount': built.linkCount,
           'plannedDevices': built.plannedDevices,
           'plannedLinks': built.plannedLinks,
+          'status': built.status,
+          'complete': built.complete,
+          'missingDevices': built.missingDevices,
+          'missingLinks': built.missingLinks,
+          'modelSubstitutions': built.modelSubstitutions,
+          'interfaceRemappings': built.interfaceRemappings,
           'layout': built.layout,
           'bytes': bytes,
         });
@@ -392,6 +398,7 @@ class OnDevicePktBuilder {
     Future<Directory> Function()? outDir,
     void Function(String stage, double? progress)? onProgress,
     bool Function()? isCancelled,
+    bool allowIncomplete = true,
   }) async {
     var planned = 0;
     for (final step in (plan['steps'] as List?) ?? const <dynamic>[]) {
@@ -418,38 +425,68 @@ class OnDevicePktBuilder {
     });
     _throwIfCancelled(isCancelled);
     onProgress?.call('Writing the .pkt and build report', 0.92);
+    List<Map<String, dynamic>> mapList(Object? raw) => [
+      for (final item in (raw as List?) ?? const <dynamic>[])
+        Map<String, dynamic>.from(item as Map),
+    ];
+
     final built = PktEngineBuild(
       xml: '${response['xml']}',
       version: '${response['version']}',
       project: '${response['project']}',
       refIds: Map<String, int>.from(response['refIds'] as Map),
-      devices: List<Map<String, dynamic>>.from(
-        (response['devices'] as List).map(
-          (item) => Map<String, dynamic>.from(item as Map),
-        ),
-      ),
-      links: List<Map<String, dynamic>>.from(
-        (response['links'] as List).map(
-          (item) => Map<String, dynamic>.from(item as Map),
-        ),
-      ),
+      devices: mapList(response['devices']),
+      links: mapList(response['links']),
       warnings: List<String>.from(response['warnings'] as List),
       deviceCount: response['deviceCount'] as int,
       linkCount: response['linkCount'] as int,
       plannedDevices: response['plannedDevices'] as int,
       plannedLinks: response['plannedLinks'] as int,
+      status: '${response['status'] ?? 'VALID'}',
+      complete: response['complete'] != false,
+      missingDevices: mapList(response['missingDevices']),
+      missingLinks: mapList(response['missingLinks']),
+      modelSubstitutions: mapList(response['modelSubstitutions']),
+      interfaceRemappings: mapList(response['interfaceRemappings']),
       layout: Map<String, dynamic>.from(response['layout'] as Map),
     );
+    if (!allowIncomplete && built.status == 'EXPORT_INCOMPLETE') {
+      final missingDeviceNames = built.missingDevices
+          .map((e) => '${e['name'] ?? ''}'.trim())
+          .where((n) => n.isNotEmpty)
+          .join(', ');
+      final missingLinkPairs = built.missingLinks
+          .map((e) => '${e['a'] ?? ''}-${e['b'] ?? ''}'.trim())
+          .where((n) => n.isNotEmpty && n != '-')
+          .join('; ');
+      throw PktBuildFailure(
+        'export incomplete: '
+        '${built.deviceCount}/${built.plannedDevices} devices and '
+        '${built.linkCount}/${built.plannedLinks} links could be built; '
+        'missing devices: ${missingDeviceNames.isEmpty ? 'none' : missingDeviceNames}; '
+        'missing links: ${missingLinkPairs.isEmpty ? 'none' : missingLinkPairs}. '
+        'No file was written.',
+      );
+    }
     final bytes = Uint8List.fromList(response['bytes'] as List<int>);
     _throwIfCancelled(isCancelled);
     final out = outDir == null ? outDirIn(await appDir()) : await outDir();
     if (!await out.exists()) await out.create(recursive: true);
     final file = File('${out.path}${Platform.pathSeparator}$filename');
     // Atomic write, the way the sidecar does it: a torn file must never be
-    // mistaken for a save.
+    // mistaken for a save. Verify the written bytes on disk before renaming.
     final tmp = File('${file.path}.tmp');
+    late final Map<String, dynamic> verification;
     try {
       await tmp.writeAsBytes(bytes, flush: true);
+      _throwIfCancelled(isCancelled);
+      verification = _verifyWrittenPkt(await tmp.readAsBytes(), built);
+      if (verification['ok'] != true) {
+        throw PktBuildFailure(
+          'export verification failed: the written file does not match the '
+          'build report ($verification). No file was kept.',
+        );
+      }
       _throwIfCancelled(isCancelled);
       await tmp.rename(file.path);
     } catch (_) {
@@ -472,6 +509,13 @@ class OnDevicePktBuilder {
           'links': built.linkCount,
           'plannedDevices': built.plannedDevices,
           'plannedLinks': built.plannedLinks,
+          'status': built.status,
+          'complete': built.complete,
+          'missingDevices': built.missingDevices,
+          'missingLinks': built.missingLinks,
+          'modelSubstitutions': built.modelSubstitutions,
+          'interfaceRemappings': built.interfaceRemappings,
+          'verification': verification,
           'refIds': refIds,
           'warnings': built.warnings,
         }),
@@ -498,6 +542,13 @@ class OnDevicePktBuilder {
         'linkCount': built.linkCount,
         'plannedDevices': built.plannedDevices,
         'plannedLinks': built.plannedLinks,
+        'status': built.status,
+        'complete': built.complete,
+        'missingDevices': built.missingDevices,
+        'missingLinks': built.missingLinks,
+        'modelSubstitutions': built.modelSubstitutions,
+        'interfaceRemappings': built.interfaceRemappings,
+        'verification': verification,
         'devices': built.devices,
         'links': built.links,
         'warnings': built.warnings,
@@ -505,6 +556,39 @@ class OnDevicePktBuilder {
         'generator': 'on-device',
       },
     );
+  }
+
+  static Map<String, dynamic> _verifyWrittenPkt(
+    Uint8List savedBytes,
+    PktEngineBuild built,
+  ) {
+    final readback = utf8.decode(decryptPkt(savedBytes), allowMalformed: true);
+    final diskDevices = RegExp(r'<DEVICE>').allMatches(readback).length;
+    final diskLinks = RegExp(r'<LINK>').allMatches(readback).length;
+    final diskNames = <String>{};
+    for (final block in SeedLibrary.deviceBlocksOf(readback)) {
+      final match = RegExp(
+        r'<NAME translate="true">([^<]*)</NAME>',
+      ).firstMatch(block);
+      if (match != null) {
+        diskNames.add(match.group(1)!.trim());
+      }
+    }
+    final expectedNames = <String>{
+      for (final entry in built.devices)
+        if ('${entry['name'] ?? ''}'.isNotEmpty) '${entry['name']}',
+    };
+    final missingNames = expectedNames.difference(diskNames).toList()..sort();
+    final deviceCountMatches = diskDevices == built.deviceCount;
+    final linkCountMatches = diskLinks == built.linkCount;
+    return {
+      'deviceCountOnDisk': diskDevices,
+      'linkCountOnDisk': diskLinks,
+      'deviceCountMatches': deviceCountMatches,
+      'linkCountMatches': linkCountMatches,
+      'missingNamesOnDisk': missingNames,
+      'ok': deviceCountMatches && linkCountMatches && missingNames.isEmpty,
+    };
   }
 
   /// [audit] on a background isolate. Decrypting and parsing a save is linear

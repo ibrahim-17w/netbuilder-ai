@@ -3997,6 +3997,8 @@ class _ChatScreenState extends State<ChatScreen> {
         actionIdentity: buildIdentity,
         artifactHash: evidence.artifactHash,
         coverage: evidence.coverage,
+        audit: audit,
+        report: res,
         expectedJobId: engineJobId,
       );
       if (!_actionIsCurrent(buildIdentity) ||
@@ -4114,6 +4116,23 @@ class _ChatScreenState extends State<ChatScreen> {
               payload: {
                 'path': path,
                 'name': path.split(RegExp(r'[\\/]')).last,
+                if ('${res['status'] ?? ''}'.isNotEmpty)
+                  'exportStatus': res['status'],
+                if (res['deviceCount'] != null)
+                  'deviceCount': res['deviceCount'],
+                if (res['plannedDevices'] != null)
+                  'plannedDevices': res['plannedDevices'],
+                if (res['linkCount'] != null) 'linkCount': res['linkCount'],
+                if (res['plannedLinks'] != null)
+                  'plannedLinks': res['plannedLinks'],
+                if (res['missingDevices'] is List &&
+                    (res['missingDevices'] as List).isNotEmpty)
+                  'missingDevices': res['missingDevices'],
+                if (res['missingLinks'] is List &&
+                    (res['missingLinks'] as List).isNotEmpty)
+                  'missingLinks': res['missingLinks'],
+                if (res['verification'] is Map)
+                  'verification': res['verification'],
                 if (warnings.isNotEmpty) 'warnings': warnings,
               },
             ),
@@ -4325,6 +4344,7 @@ class _ChatScreenState extends State<ChatScreen> {
         actionIdentity: buildIdentity,
         artifactHash: evidence.artifactHash,
         coverage: evidence.coverage,
+        audit: audit,
         jobId: jobId,
       );
       _capturePath = path;
@@ -4404,6 +4424,24 @@ class _ChatScreenState extends State<ChatScreen> {
               payload: {
                 'path': path,
                 'name': filename,
+                if ('${report['status'] ?? ''}'.isNotEmpty)
+                  'exportStatus': report['status'],
+                if (report['deviceCount'] != null)
+                  'deviceCount': report['deviceCount'],
+                if (report['plannedDevices'] != null)
+                  'plannedDevices': report['plannedDevices'],
+                if (report['linkCount'] != null)
+                  'linkCount': report['linkCount'],
+                if (report['plannedLinks'] != null)
+                  'plannedLinks': report['plannedLinks'],
+                if (report['missingDevices'] is List &&
+                    (report['missingDevices'] as List).isNotEmpty)
+                  'missingDevices': report['missingDevices'],
+                if (report['missingLinks'] is List &&
+                    (report['missingLinks'] as List).isNotEmpty)
+                  'missingLinks': report['missingLinks'],
+                if (report['verification'] is Map)
+                  'verification': report['verification'],
                 if (warnings.isNotEmpty) 'warnings': warnings,
               },
             ),
@@ -12459,6 +12497,41 @@ class _ChatScreenState extends State<ChatScreen> {
                     '(Packet Tracer was not found)'
               : 'open the file in Packet Tracer via the operating system',
         );
+        final exportStatus = '${action.payload['exportStatus'] ?? ''}'.trim();
+        if (exportStatus.isNotEmpty) {
+          final devs = action.payload['deviceCount'];
+          final plannedDevs = action.payload['plannedDevices'];
+          final links = action.payload['linkCount'];
+          final plannedLinks = action.payload['plannedLinks'];
+          final counts = devs != null && plannedDevs != null
+              ? ' ($devs/$plannedDevs devices, ${links ?? '?'}/${plannedLinks ?? '?'} cables)'
+              : '';
+          lines.add('export status: $exportStatus$counts');
+        }
+        final missingDevices =
+            (action.payload['missingDevices'] as List?) ?? const [];
+        if (missingDevices.isNotEmpty) {
+          final names = missingDevices
+              .map((e) => e is Map ? '${e['name'] ?? '?'}' : '$e')
+              .join(', ');
+          lines.add('missing devices: $names');
+        }
+        final missingLinks =
+            (action.payload['missingLinks'] as List?) ?? const [];
+        if (missingLinks.isNotEmpty) {
+          final pairs = missingLinks
+              .map((e) => e is Map ? '${e['a'] ?? '?'}-${e['b'] ?? '?'}' : '$e')
+              .join(', ');
+          lines.add('missing cables: $pairs');
+        }
+        final verification = action.payload['verification'];
+        if (verification is Map && verification.isNotEmpty) {
+          final ok = verification['ok'] == true ? 'PASSED' : 'FAILED';
+          lines.add(
+            'disk verification: $ok (${verification['deviceCountOnDisk'] ?? '?'} devices, '
+            '${verification['linkCountOnDisk'] ?? '?'} cables)',
+          );
+        }
         break;
       case 'pkt_export':
         final path = (action.payload['path'] ?? '').toString().trim();
