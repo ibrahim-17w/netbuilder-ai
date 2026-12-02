@@ -134,9 +134,62 @@ if ($health) {
 }
 
 if ($StopAfter) {
-    $appProcess.Refresh()
-    if (-not $appProcess.CloseMainWindow() -or
-            -not $appProcess.WaitForExit(10000)) {
+    if (-not ('NetBuilderWindowHelper' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class NetBuilderWindowHelper {
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll")]
+    public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+    [DllImport("user32.dll")]
+    public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    private const uint WM_CLOSE = 0x0010;
+
+    public static bool CloseFlutterWindow(uint targetPid) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((hWnd, lParam) => {
+            uint pid;
+            GetWindowThreadProcessId(hWnd, out pid);
+            if (pid == targetPid) {
+                var cls = new StringBuilder(256);
+                GetClassName(hWnd, cls, 256);
+                if (cls.ToString() == "FLUTTER_RUNNER_WIN32_WINDOW") {
+                    found = hWnd;
+                    return false;
+                }
+            }
+            return true;
+        }, IntPtr.Zero);
+        if (found == IntPtr.Zero) {
+            return false;
+        }
+        return PostMessage(found, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+    }
+}
+'@
+    }
+
+    $closed = $false
+    for ($i = 0; $i -lt 20; $i++) {
+        if ([NetBuilderWindowHelper]::CloseFlutterWindow([uint32]$appProcess.Id)) {
+            $closed = $true
+            break
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    if (-not $closed) {
+        $appProcess.Refresh()
+        $closed = $appProcess.CloseMainWindow()
+    }
+    if (-not $closed -or -not $appProcess.WaitForExit(10000)) {
         throw 'NetBuilder did not exit after closing its main window.'
     }
     if (-not $sidecarProcess.WaitForExit(10000)) {
