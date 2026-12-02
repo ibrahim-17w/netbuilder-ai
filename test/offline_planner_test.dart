@@ -16,6 +16,27 @@ import 'package:net_builder/services/validator_service.dart';
 void main() {
   String fixture(String name) => File('test/fixtures/$name').readAsStringSync();
 
+  test(
+    'directly connected endpoints use their actual subnet and router port',
+    () {
+      const plan = NetworkIntent(
+        projectName: 'direct-server-gateway',
+        nodes: [
+          NetNode(name: 'R1', type: 'router'),
+          NetNode(name: 'WEB1', type: 'server'),
+        ],
+        links: [NetLink(a: 'R1', aIf: 'g0/1', b: 'WEB1', bIf: 'f0')],
+        addressing: [
+          InterfaceAddr(node: 'R1', iface: 'g0/1', ipCidr: '198.51.98.1/23'),
+          InterfaceAddr(node: 'WEB1', iface: 'f0', ipCidr: '198.51.99.10/23'),
+        ],
+      );
+      final config = PacketTracerAdapter.endpointIpConfig(plan, 'WEB1');
+      expect(config['gw'], '198.51.98.1');
+      expect(config['mask'], '255.255.254.0');
+    },
+  );
+
   group('brief bridge', () {
     test('Arabic-Indic digits become ASCII', () {
       final bridged = NetworkIntent.bridgeBrief('٢ routers ١ switch');

@@ -168,19 +168,10 @@ String _familyFromRequest(String want) {
   if (want.isEmpty) return (port: null, note: '');
   final ports = variant.ports;
   final claimed = {for (final name in taken) name};
-  var exactTaken = false;
-  for (final port in ports) {
-    if (port.name.isNotEmpty && normalizePortName(port.name) == want) {
-      if (claimed.contains(port.name)) {
-        // The name matches, but this device already gave that port to another
-        // interface. Returning it anyway is how a router ends up with two
-        // cables on one interface: one interface, two links, and the second
-        // `interface` block overwrites the first.
-        exactTaken = true;
-        continue;
-      }
-      return (port: port, note: '');
-    }
+  final exact = exactPort(variant, requested);
+  final exactTaken = exact != null && claimed.contains(exact.name);
+  if (exact != null && !exactTaken) {
+    return (port: exact, note: '');
   }
   // A bare family ("f0", "eth0") means the first free port of it.
   for (final port in ports) {
@@ -235,12 +226,11 @@ PktTemplatePort? exactPort(PktTemplateDevice variant, String spec) {
   // interface name ("FastEthernet0") for kinds PT labels "Port 0". Same
   // slot, same pin.
   if (variant.usesGenericPortNames) {
-    final digits = RegExp(r'\d+$').firstMatch(spec.trim());
-    final familyGuess = RegExp(
-      r'^(?:FastEthernet|GigabitEthernet|Ethernet)\d+$',
-    ).hasMatch(spec.trim());
-    if (digits != null && (familyGuess || want.startsWith('port'))) {
-      final slot = int.parse(digits.group(0)!);
+    final match = RegExp(
+      r'^(?:fastethernet|gigabitethernet|ethernet|port)(\d+)$',
+    ).firstMatch(want);
+    if (match != null) {
+      final slot = int.parse(match.group(1)!);
       const families = <String>{'ethernet', 'fastethernet', 'gigabitethernet'};
       var seen = 0;
       for (final port in variant.ports) {
@@ -785,13 +775,19 @@ List<(int, int)> iterPortSpans(String block) {
 
 String _macFor(String seed, int index) {
   final digest = crypto.sha1.convert(utf8.encode('$seed:$index')).bytes;
-  final first = (digest[0] | 0x02) & 0xFF;
+  final first = (digest[0] & 0xFE) | 0x02;
   String hex(int b) => b.toRadixString(16).padLeft(2, '0').toUpperCase();
   return '${hex(first)}${hex(digest[1])}.${hex(digest[2])}${hex(digest[3])}.'
       '${hex(digest[4])}${hex(digest[5])}';
 }
 
 String _setMacs(String block, String seed) {
+  // Spanning Tree takes its bridge identity from this device-level address.
+  // Changing the interfaces alone leaves identical bridges in cloned switches.
+  block = block.replaceAllMapped(
+    RegExp(r'<BUILD_IN_ADDR>[^<]*</BUILD_IN_ADDR>'),
+    (_) => '<BUILD_IN_ADDR>${_macFor(seed, -1)}</BUILD_IN_ADDR>',
+  );
   final spans = iterPortSpans(block);
   if (spans.isEmpty) return block;
   final out = StringBuffer();
@@ -853,6 +849,39 @@ String _setConfigTag(String block, String tag, List<String> lines) {
 String _setConfig(String block, List<String> lines) {
   final out = _setConfigTag(block, 'RUNNINGCONFIG', lines);
   return _setConfigTag(out, 'STARTUPCONFIG', lines);
+}
+
+/// PT loads its switching VLAN table from the device block.
+String _addSavedVlans(String block, List<String> lines) {
+  final database = RegExp(
+    r'<VLANS>([\s\S]*?)</VLANS>|<VLANS\s*/>',
+  ).firstMatch(block);
+  if (database == null) return block;
+  final body = database.group(1) ?? '';
+  final existing = RegExp(
+    r'<VLAN\b[^>]*\bnumber="(\d+)"',
+  ).allMatches(body).map((match) => int.parse(match.group(1)!)).toSet();
+  final newRows = <String>[];
+  final vlanLine = RegExp(r'^vlan\s+(\d+)$', caseSensitive: false);
+  final nameLine = RegExp(r'^name\s+(.+)$', caseSensitive: false);
+  for (var i = 0; i < lines.length; i++) {
+    final id = int.tryParse(
+      vlanLine.firstMatch(lines[i].trim())?.group(1) ?? '',
+    );
+    if (id == null || id < 1 || id > 4094 || !existing.add(id)) continue;
+    final next = i + 1 < lines.length ? lines[i + 1].trim() : '';
+    final name =
+        nameLine.firstMatch(next)?.group(1) ??
+        'VLAN${id.toString().padLeft(4, '0')}';
+    final label = _esc(name).replaceAll('"', '&quot;');
+    newRows.add('      <VLAN name="$label" number="$id" rspan="0"/>');
+  }
+  if (newRows.isEmpty) return block;
+  return block.replaceRange(
+    database.start,
+    database.end,
+    '<VLANS>${body.trimRight()}\n${newRows.join('\n')}\n     </VLANS>',
+  );
 }
 
 String _patchPort(String block, int portIndex, Map<String, String> fields) {
@@ -3009,6 +3038,9 @@ Future<PktEngineBuild> buildPkt({
       configLines = remapped;
       warnings.addAll(remapNotes);
       block = _setConfig(block, configLines);
+      if (variant.kind.toLowerCase() == 'switch') {
+        block = _addSavedVlans(block, configLines);
+      }
     }
 
     // Every port the plan named, resolved once, so links and IP config both

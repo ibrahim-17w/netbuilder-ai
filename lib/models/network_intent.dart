@@ -4171,6 +4171,11 @@ class NetworkIntent {
           if (kind != null) return kind.type;
         }
       }
+      if (RegExp(
+        r'\b(?:users?|staff|employees|workstations)\b',
+      ).hasMatch(phrase)) {
+        return 'pc';
+      }
       return null;
     }
 
@@ -4187,7 +4192,8 @@ class NetworkIntent {
     // "vlan 20 for the guest access points" - the phrase runs to the next
     // clause boundary.
     for (final m in RegExp(
-      r'\bvlan\s*(\d{1,4})\s+for\s+([^,.;:!?]*)',
+      r'\bvlan\s*(\d{1,4})\s+for\s+([^,.;:!?\r\n]*?)'
+      r'(?=\s*(?:(?:and\s+)?vlan\s*\d|[,.;:!?\r\n]|$))',
     ).allMatches(lower)) {
       final v = int.parse(m.group(1)!);
       if (!valid(v)) continue;

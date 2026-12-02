@@ -13,8 +13,8 @@ class PacketTracerAdapter {
       CiscoAdapter.render(intent);
 
   /// End-device network settings for Desktop > IP Configuration
-  /// (PCs AND servers have no CLI in PT). Gateway = the router .1 on
-  /// the switch's router link.
+  /// (PCs AND servers have no CLI in PT). Resolve the gateway on the
+  /// attached router port, directly or through connected access switches.
   static Map<String, String> endpointIpConfig(
     NetworkIntent intent,
     String device,
@@ -24,28 +24,11 @@ class PacketTracerAdapter {
       orElse: () =>
           const InterfaceAddr(node: '', iface: '', ipCidr: '0.0.0.0/24'),
     );
-    final prefix = addr.ipCidr.split('/');
-    final mask =
-        const {
-          '30': '255.255.255.252',
-          '29': '255.255.255.248',
-          '28': '255.255.255.240',
-          '25': '255.255.255.128',
-          '16': '255.255.0.0',
-          '8': '255.0.0.0',
-        }[prefix.length > 1 ? prefix[1] : '24'] ??
-        '255.255.255.0';
-    // device -> switch -> router: find the router-on-a-stick subinterface
-    // in the endpoint's subnet. Matching only the physical trunk used to
-    // leave every endpoint with gateway 0.0.0.0 on multi-VLAN sites.
+    final endpointIp = addr.ipCidr.split('/').first;
+    final mask = NetworkTools.prefixToMask(
+      NetworkTools.parseCidr(addr.ipCidr)?.$2 ?? 24,
+    );
     var gw = '0.0.0.0';
-    final endpointOctets = prefix[0].split('.');
-    bool sameSubnet(String cidr) {
-      final routerIp = cidr.split('/').first.split('.');
-      return endpointOctets.length == 4 &&
-          routerIp.length == 4 &&
-          endpointOctets.take(3).join('.') == routerIp.take(3).join('.');
-    }
 
     String normalizedPort(String value) => value
         .toLowerCase()
@@ -54,29 +37,24 @@ class PacketTracerAdapter {
         .replaceAll(' ', '');
 
     final kinds = {for (final node in intent.nodes) node.name: node.type};
-    final pendingSwitches = <String>[
-      for (final link in intent.links)
-        if (link.a == device && kinds[link.b] == 'switch')
-          link.b
-        else if (link.b == device && kinds[link.a] == 'switch')
-          link.a,
-    ];
-    final visitedSwitches = <String>{};
-    while (pendingSwitches.isNotEmpty && gw == '0.0.0.0') {
-      final sw = pendingSwitches.removeAt(0);
-      if (!visitedSwitches.add(sw)) continue;
-      for (final rlink in intent.links) {
-        if (rlink.a != sw && rlink.b != sw) continue;
-        final other = rlink.a == sw ? rlink.b : rlink.a;
+    final pending = <String>[device];
+    final visited = <String>{};
+    while (pending.isNotEmpty && gw == '0.0.0.0') {
+      final current = pending.removeAt(0);
+      if (!visited.add(current)) continue;
+      for (final link in intent.links) {
+        if (link.a != current && link.b != current) continue;
+        final other = link.a == current ? link.b : link.a;
         if (kinds[other] == 'switch') {
-          if (!visitedSwitches.contains(other)) pendingSwitches.add(other);
+          if (!visited.contains(other)) pending.add(other);
           continue;
         }
         if (kinds[other] != 'router') continue;
-        final routerPort = rlink.a == other ? rlink.aIf : rlink.bIf;
+        final routerPort = link.a == other ? link.aIf : link.bIf;
         final physical = normalizedPort(routerPort);
         final gateway = intent.addressing.where((address) {
-          if (address.node != other || !sameSubnet(address.ipCidr)) {
+          if (address.node != other ||
+              !NetworkTools.sameSubnet(addr.ipCidr, address.ipCidr)) {
             return false;
           }
           final candidate = normalizedPort(address.iface);
@@ -88,7 +66,7 @@ class PacketTracerAdapter {
         }
       }
     }
-    final out = <String, String>{'ip': prefix[0], 'mask': mask, 'gw': gw};
+    final out = <String, String>{'ip': endpointIp, 'mask': mask, 'gw': gw};
     final dns = _dnsServerIp(intent);
     if (dns != null) out['dns'] = dns;
     // Dual-stack plan: endpoints run SLAAC against the router

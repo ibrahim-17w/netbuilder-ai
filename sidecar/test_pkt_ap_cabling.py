@@ -104,6 +104,28 @@ def test_a_plan_that_cables_a_switch_to_an_ap_keeps_the_link(tmp_path):
     assert not warnings, f"the AP link was not cabled cleanly: {warnings}"
 
 
+def test_ap_abbreviations_refer_to_the_same_physical_port():
+    model = next(d for d in _library()["devices"] if d["model"] == "AccessPoint-PT-A")
+    variant = pb._named_variant(model)
+    port = pb.exact_port(variant, "Port 0")
+    assert port is not None
+    assert pb.exact_port(variant, "f0") == port
+    assert pb.resolve_port(variant, "Fa0") == (port, "")
+    assert pb.exact_port(variant, "f1") is None
+
+
+def test_switch_vlan_table_preserves_defaults_and_writes_declared_vlans(tmp_path):
+    plan = PLAN + [{"action": "paste_cli", "configs": {
+        "SW1": "vlan 10\n name USERS\nexit\nvlan 30\n name SERVERS\nexit",
+    }}]
+    _, path = _build(tmp_path, "switch-vlan-table", plan)
+    with open(path, "rb") as stream:
+        xml = pkt_codec.decrypt_pkt(stream.read()).decode()
+    assert 'number="1" rspan="0"' in xml
+    assert '<VLAN name="USERS" number="10" rspan="0"/>' in xml
+    assert '<VLAN name="SERVERS" number="30" rspan="0"/>' in xml
+
+
 def test_the_generated_file_cables_the_ap_without_inventing_a_name(tmp_path):
     """The AP end of the cable is a port the file really has.
 

@@ -429,20 +429,10 @@ def resolve_port(variant: dict, requested: str,
         return None, ""
     ports = variant.get("ports") or []
     claimed = {str(name) for name in taken or () if str(name)}
-    exact_taken = False
-    for port in ports:
-        if port.get("name") and normalize_port_name(port["name"]) == want:
-            if port["name"] in claimed:
-                # The name matches, but this device already gave that port to
-                # another interface.  Returning it anyway is how R2 ended up
-                # with two cables on GigabitEthernet0/1: the plan's invented
-                # 'g1/0' was remapped onto Gi0/1 first, and the plan's real
-                # 'g0/1' then claimed the same port by name - one interface,
-                # two links, and the second `interface` block overwrote the
-                # first so a whole subnet (and its OSPF network) vanished.
-                exact_taken = True
-                continue
-            return port, ""
+    exact = exact_port(variant, requested)
+    exact_taken = exact is not None and exact["name"] in claimed
+    if exact is not None and not exact_taken:
+        return exact, ""
     # A bare family ("f0", "eth0", "g0") means the first free port of it.
     for port in ports:
         if port.get("name") and want == str(port.get("family") or ""):
@@ -495,10 +485,9 @@ def exact_port(variant: dict, spec: str) -> dict | None:
     # spells the invented interface name ("FastEthernet0"), while the file
     # must cable PT's own label ("Port 0").  Same slot, same port.
     if generic_port_kind(str(variant.get("kind") or "")):
-        digits = re.search(r"\d+$", str(spec or "").strip())
-        if digits and (_FAMILY_GUESS.match(str(spec).strip())
-                       or want.startswith("port")):
-            slot = int(digits.group(0))
+        match = re.fullmatch(r"(?:fastethernet|gigabitethernet|ethernet|port)(\d+)", want)
+        if match:
+            slot = int(match.group(1))
             seen = 0
             for port in ports:
                 if port.get("family") not in GENERIC_ETHERNET_FAMILIES:
@@ -1768,12 +1757,17 @@ def _rebuild_physical_workspace(skeleton: bytes, device_blocks: list[bytes],
 
 def _mac(seed: str, index: int) -> str:
     digest = hashlib.sha1(f"{seed}:{index}".encode("utf-8")).digest()
-    first = digest[0] | 0x02  # locally administered, never all-zero
+    first = (digest[0] & 0xFE) | 0x02  # locally administered unicast
     return (f"{first:02X}{digest[1]:02X}.{digest[2]:02X}{digest[3]:02X}."
             f"{digest[4]:02X}{digest[5]:02X}")
 
 
 def _set_macs(block: bytes, seed: str) -> bytes:
+    # The switch bridge ID uses the device-level address, not a port MAC.
+    bridge_mac = _mac(seed, -1).encode()
+    block = re.sub(rb"<BUILD_IN_ADDR>[^<]*</BUILD_IN_ADDR>",
+                   b"<BUILD_IN_ADDR>" + bridge_mac + b"</BUILD_IN_ADDR>",
+                   block)
     spans = template_build.iter_port_spans(block)
     if not spans:
         return block
@@ -1983,6 +1977,36 @@ def _set_config(block: bytes, lines: list[str]) -> bytes:
     """
     out = _set_config_tag(block, b"RUNNINGCONFIG", lines)
     return _set_config_tag(out, b"STARTUPCONFIG", lines)
+
+
+def _add_saved_vlans(block: bytes, lines: list[str]) -> bytes:
+    """Mirror the configured VLAN declarations into PT's switch VLAN table."""
+    database = re.search(rb"<VLANS>(.*?)</VLANS>|<VLANS\s*/>", block, re.S)
+    if database is None:
+        return block
+    body = database.group(1) or b""
+    existing = {
+        int(number) for number in re.findall(rb'<VLAN\b[^>]*\bnumber="(\d+)"', body)
+    }
+    rows = []
+    for i, line in enumerate(lines):
+        vlan = re.fullmatch(r"vlan\s+(\d+)", line.strip(), re.I)
+        if vlan is None:
+            continue
+        vlan_id = int(vlan.group(1))
+        if not 1 <= vlan_id <= 4094 or vlan_id in existing:
+            continue
+        existing.add(vlan_id)
+        next_line = lines[i + 1].strip() if i + 1 < len(lines) else ""
+        name = re.fullmatch(r"name\s+(.+)", next_line, re.I)
+        label = _esc(name.group(1) if name else f"VLAN{vlan_id:04}").replace(
+            b'"', b"&quot;")
+        rows.append(b'      <VLAN name="' + label +
+                    f'" number="{vlan_id}" rspan="0"/>'.encode())
+    if not rows:
+        return block
+    return (block[:database.start()] + b"<VLANS>" + body.rstrip() + b"\n" +
+            b"\n".join(rows) + b"\n     </VLANS>" + block[database.end():])
 
 
 def _interface_blocks(lines: list[str]) -> dict[str, list[str]]:
@@ -2584,6 +2608,8 @@ def build_pkt(plan: dict, library: dict | None = None, *, project: str = "",
                 variant, config_lines, resolved_ports)
             warnings.extend(notes)
             block = _set_config(block, config_lines)
+            if str(variant.get("kind", "")).lower() == "switch":
+                block = _add_saved_vlans(block, config_lines)
 
         # Every port the plan named, resolved once, so links and IP config
         # both use the name Packet Tracer actually knows.  `plan_ports` keeps

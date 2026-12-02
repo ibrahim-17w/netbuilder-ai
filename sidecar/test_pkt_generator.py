@@ -24,6 +24,21 @@ import pkt_codec
 import pkt_template_build as tb
 
 
+def test_clones_get_distinct_unicast_bridge_and_interface_addresses():
+    template = (b"<DEVICE><BUILD_IN_ADDR>0060.7039.3BD5</BUILD_IN_ADDR>"
+                b"<PORT><MACADDRESS>0000.0000.0000</MACADDRESS>"
+                b"<BIA>0000.0000.0000</BIA></PORT></DEVICE>")
+    addresses = []
+    for name in ("SW-HQ-DIST", "SW-HQ-ACCESS"):
+        device = ET.fromstring(pkt_builder._set_macs(template, f"three-site:{name}"))
+        bridge = device.findtext("BUILD_IN_ADDR")
+        port = device.findtext("PORT/MACADDRESS")
+        assert port == device.findtext("PORT/BIA")
+        addresses.extend((bridge, port))
+    assert len(set(addresses)) == 4
+    assert all(int(mac[:2], 16) & 3 == 2 for mac in addresses)
+
+
 # ---------------------------------------------------------------------------
 # A synthetic Packet Tracer save, in the shape real ones are
 # ---------------------------------------------------------------------------

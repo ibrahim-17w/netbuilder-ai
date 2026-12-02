@@ -1,4 +1,5 @@
 import '../../models/network_intent.dart';
+import '../network_tools.dart';
 import '../plan_config_composer.dart';
 
 /// Compiles universal intent -> Cisco IOS running-config per device.
@@ -20,6 +21,11 @@ class CiscoAdapter {
       sb.writeln('!');
       final addrs = intent.addressing.where((a) => a.node == n.name).toList();
       for (final a in addrs) {
+        if (n.type == 'router' &&
+            intent.security.interVlanRouting &&
+            _isDot1qAddress(intent, a)) {
+          continue;
+        }
         sb.writeln('interface ${a.iface}');
         sb.writeln(' description to-${_peerOf(intent, n.name, a.iface)}');
         sb.writeln(
@@ -33,6 +39,9 @@ class CiscoAdapter {
         }
         sb.writeln(' no shutdown');
         sb.writeln('exit');
+      }
+      if (n.type == 'router' && intent.security.interVlanRouting) {
+        _renderInterVlan(sb, intent, n);
       }
       if (n.type == 'switch') {
         for (final v in _vlansForSwitch(intent, n)) {
@@ -123,9 +132,6 @@ class CiscoAdapter {
           sb.writeln(' router-id ${_netHost(addrs.first.ipCidr)}');
           sb.writeln('exit');
         }
-      }
-      if (n.type == 'router' && intent.security.interVlanRouting) {
-        _renderInterVlan(sb, intent, n);
       }
       if (n.type == 'router') {
         final dhcp = n.serviceRules['dhcp'];
@@ -351,6 +357,22 @@ class CiscoAdapter {
     final address = intent.addressing
         .where((item) => item.node == endpoint.name)
         .firstOrNull;
+    if (address != null) {
+      final routerNames = {
+        for (final node in intent.nodes)
+          if (node.type == 'router') node.name,
+      };
+      final routedVlans = {
+        for (final row in intent.addressing)
+          if (routerNames.contains(row.node) &&
+              row.iface.contains('.') &&
+              NetworkTools.sameSubnet(row.ipCidr, address.ipCidr))
+            int.tryParse(row.iface.split('.').last),
+      };
+      if (routedVlans.length == 1 && siteVlans.contains(routedVlans.single)) {
+        return routedVlans.single;
+      }
+    }
     final octets = address?.ipCidr.split('/').first.split('.') ?? const [];
     final subnetVlan = octets.length == 4 ? int.tryParse(octets[2]) : null;
     if (subnetVlan != null && siteVlans.contains(subnetVlan)) {
@@ -467,23 +489,29 @@ class CiscoAdapter {
   /// already wrote `<uplink>.<vlan>` rows (node = this router, iface =
   /// `g0/0.10`), so this block only renders them into IOS, and the PCs'
   /// gateways (endpointIpConfig) point at exactly these addresses.
+  static bool _isDot1qAddress(NetworkIntent intent, InterfaceAddr address) {
+    final parts = address.iface.split('.');
+    return parts.length == 2 && intent.vlans.contains(int.tryParse(parts.last));
+  }
+
   static void _renderInterVlan(
     StringBuffer sb,
     NetworkIntent intent,
     NetNode device,
   ) {
     if (intent.vlans.isEmpty) return;
-    // The physical uplink: the parent of the sub-interface rows.
-    var trunk = '';
-    for (final a in intent.addressing.where((a) => a.node == device.name)) {
+    final nativeVlan = intent.vlans.contains(99) ? 99 : intent.vlans.first;
+    final trunks = <String>{};
+    for (final a in intent.addressing.where(
+      (a) => a.node == device.name && _isDot1qAddress(intent, a),
+    )) {
       final dot = a.iface.indexOf('.');
-      if (dot <= 0) continue;
-      final parent = a.iface.substring(0, dot);
-      final vlan = int.tryParse(a.iface.substring(dot + 1));
-      if (vlan == null || !intent.vlans.contains(vlan)) continue;
-      if (trunk.isEmpty) trunk = parent;
+      trunks.add(a.iface.substring(0, dot));
+      final vlan = int.parse(a.iface.substring(dot + 1));
       sb.writeln('interface ${a.iface}');
-      sb.writeln(' encapsulation dot1Q $vlan');
+      sb.writeln(
+        ' encapsulation dot1Q $vlan${vlan == nativeVlan ? ' native' : ''}',
+      );
       final ip = a.ipCidr.split('/').first;
       final prefix = int.tryParse(a.ipCidr.split('/').last) ?? 24;
       if (ip != '0.0.0.0') {
@@ -492,10 +520,11 @@ class CiscoAdapter {
       sb.writeln(' no shutdown');
       sb.writeln('exit');
     }
-    if (trunk.isEmpty) return;
-    sb.writeln('interface $trunk');
-    sb.writeln(' no shutdown');
-    sb.writeln('exit');
+    for (final trunk in trunks) {
+      sb.writeln('interface $trunk');
+      sb.writeln(' no shutdown');
+      sb.writeln('exit');
+    }
   }
 
   /// HSRP on the router's LAN interfaces: the first router is active

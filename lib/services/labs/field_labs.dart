@@ -120,12 +120,16 @@ hostname $name
 !
 interface FastEthernet0/23
  switchport mode access
+ speed 100
+ duplex full
  channel-group 1 mode $mode
  no shutdown
  exit
 !
 interface FastEthernet0/24
  switchport mode access
+ speed 100
+ duplex full
  channel-group 1 mode $mode
  no shutdown
  exit
@@ -232,7 +236,8 @@ end
         title: 'Restore a missing LACP member',
         brief:
             'Bundle FastEthernet0/23 and FastEthernet0/24 into channel group '
-            '1 on both switches. Keep SW1 active and SW2 passive.',
+            '1 on both switches. Keep SW1 active and SW2 passive, with both '
+            'member ports set to 100 Mb/s full duplex.',
         check:
             'Run show etherchannel summary at both ends. Both member ports '
             'should be bundled and the port-channel should be in use.',
@@ -245,7 +250,7 @@ end
                 25,
                 device,
                 'FastEthernet0/$port',
-                ['channel-group 1 mode $mode'],
+                ['speed 100', 'duplex full', 'channel-group 1 mode $mode'],
               ),
         ],
       ),
@@ -257,8 +262,11 @@ end
       faultyDevice: 'SW2',
       faultyLine:
           'interface FastEthernet0/24\n switchport mode access\n'
+          ' speed 100\n duplex full\n'
           ' channel-group 1 mode passive',
-      replacement: 'interface FastEthernet0/24\n switchport mode access',
+      replacement:
+          'interface FastEthernet0/24\n switchport mode access\n'
+          ' speed 100\n duplex full',
     ),
   ];
 

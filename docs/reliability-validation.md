@@ -279,6 +279,28 @@ no credentials were entered or stored by NetBuilder. The saved-file
 decode, audit and grading claims are separate from these runtime
 observations and are not inferred from them.
 
+### Larger campus and three-site exports
+
+The regression test plans from written requests, compiles an offline Packet
+Tracer save and audits the saved bytes.
+
+| Lab | Devices | Cables | Saved checks |
+| --- | ---: | ---: | --- |
+| Three-site services and redundant WAN | 48 | 46 | Named equipment and exact cable endpoints, OSPF on all three routers, five VLANs with the server VLAN restricted to HQ |
+| Campus | 75 | 74 | OSPF on three routers, every PC access port in VLAN 10 and every server access port in VLAN 30 |
+| Large campus | 118 | 117 | OSPF on four routers and the same per-port VLAN checks |
+
+The test records the unsupported literal `IP Phone-PT` and explicitly chooses
+`7960` for the three-site fixture. All three cases check the saved VLAN
+database and look for reused physical ports. Native Packet Tracer 9.0.0 loaded
+the 75-device and three-site files before the VLAN database correction. An
+HQ-to-East ICMP probe failed on that three-site revision. The corrected files
+pass the saved checks and still need native forwarding verification.
+
+Set `NETBUILDER_KEEP_COMPLEX_LABS=1` when running
+`flutter test test/complex_packet_tracer_workflow_test.dart` to retain the
+exports under `build/pilot-labs`.
+
 ### Packet Tracer file compatibility matrix
 
 `NetBuilder` reports the version recorded in the `.pkt` container and
