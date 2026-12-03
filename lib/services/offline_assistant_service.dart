@@ -19,8 +19,9 @@ import 'plan_device_explainer.dart';
 import 'offline_knowledge.dart';
 import 'plan_config_composer.dart';
 import 'plan_repair_service.dart';
-import 'scope_gate.dart';
 import 'request_understanding/normalizer.dart';
+import 'scope_gate.dart';
+import 'semantic_intent_normalizer.dart';
 import 'topology_reasoner.dart';
 import 'troubleshoot_flows.dart';
 import 'validator_service.dart';
@@ -155,7 +156,13 @@ class OfflineAssistantService {
     // model, so it reads them directly.
     final asks = ConversationMemory.userAsks(history);
     final originalAsk = asks.isEmpty ? '' : asks.first;
-    var t = normalized.trim().toLowerCase();
+    final semanticNorm = SemanticIntentNormalizer.normalize(
+      normalized,
+      keepQuestionMark: true,
+    );
+    var t = (semanticNorm.isEmpty ? normalized : semanticNorm)
+        .trim()
+        .toLowerCase();
     if (NetworkingHelpReader.isFollowup(t) &&
         (activeFlow == null || activeFlow.isEmpty)) {
       // Walk back through the turns for the topic this "give me an example"
@@ -653,6 +660,20 @@ class OfflineAssistantService {
         quickReplies: _nextStepsFor(plan),
         intent: 'capability',
       );
+    }
+    if (plan != null &&
+        plan.nodes.isNotEmpty &&
+        !_isChange(t) &&
+        !_isFix(t) &&
+        !t.startsWith('what if ')) {
+      final inventoryAnswer = _planInventoryAnswer(t, plan);
+      if (inventoryAnswer != null) {
+        return AssistantReply(
+          _join(opening, inventoryAnswer),
+          quickReplies: _nextStepsFor(plan, help: true),
+          intent: 'howto',
+        );
+      }
     }
     // A one- or two-word opener with no device in it ("help", "hmm",
     // "what") must not be planned as if it were a brief: the parser would
@@ -3356,6 +3377,82 @@ class OfflineAssistantService {
   /// a question the offline path really answers, so a tap is never a dead
   /// end. With nothing near, the honest line stays: a wrong suggestion is
   /// worse than none.
+  static String? _planInventoryAnswer(String t, NetworkIntent plan) {
+    if (RegExp(
+      r'\b(?:show|list|what|which)\s+(?:are\s+the\s+)?devices\b',
+    ).hasMatch(t)) {
+      final b = StringBuffer()
+        ..writeln(
+          '**Devices in `${plan.projectName}` (${plan.nodes.length} total)**',
+        )
+        ..writeln();
+      for (final node in plan.nodes.take(40)) {
+        final model = node.model == null || node.model!.isEmpty
+            ? ''
+            : ' · ${node.model}';
+        b.writeln('- `${node.name}` (${node.type}$model)');
+      }
+      if (plan.nodes.length > 40) {
+        b.writeln('- …and ${plan.nodes.length - 40} more devices.');
+      }
+      return b.toString().trimRight();
+    }
+    if (RegExp(
+      r'\b(?:show|list|what)\s+(?:are\s+the\s+)?(?:links|connections|cables)\b',
+    ).hasMatch(t)) {
+      if (plan.links.isEmpty) {
+        return 'No links are defined in `${plan.projectName}` yet.';
+      }
+      final b = StringBuffer()
+        ..writeln(
+          '**Links in `${plan.projectName}` (${plan.links.length} total)**',
+        )
+        ..writeln();
+      for (final link in plan.links.take(40)) {
+        b.writeln('- `${link.a}` ${link.aIf} <-> `${link.b}` ${link.bIf}');
+      }
+      if (plan.links.length > 40) {
+        b.writeln('- …and ${plan.links.length - 40} more links.');
+      }
+      return b.toString().trimRight();
+    }
+    if (RegExp(
+      r'\b(?:show|list|what)\s+(?:are\s+the\s+)?(?:ips?|ip\s+addresses|interfaces|addressing)\b',
+    ).hasMatch(t)) {
+      final dhcpNodes = [
+        for (final node in plan.nodes)
+          if ((node.serviceRules['addressing'] as Map?)?['mode'] == 'dhcp')
+            node.name,
+      ];
+      if (plan.addressing.isEmpty && dhcpNodes.isEmpty) {
+        return 'No IP addressing entries are recorded in `${plan.projectName}` yet.';
+      }
+      final b = StringBuffer()
+        ..writeln('**Addressing in `${plan.projectName}`**')
+        ..writeln();
+      for (final addr in plan.addressing.take(40)) {
+        b.writeln('- `${addr.node}` ${addr.iface}: `${addr.ipCidr}`');
+      }
+      if (plan.addressing.length > 40) {
+        b.writeln('- …and ${plan.addressing.length - 40} more addresses.');
+      }
+      if (dhcpNodes.isNotEmpty) {
+        b.writeln(
+          '- DHCP clients (${dhcpNodes.length}): ${dhcpNodes.join(', ')}',
+        );
+      }
+      return b.toString().trimRight();
+    }
+    final askedDevice = PlanDeviceExplainer.namedDevice(t, plan);
+    if (askedDevice != null &&
+        RegExp(
+          r'\b(?:tell\s+me\s+about|describe|inspect|explain|what\s+is|what\s+are|gateway|ip\b|configured|details|info)\b',
+        ).hasMatch(t)) {
+      return PlanDeviceExplainer.explain(plan, askedDevice);
+    }
+    return null;
+  }
+
   static AssistantReply _missingReply(
     String t, {
     required bool arabic,
@@ -3365,11 +3462,19 @@ class OfflineAssistantService {
   }) {
     final near = _nearTopics(t);
     if (near.isEmpty) {
+      final contextualCues =
+          plan != null &&
+          plan.nodes.isNotEmpty &&
+          RegExp(
+            r'\b(?:error|warning|fix|edit|change|file|pkt|subnet|vlan|dhcp|ospf|config|gateway|ip)\b',
+          ).hasMatch(t);
       return AssistantReply(
         _join(opening, arabic ? _arabicMissing : _pick(_missingCoverage, seed)),
         // help: true - a gap answer must not advertise a build; the plan is
         // context for the question, not an offer.
-        quickReplies: _nextStepsFor(plan, help: true),
+        quickReplies: contextualCues
+            ? const ['Check the plan for errors', 'Show devices', 'Show IPs']
+            : _nextStepsFor(plan, help: true),
         intent: 'missing',
       );
     }

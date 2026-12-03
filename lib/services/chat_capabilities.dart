@@ -4,6 +4,7 @@ import 'human_language.dart';
 import 'network_math.dart';
 import 'network_tools.dart';
 import 'planner_suggestions_service.dart';
+import 'semantic_intent_normalizer.dart';
 import 'validator_service.dart';
 
 /// The read-only app capabilities the chat can run from plain language.
@@ -107,11 +108,21 @@ class ChatCapabilities {
       'check for mistakes',
       'find errors',
       'find the errors',
+      'what errors',
+      'any errors',
+      'are there any errors',
+      'show errors',
+      'list errors',
+      'what warnings',
+      'any warnings',
+      'are there any warnings',
+      'show warnings',
       'check the plan',
       'check my plan',
       'check the network',
       'is the plan ok',
       'is the plan okay',
+      'ready to build',
       "what's wrong with the plan",
       'what is wrong with the plan',
     ],
@@ -170,7 +181,8 @@ class ChatCapabilities {
   /// howto path: it asks how a check works, not for this plan to be
   /// checked.
   static ChatCapability? match(String lower) {
-    final t = lower.trim().toLowerCase();
+    final normalized = SemanticIntentNormalizer.normalize(lower);
+    final t = (normalized.isEmpty ? lower : normalized).trim().toLowerCase();
     if (t.isEmpty) return null;
     // An export ask routes even when phrased "how do I export...": the
     // export questions are answered by the capability, not the how-to path.
@@ -204,7 +216,8 @@ class ChatCapabilities {
     }
     if (aboutPlan &&
         (t.contains('check') ||
-            t.contains('errors') ||
+            t.contains('error') ||
+            t.contains('warning') ||
             t.contains('mistake') ||
             t.contains('problem') ||
             t.contains('issue') ||

@@ -5360,8 +5360,11 @@ class _ChatScreenState extends State<ChatScreen> {
     final engineHealthy = SettingsService.isMobile && preferOnDevice
         ? false
         : await engine.healthy;
+    final hasStructuredXmlOps = fixes.any(
+      (fix) => fix['host_port'] is Map || fix['server_service'] is Map,
+    );
     Map<String, dynamic>? res;
-    if (!preferOnDevice && engineHealthy) {
+    if (!preferOnDevice && engineHealthy && !hasStructuredXmlOps) {
       try {
         res = await engine.pktApplyFixes({
           'path': sourcePath,
@@ -8822,7 +8825,22 @@ class _ChatScreenState extends State<ChatScreen> {
       }
       return true;
     }
-    final reply = PktAnalysisChat.answer(text, analysis);
+    final standingPlan = _lastIntent;
+    final planIssueLines = standingPlan == null || standingPlan.nodes.isEmpty
+        ? const <String>[]
+        : [
+            for (final issue in ValidatorService.validate(
+              standingPlan,
+              target: _target,
+            ))
+              if (issue.severity == 'error' || issue.severity == 'warning')
+                '${issue.severity}: ${issue.message}',
+          ];
+    final reply = PktAnalysisChat.answer(
+      text,
+      analysis,
+      planIssueLines: planIssueLines,
+    );
     if (reply == null) return false;
 
     final user = ChatMessage(

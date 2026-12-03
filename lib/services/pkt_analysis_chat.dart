@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'human_language.dart';
 import 'offline_knowledge.dart';
+import 'pkt/pkt_edit_request_parser.dart';
+import 'semantic_intent_normalizer.dart';
 
 /// A bounded, serializable snapshot of what the offline .pkt audit actually
 /// read. Follow-up questions use this same evidence after a restart.
@@ -21,7 +23,24 @@ class PktAnalysisChat {
       final d = Map<String, dynamic>.from(raw);
       final device = '${d['name'] ?? ''}'.trim();
       if (device.isEmpty) continue;
-      devices.add({'name': device, 'type': '${d['type'] ?? ''}'});
+      devices.add({
+        'name': device,
+        'type': '${d['type'] ?? ''}',
+        if ('${d['model'] ?? ''}'.trim().isNotEmpty)
+          'model': '${d['model'] ?? ''}'.trim(),
+        if (d['vlans'] is List && (d['vlans'] as List).isNotEmpty)
+          'vlans': (d['vlans'] as List)
+              .whereType<num>()
+              .map((v) => v.toInt())
+              .toList(),
+        if (d['services'] is List && (d['services'] as List).isNotEmpty)
+          'services': (d['services'] as List).map((s) => '$s').toList(),
+        if (d['dhcpPools'] is List && (d['dhcpPools'] as List).isNotEmpty)
+          'dhcpPools': (d['dhcpPools'] as List)
+              .whereType<Map>()
+              .map((p) => Map<String, dynamic>.from(p))
+              .toList(),
+      });
       for (final rawIf in (d['interfaces'] as List?) ?? const []) {
         if (rawIf is! Map) continue;
         final row = Map<String, dynamic>.from(rawIf);
@@ -30,11 +49,16 @@ class PktAnalysisChat {
         if (ifName.isEmpty && (ifIp.isEmpty || ifIp == '0.0.0.0')) {
           continue;
         }
+        final mask = '${row['mask'] ?? ''}'.trim();
+        final gateway = '${row['gateway'] ?? ''}'.trim();
         interfaces.add({
           'device': device,
           'name': ifName,
           'status': '${row['status'] ?? ''}',
           'ip': ifIp,
+          if (mask.isNotEmpty) 'mask': mask,
+          if (gateway.isNotEmpty) 'gateway': gateway,
+          if (row['dhcp'] is bool) 'dhcp': row['dhcp'],
         });
       }
       for (final rawFinding in (d['findings'] as List?) ?? const []) {
@@ -116,7 +140,10 @@ class PktAnalysisChat {
     }
   }
 
-  static String reportText(Map<String, dynamic> analysis) {
+  static String reportText(
+    Map<String, dynamic> analysis, {
+    List<String> planIssueLines = const [],
+  }) {
     final findings = _findings(analysis);
     final labReview = '${analysis['labReview'] ?? ''}'.trim();
     final high = findings.where((f) => _severity(f) == 'high').length;
@@ -160,6 +187,20 @@ class PktAnalysisChat {
         ..writeln('**Lab rubric review**')
         ..writeln()
         ..writeln(labReview);
+    }
+    if (planIssueLines.isNotEmpty) {
+      b
+        ..writeln()
+        ..writeln('**Standing plan check**')
+        ..writeln();
+      for (final line in planIssueLines.take(8)) {
+        b.writeln('- $line');
+      }
+      if (planIssueLines.length > 8) {
+        b.writeln(
+          '- …and ${planIssueLines.length - 8} more in Network Inspector.',
+        );
+      }
     }
     b
       ..writeln()
@@ -255,9 +296,16 @@ class PktAnalysisChat {
   /// through the usual chat path with this snapshot included as context.
   static PktAnalysisReply? answer(
     String question,
-    Map<String, dynamic> analysis,
-  ) {
-    final q = question.trim().toLowerCase();
+    Map<String, dynamic> analysis, {
+    List<String> planIssueLines = const [],
+  }) {
+    final normalizedQuestion = SemanticIntentNormalizer.normalize(
+      question,
+      keepQuestionMark: true,
+    );
+    final q = (normalizedQuestion.isEmpty ? question : normalizedQuestion)
+        .trim()
+        .toLowerCase();
     if (q.isEmpty) return null;
     if (q.startsWith('what if ')) return null;
     final findings = _findings(analysis);
@@ -267,7 +315,8 @@ class PktAnalysisChat {
     }
     if (_asksWhatToFixFirst(q) &&
         findings.isEmpty &&
-        '${analysis['labReview'] ?? ''}'.trim().isEmpty) {
+        '${analysis['labReview'] ?? ''}'.trim().isEmpty &&
+        planIssueLines.isEmpty) {
       final fileName = '${analysis['name'] ?? 'this capture'}';
       return PktAnalysisReply(
         'Nothing failed the offline checks on `$fileName` '
@@ -282,10 +331,10 @@ class PktAnalysisChat {
       );
     }
     if (_asksForOverview(q)) {
-      return PktAnalysisReply(reportText(analysis));
+      return PktAnalysisReply(
+        reportText(analysis, planIssueLines: planIssueLines),
+      );
     }
-    final inventory = _answerInventoryQuery(q, analysis);
-    if (inventory != null) return PktAnalysisReply(inventory);
     // A NAMED PAIR IS A REACHABILITY QUESTION, answered by walking THIS
     // FILE's rows - addresses, interface states, cable path - never the plan
     // on the table, which may be a different network entirely.
@@ -298,6 +347,23 @@ class PktAnalysisChat {
     ).hasMatch(q)) {
       return null;
     }
+    final surgicalEdit = PktEditRequestParser.parse(question, analysis);
+    if (surgicalEdit != null) {
+      final fileName = '${analysis['name'] ?? 'capture.pkt'}';
+      return PktAnalysisReply(
+        'I can apply these surgical changes directly to a new copy of '
+        '`$fileName` while leaving all other devices untouched:\n\n'
+        '${surgicalEdit.preview}\n\n'
+        'Review the changes and approve **Create fixed copy** below. '
+        'The original save stays untouched.',
+        actionSummary: surgicalEdit.summary,
+        fixes: surgicalEdit.fixes,
+        path: '${analysis['path'] ?? ''}',
+        name: fileName,
+      );
+    }
+    final inventory = _answerInventoryQuery(q, analysis);
+    if (inventory != null) return PktAnalysisReply(inventory);
     if (!explanatory && _isExplicitFix(q)) {
       return _prepareRepair(q, analysis, findings);
     }
@@ -581,10 +647,209 @@ class PktAnalysisChat {
       final name = '${d['name'] ?? ''}'.trim();
       if (name.isEmpty) continue;
       if (queryWords.contains(name.toLowerCase()) ||
-          q.contains(name.toLowerCase())) {
+          RegExp(
+            '(?<![a-z0-9_-])${RegExp.escape(name.toLowerCase())}(?:[\'’]s)?(?![a-z0-9_-])',
+          ).hasMatch(q)) {
         mentionedDevice = name;
         break;
       }
+    }
+
+    if (_containsAny(q, const [
+      'show dhcp',
+      'list dhcp',
+      'what dhcp pools',
+      'which dhcp pools',
+      'what dhcp pool',
+      'view dhcp',
+      'configured dhcp',
+    ])) {
+      final poolLines = <String>[];
+      for (final d in devices) {
+        final devName = '${d['name'] ?? ''}';
+        if (mentionedDevice != null &&
+            devName.toLowerCase() != mentionedDevice.toLowerCase()) {
+          continue;
+        }
+        for (final rawPool in (d['dhcpPools'] as List?) ?? const []) {
+          if (rawPool is! Map) continue;
+          final pool = Map<String, dynamic>.from(rawPool);
+          final enabled = pool['enabled'] == false ? ' (disabled)' : '';
+          poolLines.add(
+            '- `$devName` pool `${pool['name'] ?? 'LAN'}`$enabled: '
+            'network `${pool['network'] ?? ''}` / `${pool['mask'] ?? ''}`, '
+            'start `${pool['startIp'] ?? ''}`, gateway `${pool['gateway'] ?? ''}`',
+          );
+        }
+      }
+      if (poolLines.isEmpty) {
+        return mentionedDevice == null
+            ? 'No saved DHCP pools were recorded in `$fileName`.'
+            : 'No saved DHCP pools were recorded on `$mentionedDevice` in `$fileName`.';
+      }
+      return '**Saved DHCP pools in `$fileName` (${poolLines.length})**\n\n'
+          '${poolLines.join('\n')}';
+    }
+
+    if (_containsAny(q, const [
+      'which pcs use dhcp',
+      'which hosts use dhcp',
+      'which devices use dhcp',
+      'static or dhcp',
+      'dhcp or static',
+      'using dhcp',
+    ])) {
+      final dhcpHosts = <String>{};
+      final staticHosts = <String>{};
+      for (final row in ifaces) {
+        final dev = '${row['device'] ?? ''}'.trim();
+        final dhcp = row['dhcp'];
+        if (dev.isEmpty || dhcp is! bool) continue;
+        if (dhcp) {
+          dhcpHosts.add(dev);
+        } else {
+          staticHosts.add(dev);
+        }
+      }
+      if (dhcpHosts.isEmpty && staticHosts.isEmpty) {
+        return 'No endpoint DHCP/static flags were recorded in `$fileName`.';
+      }
+      final b = StringBuffer()
+        ..writeln('**Saved host IP modes in `$fileName`**')
+        ..writeln();
+      if (dhcpHosts.isNotEmpty) {
+        b.writeln(
+          '- DHCP clients (${dhcpHosts.length}): ${dhcpHosts.take(20).join(', ')}',
+        );
+      } else {
+        b.writeln('- DHCP clients: none');
+      }
+      if (staticHosts.isNotEmpty) {
+        b.writeln(
+          '- Static IP hosts (${staticHosts.length}): ${staticHosts.take(20).join(', ')}',
+        );
+      }
+      return b.toString().trimRight();
+    }
+
+    if (_containsAny(q, const [
+      'show vlans',
+      'list vlans',
+      'what vlans',
+      'which vlans',
+      'vlans in',
+    ])) {
+      final vlanLines = <String>[];
+      for (final d in devices) {
+        final vlans = (d['vlans'] as List?) ?? const [];
+        if (vlans.isEmpty) continue;
+        vlanLines.add('- `${d['name']}`: VLANs ${vlans.join(', ')}');
+      }
+      if (vlanLines.isEmpty) {
+        return 'No non-default VLAN definitions were recorded in `$fileName`.';
+      }
+      return '**Saved VLAN database entries in `$fileName`**\n\n'
+          '${vlanLines.join('\n')}';
+    }
+
+    if (_containsAny(q, const [
+      'show services',
+      'what services',
+      'which services',
+      'enabled services',
+    ])) {
+      final svcLines = <String>[];
+      for (final d in devices) {
+        final svcs = (d['services'] as List?) ?? const [];
+        if (svcs.isEmpty) continue;
+        svcLines.add('- `${d['name']}`: ${svcs.join(', ')}');
+      }
+      if (svcLines.isEmpty) {
+        return 'No enabled server services were recorded in `$fileName`.';
+      }
+      return '**Enabled services in `$fileName`**\n\n${svcLines.join('\n')}';
+    }
+
+    if (mentionedDevice != null &&
+        (_containsAny(q, const [
+              'tell me about',
+              'describe',
+              'inspect',
+              'configured on',
+              'details of',
+              'details for',
+              'info about',
+              'info on',
+            ]) ||
+            (q.contains('gateway') &&
+                !RegExp(
+                  r'^(?:set|change|modify|update)\b',
+                  caseSensitive: false,
+                ).hasMatch(q)))) {
+      final dev = devices.firstWhere(
+        (d) =>
+            '${d['name'] ?? ''}'.toLowerCase() ==
+            mentionedDevice!.toLowerCase(),
+      );
+      final devIfs = ifaces
+          .where(
+            (r) =>
+                '${r['device'] ?? ''}'.toLowerCase() ==
+                mentionedDevice!.toLowerCase(),
+          )
+          .toList();
+      final devLinks = links
+          .where(
+            (l) =>
+                '${l['a'] ?? ''}'.toLowerCase() ==
+                    mentionedDevice!.toLowerCase() ||
+                '${l['b'] ?? ''}'.toLowerCase() ==
+                    mentionedDevice.toLowerCase(),
+          )
+          .toList();
+      final model = '${dev['model'] ?? ''}'.trim();
+      final b = StringBuffer()
+        ..writeln(
+          '**`$mentionedDevice`** (${dev['type']}'
+          '${model.isEmpty ? '' : ' · $model'})',
+        )
+        ..writeln();
+      if (devIfs.isNotEmpty) {
+        b.writeln('**Interfaces:**');
+        for (final r in devIfs) {
+          final ip = '${r['ip'] ?? ''}'.trim();
+          final mask = '${r['mask'] ?? ''}'.trim();
+          final gw = '${r['gateway'] ?? ''}'.trim();
+          final dhcp = r['dhcp'] == true ? ' · DHCP' : '';
+          final ipPart = ip.isNotEmpty && ip != '0.0.0.0'
+              ? ' · IP `$ip${mask.isEmpty ? '' : ' / $mask'}`'
+              : '';
+          final gwPart = gw.isNotEmpty ? ' · gateway `$gw`' : '';
+          b.writeln(
+            '- ${'${r['name'] ?? ''}'.isEmpty ? 'Port' : r['name']} '
+            '(${r['status']})$ipPart$gwPart$dhcp',
+          );
+        }
+      }
+      final svcs = (dev['services'] as List?) ?? const [];
+      if (svcs.isNotEmpty) {
+        b.writeln('- **Services enabled:** ${svcs.join(', ')}');
+      }
+      final pools = (dev['dhcpPools'] as List?) ?? const [];
+      if (pools.isNotEmpty) {
+        b.writeln('- **DHCP pools:** ${pools.length}');
+      }
+      final vlans = (dev['vlans'] as List?) ?? const [];
+      if (vlans.isNotEmpty) {
+        b.writeln('- **VLANs:** ${vlans.join(', ')}');
+      }
+      if (devLinks.isNotEmpty) {
+        b.writeln('- **Links:** ${devLinks.length}');
+        for (final l in devLinks.take(8)) {
+          b.writeln('  - `${l['a']}` ${l['aIf']} <-> `${l['b']}` ${l['bIf']}');
+        }
+      }
+      return b.toString().trimRight();
     }
 
     if (_containsAny(q, const [
