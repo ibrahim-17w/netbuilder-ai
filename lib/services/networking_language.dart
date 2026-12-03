@@ -62,11 +62,10 @@ class NetworkingLanguage {
         // the layer idempotent without suppressing a phrase that is genuinely
         // absent.
         final after = subject.substring(m.end);
-        if (after.contains(canonical)) return m.group(0)!;
-        // "are not forming" already ends with "not forming": appending it
-        // again would double the phrase and lengthen the sentence for the
-        // phrase-length scorer, which is the opposite of the point.
-        if (m.group(0)!.endsWith(canonical)) return m.group(0)!;
+        final upToEnd = subject.substring(0, m.end);
+        if (after.contains(canonical) || upToEnd.endsWith(canonical)) {
+          return m.group(0)!;
+        }
         return '${m.group(0)} $canonical';
       });
     }
@@ -349,6 +348,13 @@ class NetworkingLanguage {
     'get no routes': 'no prefixes',
     'up but no routes': 'no prefixes',
     'no routes are arriving': 'no prefixes',
+    // Senior/principal fault symptoms.
+    'open sent': 'opensent',
+    'open confirm': 'openconfirm',
+    'next hop inaccessible': 'next-hop inaccessible',
+    'pause storm': 'pfc pause storm',
+    'route leaking': 'route leak',
+    'leaking routes': 'route leak',
     // Voice, service state and the link LED.
     'sound like robots': 'robotic',
     'sounds like a robot': 'robotic',
@@ -478,6 +484,16 @@ class NetworkingLanguage {
     'access control entry': 'ace',
     'intrusion prevention system': 'ips',
     'intrusion detection system': 'ids',
+    // Senior/principal protocol & metric terms.
+    'add path': 'add-path',
+    'g shut': 'g-shut',
+    'ti lfa': 'ti-lfa',
+    'sham link': 'sham-link',
+    'eui 64': 'eui-64',
+    'rs fec': 'rs-fec',
+    'anti replay': 'anti-replay',
+    'packets per second': 'pps',
+    'frames per second': 'pps',
   };
 
   /// Phrases that frame a question instead of describing it. Each carries what

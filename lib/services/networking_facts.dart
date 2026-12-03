@@ -9,6 +9,8 @@
 /// `networking_facts.dart`.
 library;
 
+part 'networking_facts_principal.dart';
+
 class NetworkingFact {
   final String id;
 
@@ -37,6 +39,7 @@ class NetworkingFact {
 }
 
 const List<NetworkingFact> networkingFacts = [
+  ..._principalFacts,
   NetworkingFact(
     id: 'dns-ttl',
     requires: [
@@ -1100,6 +1103,7 @@ const List<NetworkingFact> networkingFacts = [
         'gateway',
       ],
     ],
+    excludes: ['multi-site', 'multisite', 'border gateway'],
     answer:
         'VXLAN and EVPN numbers:\n'
         '- VNI is 24 bits, so about 16 million segments; the VLAN-to-VNI map is '
@@ -1137,6 +1141,7 @@ const List<NetworkingFact> networkingFacts = [
       ['multicast', 'pim', 'igmp'],
       ['address', '224', '239', 'range', 'ssm', 'rp', 'ttl', 'scope'],
     ],
+    excludes: ['anycast rp', 'bidir-pim', 'mvpn', 'ng-mvpn', 'igmp querier'],
     answer:
         'Multicast addressing and control:\n'
         '- 224.0.0.0/4 is the multicast range. 224.0.0.0/24 is link-local and '
@@ -1658,6 +1663,7 @@ const List<NetworkingFact> networkingFacts = [
       ['qos', 'quality of service', 'queue', 'llq', 'priority queue'],
       ['budget', 'percent', 'bandwidth', 'how much', 'queue', 'priority'],
     ],
+    excludes: ['virtual output queue', 'voq', 'dwrr', 'wred', 'srtcm', 'trtcm'],
     answer:
         'A sane QoS queue budget on a WAN link:\n'
         '- Priority (LLQ) for voice: 10 to 20 percent of link bandwidth, '

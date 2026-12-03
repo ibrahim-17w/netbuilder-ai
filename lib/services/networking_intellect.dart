@@ -1324,7 +1324,8 @@ class NetworkingIntellect {
     }
     if (RegExp(
       r'\bwhen\s+(?:should|to|do|would)\b|\bdesign\b|\barchitecture\b|'
-      r'\bbest\s+practice\b|\bwhere\s+should\b',
+      r'\bbest\s+practice\b|\bwhere\s+should\b|\bpros\s+and\s+cons\b|'
+      r'\btrade-?offs?\b',
     ).hasMatch(t)) {
       return 'design';
     }

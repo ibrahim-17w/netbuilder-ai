@@ -12,6 +12,7 @@
 library;
 
 part 'networking_catalog_field_topics.dart';
+part 'networking_catalog_principal.dart';
 
 class NetworkTech {
   final String id;
@@ -68,6 +69,7 @@ class NetworkTech {
 /// Entries are ordered only for readability; matching is by alias.
 const List<NetworkTech> networkCatalog = [
   ..._fieldTopics,
+  ..._principalTopics,
   NetworkTech(
     id: 'bgp',
     name: 'BGP',

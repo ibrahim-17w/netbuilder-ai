@@ -21,6 +21,8 @@
 /// `networking_playbooks.dart`.
 library;
 
+part 'diagnostic_playbooks_principal.dart';
+
 class PlaybookCheck {
   /// The read-only command to run.
   final String command;
@@ -90,6 +92,7 @@ class DiagnosticPlaybook {
 
 /// Ordered for readability only; matching is by phrase length.
 const List<DiagnosticPlaybook> diagnosticPlaybooks = [
+  ..._principalPlaybooks,
   DiagnosticPlaybook(
     id: 'bgp-active',
     title: 'BGP neighbour stuck in Active',
@@ -2361,9 +2364,13 @@ const List<DiagnosticPlaybook> diagnosticPlaybooks = [
       'receivers not getting',
       'not receiving',
       'not reaching',
-      'pim',
-      'rp',
-      'rpf',
+      'pim failing',
+      'pim neighbor down',
+      'rp unreachable',
+      'missing rp',
+      'rpf failure',
+      'rpf failing',
+      'rpf check failing',
       'stream not playing',
       'multicast fails',
     ],
@@ -2844,6 +2851,7 @@ const List<DiagnosticPlaybook> diagnosticPlaybooks = [
       'works from here but not',
       'reply not coming back',
     ],
+    excludes: ['asymmetric irb', 'asymmetric crypto', 'asymmetric auth'],
     meaning:
         'Forward and return traffic are taking different, asymmetric paths. Routers '
         'usually cope; stateful firewalls, NAT and uRPF do not, because they '

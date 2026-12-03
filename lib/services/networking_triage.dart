@@ -1,6 +1,8 @@
 import 'diagnostic_playbooks.dart';
 import 'networking_playbooks.dart';
 
+part 'networking_triage_principal.dart';
+
 /// The triage layer: what a senior engineer does with a fault report before
 /// naming a technology.
 ///
@@ -81,12 +83,12 @@ class NetworkingTriage {
   /// the device is reporting a failure or a state change.
   static TriageAnswer? syslog(String evidence) {
     final match = _syslogPattern.firstMatch(evidence);
-    if (match == null) return null;
+    if (match == null) return _lookupJunosSyslog(evidence);
     final facility = match.group(1)!.toUpperCase();
     final severity = int.parse(match.group(2)!);
     final mnemonic = match.group(3)!.toUpperCase();
     final key = '$facility-$severity-$mnemonic';
-    final fact = _syslogFacts[key];
+    final fact = _syslogFacts[key] ?? _principalSyslogFacts[key];
     final b = StringBuffer()
       ..writeln(
         '`%$key` is a ${_severityName(severity)} (severity $severity) '
@@ -468,13 +470,15 @@ class NetworkingTriage {
       'PARSER': 'the configuration parser',
       'CONFIG': 'the configuration subsystem',
     };
-    return names[facility] ?? 'the $facility subsystem';
+    return names[facility] ??
+        _principalFacilityNames[facility] ??
+        'the $facility subsystem';
   }
 
   // --- patterns ------------------------------------------------------------
 
   static final RegExp _syslogPattern = RegExp(
-    r'%([A-Za-z][A-Za-z0-9_]*)-([0-7])-([A-Za-z0-9_]+)',
+    r'%([A-Za-z][A-Za-z0-9_]*(?:-[A-Za-z][A-Za-z0-9_]*)?)-([0-7])-([A-Za-z0-9_]+)',
   );
 
   static final RegExp _connectedNoInternet = RegExp(

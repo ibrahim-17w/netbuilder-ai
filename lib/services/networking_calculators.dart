@@ -1,4 +1,8 @@
+import 'dart:math' as math;
+
 import 'network_tools.dart';
+
+part 'networking_calculators_principal.dart';
 
 /// One computed answer from [NetworkingCalculators].
 class CalcAnswer {
@@ -45,7 +49,8 @@ class NetworkingCalculators {
         _tunnelMtu(t) ??
         _poeBudget(t) ??
         _rateUnits(t) ??
-        _transferTime(t);
+        _transferTime(t) ??
+        _PrincipalCalculators.answerPrincipal(t);
   }
 
   // --- parsing -------------------------------------------------------------
