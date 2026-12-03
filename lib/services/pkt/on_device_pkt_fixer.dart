@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:xml/xml.dart' as xml;
 
 import '../labs/lab_evidence.dart';
 import '../network_math.dart';
@@ -12,6 +13,7 @@ import 'on_device_pkt_builder.dart';
 import 'pkt_capture_analysis.dart';
 import 'pkt_codec.dart';
 import 'pkt_engine_builder.dart';
+import 'seed_library.dart';
 
 class OnDevicePktFixError implements Exception {
   final String message;
@@ -143,8 +145,13 @@ class OnDevicePktFixer {
       throw OnDevicePktFixError('Could not decrypt `.pkt` save: $e');
     }
 
+    final structuralFixes = <Map<String, dynamic>>[];
     final byDevice = <String, List<Map<String, dynamic>>>{};
     for (final fix in fixes) {
+      if (fix['structural'] is Map) {
+        structuralFixes.add(fix);
+        continue;
+      }
       final device = '${fix['device'] ?? ''}'.trim();
       if (device.isEmpty) {
         throw const OnDevicePktFixError('An approved fix names no device.');
@@ -154,6 +161,12 @@ class OnDevicePktFixer {
 
     final diffs = <Map<String, dynamic>>[];
     var updatedXml = doc;
+
+    for (final fix in structuralFixes) {
+      final res = _applyStructuralOp(updatedXml, fix);
+      updatedXml = res.xmlDoc;
+      diffs.addAll(res.diffs);
+    }
 
     for (final entry in byDevice.entries) {
       final device = entry.key;
@@ -357,13 +370,20 @@ class OnDevicePktFixer {
         .where((id) => id.isNotEmpty)
         .toSet()
         .toList();
-    final verification = verifyRepairBytes(
-      beforeBytes: rawBytes,
-      afterBytes: readBack,
-      findingIds: findingIds,
-      beforePath: trimmedSource,
-      afterPath: outFile.path,
+    final beforeAudit = OnDevicePktBuilder.auditReport(
+      rawBytes,
+      path: trimmedSource,
       project: project,
+    );
+    final afterAudit = OnDevicePktBuilder.auditReport(
+      readBack,
+      path: outFile.path,
+      project: project,
+    );
+    final verification = _summarizeVerification(
+      before: beforeAudit,
+      after: afterAudit,
+      findingIds: findingIds,
     );
     final sha = sha256.convert(readBack).toString();
     return {
@@ -376,6 +396,7 @@ class OnDevicePktFixer {
       'onDevice': true,
       'sourcePath': trimmedSource,
       'verification': verification,
+      'afterAudit': afterAudit,
     };
   }
 
@@ -398,6 +419,18 @@ class OnDevicePktFixer {
       path: afterPath,
       project: project,
     );
+    return _summarizeVerification(
+      before: before,
+      after: after,
+      findingIds: findingIds,
+    );
+  }
+
+  static Map<String, dynamic> _summarizeVerification({
+    required Map<String, dynamic> before,
+    required Map<String, dynamic> after,
+    required List<String> findingIds,
+  }) {
     final beforeRows =
         (before['findingRows'] as List?)?.whereType<Map>().toList() ?? const [];
     final afterRows =
@@ -474,7 +507,7 @@ class OnDevicePktFixer {
     for (final match in blockRe.allMatches(xml)) {
       final block = match.group(0)!;
       final nameMatch = RegExp(
-        r'<NAME\s+translate="true">([^<]*)</NAME>',
+        r'<NAME(?:\s[^>]*)?>([^<]*)</NAME>',
       ).firstMatch(block);
       final rawName = nameMatch?.group(1)?.trim() ?? '';
       if (rawName == deviceName) {
@@ -1411,6 +1444,933 @@ class OnDevicePktFixer {
       if (a[i] != b[i]) return false;
     }
     return true;
+  }
+
+  static ({String xmlDoc, List<Map<String, dynamic>> diffs}) _applyStructuralOp(
+    String xmlDoc,
+    Map<String, dynamic> fix,
+  ) {
+    final op = Map<String, dynamic>.from(fix['structural'] as Map);
+    final action = '${op['action'] ?? ''}'.trim().toLowerCase();
+    switch (action) {
+      case 'add_device':
+        return _structuralAddDevice(xmlDoc, op);
+      case 'add_link':
+        return _structuralAddLink(xmlDoc, op);
+      case 'remove_device':
+        return _structuralRemoveDevice(xmlDoc, op);
+      case 'remove_link':
+        return _structuralRemoveLink(xmlDoc, op);
+      default:
+        throw OnDevicePktFixError(
+          'Unsupported structural edit action "$action".',
+        );
+    }
+  }
+
+  static ({String xmlDoc, List<Map<String, dynamic>> diffs})
+  _structuralAddDevice(String xmlDoc, Map<String, dynamic> op) {
+    final rawRole = '${op['role'] ?? 'pc'}'.trim().toLowerCase();
+    final role = switch (rawRole) {
+      'host' || 'client' || 'end-device' => 'pc',
+      _ => rawRole,
+    };
+    final count = ((op['count'] as num?)?.toInt() ?? 1).clamp(1, 24);
+    final explicitName = '${op['name'] ?? ''}'.trim();
+    final connectToRaw = '${op['connectTo'] ?? ''}'.trim();
+    final peerPort = '${op['peerPort'] ?? ''}'.trim();
+    final dhcp = op['dhcp'] == true;
+
+    final parsedDevices = _parsedDevices(xmlDoc);
+    final donorInfo = parsedDevices.cast<SeedDevice?>().firstWhere(
+      (d) => d!.type.toLowerCase() == role,
+      orElse: () => null,
+    );
+    if (donorInfo == null) {
+      throw OnDevicePktFixError(
+        'Cannot add a `$role`: this save has no existing `$role` device to clone hardware/model templates from.',
+      );
+    }
+    final donorSpan = _findDeviceSpan(xmlDoc, donorInfo.name);
+    if (donorSpan == null) {
+      throw OnDevicePktFixError(
+        'Could not locate XML template for donor device `${donorInfo.name}`.',
+      );
+    }
+    final donorBlock = xmlDoc.substring(donorSpan.$1, donorSpan.$2);
+
+    final connectToName = connectToRaw.isEmpty
+        ? ''
+        : parsedDevices
+              .firstWhere(
+                (d) => d.name.toLowerCase() == connectToRaw.toLowerCase(),
+                orElse: () => throw OnDevicePktFixError(
+                  'Target device `$connectToRaw` does not exist in this save.',
+                ),
+              )
+              .name;
+
+    var maxRef = 0;
+    for (final m in RegExp(
+      r'<SAVE_REF_ID>save-ref-id:(\d+)</SAVE_REF_ID>',
+    ).allMatches(xmlDoc)) {
+      final n = int.tryParse(m.group(1)!) ?? 0;
+      if (n > maxRef) maxRef = n;
+    }
+    final usedMacs = <String>{
+      for (final m in RegExp(
+        r'<(?:MACADDRESS|BIA)>([^<]+)</(?:MACADDRESS|BIA)>',
+      ).allMatches(xmlDoc))
+        m.group(1)!.trim().toUpperCase(),
+    };
+    final usedUuids = <String>{
+      for (final m in RegExp(
+        r'\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}',
+      ).allMatches(xmlDoc))
+        m.group(0)!.toUpperCase(),
+    };
+    final existingNames = <String>{
+      for (final d in parsedDevices) d.name.toLowerCase(),
+    };
+
+    var baseX = _logicalCoord(donorBlock, 'X') ?? 200;
+    var baseY = _logicalCoord(donorBlock, 'Y') ?? 200;
+    if (connectToName.isNotEmpty) {
+      final peerSpan = _findDeviceSpan(xmlDoc, connectToName);
+      if (peerSpan != null) {
+        final peerBlock = xmlDoc.substring(peerSpan.$1, peerSpan.$2);
+        baseX = _logicalCoord(peerBlock, 'X') ?? baseX;
+        baseY = (_logicalCoord(peerBlock, 'Y') ?? baseY) + 110;
+      }
+    }
+
+    var updatedXml = xmlDoc;
+    final diffs = <Map<String, dynamic>>[];
+
+    for (var i = 0; i < count; i++) {
+      final String newName;
+      if (explicitName.isNotEmpty && i == 0 && count == 1) {
+        if (existingNames.contains(explicitName.toLowerCase())) {
+          throw OnDevicePktFixError(
+            'A device named `$explicitName` already exists in this save.',
+          );
+        }
+        newName = explicitName;
+      } else {
+        newName = _nextDeviceName(role, existingNames);
+      }
+      existingNames.add(newName.toLowerCase());
+      maxRef++;
+      final newRef = maxRef;
+
+      var clone = donorBlock;
+      clone = clone.replaceFirst(
+        RegExp(r'<SAVE_REF_ID>save-ref-id:\d+</SAVE_REF_ID>'),
+        '<SAVE_REF_ID>save-ref-id:$newRef</SAVE_REF_ID>',
+      );
+      clone = clone.replaceFirstMapped(
+        RegExp(
+          '(<NAME(?:\\s[^>]*)?>)\\s*${RegExp.escape(donorInfo.name)}\\s*</NAME>',
+        ),
+        (m) => '${m.group(1)}${_escapeXml(newName)}</NAME>',
+      );
+
+      var macSeq = 0;
+      clone = clone.replaceAllMapped(
+        RegExp(r'<(MACADDRESS|BIA)>([^<]+)</\1>'),
+        (m) {
+          final tag = m.group(1)!;
+          final fresh = _nextUniqueMac(usedMacs, seed: newRef * 37 + macSeq++);
+          return '<$tag>$fresh</$tag>';
+        },
+      );
+
+      if (role == 'pc' || role == 'laptop' || role == 'server') {
+        clone = _clearClonedHostIps(clone, setDhcp: dhcp);
+      } else {
+        clone = _sanitizeClonedIosConfig(
+          clone,
+          oldName: donorInfo.name,
+          newName: newName,
+        );
+      }
+
+      clone = _setLogicalCoords(
+        clone,
+        x: baseX + ((i - (count - 1) / 2.0) * 95).round(),
+        y: baseY + (i ~/ 6) * 80,
+      );
+
+      final physMatch = RegExp(
+        r'<PHYSICAL(?:\s[^>]*)?>([^<]*)</PHYSICAL>',
+      ).firstMatch(clone);
+      if (physMatch != null && physMatch.group(1)!.trim().isNotEmpty) {
+        final parts = physMatch
+            .group(1)!
+            .split(',')
+            .map((p) => p.trim())
+            .where((p) => p.isNotEmpty)
+            .toList();
+        if (parts.isNotEmpty) {
+          final oldLeafUuid = parts.last;
+          final newLeafUuid = _nextUniqueUuid(usedUuids, seed: newRef * 97 + 1);
+          final newIdUuid = _nextUniqueUuid(usedUuids, seed: newRef * 97 + 2);
+          parts[parts.length - 1] = newLeafUuid;
+          clone = _replaceOuterTag(clone, 'PHYSICAL', parts.join(','));
+
+          var pwsX = '100';
+          var pwsY = '100';
+          final cpurRe = RegExp(
+            r'<PHYSICAL_CPUR(?:\s[^>]*)?>[\s\S]*?</PHYSICAL_CPUR>',
+          );
+          final cpurMatch = cpurRe.firstMatch(clone);
+          if (cpurMatch != null) {
+            var cpur = cpurMatch.group(0)!;
+            final ox = int.tryParse(_readXmlTag(cpur, 'X') ?? '') ?? 86;
+            final oy = int.tryParse(_readXmlTag(cpur, 'Y') ?? '') ?? 215;
+            pwsX = '${ox + (i + 1) * 20}';
+            pwsY = '$oy';
+            cpur = _replaceOuterTag(cpur, 'X', pwsX);
+            cpur = _replaceOuterTag(cpur, 'Y', pwsY);
+            if (cpur.contains('<ORIGINAL_DEVICE_UUID>')) {
+              cpur = _replaceOuterTag(cpur, 'ORIGINAL_DEVICE_UUID', newIdUuid);
+            }
+            clone =
+                clone.substring(0, cpurMatch.start) +
+                cpur +
+                clone.substring(cpurMatch.end);
+          }
+
+          updatedXml = _clonePhysicalWorkspaceLeaf(
+            updatedXml,
+            donorUuid: oldLeafUuid,
+            donorName: donorInfo.name,
+            newName: newName,
+            newUuid: newLeafUuid,
+            x: pwsX,
+            y: pwsY,
+          );
+        }
+      }
+
+      final closeDevices = updatedXml.lastIndexOf('</DEVICES>');
+      if (closeDevices < 0) {
+        throw const OnDevicePktFixError('Save has no </DEVICES> container.');
+      }
+      updatedXml =
+          '${updatedXml.substring(0, closeDevices)}   $clone\n  ${updatedXml.substring(closeDevices)}';
+      diffs.add({
+        'device': newName,
+        'changes': [
+          {
+            'section': 'Topology',
+            'command': 'Add $role $newName (cloned from ${donorInfo.name})',
+            'fixId': '',
+            'severity': '',
+          },
+        ],
+        'diff': '+ Add $newName ($role)',
+      });
+
+      if (connectToName.isNotEmpty) {
+        final linkRes = _structuralAddLink(updatedXml, {
+          'action': 'add_link',
+          'from': newName,
+          'to': connectToName,
+          if (peerPort.isNotEmpty && count == 1) 'toPort': peerPort,
+        });
+        updatedXml = linkRes.xmlDoc;
+        diffs.addAll(linkRes.diffs);
+      }
+    }
+
+    return (xmlDoc: updatedXml, diffs: diffs);
+  }
+
+  static ({String xmlDoc, List<Map<String, dynamic>> diffs}) _structuralAddLink(
+    String xmlDoc,
+    Map<String, dynamic> op,
+  ) {
+    final rawFrom = '${op['from'] ?? ''}'.trim();
+    final rawTo = '${op['to'] ?? ''}'.trim();
+    final reqFromPort = '${op['fromPort'] ?? ''}'.trim();
+    final reqToPort = '${op['toPort'] ?? ''}'.trim();
+    final reqCable = '${op['cable'] ?? ''}'.trim().toLowerCase();
+
+    final parsedDevices = _parsedDevices(xmlDoc);
+    final devA = parsedDevices.cast<SeedDevice?>().firstWhere(
+      (d) => d!.name.toLowerCase() == rawFrom.toLowerCase(),
+      orElse: () => null,
+    );
+    final devB = parsedDevices.cast<SeedDevice?>().firstWhere(
+      (d) => d!.name.toLowerCase() == rawTo.toLowerCase(),
+      orElse: () => null,
+    );
+    if (devA == null || devB == null) {
+      throw OnDevicePktFixError(
+        'Cannot link `$rawFrom` and `$rawTo`: both devices must exist in this save.',
+      );
+    }
+    final spanA = _findDeviceSpan(xmlDoc, devA.name);
+    final spanB = _findDeviceSpan(xmlDoc, devB.name);
+    if (spanA == null || spanB == null) {
+      throw OnDevicePktFixError('Could not locate `<DEVICE>` blocks to link.');
+    }
+    final blockA = xmlDoc.substring(spanA.$1, spanA.$2);
+    final blockB = xmlDoc.substring(spanB.$1, spanB.$2);
+    final refA = _readXmlTag(blockA, 'SAVE_REF_ID') ?? '';
+    final refB = _readXmlTag(blockB, 'SAVE_REF_ID') ?? '';
+    if (refA.isEmpty || refB.isEmpty) {
+      throw const OnDevicePktFixError(
+        'Device `<SAVE_REF_ID>` missing for link.',
+      );
+    }
+
+    final wantSerial =
+        reqCable == 'serial' ||
+        reqFromPort.toLowerCase().startsWith('se') ||
+        reqToPort.toLowerCase().startsWith('se');
+    final usedPorts = _cabledPortsByRef(xmlDoc);
+
+    final portA = _pickPortForLink(
+      blockA,
+      devA,
+      refA,
+      usedPorts[refA] ?? const {},
+      requested: reqFromPort,
+      wantSerial: wantSerial,
+    );
+    final portB = _pickPortForLink(
+      blockB,
+      devB,
+      refB,
+      usedPorts[refB] ?? const {},
+      requested: reqToPort,
+      wantSerial: wantSerial,
+    );
+
+    final sameEthernetRole =
+        !wantSerial && _cablePeerGroup(devA.type) == _cablePeerGroup(devB.type);
+    final cableType = wantSerial
+        ? 'eSerial'
+        : (sameEthernetRole ? 'eCrossOver' : 'eStraightThrough');
+
+    final linkTemplate = _findLinkTemplate(xmlDoc, wantSerial: wantSerial);
+    var linkXml = linkTemplate;
+    linkXml = linkXml.replaceFirst(
+      RegExp(r'<FROM>[^<]*</FROM>'),
+      '<FROM>$refA</FROM>',
+    );
+    linkXml = linkXml.replaceFirstMapped(
+      RegExp(r'(<FROM>[^<]*</FROM>\s*)<PORT>[^<]*</PORT>'),
+      (m) => '${m.group(1)}<PORT>${_escapeXml(portA)}</PORT>',
+    );
+    linkXml = linkXml.replaceFirst(RegExp(r'<TO>[^<]*</TO>'), '<TO>$refB</TO>');
+    linkXml = linkXml.replaceFirstMapped(
+      RegExp(r'(<TO>[^<]*</TO>\s*)<PORT>[^<]*</PORT>'),
+      (m) => '${m.group(1)}<PORT>${_escapeXml(portB)}</PORT>',
+    );
+    linkXml = linkXml.replaceAllMapped(
+      RegExp(r'<([A-Z_]*MEM_ADDR)>[^<]*</\1>'),
+      (m) => '<${m.group(1)}>0</${m.group(1)}>',
+    );
+    linkXml = linkXml.replaceAll(RegExp(r'<DCEDEV>[^<]*</DCEDEV>\s*'), '');
+    linkXml = linkXml.replaceAll(RegExp(r'<DCEPORT>[^<]*</DCEPORT>\s*'), '');
+    linkXml = linkXml.replaceFirstMapped(
+      RegExp(r'(<CABLE>[\s\S]*?<TYPE>)[^<]*(</TYPE>)'),
+      (m) => '${m.group(1)}$cableType${m.group(2)}',
+    );
+
+    var updatedXml = xmlDoc;
+    final emptyLinks = RegExp(r'<LINKS\s*/>');
+    if (emptyLinks.hasMatch(updatedXml)) {
+      updatedXml = updatedXml.replaceFirst(
+        emptyLinks,
+        '<LINKS>\n   $linkXml\n  </LINKS>',
+      );
+    } else {
+      final closeLinks = updatedXml.lastIndexOf('</LINKS>');
+      if (closeLinks < 0) {
+        throw const OnDevicePktFixError('Save has no </LINKS> container.');
+      }
+      updatedXml =
+          '${updatedXml.substring(0, closeLinks)}   $linkXml\n  ${updatedXml.substring(closeLinks)}';
+    }
+
+    final summaryText = 'Connect ${devA.name} $portA <-> ${devB.name} $portB';
+    return (
+      xmlDoc: updatedXml,
+      diffs: [
+        {
+          'device': devA.name,
+          'changes': [
+            {
+              'section': 'Topology',
+              'command': summaryText,
+              'fixId': '',
+              'severity': '',
+            },
+          ],
+          'diff': '+ $summaryText',
+        },
+      ],
+    );
+  }
+
+  static ({String xmlDoc, List<Map<String, dynamic>> diffs})
+  _structuralRemoveDevice(String xmlDoc, Map<String, dynamic> op) {
+    final targetRaw = '${op['device'] ?? ''}'.trim();
+    final parsedDevices = _parsedDevices(xmlDoc);
+    final dev = parsedDevices.cast<SeedDevice?>().firstWhere(
+      (d) => d!.name.toLowerCase() == targetRaw.toLowerCase(),
+      orElse: () => null,
+    );
+    if (dev == null) {
+      throw OnDevicePktFixError('Device `$targetRaw` is not in this save.');
+    }
+    final span = _findDeviceSpan(xmlDoc, dev.name);
+    if (span == null) {
+      throw OnDevicePktFixError('Could not locate `${dev.name}` block.');
+    }
+    final block = xmlDoc.substring(span.$1, span.$2);
+    final refId = _readXmlTag(block, 'SAVE_REF_ID') ?? '';
+    final physParts = (_readXmlTag(block, 'PHYSICAL') ?? '')
+        .split(',')
+        .map((p) => p.trim())
+        .where((p) => p.isNotEmpty)
+        .toList();
+    final leafUuid = physParts.isEmpty ? '' : physParts.last;
+
+    var updatedXml = xmlDoc.substring(0, span.$1) + xmlDoc.substring(span.$2);
+
+    var removedLinks = 0;
+    if (refId.isNotEmpty) {
+      updatedXml = updatedXml.replaceAllMapped(
+        RegExp(r'\s*<LINK(?:\s[^>]*)?>[\s\S]*?</LINK>'),
+        (m) {
+          final linkFrag = m.group(0)!;
+          final fromRef = _readXmlTag(linkFrag, 'FROM') ?? '';
+          final toRef = _readXmlTag(linkFrag, 'TO') ?? '';
+          if (fromRef == refId || toRef == refId) {
+            removedLinks++;
+            return '';
+          }
+          return linkFrag;
+        },
+      );
+    }
+
+    updatedXml = _removePhysicalWorkspaceLeaf(
+      updatedXml,
+      leafUuid: leafUuid,
+      deviceName: dev.name,
+    );
+
+    final msg = removedLinks > 0
+        ? 'Remove ${dev.name} and $removedLinks connected link(s)'
+        : 'Remove ${dev.name}';
+    return (
+      xmlDoc: updatedXml,
+      diffs: [
+        {
+          'device': dev.name,
+          'changes': [
+            {
+              'section': 'Topology',
+              'command': msg,
+              'fixId': '',
+              'severity': '',
+            },
+          ],
+          'diff': '- $msg',
+        },
+      ],
+    );
+  }
+
+  static ({String xmlDoc, List<Map<String, dynamic>> diffs})
+  _structuralRemoveLink(String xmlDoc, Map<String, dynamic> op) {
+    final rawFrom = '${op['from'] ?? ''}'.trim();
+    final rawTo = '${op['to'] ?? ''}'.trim();
+    final fromPort = '${op['fromPort'] ?? ''}'.trim();
+    final toPort = '${op['toPort'] ?? ''}'.trim();
+
+    final parsedDevices = _parsedDevices(xmlDoc);
+    final devA = parsedDevices.cast<SeedDevice?>().firstWhere(
+      (d) => d!.name.toLowerCase() == rawFrom.toLowerCase(),
+      orElse: () => null,
+    );
+    final devB = parsedDevices.cast<SeedDevice?>().firstWhere(
+      (d) => d!.name.toLowerCase() == rawTo.toLowerCase(),
+      orElse: () => null,
+    );
+    if (devA == null || devB == null) {
+      throw OnDevicePktFixError(
+        'Cannot disconnect `$rawFrom` and `$rawTo`: both devices must exist in this save.',
+      );
+    }
+    final spanA = _findDeviceSpan(xmlDoc, devA.name);
+    final spanB = _findDeviceSpan(xmlDoc, devB.name);
+    if (spanA == null || spanB == null) {
+      throw const OnDevicePktFixError('Could not locate `<DEVICE>` blocks.');
+    }
+    final refA =
+        _readXmlTag(xmlDoc.substring(spanA.$1, spanA.$2), 'SAVE_REF_ID') ?? '';
+    final refB =
+        _readXmlTag(xmlDoc.substring(spanB.$1, spanB.$2), 'SAVE_REF_ID') ?? '';
+
+    var removed = 0;
+    final updatedXml = xmlDoc.replaceAllMapped(
+      RegExp(r'\s*<LINK(?:\s[^>]*)?>[\s\S]*?</LINK>'),
+      (m) {
+        final frag = m.group(0)!;
+        final f = _readXmlTag(frag, 'FROM') ?? '';
+        final t = _readXmlTag(frag, 'TO') ?? '';
+        final fPort =
+            RegExp(
+              r'<FROM>[^<]*</FROM>\s*<PORT>([^<]*)</PORT>',
+            ).firstMatch(frag)?.group(1)?.trim() ??
+            '';
+        final tPort =
+            RegExp(
+              r'<TO>[^<]*</TO>\s*<PORT>([^<]*)</PORT>',
+            ).firstMatch(frag)?.group(1)?.trim() ??
+            '';
+        final forwardMatch =
+            f == refA &&
+            t == refB &&
+            (fromPort.isEmpty ||
+                canonicalInterface(fPort) == canonicalInterface(fromPort)) &&
+            (toPort.isEmpty ||
+                canonicalInterface(tPort) == canonicalInterface(toPort));
+        final reverseMatch =
+            f == refB &&
+            t == refA &&
+            (fromPort.isEmpty ||
+                canonicalInterface(tPort) == canonicalInterface(fromPort)) &&
+            (toPort.isEmpty ||
+                canonicalInterface(fPort) == canonicalInterface(toPort));
+        if (forwardMatch || reverseMatch) {
+          removed++;
+          return '';
+        }
+        return frag;
+      },
+    );
+
+    if (removed == 0) {
+      throw OnDevicePktFixError(
+        'No cable connects `${devA.name}` and `${devB.name}` in this save.',
+      );
+    }
+
+    final desc = 'Disconnect ${devA.name} <-> ${devB.name} ($removed link(s))';
+    return (
+      xmlDoc: updatedXml,
+      diffs: [
+        {
+          'device': devA.name,
+          'changes': [
+            {
+              'section': 'Topology',
+              'command': desc,
+              'fixId': '',
+              'severity': '',
+            },
+          ],
+          'diff': '- $desc',
+        },
+      ],
+    );
+  }
+
+  static int? _logicalCoord(String block, String axis) {
+    final m = RegExp(
+      r'<LOGICAL(?:\s[^>]*)?>[\s\S]*?</LOGICAL>',
+    ).firstMatch(block);
+    if (m == null) return null;
+    return num.tryParse(_readXmlTag(m.group(0)!, axis) ?? '')?.round();
+  }
+
+  static String _setLogicalCoords(
+    String block, {
+    required int x,
+    required int y,
+  }) {
+    final re = RegExp(r'<LOGICAL(?:\s[^>]*)?>[\s\S]*?</LOGICAL>');
+    final m = re.firstMatch(block);
+    if (m == null) return block;
+    var seg = _replaceOuterTag(m.group(0)!, 'X', '$x');
+    seg = _replaceOuterTag(seg, 'Y', '$y');
+    return block.substring(0, m.start) + seg + block.substring(m.end);
+  }
+
+  static String _nextDeviceName(String role, Set<String> existingLower) {
+    final prefix = switch (role) {
+      'router' => 'R',
+      'switch' => 'SW',
+      'server' => 'SRV',
+      'laptop' => 'Laptop',
+      _ => 'PC',
+    };
+    var maxNum = 0;
+    final pat = RegExp(
+      '^${RegExp.escape(prefix.toLowerCase())}(\\d+)\$',
+      caseSensitive: false,
+    );
+    for (final existing in existingLower) {
+      final m = pat.firstMatch(existing);
+      if (m != null) {
+        final n = int.tryParse(m.group(1)!) ?? 0;
+        if (n > maxNum) maxNum = n;
+      }
+    }
+    var n = maxNum + 1;
+    while (existingLower.contains('$prefix$n'.toLowerCase())) {
+      n++;
+    }
+    return '$prefix$n';
+  }
+
+  static String _nextUniqueMac(Set<String> usedUpper, {required int seed}) {
+    var v = seed;
+    while (true) {
+      final b2 = ((v >> 16) & 0xFF)
+          .toRadixString(16)
+          .padLeft(2, '0')
+          .toUpperCase();
+      final b3 = ((v >> 8) & 0xFF)
+          .toRadixString(16)
+          .padLeft(2, '0')
+          .toUpperCase();
+      final b4 = (v & 0xFF).toRadixString(16).padLeft(2, '0').toUpperCase();
+      final candidate = '000D.$b2$b3.${b4}01'.substring(0, 14);
+      final mac = '000D.$b2$b3.${b4}1'.replaceRange(9, 10, '.').length == 14
+          ? candidate
+          : '000D.$b2$b3.${b4}A';
+      final clean =
+          RegExp(r'^[0-9A-F]{4}\.[0-9A-F]{4}\.[0-9A-F]{4}$').hasMatch(mac)
+          ? mac
+          : '000D.${(v & 0xFFFF).toRadixString(16).padLeft(4, '0').toUpperCase()}.${((v * 7 + 13) & 0xFFFF).toRadixString(16).padLeft(4, '0').toUpperCase()}';
+      if (usedUpper.add(clean)) return clean;
+      v += 97;
+    }
+  }
+
+  static String _nextUniqueUuid(Set<String> usedUpper, {required int seed}) {
+    var n = seed;
+    while (true) {
+      final hex = sha256.convert(utf8.encode('netbuilder-pws-$n')).toString();
+      final u =
+          '{${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20, 32)}}';
+      if (usedUpper.add(u.toUpperCase())) return u;
+      n++;
+    }
+  }
+
+  static String _clearClonedHostIps(String block, {required bool setDhcp}) {
+    var out = _replaceOuterTag(block, 'GATEWAY', '');
+    for (final span in iterPortSpans(out).reversed) {
+      var port = out.substring(span.$1, span.$2);
+      final type = (_readXmlTag(port, 'TYPE') ?? '').toLowerCase();
+      if (type.isEmpty ||
+          ['bluetooth', 'console', 'aux', 'modem'].any(type.contains)) {
+        continue;
+      }
+      port = _setXmlTag(port, 'IP', '');
+      port = _setXmlTag(port, 'SUBNET', '');
+      port = _setXmlTag(port, 'PORT_GATEWAY', '');
+      port = _setXmlTag(port, 'PORT_DNS', '');
+      if (setDhcp) {
+        port = _setXmlTag(port, 'PORT_DHCP_ENABLE', 'true');
+      }
+      out = out.substring(0, span.$1) + port + out.substring(span.$2);
+    }
+    return out;
+  }
+
+  static String _sanitizeClonedIosConfig(
+    String block, {
+    required String oldName,
+    required String newName,
+  }) {
+    var out = block;
+    for (final tag in ['RUNNINGCONFIG', 'STARTUPCONFIG']) {
+      final m = RegExp(
+        '<$tag(?:\\s[^>]*)?>(.*?)</$tag>',
+        dotAll: true,
+      ).firstMatch(out);
+      if (m == null) continue;
+      final before = _linesOf(m.group(1)!);
+      final cleaned = <String>[];
+      for (final line in before) {
+        final low = line.trim().toLowerCase();
+        if (low.startsWith('hostname ')) {
+          cleaned.add('hostname $newName');
+          continue;
+        }
+        if (low.startsWith('ip address ') && low != 'ip address dhcp') {
+          cleaned.add('no ip address');
+          continue;
+        }
+        cleaned.add(line);
+      }
+      out = _replaceConfigTag(out, tag, cleaned);
+    }
+    return out;
+  }
+
+  static String _clonePhysicalWorkspaceLeaf(
+    String xmlDoc, {
+    required String donorUuid,
+    required String donorName,
+    required String newName,
+    required String newUuid,
+    required String x,
+    required String y,
+  }) {
+    final pwsRe = RegExp(
+      r'<PHYSICALWORKSPACE(?:\s[^>]*)?>[\s\S]*?</PHYSICALWORKSPACE>',
+    );
+    final pwsMatch = pwsRe.firstMatch(xmlDoc);
+    if (pwsMatch == null) return xmlDoc;
+    final parsed = xml.XmlDocument.parse(pwsMatch.group(0)!);
+    final root = parsed.rootElement;
+
+    xml.XmlElement? donorLeaf;
+    xml.XmlElement? parentChildren;
+    for (final node in root.descendantElements) {
+      if (node.name.local != 'NODE') continue;
+      if (_xmlChildText(node, 'TYPE') != '6') continue;
+      final uuid = _xmlChildText(node, 'UUID_STR');
+      final name = _xmlChildText(node, 'NAME');
+      if (uuid == donorUuid || (donorUuid.isEmpty && name == donorName)) {
+        donorLeaf = node;
+        if (node.parent is xml.XmlElement) {
+          parentChildren = node.parent as xml.XmlElement;
+        }
+        break;
+      }
+    }
+    if (donorLeaf == null || parentChildren == null) return xmlDoc;
+
+    final clone = donorLeaf.copy();
+    _setXmlChildText(clone, 'NAME', newName);
+    _setXmlChildText(clone, 'UUID_STR', newUuid);
+    _setXmlChildText(clone, 'X', x);
+    _setXmlChildText(clone, 'Y', y);
+    parentChildren.children.add(clone);
+
+    return xmlDoc.substring(0, pwsMatch.start) +
+        parsed.rootElement.toXmlString() +
+        xmlDoc.substring(pwsMatch.end);
+  }
+
+  static String _removePhysicalWorkspaceLeaf(
+    String xmlDoc, {
+    required String leafUuid,
+    required String deviceName,
+  }) {
+    final pwsRe = RegExp(
+      r'<PHYSICALWORKSPACE(?:\s[^>]*)?>[\s\S]*?</PHYSICALWORKSPACE>',
+    );
+    final pwsMatch = pwsRe.firstMatch(xmlDoc);
+    if (pwsMatch == null) return xmlDoc;
+    final parsed = xml.XmlDocument.parse(pwsMatch.group(0)!);
+    final root = parsed.rootElement;
+    final doomed = <xml.XmlElement>[];
+    for (final node in root.descendantElements) {
+      if (node.name.local != 'NODE') continue;
+      if (_xmlChildText(node, 'TYPE') != '6') continue;
+      final uuid = _xmlChildText(node, 'UUID_STR');
+      final name = _xmlChildText(node, 'NAME');
+      if ((leafUuid.isNotEmpty && uuid == leafUuid) || name == deviceName) {
+        doomed.add(node);
+      }
+    }
+    for (final d in doomed) {
+      d.parent?.children.remove(d);
+    }
+    return xmlDoc.substring(0, pwsMatch.start) +
+        parsed.rootElement.toXmlString() +
+        xmlDoc.substring(pwsMatch.end);
+  }
+
+  static String _xmlChildText(xml.XmlElement el, String tag) {
+    final child = el.getElement(tag);
+    return child?.innerText.trim() ?? '';
+  }
+
+  static void _setXmlChildText(xml.XmlElement el, String tag, String value) {
+    var child = el.getElement(tag);
+    if (child == null) {
+      child = xml.XmlElement(xml.XmlName.parts(tag));
+      el.children.add(child);
+    }
+    child.children.removeWhere((n) => n is xml.XmlText);
+    child.children.add(xml.XmlText(value));
+  }
+
+  static Map<String, Set<String>> _cabledPortsByRef(String xmlDoc) {
+    final out = <String, Set<String>>{};
+    for (final m in RegExp(
+      r'<LINK(?:\s[^>]*)?>[\s\S]*?</LINK>',
+    ).allMatches(xmlDoc)) {
+      final frag = m.group(0)!;
+      final fm = RegExp(
+        r'<FROM>([^<]*)</FROM>\s*<PORT>([^<]*)</PORT>',
+      ).firstMatch(frag);
+      if (fm != null) {
+        final ref = fm.group(1)!.trim();
+        final port = fm.group(2)!.trim();
+        if (ref.isNotEmpty && port.isNotEmpty) {
+          (out[ref] ??= {}).add(canonicalInterface(port));
+        }
+      }
+      final tm = RegExp(
+        r'<TO>([^<]*)</TO>\s*<PORT>([^<]*)</PORT>',
+      ).firstMatch(frag);
+      if (tm != null) {
+        final ref = tm.group(1)!.trim();
+        final port = tm.group(2)!.trim();
+        if (ref.isNotEmpty && port.isNotEmpty) {
+          (out[ref] ??= {}).add(canonicalInterface(port));
+        }
+      }
+    }
+    return out;
+  }
+
+  static List<SeedDevice> _parsedDevices(String xmlDoc) => [
+    for (final block in SeedLibrary.deviceBlocksOf(xmlDoc))
+      ?SeedLibrary.deviceFromBlock(block),
+  ];
+
+  static String _pickPortForLink(
+    String block,
+    SeedDevice device,
+    String refId,
+    Set<String> usedCanonPorts, {
+    required String requested,
+    required bool wantSerial,
+  }) {
+    final cfgMatch = RegExp(
+      r'<RUNNINGCONFIG(?:\s[^>]*)?>(.*?)</RUNNINGCONFIG>',
+      dotAll: true,
+    ).firstMatch(block);
+    final cfgLines = _linesOf(cfgMatch?.group(1) ?? '');
+    final cfgNames = <String>[];
+    for (final line in cfgLines) {
+      final im = _ifaceRe.firstMatch(line);
+      if (im == null) continue;
+      final name = normalizePortName(im.group(1)!);
+      if (name.contains('.') ||
+          name.toLowerCase().startsWith('vlan') ||
+          name.toLowerCase().startsWith('loopback')) {
+        continue;
+      }
+      if (!cfgNames.any(
+        (c) => canonicalInterface(c) == canonicalInterface(name),
+      )) {
+        cfgNames.add(name);
+      }
+    }
+
+    if (requested.isNotEmpty) {
+      final normReq = normalizePortName(requested);
+      final canonReq = canonicalInterface(normReq);
+      if (usedCanonPorts.contains(canonReq)) {
+        throw OnDevicePktFixError(
+          '${device.name} port `$normReq` already has a cable connected.',
+        );
+      }
+      for (final c in cfgNames) {
+        if (canonicalInterface(c) == canonReq) return c;
+      }
+      return normReq;
+    }
+
+    final candidates = <String>[];
+    for (final span in iterPortSpans(block)) {
+      final frag = block.substring(span.$1, span.$2);
+      final type = (_readXmlTag(frag, 'TYPE') ?? '').toLowerCase();
+      if (type.isEmpty) continue;
+      if (['bluetooth', 'console', 'aux', 'modem'].any(type.contains)) continue;
+      final isSerial = type.contains('serial');
+      if (wantSerial != isSerial) continue;
+      final explicitName = (_readXmlTag(frag, 'NAME') ?? '').trim();
+      if (explicitName.isNotEmpty) {
+        candidates.add(normalizePortName(explicitName));
+      }
+    }
+    for (final c in cfgNames) {
+      final isSerial = c.toLowerCase().startsWith('serial');
+      if (wantSerial != isSerial) continue;
+      if (!candidates.any(
+        (x) => canonicalInterface(x) == canonicalInterface(c),
+      )) {
+        candidates.add(c);
+      }
+    }
+    if (candidates.isEmpty) {
+      if (wantSerial) {
+        candidates.addAll([
+          'Serial0/0/0',
+          'Serial0/0/1',
+          'Serial0/1/0',
+          'Serial0/1/1',
+        ]);
+      } else {
+        final role = device.type.toLowerCase();
+        if (role == 'pc' || role == 'laptop' || role == 'server') {
+          candidates.add('FastEthernet0');
+        } else if (role == 'switch') {
+          for (var n = 1; n <= 24; n++) {
+            candidates.add('FastEthernet0/$n');
+          }
+          candidates.addAll(['GigabitEthernet0/1', 'GigabitEthernet0/2']);
+        } else {
+          candidates.addAll([
+            'GigabitEthernet0/0',
+            'GigabitEthernet0/1',
+            'GigabitEthernet0/2',
+          ]);
+        }
+      }
+    }
+
+    for (final cand in candidates) {
+      if (!usedCanonPorts.contains(canonicalInterface(cand))) {
+        return cand;
+      }
+    }
+    throw OnDevicePktFixError(
+      '${device.name} has no free ${wantSerial ? 'serial' : 'Ethernet'} port remaining.',
+    );
+  }
+
+  static String _cablePeerGroup(String type) {
+    final t = type.toLowerCase();
+    if (t == 'switch' || t == 'ap' || t == 'hub') return 'dce-switch';
+    return 'dte-endpoint';
+  }
+
+  static String _findLinkTemplate(String xmlDoc, {required bool wantSerial}) {
+    final links = [
+      for (final m in RegExp(
+        r'<LINK(?:\s[^>]*)?>[\s\S]*?</LINK>',
+      ).allMatches(xmlDoc))
+        m.group(0)!,
+    ];
+    if (links.isNotEmpty) {
+      for (final l in links) {
+        final hasSerial = l.contains('eSerial');
+        if (wantSerial == hasSerial) return l;
+      }
+      return links.first;
+    }
+    final type = wantSerial ? 'eSerial' : 'eStraightThrough';
+    return '<LINK><TYPE>eCopper</TYPE><CABLE><LENGTH>2</LENGTH><FUNCTIONAL>true</FUNCTIONAL><THROUGH>0</THROUGH><TYPE>$type</TYPE><FROM>save-ref-id:1</FROM><PORT>FastEthernet0</PORT><TO>save-ref-id:2</TO><PORT>FastEthernet0/1</PORT></CABLE></LINK>';
   }
 }
 

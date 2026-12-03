@@ -3480,8 +3480,8 @@ class OfflineAssistantService {
     }
     final b = StringBuffer()
       ..writeln(
-        'That one\'s not in my offline material, but I can answer these '
-        'nearby questions:',
+        'That one\'s not in my offline material. Did you mean one of these '
+        'nearby topics?',
       )
       ..writeln();
     for (final entry in near) {

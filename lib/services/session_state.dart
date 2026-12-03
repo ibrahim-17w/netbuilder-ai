@@ -180,6 +180,10 @@ class SessionState {
   /// so a historical result is never attached to an arbitrary newer turn.
   String requestOutcomeTurnCreatedAt;
 
+  /// Follow-up resolution memory for active `.pkt` inspection/editing chats.
+  String lastCaptureDevice;
+  String lastCaptureEditPrompt;
+
   SessionState({
     this.project = '',
     List<String>? focus,
@@ -214,6 +218,8 @@ class SessionState {
     this.lastBrief = '',
     this.requestOutcomeJson = '',
     this.requestOutcomeTurnCreatedAt = '',
+    this.lastCaptureDevice = '',
+    this.lastCaptureEditPrompt = '',
   }) : focus = focus ?? <String>[],
        confirmedFindings = confirmedFindings ?? <String>[],
        openFindings = openFindings ?? <String>[],
@@ -913,6 +919,9 @@ class SessionState {
     if (requestOutcomeJson.isNotEmpty) 'requestOutcomeJson': requestOutcomeJson,
     if (requestOutcomeTurnCreatedAt.isNotEmpty)
       'requestOutcomeTurnCreatedAt': requestOutcomeTurnCreatedAt,
+    if (lastCaptureDevice.isNotEmpty) 'lastCaptureDevice': lastCaptureDevice,
+    if (lastCaptureEditPrompt.isNotEmpty)
+      'lastCaptureEditPrompt': lastCaptureEditPrompt,
   };
 
   String encode() => jsonEncode(toJson());
@@ -974,6 +983,8 @@ class SessionState {
       requestOutcomeJson: (j['requestOutcomeJson'] ?? '').toString(),
       requestOutcomeTurnCreatedAt: (j['requestOutcomeTurnCreatedAt'] ?? '')
           .toString(),
+      lastCaptureDevice: (j['lastCaptureDevice'] ?? '').toString(),
+      lastCaptureEditPrompt: (j['lastCaptureEditPrompt'] ?? '').toString(),
     );
   }
 

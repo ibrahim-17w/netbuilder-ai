@@ -747,6 +747,8 @@ class OnDevicePktBuilder {
         if (includeConfigs) 'config': configText,
         'vlans': _vlanIdsOf(block),
         'dhcpPools': _dhcpPoolsOf(block, configText),
+        'routes': _routesOf(configText),
+        'switchports': _switchportsOf(configText),
         'findings': <String>[],
         'services': enabled,
         'serviceStates': states,
@@ -1458,6 +1460,233 @@ class OnDevicePktBuilder {
       if (flag != null) states['https'] = enabled(flag);
     }
     return states;
+  }
+
+  static String _wildcardToMask(String wildcard) {
+    final parts = wildcard.split('.');
+    if (parts.length != 4) return '255.255.255.0';
+    final out = <int>[];
+    for (final part in parts) {
+      final n = int.tryParse(part);
+      if (n == null || n < 0 || n > 255) return '255.255.255.0';
+      out.add(255 - n);
+    }
+    return out.join('.');
+  }
+
+  static List<Map<String, dynamic>> _routesOf(String configText) {
+    final routes = <Map<String, dynamic>>[];
+    if (configText.trim().isEmpty) return routes;
+    final lines = configText.split(RegExp(r'\r?\n'));
+    var inOspf = false;
+    var ospfPid = '';
+    var currentIf = '';
+    for (final rawLine in lines) {
+      final line = rawLine.trim();
+      if (line.isEmpty) continue;
+      if (line == '!' || line == 'end') {
+        inOspf = false;
+        ospfPid = '';
+        currentIf = '';
+        continue;
+      }
+      final ospfHdr = RegExp(
+        r'^router\s+ospf\s+(\d+)\b',
+        caseSensitive: false,
+      ).firstMatch(line);
+      if (ospfHdr != null) {
+        inOspf = true;
+        ospfPid = ospfHdr.group(1)!;
+        currentIf = '';
+        continue;
+      }
+      final ifHdr = RegExp(
+        r'^interface\s+(.+)$',
+        caseSensitive: false,
+      ).firstMatch(line);
+      if (ifHdr != null) {
+        inOspf = false;
+        ospfPid = '';
+        currentIf = normalizePortName(ifHdr.group(1)!.trim());
+        continue;
+      }
+      if (!rawLine.startsWith(' ') &&
+          !rawLine.startsWith('\t') &&
+          !line.toLowerCase().startsWith('ip route ')) {
+        inOspf = false;
+        ospfPid = '';
+        currentIf = '';
+      }
+      final staticMatch = RegExp(
+        r'^ip\s+route\s+(\d+\.\d+\.\d+\.\d+)\s+(\d+\.\d+\.\d+\.\d+)\s+(\S+)',
+        caseSensitive: false,
+      ).firstMatch(line);
+      if (staticMatch != null) {
+        routes.add({
+          'kind': 'static',
+          'network': staticMatch.group(1)!,
+          'mask': staticMatch.group(2)!,
+          'nextHop': staticMatch.group(3)!,
+        });
+        continue;
+      }
+      if (inOspf) {
+        final netMatch = RegExp(
+          r'^network\s+(\d+\.\d+\.\d+\.\d+)\s+(\d+\.\d+\.\d+\.\d+)\s+area\s+(\S+)',
+          caseSensitive: false,
+        ).firstMatch(line);
+        if (netMatch != null) {
+          final wildcard = netMatch.group(2)!;
+          routes.add({
+            'kind': 'ospf',
+            if (ospfPid.isNotEmpty) 'processId': ospfPid,
+            'network': netMatch.group(1)!,
+            'wildcard': wildcard,
+            'mask': _wildcardToMask(wildcard),
+            'area': netMatch.group(3)!,
+          });
+        }
+      } else if (currentIf.isNotEmpty) {
+        final ifOspf = RegExp(
+          r'^ip\s+ospf\s+(\d+)\s+area\s+(\S+)',
+          caseSensitive: false,
+        ).firstMatch(line);
+        if (ifOspf != null) {
+          routes.add({
+            'kind': 'ospf',
+            'processId': ifOspf.group(1)!,
+            'interface': currentIf,
+            'area': ifOspf.group(2)!,
+          });
+        }
+      }
+    }
+    return routes;
+  }
+
+  static List<int> _parseVlanList(String spec) {
+    final out = <int>{};
+    for (final token in spec.split(',')) {
+      final t = token.trim();
+      if (t.isEmpty) continue;
+      final range = RegExp(r'^(\d+)\s*-\s*(\d+)$').firstMatch(t);
+      if (range != null) {
+        final start = int.tryParse(range.group(1)!);
+        final end = int.tryParse(range.group(2)!);
+        if (start != null &&
+            end != null &&
+            start <= end &&
+            end - start <= 128) {
+          for (var v = start; v <= end; v++) {
+            out.add(v);
+          }
+        }
+      } else {
+        final id = int.tryParse(t);
+        if (id != null && id >= 1 && id <= 4094) {
+          out.add(id);
+        }
+      }
+    }
+    final sorted = out.toList()..sort();
+    return sorted;
+  }
+
+  static List<Map<String, dynamic>> _switchportsOf(String configText) {
+    final rows = <Map<String, dynamic>>[];
+    if (configText.trim().isEmpty) return rows;
+    var currentIf = '';
+    var mode = '';
+    int? accessVlan;
+    int? nativeVlan;
+    var allowedVlans = <int>[];
+    var trunkAll = false;
+
+    void flush() {
+      if (currentIf.isEmpty) return;
+      if (mode.isNotEmpty ||
+          accessVlan != null ||
+          nativeVlan != null ||
+          allowedVlans.isNotEmpty ||
+          trunkAll) {
+        rows.add({
+          'interface': currentIf,
+          if (mode.isNotEmpty) 'mode': mode,
+          'accessVlan': ?accessVlan,
+          'nativeVlan': ?nativeVlan,
+          if (allowedVlans.isNotEmpty) 'allowedVlans': allowedVlans,
+          if (trunkAll) 'trunkAll': true,
+        });
+      }
+      currentIf = '';
+      mode = '';
+      accessVlan = null;
+      nativeVlan = null;
+      allowedVlans = <int>[];
+      trunkAll = false;
+    }
+
+    for (final rawLine in configText.split(RegExp(r'\r?\n'))) {
+      final line = rawLine.trim();
+      if (line.isEmpty) continue;
+      if (line == '!' || line == 'end') {
+        flush();
+        continue;
+      }
+      final ifHdr = RegExp(
+        r'^interface\s+(.+)$',
+        caseSensitive: false,
+      ).firstMatch(line);
+      if (ifHdr != null) {
+        flush();
+        currentIf = normalizePortName(ifHdr.group(1)!.trim());
+        continue;
+      }
+      if (currentIf.isEmpty) continue;
+      final lower = line.toLowerCase();
+      if (lower == 'no switchport') {
+        mode = 'routed';
+      } else if (lower.startsWith('switchport mode access')) {
+        mode = 'access';
+      } else if (lower.startsWith('switchport mode trunk')) {
+        mode = 'trunk';
+      } else {
+        final acc = RegExp(
+          r'^switchport\s+access\s+vlan\s+(\d+)\b',
+          caseSensitive: false,
+        ).firstMatch(line);
+        if (acc != null) {
+          accessVlan = int.tryParse(acc.group(1)!);
+          if (mode.isEmpty) mode = 'access';
+          continue;
+        }
+        final nat = RegExp(
+          r'^switchport\s+trunk\s+native\s+vlan\s+(\d+)\b',
+          caseSensitive: false,
+        ).firstMatch(line);
+        if (nat != null) {
+          nativeVlan = int.tryParse(nat.group(1)!);
+          if (mode.isEmpty) mode = 'trunk';
+          continue;
+        }
+        final all = RegExp(
+          r'^switchport\s+trunk\s+allowed\s+vlan\s+(?:add\s+)?(.+)$',
+          caseSensitive: false,
+        ).firstMatch(line);
+        if (all != null) {
+          final spec = all.group(1)!.trim();
+          if (spec.toLowerCase() == 'all') {
+            trunkAll = true;
+          } else {
+            final parsed = _parseVlanList(spec);
+            allowedVlans = {...allowedVlans, ...parsed}.toList()..sort();
+          }
+          if (mode.isEmpty) mode = 'trunk';
+        }
+      }
+    }
+    flush();
+    return rows;
   }
 
   /// Packet Tracer model names as the seed library files them.

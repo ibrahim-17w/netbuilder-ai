@@ -110,8 +110,56 @@ class TroubleshootFlows {
     ])) {
       return 'intermittent';
     }
+    if (!_isConceptualOrConfigQuestion(raw)) {
+      if (_any(t, const [
+        'ospf no neighbor',
+        'ospf neighbor down',
+        'no ospf neighbor',
+        'ospf neighbors down',
+        'ospf not forming',
+        'ospf not working',
+        'ospf adjacency down',
+      ])) {
+        return 'ospf-no-neighbor';
+      }
+      if (_any(raw, const [
+        '169.254',
+        'apipa',
+        'dhcp not working',
+        'dhcp failing',
+        'dhcp failed',
+        'dhcp lease fail',
+      ])) {
+        return 'dhcp-apipa';
+      }
+      if (_any(t, const [
+        'inter-vlan not working',
+        'intervlan not working',
+        'vlan not working',
+        'trunk not working',
+        'trunk is down',
+        'vlan mismatch',
+        'vlans not talking',
+      ])) {
+        return 'vlan-trunk-broken';
+      }
+      if (_any(t, const [
+        'nat not working',
+        'nat failing',
+        'nat not translating',
+        'no nat translations',
+        'pat not working',
+      ])) {
+        return 'nat-failing';
+      }
+    }
     return null;
   }
+
+  static bool _isConceptualOrConfigQuestion(String raw) => RegExp(
+    r'^(?:how\b|what\s+(?:is|are)\b|why\s+(?:is|do|does)\b|explain\b|define\b|compare\b|difference\b|configure\b|set\s+up\b|create\b|verify\b)',
+    caseSensitive: false,
+  ).hasMatch(raw.trim());
 
   static final RegExp _troubleWord = RegExp(
     r"\b(no|not|cannot|can'?t|cant|fail|fails|broken|down|issue|problem|"
@@ -624,5 +672,213 @@ final Map<String, _Flow> _flows = {
       next: {'tcn': 'fix_tcn', 'clean': 'fix_idle'},
     ),
     'fix_tcn': _Step('fix_tcn', '', const [], fix: _tcnLoop),
+  }),
+  'ospf-no-neighbor': _Flow('s1', {
+    's1': _Step(
+      's1',
+      'Run `show ip ospf neighbor` and `show ip ospf interface brief`. '
+          'Does the shared link appear in OSPF at all?',
+      const [
+        FlowOption('interface not listed', 'missing'),
+        FlowOption('stuck in INIT / 2WAY / EXSTART', 'stuck'),
+      ],
+      next: {'missing': 'fix_missing', 'stuck': 's2'},
+    ),
+    'fix_missing': _Step(
+      'fix_missing',
+      '',
+      const [],
+      fix:
+          'OSPF is not active on that interface yet:\n'
+          '1. Verify the router ID and OSPF area (`router ospf 1`).\n'
+          '2. Add a matching `network <net> <wildcard> area <id>` (or `ip ospf 1 area <id>` on the interface).\n'
+          '3. Ensure `no passive-interface <port>` is set on router-to-router links.\n'
+          'Verify with `show ip ospf neighbor` until state reaches `FULL`.',
+    ),
+    's2': _Step(
+      's2',
+      'What does the stuck adjacency point to when you run `debug ip ospf adj` '
+          'or compare `show ip ospf interface` on both routers?',
+      const [
+        FlowOption('INIT or timer/area mismatch', 'mismatch'),
+        FlowOption('stuck in EXSTART / EXCHANGE', 'mtu'),
+      ],
+      next: {'mismatch': 'fix_mismatch', 'mtu': 'fix_mtu'},
+    ),
+    'fix_mismatch': _Step(
+      'fix_mismatch',
+      '',
+      const [],
+      fix:
+          'OSPF Hello parameters or areas differ between peers:\n'
+          '1. Ensure both ends are in the same subnet and same `area`.\n'
+          '2. Match Hello/Dead timers (`ip ospf hello-interval`, `ip ospf dead-interval`) and authentication.\n'
+          'Verify with `show ip ospf neighbor` (should transition to `FULL`).',
+    ),
+    'fix_mtu': _Step(
+      'fix_mtu',
+      '',
+      const [],
+      fix:
+          'Adjacency stuck in EXSTART indicates an MTU or duplicate Router-ID mismatch:\n'
+          '1. Check `show interfaces` MTU on both ends and match `ip mtu 1500`.\n'
+          '2. Check `show ip ospf` for unique `router-id` values on each router.\n'
+          'Verify with `clear ip ospf process` then `show ip ospf neighbor`.',
+    ),
+  }),
+  'dhcp-apipa': _Flow('s1', {
+    's1': _Step(
+      's1',
+      'Is the DHCP server on the same LAN/VLAN as the PC, or behind a router?',
+      const [
+        FlowOption('same subnet / VLAN', 'local'),
+        FlowOption('on a remote subnet behind a router', 'remote'),
+      ],
+      next: {'local': 's2', 'remote': 'fix_relay'},
+    ),
+    'fix_relay': _Step(
+      'fix_relay',
+      '',
+      const [],
+      fix:
+          'DHCP Discover broadcasts do not cross routers automatically:\n'
+          '1. On the router LAN interface facing the PC: `ip helper-address <dhcp-server-ip>`.\n'
+          '2. Verify the server has a pool whose `network` & `mask` match that LAN and has a default gateway.\n'
+          'Verify by running `ipconfig /renew` on the PC.',
+    ),
+    's2': _Step(
+      's2',
+      'On the DHCP server/router, is `Services > DHCP` enabled and does the pool '
+          'still have free addresses (`show ip dhcp binding`)?',
+      const [
+        FlowOption('service off or pool full', 'pool'),
+        FlowOption('service and pool look fine', 'port'),
+      ],
+      next: {'pool': 'fix_pool', 'port': 'fix_port'},
+    ),
+    'fix_pool': _Step(
+      'fix_pool',
+      '',
+      const [],
+      fix:
+          'Fix the DHCP scope and turn on the service:\n'
+          '1. Enable DHCP (`service dhcp` on IOS or Services > DHCP > On in Packet Tracer).\n'
+          '2. Confirm start IP, mask, and max users cover the host count and exclude gateway/server IPs.\n'
+          'Verify with `ipconfig /renew` on the client.',
+    ),
+    'fix_port': _Step(
+      'fix_port',
+      '',
+      const [],
+      fix:
+          'Check L2 access switching along the path:\n'
+          '1. Put PC port and DHCP port in the right access VLAN (`switchport access vlan <id>`).\n'
+          '2. Enable `spanning-tree portfast` on PC ports so DHCP Discover does not time out during STP listening/learning.\n'
+          'Verify with `ipconfig /renew`.',
+    ),
+  }),
+  'vlan-trunk-broken': _Flow('s1', {
+    's1': _Step(
+      's1',
+      'Run `show interfaces trunk` on the switches. Is the inter-switch or '
+          'router uplink listed as a trunk?',
+      const [
+        FlowOption('not listed as a trunk', 'notrunk'),
+        FlowOption('listed as trunk, traffic still fails', 'allowed'),
+      ],
+      next: {'notrunk': 'fix_notrunk', 'allowed': 's2'},
+    ),
+    'fix_notrunk': _Step(
+      'fix_notrunk',
+      '',
+      const [],
+      fix:
+          'Configure both sides of the uplink as 802.1Q trunks:\n'
+          '1. On each switch uplink: `switchport trunk encapsulation dot1q` (if L3 switch), then `switchport mode trunk`.\n'
+          '2. On router-on-a-stick uplinks, ensure the physical port has `no shutdown` and dot1Q subinterfaces (`encapsulation dot1q <vlan>`).\n'
+          'Verify with `show interfaces trunk`.',
+    ),
+    's2': _Step(
+      's2',
+      'Are all required VLANs created in `show vlan brief` and allowed on the '
+          'trunk with matching native VLANs?',
+      const [
+        FlowOption('VLAN missing from trunk or switch', 'vlan'),
+        FlowOption('native VLAN mismatch / routing', 'roas'),
+      ],
+      next: {'vlan': 'fix_vlan', 'roas': 'fix_roas'},
+    ),
+    'fix_vlan': _Step(
+      'fix_vlan',
+      '',
+      const [],
+      fix:
+          'Add missing VLANs to every switch in the path and to the trunk allowed list:\n'
+          '1. `vlan <id>` globally on each switch.\n'
+          '2. `switchport trunk allowed vlan add <id>` on the trunk links.\n'
+          'Verify with `show vlan brief` and `show interfaces trunk`.',
+    ),
+    'fix_roas': _Step(
+      'fix_roas',
+      '',
+      const [],
+      fix:
+          'Align native VLANs and verify router subinterfaces / SVI gateways:\n'
+          '1. Match `switchport trunk native vlan <id>` on both switches.\n'
+          '2. Confirm each VLAN has an `ip address` on its subinterface or `interface Vlan<id>` (`ip routing` enabled on L3 switch).\n'
+          'Verify with `show ip interface brief`.',
+    ),
+  }),
+  'nat-failing': _Flow('s1', {
+    's1': _Step(
+      's1',
+      'Run `show ip nat statistics`. Are both `ip nat inside` (LAN) and '
+          '`ip nat outside` (WAN) marked on the right interfaces?',
+      const [
+        FlowOption('inside/outside missing or reversed', 'dir'),
+        FlowOption('inside/outside are correct', 'acl'),
+      ],
+      next: {'dir': 'fix_dir', 'acl': 's2'},
+    ),
+    'fix_dir': _Step(
+      'fix_dir',
+      '',
+      const [],
+      fix:
+          'Label the NAT boundary interfaces correctly:\n'
+          '1. On every LAN interface (or subinterface): `ip nat inside`.\n'
+          '2. On the ISP-facing WAN interface: `ip nat outside`.\n'
+          'Verify with `show ip nat statistics`.',
+    ),
+    's2': _Step(
+      's2',
+      'Check `show access-lists` and `show run | section ip nat`. Does the NAT '
+          'ACL permit all LAN subnets and reference `overload`?',
+      const [
+        FlowOption('ACL wrong or missing overload', 'acl'),
+        FlowOption('ACL & overload look fine', 'route'),
+      ],
+      next: {'acl': 'fix_acl_nat', 'route': 'fix_route_nat'},
+    ),
+    'fix_acl_nat': _Step(
+      'fix_acl_nat',
+      '',
+      const [],
+      fix:
+          'Fix the PAT overload ACL and translation rule:\n'
+          '1. `access-list 1 permit <lan-net> <wildcard>` for each inside subnet.\n'
+          '2. `ip nat inside source list 1 interface <wan-if> overload`.\n'
+          'Verify with `show ip nat translations` while pinging across WAN.',
+    ),
+    'fix_route_nat': _Step(
+      'fix_route_nat',
+      '',
+      const [],
+      fix:
+          'Routing toward the outside or return path is missing:\n'
+          '1. Ensure `ip route 0.0.0.0 0.0.0.0 <isp-next-hop>` exists on the NAT router.\n'
+          '2. Confirm PCs point their default gateway to the inside NAT interface.\n'
+          'Verify with `show ip nat translations`.',
+    ),
   }),
 };

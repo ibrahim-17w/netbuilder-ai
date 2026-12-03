@@ -147,6 +147,10 @@ class PktEditRequestParser {
       if (vlanRes != null) return vlanRes;
     }
 
+    // 6b. Structural topology mutations (add/remove device, add/remove link).
+    final structuralRes = _parseStructuralEdit(clause, ctx);
+    if (structuralRes != null) return structuralRes;
+
     // 7. Server service toggles ("enable https on srv2", "turn off http on srv1").
     final svcToggle = _parseServerServiceToggle(clause, ctx);
     if (svcToggle != null) return svcToggle;
@@ -814,6 +818,232 @@ class PktEditRequestParser {
       return _maskFromPrefix(prefix);
     }
     return _maskFromPrefix(fallbackPrefix);
+  }
+
+  static ({List<Map<String, dynamic>> fixes, List<String> previews})?
+  _parseStructuralEdit(String clause, _CaptureContext ctx) {
+    // 1. Remove link ("disconnect R1 from R2", "remove link between R1 and R2")
+    final rmLink = RegExp(
+      r'^(?:disconnect|unlink|remove\s+(?:the\s+)?(?:link|cable|connection)\s+(?:between|from))\s+'
+      r'([A-Za-z0-9_.-]+)(?:\s+((?:gigabitethernet|fastethernet|ethernet|serial|gig|gi|fa|se|et)\s*\d+(?:/\d+)*))?\s+'
+      r'(?:from|and|to)\s+'
+      r'([A-Za-z0-9_.-]+)(?:\s+((?:gigabitethernet|fastethernet|ethernet|serial|gig|gi|fa|se|et)\s*\d+(?:/\d+)*))?\s*$',
+      caseSensitive: false,
+    ).firstMatch(clause);
+    if (rmLink != null) {
+      final fromDev = ctx.resolveDeviceName(rmLink.group(1)!);
+      final toDev = ctx.resolveDeviceName(rmLink.group(3)!);
+      if (fromDev != null && toDev != null) {
+        final fromPort = rmLink.group(2) == null
+            ? ''
+            : SemanticIntentNormalizer.normalizeInterfaceToken(
+                rmLink.group(2)!,
+              );
+        final toPort = rmLink.group(4) == null
+            ? ''
+            : SemanticIntentNormalizer.normalizeInterfaceToken(
+                rmLink.group(4)!,
+              );
+        final desc = 'Disconnect $fromDev from $toDev';
+        return (
+          fixes: [
+            {
+              'device': fromDev,
+              'structural': {
+                'action': 'remove_link',
+                'from': fromDev,
+                'to': toDev,
+                if (fromPort.isNotEmpty) 'fromPort': fromPort,
+                if (toPort.isNotEmpty) 'toPort': toPort,
+              },
+              'text': desc,
+            },
+          ],
+          previews: [desc],
+        );
+      }
+    }
+
+    // 2. Remove device ("remove PC25", "delete SW4")
+    final rmDev = RegExp(
+      r'^(?:remove|delete|drop)\s+([A-Za-z0-9_.-]+)\s*$',
+      caseSensitive: false,
+    ).firstMatch(clause);
+    if (rmDev != null) {
+      final dev = ctx.resolveDeviceName(rmDev.group(1)!);
+      if (dev != null) {
+        final desc = 'Remove device $dev and its attached links';
+        return (
+          fixes: [
+            {
+              'device': dev,
+              'structural': {'action': 'remove_device', 'device': dev},
+              'text': desc,
+            },
+          ],
+          previews: [desc],
+        );
+      }
+    }
+
+    // 3. Add link ("connect R1 Gi0/2 to R3 Gi0/2", "cable PC1 to SW2")
+    final addLink = RegExp(
+      r'^(?:connect|cable|link|wire|plug)\s+'
+      r'([A-Za-z0-9_.-]+)(?:\s+((?:gigabitethernet|fastethernet|ethernet|serial|gig|gi|fa|se|et)\s*\d+(?:/\d+)*))?\s+'
+      r'(?:to|with|into)\s+'
+      r'([A-Za-z0-9_.-]+)(?:\s+((?:gigabitethernet|fastethernet|ethernet|serial|gig|gi|fa|se|et)\s*\d+(?:/\d+)*))?\s*$',
+      caseSensitive: false,
+    ).firstMatch(clause);
+    if (addLink != null) {
+      final fromDev = ctx.resolveDeviceName(addLink.group(1)!);
+      final toDev = ctx.resolveDeviceName(addLink.group(3)!);
+      if (fromDev != null && toDev != null && fromDev != toDev) {
+        final fromPort = addLink.group(2) == null
+            ? ''
+            : SemanticIntentNormalizer.normalizeInterfaceToken(
+                addLink.group(2)!,
+              );
+        final toPort = addLink.group(4) == null
+            ? ''
+            : SemanticIntentNormalizer.normalizeInterfaceToken(
+                addLink.group(4)!,
+              );
+        final fromLabel = fromPort.isEmpty ? fromDev : '$fromDev $fromPort';
+        final toLabel = toPort.isEmpty ? toDev : '$toDev $toPort';
+        final desc = 'Connect $fromLabel to $toLabel';
+        return (
+          fixes: [
+            {
+              'device': fromDev,
+              'structural': {
+                'action': 'add_link',
+                'from': fromDev,
+                'to': toDev,
+                if (fromPort.isNotEmpty) 'fromPort': fromPort,
+                if (toPort.isNotEmpty) 'toPort': toPort,
+              },
+              'text': desc,
+            },
+          ],
+          previews: [desc],
+        );
+      }
+    }
+
+    // 4. Add device ("add 2 more PCs to SW3", "add PC25 to SW3", "add a server to SW1")
+    final addDev = RegExp(
+      r'^(?:add|create|insert|put)\s+'
+      r'(?:(\d+|an?|another|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:more\s+)?)?'
+      r'([A-Za-z0-9_.-]+)'
+      r'(?:\s+(?:(?:and\s+)?(?:connect(?:ed)?|cabled?|wired?|plugged?|link(?:ed)?)\s+)?(?:to|on|into)\s+'
+      r'([A-Za-z0-9_.-]+)(?:\s+(?:port\s+)?((?:gigabitethernet|fastethernet|ethernet|serial|gig|gi|fa|se|et)\s*\d+(?:/\d+)*))?)?'
+      r'(?:\s+(?:with|on|using)\s+(dhcp))?\s*$',
+      caseSensitive: false,
+    ).firstMatch(clause);
+    if (addDev != null) {
+      final rawCount = addDev.group(1);
+      final what = addDev.group(2)!.trim();
+      final connectRaw = addDev.group(3);
+      final peerPortRaw = addDev.group(4);
+      final wantDhcp = addDev.group(5) != null;
+
+      final roleInfo = _parseDeviceRoleOrExplicitName(what);
+      if (roleInfo != null) {
+        final count = _parseSmallCount(rawCount);
+        final connectTo = connectRaw == null
+            ? ''
+            : (ctx.resolveDeviceName(connectRaw) ?? '');
+        if (connectRaw != null && connectTo.isEmpty) return null;
+        final peerPort = peerPortRaw == null
+            ? ''
+            : SemanticIntentNormalizer.normalizeInterfaceToken(peerPortRaw);
+        final label = roleInfo.explicitName.isNotEmpty && count == 1
+            ? roleInfo.explicitName
+            : '$count new ${roleInfo.role}(s)';
+        final desc = connectTo.isEmpty
+            ? 'Add $label'
+            : 'Add $label and connect to $connectTo${peerPort.isEmpty ? '' : ' $peerPort'}';
+        return (
+          fixes: [
+            {
+              'device': roleInfo.explicitName.isNotEmpty
+                  ? roleInfo.explicitName
+                  : (connectTo.isNotEmpty ? connectTo : roleInfo.role),
+              'structural': {
+                'action': 'add_device',
+                'role': roleInfo.role,
+                'count': count,
+                if (roleInfo.explicitName.isNotEmpty && count == 1)
+                  'name': roleInfo.explicitName,
+                if (connectTo.isNotEmpty) 'connectTo': connectTo,
+                if (peerPort.isNotEmpty) 'peerPort': peerPort,
+                'dhcp': wantDhcp,
+              },
+              'text': desc,
+            },
+          ],
+          previews: [desc],
+        );
+      }
+    }
+    return null;
+  }
+
+  static ({String role, String explicitName})? _parseDeviceRoleOrExplicitName(
+    String token,
+  ) {
+    final low = token.toLowerCase();
+    if (RegExp(r'^(?:pcs?|hosts?|clients?)$').hasMatch(low)) {
+      return (role: 'pc', explicitName: '');
+    }
+    if (RegExp(r'^laptops?$').hasMatch(low)) {
+      return (role: 'laptop', explicitName: '');
+    }
+    if (RegExp(r'^switch(?:es)?$').hasMatch(low)) {
+      return (role: 'switch', explicitName: '');
+    }
+    if (RegExp(r'^routers?$').hasMatch(low)) {
+      return (role: 'router', explicitName: '');
+    }
+    if (RegExp(r'^servers?$').hasMatch(low)) {
+      return (role: 'server', explicitName: '');
+    }
+    if (RegExp(r'^pc\d+$', caseSensitive: false).hasMatch(token)) {
+      return (role: 'pc', explicitName: token.toUpperCase());
+    }
+    if (RegExp(r'^laptop\d+$', caseSensitive: false).hasMatch(token)) {
+      return (role: 'laptop', explicitName: token);
+    }
+    if (RegExp(r'^(?:sw|switch)\d+$', caseSensitive: false).hasMatch(token)) {
+      return (role: 'switch', explicitName: token.toUpperCase());
+    }
+    if (RegExp(r'^(?:r|router)\d+$', caseSensitive: false).hasMatch(token)) {
+      return (role: 'router', explicitName: token.toUpperCase());
+    }
+    if (RegExp(r'^(?:srv|server)\d+$', caseSensitive: false).hasMatch(token)) {
+      return (role: 'server', explicitName: token.toUpperCase());
+    }
+    return null;
+  }
+
+  static int _parseSmallCount(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return 1;
+    final low = raw.trim().toLowerCase();
+    final numeric = int.tryParse(low);
+    if (numeric != null) return numeric.clamp(1, 24);
+    return switch (low) {
+      'a' || 'an' || 'another' || 'one' => 1,
+      'two' => 2,
+      'three' => 3,
+      'four' => 4,
+      'five' => 5,
+      'six' => 6,
+      'seven' => 7,
+      'eight' => 8,
+      'nine' => 9,
+      'ten' => 10,
+      _ => 1,
+    };
   }
 
   static String _maskFromPrefix(int prefix) {

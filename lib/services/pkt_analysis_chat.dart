@@ -1,8 +1,11 @@
 import 'dart:convert';
 
 import 'human_language.dart';
+import 'network_math.dart';
+import 'network_tools.dart';
 import 'offline_knowledge.dart';
 import 'pkt/pkt_edit_request_parser.dart';
+import 'pkt/pkt_goal_recipes.dart';
 import 'semantic_intent_normalizer.dart';
 
 /// A bounded, serializable snapshot of what the offline .pkt audit actually
@@ -39,6 +42,16 @@ class PktAnalysisChat {
           'dhcpPools': (d['dhcpPools'] as List)
               .whereType<Map>()
               .map((p) => Map<String, dynamic>.from(p))
+              .toList(),
+        if (d['routes'] is List && (d['routes'] as List).isNotEmpty)
+          'routes': (d['routes'] as List)
+              .whereType<Map>()
+              .map((r) => Map<String, dynamic>.from(r))
+              .toList(),
+        if (d['switchports'] is List && (d['switchports'] as List).isNotEmpty)
+          'switchports': (d['switchports'] as List)
+              .whereType<Map>()
+              .map((s) => Map<String, dynamic>.from(s))
               .toList(),
       });
       for (final rawIf in (d['interfaces'] as List?) ?? const []) {
@@ -347,6 +360,26 @@ class PktAnalysisChat {
     ).hasMatch(q)) {
       return null;
     }
+    final goalPlan = PktGoalRecipes.plan(question, analysis);
+    if (goalPlan != null) {
+      if (goalPlan.clarificationQuestion != null && goalPlan.fixes.isEmpty) {
+        return PktAnalysisReply(goalPlan.clarificationQuestion!);
+      }
+      if (goalPlan.fixes.isNotEmpty) {
+        final fileName = '${analysis['name'] ?? 'capture.pkt'}';
+        return PktAnalysisReply(
+          'I can apply this multi-device configuration to a new copy of '
+          '`$fileName` while leaving untouched devices intact:\n\n'
+          '${goalPlan.preview}\n\n'
+          'Review the changes and approve **Create fixed copy** below. '
+          'The original save stays untouched.',
+          actionSummary: goalPlan.summary,
+          fixes: goalPlan.fixes,
+          path: '${analysis['path'] ?? ''}',
+          name: fileName,
+        );
+      }
+    }
     final surgicalEdit = PktEditRequestParser.parse(question, analysis);
     if (surgicalEdit != null) {
       final fileName = '${analysis['name'] ?? 'capture.pkt'}';
@@ -453,24 +486,29 @@ class PktAnalysisChat {
     Map<String, dynamic> analysis,
   ) {
     final m = RegExp(
-      "\\b(?:why\\s+)?(?:can(?:not|'t)|won't|doesn't|does\\s+not)\\s+"
-      '([a-z0-9_.-]+)\\s+ping\\s+([a-z0-9_.-]+)',
+      r'\b(?:(?:why\s+)?(?:can(?:not|[\x27\u2019]t)?|won[\x27\u2019]t|doesn[\x27\u2019]t|does\s+not)|can)\s+'
+      r'([a-z0-9_.-]+)\s+(?:ping|reach)\s+([a-z0-9_.-]+)',
+      caseSensitive: false,
     ).firstMatch(q);
     if (m == null) return null;
-    final devices = [
+    final rawDevices = [
       for (final d in (analysis['devices'] as List?) ?? const [])
-        if (d is Map) '${d['name'] ?? ''}'.trim(),
-    ].where((name) => name.isNotEmpty).toList();
+        if (d is Map && '${d['name'] ?? ''}'.trim().isNotEmpty)
+          Map<String, dynamic>.from(d),
+    ];
+    final devices = [for (final d in rawDevices) '${d['name']}'.trim()];
+    final devMap = <String, Map<String, dynamic>>{
+      for (final d in rawDevices) '${d['name']}'.trim().toLowerCase(): d,
+    };
+
     String? resolve(String word) {
       final w = word.toLowerCase();
       for (final name in devices) {
         if (name.toLowerCase() == w) return name;
       }
-      // "ping pc2?" - the trailing punctuation was not stripped by the regex.
+      final stripped = w.replaceAll(RegExp(r'[?!.]+$'), '');
       for (final name in devices) {
-        if (name.toLowerCase() == w.replaceAll(RegExp(r'[?!.]+$'), '')) {
-          return name;
-        }
+        if (name.toLowerCase() == stripped) return name;
       }
       return null;
     }
@@ -478,11 +516,11 @@ class PktAnalysisChat {
     final from = resolve(m.group(1)!);
     final to = resolve(m.group(2)!);
     if (from == null || to == null) {
-      // A ping question about something that is not a device in THIS file
-      // ("cannot ping the internet") is somebody else's answer.
       return null;
     }
 
+    final filePath = '${analysis['path'] ?? ''}'.trim();
+    final fileName = '${analysis['name'] ?? 'capture.pkt'}'.trim();
     final interfaces = [
       for (final row in (analysis['interfaces'] as List?) ?? const [])
         if (row is Map) Map<String, dynamic>.from(row),
@@ -493,12 +531,22 @@ class PktAnalysisChat {
         )
         .toList();
 
-    PktAnalysisReply noAddress(String device) {
-      final names = rowsOf(device)
+    PktAnalysisReply noAddress(String device, List<Map<String, dynamic>> rows) {
+      final names = rows
           .map((r) => '${r['name'] ?? ''}')
           .where((n) => n.isNotEmpty)
           .take(3)
           .join(', ');
+      final dhcpMode = rows.any((r) => r['dhcp'] == true);
+      if (dhcpMode) {
+        return PktAnalysisReply(
+          '$device is set to DHCP and has no configured address saved statically '
+          'in this file${names.isEmpty ? '' : ' (interfaces: $names)'}. Dynamic '
+          'leases are only handed out while Packet Tracer runs — open the lab '
+          'and run `ipconfig /renew` (or confirm your DHCP pools and router '
+          '`ip helper-address`).',
+        );
+      }
       return PktAnalysisReply(
         '$device has no configured address on any interface in this file'
         '${names.isEmpty ? '' : ' (its interfaces: $names)'}. Without an IP '
@@ -512,26 +560,26 @@ class PktAnalysisChat {
     final toRows = rowsOf(to);
     if (fromRows.isEmpty ||
         fromRows.every((r) => '${r['ip'] ?? ''}'.trim().isEmpty)) {
-      return noAddress(from);
+      return noAddress(from, fromRows);
     }
     if (toRows.isEmpty ||
         toRows.every((r) => '${r['ip'] ?? ''}'.trim().isEmpty)) {
-      return noAddress(to);
+      return noAddress(to, toRows);
     }
 
-    // The cable path between them, from THIS file's link rows.
     final links = [
       for (final row in (analysis['links'] as List?) ?? const [])
         if (row is Map)
           (
             a: '${row['a'] ?? ''}'.trim(),
             b: '${row['b'] ?? ''}'.trim(),
-            aIf: '${row['aIf'] ?? ''}'.trim(),
-            bIf: '${row['bIf'] ?? ''}'.trim(),
+            aIf: '${row['aIf'] ?? row['aPort'] ?? ''}'.trim(),
+            bIf: '${row['bIf'] ?? row['bPort'] ?? ''}'.trim(),
           ),
     ];
     final neighbors = <String, Set<String>>{};
     for (final l in links) {
+      if (l.a.isEmpty || l.b.isEmpty) continue;
       neighbors.putIfAbsent(l.a.toLowerCase(), () => {}).add(l.b);
       neighbors.putIfAbsent(l.b.toLowerCase(), () => {}).add(l.a);
     }
@@ -565,7 +613,6 @@ class PktAnalysisChat {
       );
     }
 
-    // Rebuild the path and check each interface along it for admin-down.
     final path = <String>[to];
     while (path.last != from) {
       path.add(parent[path.last]!);
@@ -574,14 +621,20 @@ class PktAnalysisChat {
     path
       ..clear()
       ..addAll(ordered);
+
+    final hops = <({String a, String aIf, String b, String bIf})>[];
     for (var i = 0; i < path.length - 1; i++) {
+      final hop = path[i].toLowerCase();
+      final next = path[i + 1].toLowerCase();
       for (final l in links) {
-        final hop = path[i].toLowerCase();
-        final next = path[i + 1].toLowerCase();
-        final isHop =
-            (l.a.toLowerCase() == hop && l.b.toLowerCase() == next) ||
-            (l.b.toLowerCase() == hop && l.a.toLowerCase() == next);
-        if (!isHop) continue;
+        final isForward = l.a.toLowerCase() == hop && l.b.toLowerCase() == next;
+        final isReverse = l.b.toLowerCase() == hop && l.a.toLowerCase() == next;
+        if (!isForward && !isReverse) continue;
+        hops.add(
+          isForward
+              ? (a: l.a, aIf: l.aIf, b: l.b, bIf: l.bIf)
+              : (a: l.b, aIf: l.bIf, b: l.a, bIf: l.aIf),
+        );
         for (final end in [
           (device: l.a, iface: l.aIf),
           (device: l.b, iface: l.bIf),
@@ -593,35 +646,611 @@ class PktAnalysisChat {
           );
           if (row.isEmpty) continue;
           if ('${row['status'] ?? ''}'.contains('down')) {
+            final fixable =
+                end.iface.isNotEmpty &&
+                filePath.isNotEmpty &&
+                (_roleOf(devMap[end.device.toLowerCase()]) == 'router' ||
+                    _roleOf(devMap[end.device.toLowerCase()]) == 'switch');
             return PktAnalysisReply(
               '${end.device} ${end.iface} is administratively down in this '
               'file - the cable is there but the interface is switched off, '
               'so nothing crosses it. `no shutdown` on that interface and '
               'the link comes up.',
+              actionSummary: fixable
+                  ? 'Bring up ${end.device} ${end.iface} (no shutdown)'
+                  : '',
+              fixes: fixable
+                  ? [
+                      {
+                        'device': end.device,
+                        'fix_cli': ['interface ${end.iface}', 'no shutdown'],
+                        'text': '${end.device} ${end.iface}: no shutdown',
+                      },
+                    ]
+                  : const [],
+              path: fixable ? filePath : '',
+              name: fixable ? fileName : '',
+            );
+          }
+        }
+        break;
+      }
+    }
+
+    final fromPrimary = fromRows.firstWhere(
+      (r) => '${r['ip'] ?? ''}'.trim().isNotEmpty,
+    );
+    final toPrimary = toRows.firstWhere(
+      (r) => '${r['ip'] ?? ''}'.trim().isNotEmpty,
+    );
+    final fromIp = '${fromPrimary['ip']}'.trim();
+    final fromMask = '${fromPrimary['mask'] ?? ''}'.trim();
+    final toIp = '${toPrimary['ip']}'.trim();
+    final toMask = '${toPrimary['mask'] ?? ''}'.trim();
+    final fromPrefix = NetworkMath.prefixFromMask(fromMask);
+    final toPrefix = NetworkMath.prefixFromMask(toMask);
+    final fromSub = fromPrefix == null
+        ? null
+        : NetworkTools.subnet('$fromIp/$fromPrefix');
+    final toSub = toPrefix == null
+        ? null
+        : NetworkTools.subnet('$toIp/$toPrefix');
+    final sameSubnet =
+        fromSub != null &&
+        toSub != null &&
+        fromSub.network == toSub.network &&
+        fromSub.prefix == toSub.prefix;
+
+    // L2 Switchport / VLAN / Trunk checks along the path.
+    final l2Issue = _checkL2PathVlans(
+      path: path,
+      hops: hops,
+      devMap: devMap,
+      sameSubnet: sameSubnet,
+      filePath: filePath,
+      fileName: fileName,
+    );
+    if (l2Issue != null) return l2Issue;
+
+    // L3 Gateway, transit subnet, and routing-table checks.
+    final l3Findings = <String>[];
+    if (!sameSubnet && fromSub != null && toSub != null) {
+      final gwCheckFrom = _checkHostGateway(
+        host: from,
+        hostRow: fromPrimary,
+        hostSub: fromSub,
+        devMap: devMap,
+        rowsOf: rowsOf,
+        links: links,
+        filePath: filePath,
+        fileName: fileName,
+      );
+      if (gwCheckFrom != null) return gwCheckFrom;
+
+      final gwCheckTo = _checkHostGateway(
+        host: to,
+        hostRow: toPrimary,
+        hostSub: toSub,
+        devMap: devMap,
+        rowsOf: rowsOf,
+        links: links,
+        filePath: filePath,
+        fileName: fileName,
+      );
+      if (gwCheckTo != null) return gwCheckTo;
+
+      // Router-to-router transit subnet mismatch & missing static/OSPF routes.
+      for (var i = 0; i < hops.length; i++) {
+        final hop = hops[i];
+        final roleA = _roleOf(devMap[hop.a.toLowerCase()]);
+        final roleB = _roleOf(devMap[hop.b.toLowerCase()]);
+        if (roleA == 'router' && roleB == 'router') {
+          final rA = rowsOf(hop.a).firstWhere(
+            (r) => '${r['name'] ?? ''}'.toLowerCase() == hop.aIf.toLowerCase(),
+            orElse: () => const {},
+          );
+          final rB = rowsOf(hop.b).firstWhere(
+            (r) => '${r['name'] ?? ''}'.toLowerCase() == hop.bIf.toLowerCase(),
+            orElse: () => const {},
+          );
+          final ipA = '${rA['ip'] ?? ''}'.trim();
+          final maskA = '${rA['mask'] ?? ''}'.trim();
+          final ipB = '${rB['ip'] ?? ''}'.trim();
+          final maskB = '${rB['mask'] ?? ''}'.trim();
+          final prefA = NetworkMath.prefixFromMask(maskA);
+          final prefB = NetworkMath.prefixFromMask(maskB);
+          if (ipA.isNotEmpty &&
+              ipB.isNotEmpty &&
+              prefA != null &&
+              prefB != null &&
+              !NetworkTools.sameSubnet('$ipA/$prefA', '$ipB/$prefB')) {
+            return PktAnalysisReply(
+              'Transit subnet mismatch between **${hop.a} ${hop.aIf}** '
+              '(`$ipA/$prefA`) and **${hop.b} ${hop.bIf}** (`$ipB/$prefB`). '
+              'Adjacent router interfaces on a link must share the same IPv4 subnet.',
             );
           }
         }
       }
+
+      // Check routing table forwarding + return path on every router along `path`.
+      for (var i = 0; i < path.length; i++) {
+        final devName = path[i];
+        final dev = devMap[devName.toLowerCase()];
+        if (_roleOf(dev) != 'router' || dev == null) continue;
+        final routerIfs = rowsOf(devName);
+        final nextRouterForward = _nextRouterHopIp(
+          fromIndex: i,
+          direction: 1,
+          path: path,
+          hops: hops,
+          devMap: devMap,
+          rowsOf: rowsOf,
+        );
+        if (!_routerHasRoute(
+          dev: dev,
+          routerIfs: routerIfs,
+          targetSub: toSub,
+          peerDev: nextRouterForward?.routerDev,
+        )) {
+          final nextIp = nextRouterForward?.peerIp ?? '';
+          final canFix = nextIp.isNotEmpty && filePath.isNotEmpty;
+          return PktAnalysisReply(
+            'Router **$devName** has no saved route to destination subnet '
+            '`${toSub.network}/${toSub.prefix}` ($to), so forward packets will '
+            'be dropped there.',
+            actionSummary: canFix
+                ? 'Add static route on $devName for ${toSub.network}/${toSub.prefix}'
+                : '',
+            fixes: canFix
+                ? [
+                    {
+                      'device': devName,
+                      'fix_cli': [
+                        'ip route ${toSub.network} ${toSub.mask} $nextIp',
+                      ],
+                      'text':
+                          '$devName: ip route ${toSub.network} ${toSub.mask} $nextIp',
+                    },
+                  ]
+                : const [],
+            path: canFix ? filePath : '',
+            name: canFix ? fileName : '',
+          );
+        }
+
+        final nextRouterReverse = _nextRouterHopIp(
+          fromIndex: i,
+          direction: -1,
+          path: path,
+          hops: hops,
+          devMap: devMap,
+          rowsOf: rowsOf,
+        );
+        if (!_routerHasRoute(
+          dev: dev,
+          routerIfs: routerIfs,
+          targetSub: fromSub,
+          peerDev: nextRouterReverse?.routerDev,
+        )) {
+          final nextIp = nextRouterReverse?.peerIp ?? '';
+          final canFix = nextIp.isNotEmpty && filePath.isNotEmpty;
+          return PktAnalysisReply(
+            'Router **$devName** has no saved return route back to '
+            '`${fromSub.network}/${fromSub.prefix}` ($from), so echo replies '
+            'from $to cannot return.',
+            actionSummary: canFix
+                ? 'Add return static route on $devName for ${fromSub.network}/${fromSub.prefix}'
+                : '',
+            fixes: canFix
+                ? [
+                    {
+                      'device': devName,
+                      'fix_cli': [
+                        'ip route ${fromSub.network} ${fromSub.mask} $nextIp',
+                      ],
+                      'text':
+                          '$devName: ip route ${fromSub.network} ${fromSub.mask} $nextIp',
+                    },
+                  ]
+                : const [],
+            path: canFix ? filePath : '',
+            name: canFix ? fileName : '',
+          );
+        }
+      }
+      l3Findings.add(
+        'default gateways, transit links, and router routes align',
+      );
+    } else if (sameSubnet) {
+      l3Findings.add(
+        'both endpoints share subnet `${fromSub.network}/${fromSub.prefix}`',
+      );
     }
 
-    // Both addressed, a cable path exists, nothing admin-down: the file is
-    // as good as an offline scan can prove. Say the limit and name the run.
-    final fromIp = fromRows
-        .map((r) => '${r['ip'] ?? ''}'.trim())
-        .firstWhere((ip) => ip.isNotEmpty);
-    final toIp = toRows
-        .map((r) => '${r['ip'] ?? ''}'.trim())
-        .firstWhere((ip) => ip.isNotEmpty);
+    final verifiedSummary = l3Findings.isEmpty
+        ? 'An offline scan cannot prove a live ping - verify masks, default gateway, and `show ip route`.'
+        : 'Offline checks verified that ${l3Findings.join(', ')}. '
+              'Because Packet Tracer is not running live here, run `ping $toIp` on `$from` '
+              'in Packet Tracer (and verify `show ip interface brief` / `show ip route`) to confirm runtime ICMP.';
+
     return PktAnalysisReply(
       'In this file, $from ($fromIp) and $to ($toIp) each have an address, '
       'a cable path exists (VIA ${path.join(' -> ')}), and no '
-      'interface on the path is shut down. An offline scan cannot prove a '
-      'live ping - masks, the default gateway and the routing table are what '
-      'to check next: on each device `show ip interface brief` for the mask, '
-      'on the PCs the Desktop > IP Configuration gateway, and `show ip '
-      'route` for a route to $toIp\'s network. If all of those look right, '
-      'run the ping in Packet Tracer and tell me what it printed.',
+      'interface on the path is shut down. $verifiedSummary',
     );
+  }
+
+  static String _roleOf(Map<String, dynamic>? dev) =>
+      '${dev?['type'] ?? ''}'.trim().toLowerCase();
+
+  static int? _canonicalPortEquals(String a, String b) =>
+      a.toLowerCase() == b.toLowerCase() ||
+          SemanticIntentNormalizer.normalizeInterfaceToken(a).toLowerCase() ==
+              SemanticIntentNormalizer.normalizeInterfaceToken(b).toLowerCase()
+      ? 0
+      : null;
+
+  static Map<String, dynamic>? _switchportFor(
+    Map<String, dynamic>? swDev,
+    String portName,
+  ) {
+    if (swDev == null || portName.isEmpty) return null;
+    for (final raw in (swDev['switchports'] as List?) ?? const []) {
+      if (raw is! Map) continue;
+      final iface = '${raw['interface'] ?? ''}'.trim();
+      if (iface.isNotEmpty && _canonicalPortEquals(iface, portName) == 0) {
+        return Map<String, dynamic>.from(raw);
+      }
+    }
+    return null;
+  }
+
+  static PktAnalysisReply? _checkL2PathVlans({
+    required List<String> path,
+    required List<({String a, String aIf, String b, String bIf})> hops,
+    required Map<String, Map<String, dynamic>> devMap,
+    required bool sameSubnet,
+    required String filePath,
+    required String fileName,
+  }) {
+    for (var i = 1; i < path.length - 1; i++) {
+      final swName = path[i];
+      final swDev = devMap[swName.toLowerCase()];
+      if (_roleOf(swDev) != 'switch' || swDev == null) continue;
+      final inHop = hops[i - 1];
+      final outHop = hops[i];
+      final inPort = inHop.bIf;
+      final outPort = outHop.aIf;
+      if (inPort.isEmpty || outPort.isEmpty) continue;
+
+      final spIn = _switchportFor(swDev, inPort);
+      final spOut = _switchportFor(swDev, outPort);
+      final modeIn = '${spIn?['mode'] ?? 'access'}'.toLowerCase();
+      final modeOut = '${spOut?['mode'] ?? 'access'}'.toLowerCase();
+      final vlanIn = (spIn?['accessVlan'] as num?)?.toInt() ?? 1;
+      final vlanOut = (spOut?['accessVlan'] as num?)?.toInt() ?? 1;
+
+      if (modeIn == 'access' && modeOut == 'access' && vlanIn != vlanOut) {
+        final canFix = filePath.isNotEmpty;
+        return PktAnalysisReply(
+          'L2 VLAN mismatch on **$swName**: `$inPort` is in **VLAN $vlanIn** '
+          'while `$outPort` is in **VLAN $vlanOut**, so frames on this switch '
+          'cannot cross between `$inPort` and `$outPort`.',
+          actionSummary: canFix
+              ? 'Move $swName $outPort into VLAN $vlanIn'
+              : '',
+          fixes: canFix
+              ? [
+                  {
+                    'device': swName,
+                    'fix_cli': [
+                      'interface $outPort',
+                      'switchport mode access',
+                      'switchport access vlan $vlanIn',
+                    ],
+                    'text': '$swName $outPort: switchport access vlan $vlanIn',
+                  },
+                ]
+              : const [],
+          path: canFix ? filePath : '',
+          name: canFix ? fileName : '',
+        );
+      }
+
+      if (modeIn == 'access' && modeOut == 'trunk' && spOut != null) {
+        final allowed = [
+          for (final v in (spOut['allowedVlans'] as List?) ?? const [])
+            if (v is num) v.toInt(),
+        ];
+        final trunkAll = spOut['trunkAll'] == true;
+        if (!trunkAll && allowed.isNotEmpty && !allowed.contains(vlanIn)) {
+          final canFix = filePath.isNotEmpty;
+          return PktAnalysisReply(
+            'Trunk port **$swName $outPort** only allows VLANs `${allowed.join(',')}` '
+            'and blocks **VLAN $vlanIn** used on `$inPort`.',
+            actionSummary: canFix
+                ? 'Allow VLAN $vlanIn on trunk $swName $outPort'
+                : '',
+            fixes: canFix
+                ? [
+                    {
+                      'device': swName,
+                      'fix_cli': [
+                        'interface $outPort',
+                        'switchport trunk allowed vlan add $vlanIn',
+                      ],
+                      'text':
+                          '$swName $outPort: switchport trunk allowed vlan add $vlanIn',
+                    },
+                  ]
+                : const [],
+            path: canFix ? filePath : '',
+            name: canFix ? fileName : '',
+          );
+        }
+      }
+
+      if (modeOut == 'access' && modeIn == 'trunk' && spIn != null) {
+        final allowed = [
+          for (final v in (spIn['allowedVlans'] as List?) ?? const [])
+            if (v is num) v.toInt(),
+        ];
+        final trunkAll = spIn['trunkAll'] == true;
+        if (!trunkAll && allowed.isNotEmpty && !allowed.contains(vlanOut)) {
+          final canFix = filePath.isNotEmpty;
+          return PktAnalysisReply(
+            'Trunk port **$swName $inPort** only allows VLANs `${allowed.join(',')}` '
+            'and blocks **VLAN $vlanOut** used on `$outPort`.',
+            actionSummary: canFix
+                ? 'Allow VLAN $vlanOut on trunk $swName $inPort'
+                : '',
+            fixes: canFix
+                ? [
+                    {
+                      'device': swName,
+                      'fix_cli': [
+                        'interface $inPort',
+                        'switchport trunk allowed vlan add $vlanOut',
+                      ],
+                      'text':
+                          '$swName $inPort: switchport trunk allowed vlan add $vlanOut',
+                    },
+                  ]
+                : const [],
+            path: canFix ? filePath : '',
+            name: canFix ? fileName : '',
+          );
+        }
+      }
+    }
+    return null;
+  }
+
+  static PktAnalysisReply? _checkHostGateway({
+    required String host,
+    required Map<String, dynamic> hostRow,
+    required SubnetInfo hostSub,
+    required Map<String, Map<String, dynamic>> devMap,
+    required List<Map<String, dynamic>> Function(String) rowsOf,
+    required List<({String a, String aIf, String b, String bIf})> links,
+    required String filePath,
+    required String fileName,
+  }) {
+    final hostRole = _roleOf(devMap[host.toLowerCase()]);
+    if (hostRole != 'pc' && hostRole != 'laptop' && hostRole != 'server') {
+      return null;
+    }
+    final gw = '${hostRow['gateway'] ?? ''}'.trim();
+    final lanRouter = _findLanRouterInterface(
+      host,
+      devMap: devMap,
+      rowsOf: rowsOf,
+      links: links,
+      targetSub: hostSub,
+    );
+    final routerIp = lanRouter?.ip ?? '';
+
+    if (gw.isEmpty) {
+      final canFix = routerIp.isNotEmpty && filePath.isNotEmpty;
+      return PktAnalysisReply(
+        '**$host** (`${hostRow['ip']}/${hostSub.prefix}`) has no default gateway '
+        'configured${lanRouter == null ? '' : ' (its LAN router interface is `${lanRouter.router} ${lanRouter.iface}` at `$routerIp`)'}, '
+        'so it cannot send traffic outside `${hostSub.network}/${hostSub.prefix}`.',
+        actionSummary: canFix ? 'Set $host default gateway to $routerIp' : '',
+        fixes: canFix
+            ? [
+                {
+                  'device': host,
+                  'host_port': {'gateway': routerIp},
+                  'text': '$host: set default gateway to $routerIp',
+                },
+              ]
+            : const [],
+        path: canFix ? filePath : '',
+        name: canFix ? fileName : '',
+      );
+    }
+
+    final gwInt = NetworkTools.ipToInt(gw);
+    final inSubnet =
+        gwInt != null &&
+        NetworkTools.sameSubnet(
+          '$gw/${hostSub.prefix}',
+          '${hostSub.network}/${hostSub.prefix}',
+        );
+    if (!inSubnet || (routerIp.isNotEmpty && gw != routerIp)) {
+      final canFix = routerIp.isNotEmpty && filePath.isNotEmpty;
+      return PktAnalysisReply(
+        '**$host** has default gateway `$gw`, which does not match '
+        '${lanRouter != null ? 'its LAN router `${lanRouter.router} ${lanRouter.iface}` (`$routerIp`)' : 'subnet `${hostSub.network}/${hostSub.prefix}`'}.',
+        actionSummary: canFix ? 'Fix $host default gateway to $routerIp' : '',
+        fixes: canFix
+            ? [
+                {
+                  'device': host,
+                  'host_port': {'gateway': routerIp},
+                  'text': '$host: set default gateway to $routerIp',
+                },
+              ]
+            : const [],
+        path: canFix ? filePath : '',
+        name: canFix ? fileName : '',
+      );
+    }
+    return null;
+  }
+
+  static ({String router, String iface, String ip})? _findLanRouterInterface(
+    String host, {
+    required Map<String, Map<String, dynamic>> devMap,
+    required List<Map<String, dynamic>> Function(String) rowsOf,
+    required List<({String a, String aIf, String b, String bIf})> links,
+    required SubnetInfo targetSub,
+  }) {
+    final adj = <String, List<({String peer, String peerIf})>>{};
+    for (final l in links) {
+      adj.putIfAbsent(l.a.toLowerCase(), () => []).add((
+        peer: l.b,
+        peerIf: l.bIf,
+      ));
+      adj.putIfAbsent(l.b.toLowerCase(), () => []).add((
+        peer: l.a,
+        peerIf: l.aIf,
+      ));
+    }
+    final visited = <String>{host.toLowerCase()};
+    final queue = <String>[host];
+    ({String router, String iface, String ip})? fallback;
+    while (queue.isNotEmpty) {
+      final cur = queue.removeAt(0);
+      for (final edge in adj[cur.toLowerCase()] ?? const []) {
+        final peerRole = _roleOf(devMap[edge.peer.toLowerCase()]);
+        if (peerRole == 'router') {
+          for (final row in rowsOf(edge.peer)) {
+            final ip = '${row['ip'] ?? ''}'.trim();
+            final mask = '${row['mask'] ?? ''}'.trim();
+            final prefix = NetworkMath.prefixFromMask(mask);
+            if (ip.isEmpty || prefix == null) continue;
+            final ifName = '${row['name'] ?? ''}'.trim();
+            if (NetworkTools.sameSubnet(
+              '$ip/$prefix',
+              '${targetSub.network}/${targetSub.prefix}',
+            )) {
+              return (router: edge.peer, iface: ifName, ip: ip);
+            }
+            if (edge.peerIf.isNotEmpty &&
+                _canonicalPortEquals(ifName, edge.peerIf) == 0) {
+              fallback ??= (router: edge.peer, iface: ifName, ip: ip);
+            }
+          }
+          continue;
+        }
+        if (peerRole == 'switch' || peerRole == 'ap') {
+          if (visited.add(edge.peer.toLowerCase())) {
+            queue.add(edge.peer);
+          }
+        }
+      }
+    }
+    return fallback;
+  }
+
+  static ({Map<String, dynamic> routerDev, String peerIp})? _nextRouterHopIp({
+    required int fromIndex,
+    required int direction,
+    required List<String> path,
+    required List<({String a, String aIf, String b, String bIf})> hops,
+    required Map<String, Map<String, dynamic>> devMap,
+    required List<Map<String, dynamic>> Function(String) rowsOf,
+  }) {
+    final nextIdx = fromIndex + direction;
+    if (nextIdx < 0 || nextIdx >= path.length) return null;
+    for (var j = nextIdx; j >= 0 && j < path.length; j += direction) {
+      final candidate = path[j];
+      final candDev = devMap[candidate.toLowerCase()];
+      if (_roleOf(candDev) != 'router' || candDev == null) continue;
+      final prevIdx = j - direction;
+      final prevDev = path[prevIdx];
+      for (final h in hops) {
+        if (h.a.toLowerCase() == prevDev.toLowerCase() &&
+            h.b.toLowerCase() == candidate.toLowerCase()) {
+          final row = rowsOf(candidate).firstWhere(
+            (r) => '${r['name'] ?? ''}'.toLowerCase() == h.bIf.toLowerCase(),
+            orElse: () => const {},
+          );
+          final ip = '${row['ip'] ?? ''}'.trim();
+          if (ip.isNotEmpty) return (routerDev: candDev, peerIp: ip);
+        } else if (h.b.toLowerCase() == prevDev.toLowerCase() &&
+            h.a.toLowerCase() == candidate.toLowerCase()) {
+          final row = rowsOf(candidate).firstWhere(
+            (r) => '${r['name'] ?? ''}'.toLowerCase() == h.aIf.toLowerCase(),
+            orElse: () => const {},
+          );
+          final ip = '${row['ip'] ?? ''}'.trim();
+          if (ip.isNotEmpty) return (routerDev: candDev, peerIp: ip);
+        }
+      }
+      return (routerDev: candDev, peerIp: '');
+    }
+    return null;
+  }
+
+  static bool _routerHasRoute({
+    required Map<String, dynamic> dev,
+    required List<Map<String, dynamic>> routerIfs,
+    required SubnetInfo targetSub,
+    required Map<String, dynamic>? peerDev,
+  }) {
+    final targetIpInt = NetworkTools.ipToInt(targetSub.network);
+    if (targetIpInt == null) return false;
+
+    for (final row in routerIfs) {
+      final ip = '${row['ip'] ?? ''}'.trim();
+      final mask = '${row['mask'] ?? ''}'.trim();
+      final prefix = NetworkMath.prefixFromMask(mask);
+      if (ip.isEmpty || prefix == null) continue;
+      if (NetworkTools.sameSubnet(
+            '$ip/$prefix',
+            '${targetSub.network}/${targetSub.prefix}',
+          ) &&
+          prefix == targetSub.prefix) {
+        return true;
+      }
+    }
+
+    final routes = [
+      for (final r in (dev['routes'] as List?) ?? const [])
+        if (r is Map) Map<String, dynamic>.from(r),
+    ];
+
+    for (final r in routes) {
+      if ('${r['kind'] ?? ''}' != 'static') continue;
+      final net = '${r['network'] ?? ''}'.trim();
+      final mask = '${r['mask'] ?? ''}'.trim();
+      if (net == '0.0.0.0' && mask == '0.0.0.0') return true;
+      final prefix = NetworkMath.prefixFromMask(mask);
+      if (prefix == null) continue;
+      final netInt = NetworkTools.ipToInt(net);
+      if (netInt == null) continue;
+      final maskInt = prefix == 0
+          ? 0
+          : (0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF;
+      if ((targetIpInt & maskInt) == (netInt & maskInt) &&
+          targetSub.prefix >= prefix) {
+        return true;
+      }
+    }
+
+    final hasOspfHere = routes.any((r) => '${r['kind'] ?? ''}' == 'ospf');
+    if (hasOspfHere) {
+      if (peerDev == null) return true;
+      final peerRoutes = (peerDev['routes'] as List?) ?? const [];
+      if (peerRoutes.any((r) => r is Map && '${r['kind'] ?? ''}' == 'ospf')) {
+        return true;
+      }
+    }
+    return false;
   }
 
   static String? _answerInventoryQuery(

@@ -212,6 +212,41 @@ void main() {
     expect(handedOffPath, 'assets/labs/starter-trunk-repair.pkt');
     expect(handedOffFile!.evidence.devices.length, 6);
   });
+
+  testWidgets('device quick action chips hand off pre-filled prompt to chat', (
+    tester,
+  ) async {
+    String? handedOffDraft;
+    LabFileInspection? handedOffFile;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PktViewerScreen(
+          filePath: 'assets/labs/starter-trunk-repair.pkt',
+          intent: null,
+          onQuickActionInChat: (file, path, draft) {
+            handedOffFile = file;
+            handedOffDraft = draft;
+          },
+        ),
+      ),
+    );
+    await _finishReading(tester);
+    final semantics = tester.ensureSemantics();
+
+    await tester.tap(find.bySemanticsLabel(RegExp('^[^ ]+ SW1\\.')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Quick actions in chat'), findsOneWidget);
+    final vlanChip = find.text('Create VLAN 20');
+    await tester.ensureVisible(vlanChip);
+    await tester.pumpAndSettle();
+    await tester.tap(vlanChip);
+    await tester.pumpAndSettle();
+
+    expect(handedOffFile, isNotNull);
+    expect(handedOffDraft, 'Create VLAN 20 on SW1');
+    semantics.dispose();
+  });
 }
 
 Future<void> _finishReading(WidgetTester tester) async {

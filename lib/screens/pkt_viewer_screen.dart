@@ -38,6 +38,15 @@ class PktViewerScreen extends StatefulWidget {
   /// Defaults to pushing a chat screen bound to the decoded file.
   final void Function(LabFileInspection file, String filePath)? onOpenInChat;
 
+  /// Optional callback invoked when the user taps a device-specific Quick Action
+  /// chip inside the decoded device inspector sheet.
+  final void Function(
+    LabFileInspection file,
+    String filePath,
+    String initialDraft,
+  )?
+  onQuickActionInChat;
+
   const PktViewerScreen({
     super.key,
     required this.filePath,
@@ -46,6 +55,7 @@ class PktViewerScreen extends StatefulWidget {
     this.positions,
     this.buildWarnings = const [],
     this.onOpenInChat,
+    this.onQuickActionInChat,
   });
 
   @override
@@ -271,6 +281,30 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                   const SizedBox(height: AppTheme.s8),
                   Text('Services: ${enabledServices.join(', ')}'),
                 ],
+                const SizedBox(height: AppTheme.s12),
+                Text(
+                  'Quick actions in chat',
+                  style: Theme.of(sheet).textTheme.titleSmall,
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    for (final qa in _quickActionsForDevice(
+                      name: name,
+                      type: device.type,
+                    ))
+                      ActionChip(
+                        avatar: const Icon(Icons.bolt_rounded, size: 16),
+                        label: Text(qa.$1),
+                        onPressed: () {
+                          Navigator.of(sheet).pop();
+                          _openInChat(file, initialDraft: qa.$2);
+                        },
+                      ),
+                  ],
+                ),
                 if (device.configObserved &&
                     device.config.trim().isNotEmpty) ...[
                   const SizedBox(height: AppTheme.s8),
@@ -302,9 +336,50 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
     }
   }
 
-  Future<void> _openInChat(LabFileInspection file) async {
+  List<(String, String)> _quickActionsForDevice({
+    required String name,
+    required String type,
+  }) {
+    final role = type.toLowerCase();
+    final actions = <(String, String)>[
+      ('Inspect $name', 'What is on $name and does it have any issues?'),
+    ];
+    if (role.contains('router')) {
+      actions.addAll([
+        ('Enable OSPF', 'Enable OSPF across all routers'),
+        ('No shut interfaces', 'Enable all shut interfaces'),
+      ]);
+    } else if (role.contains('switch')) {
+      actions.addAll([
+        ('Create VLAN 20', 'Create VLAN 20 on $name'),
+        ('Allow trunk VLANs', 'Configure trunk on $name GigabitEthernet0/1'),
+      ]);
+    } else if (role.contains('server')) {
+      actions.addAll([
+        ('Enable DHCP', 'Enable DHCP on $name'),
+        ('Enable HTTPS', 'Enable HTTPS on $name'),
+      ]);
+    } else if (role.contains('pc') || role.contains('laptop')) {
+      actions.addAll([
+        ('Switch to DHCP', 'Set $name IP to DHCP'),
+        ('Check gateway', 'What is $name IP and default gateway?'),
+      ]);
+    }
+    return actions;
+  }
+
+  Future<void> _openInChat(
+    LabFileInspection file, {
+    String? initialDraft,
+  }) async {
+    final draft =
+        initialDraft ?? 'What is in this file and are there any issues?';
+    if (initialDraft != null && widget.onQuickActionInChat != null) {
+      widget.onQuickActionInChat!(file, widget.filePath, draft);
+      return;
+    }
     final override = widget.onOpenInChat;
-    if (override != null) {
+    if (initialDraft == null && override != null) {
       override(file, widget.filePath);
       return;
     }
@@ -326,7 +401,7 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
           body: ChatScreen(
             initialProject: 'pkt-${file.hash}',
             initialFileAnalysis: analysis,
-            initialDraft: 'What is in this file and are there any issues?',
+            initialDraft: draft,
           ),
         ),
       ),

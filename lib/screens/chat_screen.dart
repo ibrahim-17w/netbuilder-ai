@@ -74,6 +74,7 @@ import '../services/design_library.dart';
 import '../services/pkt/on_device_pkt_builder.dart';
 import '../services/pkt/on_device_pkt_fixer.dart';
 import '../services/pkt/pkt_capture_analysis.dart';
+import '../services/pkt/pkt_followup_resolver.dart';
 import '../services/pkt_build_job_service.dart';
 import '../services/pkt/pkt_export_service.dart';
 import '../services/pkt_analysis_chat.dart';
@@ -5361,7 +5362,10 @@ class _ChatScreenState extends State<ChatScreen> {
         ? false
         : await engine.healthy;
     final hasStructuredXmlOps = fixes.any(
-      (fix) => fix['host_port'] is Map || fix['server_service'] is Map,
+      (fix) =>
+          fix['host_port'] is Map ||
+          fix['server_service'] is Map ||
+          fix['structural'] is Map,
     );
     Map<String, dynamic>? res;
     if (!preferOnDevice && engineHealthy && !hasStructuredXmlOps) {
@@ -5418,9 +5422,38 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     final fixedPath = '${res['path'] ?? ''}';
     final fixedName = '${res['name'] ?? outName}';
+    final previousName = _state.captureName.isNotEmpty
+        ? _state.captureName
+        : (outName.isNotEmpty
+              ? outName
+              : File(sourcePath).uri.pathSegments.last);
+    final rawAfterAudit = res['afterAudit'];
+    if (onDevice && fixedPath.isNotEmpty) {
+      _capturePath = fixedPath;
+      _state.capturePath = fixedPath;
+      _state.captureName = fixedName;
+      if (rawAfterAudit is Map) {
+        final afterAudit = Map<String, dynamic>.from(rawAfterAudit);
+        final nextSnap = PktAnalysisChat.snapshot(
+          afterAudit,
+          path: fixedPath,
+          name: fixedName,
+        );
+        _state.captureAnalysisJson = jsonEncode(nextSnap);
+      }
+      final mem = _memory;
+      if (mem != null && mem.ready) {
+        try {
+          await mem.setSessionState(_conversation, _state.encode());
+        } catch (_) {}
+      }
+    }
+    final chainedNote = onDevice && fixedPath.isNotEmpty
+        ? '\nActive file is now `$fixedName` — follow-up requests will edit this updated copy.\n'
+        : '';
     final turn = ChatMessage(
       role: 'model',
-      text: '${_appliedText(res, fixes)}$verdict',
+      text: '${_appliedText(res, fixes)}$verdict$chainedNote',
       actions: [
         if (onDevice && fixedPath.isNotEmpty) ...[
           ChatAction(
@@ -5440,11 +5473,11 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           ChatAction(
             kind: 'pkt_undo',
-            summary: 'Switch back to original save ($outName)',
+            summary: 'Switch back to previous save ($previousName)',
             payload: {
               'onDevice': true,
               'sourcePath': sourcePath,
-              'sourceName': outName,
+              'sourceName': previousName,
             },
           ),
         ] else ...[
@@ -5588,6 +5621,30 @@ class _ChatScreenState extends State<ChatScreen> {
         _capturePath = sourcePath;
         _state.capturePath = sourcePath;
         _state.captureName = sourceName;
+        try {
+          final file = File(sourcePath);
+          if (file.existsSync()) {
+            final bytes = await file.readAsBytes();
+            final audit = OnDevicePktBuilder.auditReport(
+              bytes,
+              path: sourcePath,
+              project: _project.text.trim(),
+            );
+            _state.captureAnalysisJson = jsonEncode(
+              PktAnalysisChat.snapshot(
+                audit,
+                path: sourcePath,
+                name: sourceName,
+              ),
+            );
+          }
+        } catch (_) {}
+        final mem = _memory;
+        if (mem != null && mem.ready) {
+          try {
+            await mem.setSessionState(_conversation, _state.encode());
+          } catch (_) {}
+        }
       }
       _appendSystem(
         '**Undone.** Active capture restored to `$sourceName` '
@@ -8836,12 +8893,32 @@ class _ChatScreenState extends State<ChatScreen> {
               if (issue.severity == 'error' || issue.severity == 'warning')
                 '${issue.severity}: ${issue.message}',
           ];
-    final reply = PktAnalysisChat.answer(
+    final resolution = PktFollowupResolver.resolve(
       text,
+      analysis,
+      lastDevice: _state.lastCaptureDevice,
+      lastEditPrompt: _state.lastCaptureEditPrompt,
+    );
+    final effectiveText = resolution.resolvedPrompt;
+    final reply = PktAnalysisChat.answer(
+      effectiveText,
       analysis,
       planIssueLines: planIssueLines,
     );
     if (reply == null) return false;
+
+    final mentionedDevice =
+        resolution.targetDevice ??
+        PktFollowupResolver.detectPrimaryDevice(effectiveText, analysis);
+    if (mentionedDevice != null && mentionedDevice.isNotEmpty) {
+      _state.lastCaptureDevice = mentionedDevice;
+    } else if (reply.fixes.length == 1) {
+      final fixDev = '${reply.fixes.first['device'] ?? ''}'.trim();
+      if (fixDev.isNotEmpty) _state.lastCaptureDevice = fixDev;
+    }
+    if (reply.fixes.isNotEmpty) {
+      _state.lastCaptureEditPrompt = effectiveText;
+    }
 
     final user = ChatMessage(
       role: 'user',
