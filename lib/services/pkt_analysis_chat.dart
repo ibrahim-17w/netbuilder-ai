@@ -25,11 +25,16 @@ class PktAnalysisChat {
       for (final rawIf in (d['interfaces'] as List?) ?? const []) {
         if (rawIf is! Map) continue;
         final row = Map<String, dynamic>.from(rawIf);
+        final ifName = '${row['name'] ?? ''}'.trim();
+        final ifIp = '${row['ip'] ?? ''}'.trim();
+        if (ifName.isEmpty && (ifIp.isEmpty || ifIp == '0.0.0.0')) {
+          continue;
+        }
         interfaces.add({
           'device': device,
-          'name': '${row['name'] ?? ''}',
+          'name': ifName,
           'status': '${row['status'] ?? ''}',
-          'ip': '${row['ip'] ?? ''}',
+          'ip': ifIp,
         });
       }
       for (final rawFinding in (d['findings'] as List?) ?? const []) {
@@ -167,6 +172,77 @@ class PktAnalysisChat {
     return b.toString().trimRight();
   }
 
+  /// Flattened reviewable repair entries from an analyzed `.pkt` snapshot.
+  static List<Map<String, dynamic>> safeRepairs(Map<String, dynamic> analysis) {
+    final fixes = <Map<String, dynamic>>[];
+    for (final finding in _findings(analysis)) {
+      if (!_hasSafeRepair(finding)) continue;
+      final related =
+          (finding['repairs'] as List?)
+              ?.whereType<Map>()
+              .map((r) => Map<String, dynamic>.from(r))
+              .where((r) => _commands(r).isNotEmpty)
+              .toList() ??
+          [];
+      if (related.isNotEmpty) {
+        fixes.addAll(
+          related.map(
+            (r) => {
+              ...r,
+              'id': '${finding['id'] ?? r['id'] ?? ''}',
+              'severity': '${finding['severity'] ?? 'medium'}',
+              'text': '${finding['text'] ?? r['text'] ?? ''}',
+            },
+          ),
+        );
+      } else {
+        fixes.add({
+          'id': '${finding['id'] ?? ''}',
+          'device': '${finding['device'] ?? ''}',
+          'severity': '${finding['severity'] ?? 'medium'}',
+          'text': '${finding['text'] ?? ''}',
+          'fix_cli': _commands(finding),
+        });
+      }
+    }
+    return fixes;
+  }
+
+  /// Context-aware follow-up chips that all resolve cleanly offline.
+  static List<String> quickRepliesFor(Map<String, dynamic> analysis) {
+    final findings = _findings(analysis);
+    final repairs = safeRepairs(analysis);
+    final hasDown = findings.any(_isConditional);
+    final hasLabReview = '${analysis['labReview'] ?? ''}'.trim().isNotEmpty;
+    final hasRouterOrServer = ((analysis['devices'] as List?) ?? const [])
+        .whereType<Map>()
+        .any((d) {
+          final kind = '${d['type'] ?? ''}'.toLowerCase();
+          return kind.contains('router') || kind.contains('server');
+        });
+    if (repairs.isNotEmpty) {
+      return [
+        'Fix all supported findings',
+        if (hasDown) 'Why does shutdown matter here?',
+        'What should I fix first?',
+        'What can this scan prove?',
+      ].take(4).toList();
+    }
+    if (hasLabReview) {
+      return const [
+        'What should I fix first?',
+        'What can this scan prove?',
+        'Use this file as my lab',
+      ];
+    }
+    return [
+      'What should I fix first?',
+      'What can this scan prove?',
+      if (hasRouterOrServer) 'Troubleshoot DHCP',
+      'Use this file as my lab',
+    ].take(4).toList();
+  }
+
   /// Answer scan-related questions locally. Unrelated questions continue
   /// through the usual chat path with this snapshot included as context.
   static PktAnalysisReply? answer(
@@ -184,6 +260,8 @@ class PktAnalysisChat {
     if (_asksForOverview(q)) {
       return PktAnalysisReply(reportText(analysis));
     }
+    final inventory = _answerInventoryQuery(q, analysis);
+    if (inventory != null) return PktAnalysisReply(inventory);
     // A NAMED PAIR IS A REACHABILITY QUESTION, answered by walking THIS
     // FILE's rows - addresses, interface states, cable path - never the plan
     // on the table, which may be a different network entirely.
@@ -456,14 +534,176 @@ class PktAnalysisChat {
     );
   }
 
+  static String? _answerInventoryQuery(
+    String q,
+    Map<String, dynamic> analysis,
+  ) {
+    final devices = ((analysis['devices'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((d) => Map<String, dynamic>.from(d))
+        .toList();
+    final links = ((analysis['links'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((l) => Map<String, dynamic>.from(l))
+        .toList();
+    final ifaces = ((analysis['interfaces'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((r) => Map<String, dynamic>.from(r))
+        .toList();
+    final fileName = '${analysis['name'] ?? 'this file'}';
+    final queryWords = _words(q);
+    String? mentionedDevice;
+    for (final d in devices) {
+      final name = '${d['name'] ?? ''}'.trim();
+      if (name.isEmpty) continue;
+      if (queryWords.contains(name.toLowerCase()) ||
+          q.contains(name.toLowerCase())) {
+        mentionedDevice = name;
+        break;
+      }
+    }
+
+    if (_containsAny(q, const [
+      'list devices',
+      'show devices',
+      'what devices',
+      'which devices',
+      'show topology',
+      'devices in this',
+      'devices in it',
+    ])) {
+      if (devices.isEmpty) {
+        return 'No device entries were found in `$fileName`.';
+      }
+      final b = StringBuffer()
+        ..writeln('**Devices in `$fileName` (${devices.length} total)**')
+        ..writeln();
+      for (final d in devices.take(40)) {
+        b.writeln('- `${d['name']}` (${d['type']})');
+      }
+      if (devices.length > 40) {
+        b.writeln('- …and ${devices.length - 40} more devices.');
+      }
+      return b.toString().trimRight();
+    }
+
+    if (_containsAny(q, const [
+      'show links',
+      'list links',
+      'show cables',
+      'what is connected',
+      'whats connected',
+      "what's connected",
+      'connections',
+      'cabled to',
+      'connected to',
+    ])) {
+      final filtered = mentionedDevice == null
+          ? links
+          : links
+                .where(
+                  (l) =>
+                      '${l['a'] ?? ''}'.toLowerCase() ==
+                          mentionedDevice!.toLowerCase() ||
+                      '${l['b'] ?? ''}'.toLowerCase() ==
+                          mentionedDevice.toLowerCase(),
+                )
+                .toList();
+      if (filtered.isEmpty) {
+        return mentionedDevice == null
+            ? 'No cabled links were saved in `$fileName`.'
+            : 'No saved cable connects to `$mentionedDevice` in `$fileName`.';
+      }
+      final b = StringBuffer()
+        ..writeln(
+          mentionedDevice == null
+              ? '**Saved links in `$fileName` (${filtered.length})**'
+              : '**Saved connections for `$mentionedDevice` (${filtered.length})**',
+        )
+        ..writeln();
+      for (final l in filtered.take(40)) {
+        b.writeln('- `${l['a']}` ${l['aIf']} <-> `${l['b']}` ${l['bIf']}');
+      }
+      return b.toString().trimRight();
+    }
+
+    if (_containsAny(q, const [
+      'show ips',
+      'show ip',
+      'what ips',
+      'configured ips',
+      'show interfaces',
+      'list interfaces',
+    ])) {
+      final filtered = mentionedDevice == null
+          ? ifaces
+          : ifaces
+                .where(
+                  (r) =>
+                      '${r['device'] ?? ''}'.toLowerCase() ==
+                      mentionedDevice!.toLowerCase(),
+                )
+                .toList();
+      final useful = filtered.where((r) {
+        final name = '${r['name'] ?? ''}'.trim();
+        final ip = '${r['ip'] ?? ''}'.trim();
+        return name.isNotEmpty || (ip.isNotEmpty && ip != '0.0.0.0');
+      }).toList();
+      if (useful.isEmpty) {
+        return mentionedDevice == null
+            ? 'No named or addressed interfaces were recorded in `$fileName`.'
+            : 'No named or addressed interfaces were recorded for `$mentionedDevice` in `$fileName`.';
+      }
+      final b = StringBuffer()
+        ..writeln(
+          mentionedDevice == null
+              ? '**Saved interfaces in `$fileName`**'
+              : '**Saved interfaces on `$mentionedDevice`**',
+        )
+        ..writeln();
+      for (final r in useful.take(40)) {
+        final ip = '${r['ip'] ?? ''}'.trim();
+        final ipPart = ip.isNotEmpty && ip != '0.0.0.0' ? ' · IP `$ip`' : '';
+        b.writeln('- `${r['device']}` ${r['name']} (${r['status']})$ipPart');
+      }
+      return b.toString().trimRight();
+    }
+    return null;
+  }
+
   static PktAnalysisReply _prepareRepair(
     String q,
     Map<String, dynamic> analysis,
     List<Map<String, dynamic>> findings,
   ) {
-    final all = _containsAny(q, const ['all', 'every', 'them', 'these']);
-    var candidates = findings.where(_hasSafeRepair).toList();
-    if (!all) candidates = _matchingFindings(q, candidates);
+    final all = _containsAny(q, const [
+      'all',
+      'every',
+      'everything',
+      'them',
+      'these',
+      'supported',
+      'auto fix',
+      'autofix',
+    ]);
+    final allRepairable = findings.where(_hasSafeRepair).toList();
+    var candidates = all ? allRepairable : _matchingFindings(q, allRepairable);
+    var batchAll = all;
+    if (!all && candidates.isEmpty && allRepairable.isNotEmpty) {
+      final named = _matchingFindings(q, findings);
+      final devices = ((analysis['devices'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((d) => '${d['name'] ?? ''}'.trim().toLowerCase())
+          .where((n) => n.isNotEmpty)
+          .toList();
+      final mentionsDevice = devices.any(
+        (name) => _words(q).contains(name) || q.contains(name),
+      );
+      if (named.isEmpty && !mentionsDevice) {
+        candidates = allRepairable;
+        batchAll = true;
+      }
+    }
     if (candidates.isEmpty) {
       final named = _matchingFindings(q, findings);
       if (named.isNotEmpty) {
@@ -499,14 +739,14 @@ class PktAnalysisChat {
         'Ask “what should I fix first?” to review the findings.',
       );
     }
-    if (!all && candidates.length > 1) {
+    if (!batchAll && candidates.length > 1) {
       return PktAnalysisReply(
         'I found ${candidates.length} repairable matches. Please name one '
         'device and interface (for example, “fix Router0 Serial0/2/1”), or '
         'say “fix all supported findings” to prepare them together.',
       );
     }
-    final selected = all ? candidates : [candidates.first];
+    final selected = batchAll ? candidates : [candidates.first];
     final fixes = <Map<String, dynamic>>[];
     for (final finding in selected) {
       final related =
@@ -540,7 +780,7 @@ class PktAnalysisChat {
     final commands = fixes
         .map((f) => '${f['device']}: ${_commands(f).join(' ; ')}')
         .join('\n');
-    final summary = all
+    final summary = batchAll
         ? 'Prepare ${HumanLanguage.count(fixes.length, 'supported change')} in one new copy'
         : 'Prepare the requested change in a new copy';
     return PktAnalysisReply(
@@ -611,7 +851,52 @@ class PktAnalysisChat {
           'For serial, one end may need a clock rate; routing also requires '
           'addresses and routes. This file alone cannot prove what you intended.';
     }
-    if (low.contains('ip address') && low.contains('saved port')) {
+    if (kind == 'vlan_undefined_access') {
+      return '$text\n\nA switch port assigned to an undefined VLAN drops '
+          'frames until that VLAN exists in the VLAN database (`vlan <id>`).';
+    }
+    if (kind == 'vlan_trunk_mismatch') {
+      return '$text\n\nIf two connected switch ports disagree on trunk mode or '
+          'allowed VLANs, tagged traffic for the missing VLAN is dropped '
+          'between switches.';
+    }
+    if (kind == 'acl_reference_missing') {
+      return '$text\n\nPacket Tracer cannot filter with an undefined ACL name or '
+          'number. Define the matching `access-list` / `ip access-list` rules '
+          'before applying them.';
+    }
+    if (kind == 'nat_missing_direction') {
+      return '$text\n\nNAT only translates traffic crossing between at least '
+          'one `ip nat inside` interface and one `ip nat outside` interface.';
+    }
+    if (kind == 'link_subnet_mismatch') {
+      return '$text\n\nTwo directly cabled routed interfaces must share the '
+          'same IPv4 subnet and prefix length before ARP or routing protocols '
+          'can talk across the link.';
+    }
+    if (kind == 'ospf_area_mismatch') {
+      return '$text\n\nDirectly connected OSPF neighbors only form an adjacency '
+          'when both interfaces belong to the exact same OSPF area.';
+    }
+    if (kind == 'dhcp_relay_missing') {
+      return '$text\n\nDHCP Discover broadcasts stop at a Layer-3 boundary '
+          'unless the client gateway interface forwards them with '
+          '`ip helper-address <server-ip>`.';
+    }
+    if (kind == 'gateway_subnet_mismatch') {
+      return '$text\n\nA host cannot reach a default gateway outside its own '
+          'subnet. Set the host gateway to the router interface IP on its LAN.';
+    }
+    if (kind == 'duplex_mismatch') {
+      return '$text\n\nHalf/full duplex mismatches across a copper Ethernet link '
+          'cause severe packet loss; match both ends to `duplex full`.';
+    }
+    if (kind == 'dhcp_empty_pools' || kind == 'dns_empty_records') {
+      return '$text\n\nEnabling the server tab alone is not enough — add the '
+          'matching pool or DNS host records on the server Services tab.';
+    }
+    if (kind == 'config_port_ip_mismatch' ||
+        (low.contains('ip address') && low.contains('saved port'))) {
       return '$text\n\nThe CLI config and saved interface record disagree. '
           'Packet Tracer may reopen with the interface missing its address, '
           'so hosts or routes that depend on it can fail. Confirm the intended '

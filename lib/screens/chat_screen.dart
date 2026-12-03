@@ -72,6 +72,7 @@ import '../services/context_report.dart';
 import '../services/conversation_titles.dart';
 import '../services/design_library.dart';
 import '../services/pkt/on_device_pkt_builder.dart';
+import '../services/pkt/on_device_pkt_fixer.dart';
 import '../services/pkt/pkt_capture_analysis.dart';
 import '../services/pkt_build_job_service.dart';
 import '../services/pkt/pkt_export_service.dart';
@@ -4553,15 +4554,32 @@ class _ChatScreenState extends State<ChatScreen> {
         path: path,
         name: name,
       );
+      final repairFixes = PktAnalysisChat.safeRepairs(analysis);
+      final repairIds = repairFixes
+          .map((fix) => '${fix['id'] ?? ''}')
+          .where((id) => id.isNotEmpty)
+          .toSet()
+          .toList();
       final analysisJson = jsonEncode(analysis);
       final turn = ChatMessage(
         role: 'model',
         text: _auditText(audited, name, path),
         createdAt: DateTime.now().toIso8601String(),
-        // The scan is a report; this card turns it into the lab. The whole
-        // guide/build/edit machinery only works on a standing plan, and the
-        // import service can make one from exactly this file.
+        // Surface concrete, reviewable repairs directly alongside "import as
+        // lab" so offline/mobile users see actionable fixes in one tap.
         actions: [
+          if (repairFixes.isNotEmpty)
+            ChatAction(
+              kind: 'pkt_fix',
+              summary:
+                  'Create fixed copy (${HumanLanguage.count(repairFixes.length, 'supported fix')})',
+              payload: {
+                'path': path,
+                'name': name,
+                'fixes': repairFixes,
+                if (repairIds.isNotEmpty) 'findingIds': repairIds,
+              },
+            ),
           ChatAction(
             kind: 'pkt_import_plan',
             summary: 'Make this file the lab this conversation edits',
@@ -4582,11 +4600,7 @@ class _ChatScreenState extends State<ChatScreen> {
         _busy = false;
         _status = '';
         _messages = [..._messages, turn];
-        _quickReplies = [
-          'Troubleshoot DHCP',
-          'Why does shutdown matter here?',
-          'What should I fix first?',
-        ];
+        _quickReplies = PktAnalysisChat.quickRepliesFor(analysis);
       });
       _jumpToEnd();
       final mem = _memory;
@@ -5328,42 +5342,111 @@ class _ChatScreenState extends State<ChatScreen> {
           },
         ];
     if (fixes.isEmpty) return 'There are no approved changes in this card.';
-    final res = await _engine().pktApplyFixes({
-      'path': payload['path'],
-      'fixes': fixes,
-      'outName': payload['name'],
-      'project': _project.text.trim(),
-    });
-    // Spec §9: do not take the fix at its word. Re-audit the file that came
-    // out and check the finding is actually gone before saying it is fixed.
-    final verdict = await _verifyRepair(
-      beforePath: '${payload['path'] ?? ''}',
-      afterPath: '${res['path'] ?? ''}',
-      findingIds:
-          (payload['findingIds'] as List?)
-              ?.map((id) => id.toString())
-              .where((id) => id.isNotEmpty)
-              .toList() ??
-          fixes
-              .map((fix) => '${fix['id'] ?? ''}')
-              .where((id) => id.isNotEmpty)
-              .toSet()
-              .toList(),
-    );
+    final sourcePath = '${payload['path'] ?? ''}';
+    final outName = '${payload['name'] ?? ''}';
+    final project = _project.text.trim();
+    final preferOnDevice =
+        _settings?.preferOnDevicePkt ?? SettingsService.isMobile;
+    final engine = _engine();
+    final engineHealthy = SettingsService.isMobile && preferOnDevice
+        ? false
+        : await engine.healthy;
+    Map<String, dynamic>? res;
+    if (!preferOnDevice && engineHealthy) {
+      try {
+        res = await engine.pktApplyFixes({
+          'path': sourcePath,
+          'fixes': fixes,
+          'outName': outName,
+          'project': project,
+        });
+      } catch (_) {
+        res = null;
+      }
+    }
+    if (res == null) {
+      final docs = await getApplicationDocumentsDirectory();
+      final outDir = Directory('${docs.path}${Platform.pathSeparator}output');
+      res = await OnDevicePktFixer.applyFixesInBackground(
+        sourcePath: sourcePath,
+        fixes: fixes,
+        outDir: outDir,
+        outName: outName,
+        project: project,
+      );
+    }
+    final onDevice = res['onDevice'] == true;
+    final findingIds =
+        (payload['findingIds'] as List?)
+            ?.map((id) => id.toString())
+            .where((id) => id.isNotEmpty)
+            .toList() ??
+        fixes
+            .map((fix) => '${fix['id'] ?? ''}')
+            .where((id) => id.isNotEmpty)
+            .toSet()
+            .toList();
+    String verdict = '';
+    if (onDevice) {
+      final localVerify = res['verification'];
+      if (localVerify is Map) {
+        final summary = '${localVerify['summary'] ?? ''}'.trim();
+        if (summary.isNotEmpty) {
+          verdict = '\n---\n**Verification:** $summary\n';
+        }
+      }
+    } else {
+      // Spec §9: do not take the fix at its word. Re-audit the file that came
+      // out and check the finding is actually gone before saying it is fixed.
+      verdict = await _verifyRepair(
+        beforePath: sourcePath,
+        afterPath: '${res['path'] ?? ''}',
+        findingIds: findingIds,
+      );
+    }
+    final fixedPath = '${res['path'] ?? ''}';
+    final fixedName = '${res['name'] ?? outName}';
     final turn = ChatMessage(
       role: 'model',
       text: '${_appliedText(res, fixes)}$verdict',
       actions: [
-        ChatAction(
-          kind: 'pkt_undo',
-          summary: 'Undo this change (restores the save from before it)',
-          payload: {'entryId': '${res['entryId'] ?? ''}'},
-        ),
-        const ChatAction(
-          kind: 'ledger',
-          summary: 'Show the audit ledger',
-          payload: {},
-        ),
+        if (onDevice && fixedPath.isNotEmpty) ...[
+          ChatAction(
+            kind: 'pkt_open',
+            summary: 'Open fixed copy ($fixedName)',
+            payload: {'path': fixedPath, 'name': fixedName},
+          ),
+          ChatAction(
+            kind: 'pkt_export',
+            summary: 'Save fixed copy to folder',
+            payload: {'path': fixedPath, 'name': fixedName},
+          ),
+          ChatAction(
+            kind: 'pkt_scan',
+            summary: 'Re-analyze fixed copy',
+            payload: {'path': fixedPath, 'name': fixedName},
+          ),
+          ChatAction(
+            kind: 'pkt_undo',
+            summary: 'Switch back to original save ($outName)',
+            payload: {
+              'onDevice': true,
+              'sourcePath': sourcePath,
+              'sourceName': outName,
+            },
+          ),
+        ] else ...[
+          ChatAction(
+            kind: 'pkt_undo',
+            summary: 'Undo this change (restores the save from before it)',
+            payload: {'entryId': '${res['entryId'] ?? ''}'},
+          ),
+          const ChatAction(
+            kind: 'ledger',
+            summary: 'Show the audit ledger',
+            payload: {},
+          ),
+        ],
       ],
       createdAt: DateTime.now().toIso8601String(),
     );
@@ -5466,6 +5549,18 @@ class _ChatScreenState extends State<ChatScreen> {
       if (summary.isEmpty) return '';
       return '\n---\n**Verification:** $summary\n';
     } catch (e) {
+      try {
+        final local = await OnDevicePktFixer.verifyRepairFiles(
+          beforePath: beforePath,
+          afterPath: afterPath,
+          findingIds: findingIds,
+          project: _project.text.trim(),
+        );
+        final summary = '${local['summary'] ?? ''}'.trim();
+        if (summary.isNotEmpty) {
+          return '\n---\n**Verification:** $summary\n';
+        }
+      } catch (_) {}
       return '\n---\n**Verification:** could not be run ('
           '${e.toString().replaceFirst('Exception: ', '')}). '
           'The change is applied but unverified.\n';
@@ -5473,6 +5568,22 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<String> _undoPktFix(ChatAction action) async {
+    if (action.payload['onDevice'] == true) {
+      final sourcePath = '${action.payload['sourcePath'] ?? ''}'.trim();
+      final sourceName = '${action.payload['sourceName'] ?? 'original.pkt'}'
+          .trim();
+      if (sourcePath.isNotEmpty) {
+        _capturePath = sourcePath;
+        _state.capturePath = sourcePath;
+        _state.captureName = sourceName;
+      }
+      _appendSystem(
+        '**Undone.** Active capture restored to `$sourceName` '
+        '(`$sourcePath`). The fixed copy was left untouched so you can '
+        'compare them.',
+      );
+      return 'Restored the previous save.';
+    }
     final res = await _engine().pktUndo(
       entryId: '${action.payload['entryId'] ?? ''}',
     );
@@ -8743,7 +8854,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _busy = false;
       _status = '';
       _quickReplies = actions.isEmpty
-          ? const ['What should I fix first?', 'What can this scan prove?']
+          ? PktAnalysisChat.quickRepliesFor(analysis)
           : const [];
     });
     _jumpToEnd();

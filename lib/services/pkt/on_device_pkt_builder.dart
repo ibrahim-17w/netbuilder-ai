@@ -21,6 +21,7 @@ import '../network_math.dart';
 import 'pkt_builder.dart';
 import 'pkt_codec.dart';
 import 'pkt_engine_builder.dart';
+import 'pkt_offline_diagnostics.dart';
 import 'seed_library.dart';
 import 'template_library.dart';
 
@@ -698,6 +699,8 @@ class OnDevicePktBuilder {
     final devices = <Map<String, dynamic>>[];
     final refNames = <String, String>{};
     final servicesEnabled = <String>[];
+    final configsByDevice = <String, String>{};
+    final blocksByDevice = <String, String>{};
     for (final block in blocks) {
       final device = SeedLibrary.deviceFromBlock(block);
       if (device == null) {
@@ -713,6 +716,8 @@ class OnDevicePktBuilder {
         dotAll: true,
       ).firstMatch(block);
       final configText = _configLinesOf(configMatch?.group(0) ?? '');
+      configsByDevice[device.name] = configText;
+      blocksByDevice[device.name] = block;
       // A template's `<RUNNINGCONFIG/>` is an observed EMPTY config, not a
       // missing one; the difference decides whether a rubric may say a
       // setting is absent or must say it could not be checked.
@@ -772,7 +777,22 @@ class OnDevicePktBuilder {
         'cable': typeTags.length > 1 ? typeTags.last : '',
       });
     }
-    final findingRows = _semanticFindingRows(devices, links);
+    final findingRows = <Map<String, dynamic>>[
+      ..._semanticFindingRows(devices, links),
+    ];
+    final seenIds = <String>{
+      for (final row in findingRows) '${row['id'] ?? ''}',
+    };
+    for (final row in PktOfflineDiagnostics.analyze(
+      devices: devices,
+      links: links,
+      configsByDevice: configsByDevice,
+      blocksByDevice: blocksByDevice,
+    )) {
+      final id = '${row['id'] ?? ''}';
+      if (id.isNotEmpty && !seenIds.add(id)) continue;
+      findingRows.add(row);
+    }
     final findings = <String>[
       for (final row in findingRows) '${row['kind']}: ${row['text']}',
     ];
