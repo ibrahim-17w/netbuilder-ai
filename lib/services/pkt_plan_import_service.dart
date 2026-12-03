@@ -14,6 +14,7 @@ import 'network_math.dart';
 import 'network_tools.dart';
 import 'packet_tracer/catalog.dart';
 import 'pkt/pkt_codec.dart';
+import 'pkt/pkt_engine_builder.dart' show iterPortSpans;
 import 'pkt/seed_library.dart';
 
 /// A structure-level conversion from a Packet Tracer save to the app's plan.
@@ -127,6 +128,7 @@ class PktPlanImportService {
     final nodes = <NetNode>[];
     final refs = <String, String>{};
     final configByName = <String, List<String>>{};
+    final portEntriesByName = <String, List<_SavedPortEntry>>{};
     final layout = <String, Offset?>{};
     final blocks = SeedLibrary.deviceBlocksOf(document);
     var index = 0;
@@ -143,14 +145,27 @@ class PktPlanImportService {
       final type = _normalizedType(source.type, model);
       final modules = _installedModules(block);
       final config = _runningConfig(block);
+      final savedPorts = _savedPortEntries(block);
+      portEntriesByName[name] = savedPorts;
       final rules = {
         ..._configServiceRules(config),
         ..._guiServiceRules(block),
       };
+      if (deviceKindOf(type)?.ipConfig ?? false) {
+        final hasDhcpPort = savedPorts.any((p) => p.dhcp == 'true');
+        final hasStaticPort = savedPorts.any(
+          (p) => p.dhcp != 'true' && p.hasValidStaticIpv4,
+        );
+        if (hasDhcpPort && !hasStaticPort) {
+          rules['addressing'] = {'mode': 'dhcp'};
+        }
+      }
       final services = _enabledServices(block);
       // Routers keep DHCP/DNS in IOS lines instead of a GUI panel, so a
       // parsed pool or record promotes the matching role into services.
+      // Intrinsic device rules ('addressing', 'wireless') are not server roles.
       for (final role in rules.keys) {
+        if (role == 'addressing' || role == 'wireless') continue;
         if (!services.contains(role)) services.add(role);
       }
       final node = NetNode(
@@ -309,6 +324,55 @@ class PktPlanImportService {
       }
     }
 
+    // Endpoint devices (PC, Laptop, Server, Printer) store Desktop > IP
+    // Configuration on hardware <PORT> elements rather than IOS running config.
+    final linkedPortsByNode = <String, List<String>>{};
+    for (final link in links) {
+      if (link.aIf.isNotEmpty) {
+        (linkedPortsByNode[link.a] ??= []).add(link.aIf);
+      }
+      if (link.bIf.isNotEmpty) {
+        (linkedPortsByNode[link.b] ??= []).add(link.bIf);
+      }
+    }
+    final nodesWithIosAddr = {
+      for (final addr in addressing) addr.node.toLowerCase(),
+    };
+    final usedAddrKeys = {
+      for (final addr in addressing)
+        '${addr.node.toLowerCase()}|${addr.iface.toLowerCase()}',
+    };
+    for (final node in nodes) {
+      if (!(deviceKindOf(node.type)?.ipConfig ?? false)) continue;
+      if (nodesWithIosAddr.contains(node.name.toLowerCase())) continue;
+      if ((node.serviceRules['addressing'] as Map?)?['mode'] == 'dhcp') {
+        continue;
+      }
+      final availableLinkPorts = List<String>.from(
+        linkedPortsByNode[node.name] ?? const <String>[],
+      );
+      for (final port
+          in portEntriesByName[node.name] ?? const <_SavedPortEntry>[]) {
+        if (port.dhcp == 'true' || !port.hasValidStaticIpv4) continue;
+        final iface = _pickHostPortName(
+          port: port,
+          nodeType: node.type,
+          availableLinkPorts: availableLinkPorts,
+        );
+        availableLinkPorts.remove(iface);
+        final key = '${node.name.toLowerCase()}|${iface.toLowerCase()}';
+        if (!usedAddrKeys.add(key)) continue;
+        addressing.add(
+          InterfaceAddr(
+            node: node.name,
+            iface: iface,
+            ipCidr: '${port.ip}/${port.prefix}',
+            ip6Cidr: port.ipv6,
+          ),
+        );
+      }
+    }
+
     final name = projectName.trim().isEmpty
         ? 'Imported network'
         : projectName.trim();
@@ -330,7 +394,7 @@ class PktPlanImportService {
     final preserved = <String>[
       'Device names and exact model names for ${nodes.length} recognized devices.',
       'Installed hardware modules and saved canvas positions where present.',
-      'Cable type, exact port endpoints, serial clock side, and IOS IPv4/IPv6 addresses where saved.',
+      'Cable type, exact port endpoints, serial clock side, and IOS/host IPv4/IPv6 addresses where saved.',
       'Recognized VLAN IDs, routing protocol, and enabled server-service roles.',
     ];
     for (final node in nodes) {
@@ -647,6 +711,51 @@ class PktPlanImportService {
           }
         }
       }
+      final hasIosIpv4 = requirements.any(
+        (r) =>
+            r.subject == name &&
+            r.property == 'ipv4_address' &&
+            r.state == RequirementState.active,
+      );
+      if (!hasIosIpv4) {
+        final fallbackPort = deviceKindOf(
+          _normalizedType(
+            RegExp(
+                  r'<TYPE(?:\s[^>]*)?>([^<]+)</TYPE>',
+                ).firstMatch(block)?.group(1) ??
+                '',
+            RegExp(
+                  r'<TYPE\b[^>]*\bmodel="([^"]+)"',
+                ).firstMatch(block)?.group(1) ??
+                '',
+          ),
+        )?.port;
+        for (final span in iterPortSpans(block)) {
+          final portBlock = block.substring(span.$1, span.$2);
+          final entry = _parsePortEntry(portBlock);
+          if (entry == null ||
+              entry.dhcp == 'true' ||
+              !entry.hasValidStaticIpv4) {
+            continue;
+          }
+          final ifaceName = entry.name.isNotEmpty
+              ? entry.name
+              : (fallbackPort ?? 'FastEthernet0');
+          add(
+            subject: name,
+            property: 'ipv4_address',
+            value: '${entry.ip}/${entry.prefix}',
+            scope: RequirementScope(
+              kind: RequirementScopeKind.linkInterface,
+              scopeId: '$name/$ifaceName',
+            ),
+            start: device.start + span.$1,
+            end: device.start + span.$2,
+            location: '$location/PORT/$ifaceName',
+            unresolved: ambiguous,
+          );
+        }
+      }
       const roles = {
         'DHCP_SERVER': 'dhcp',
         'DNS_SERVER': 'dns',
@@ -802,16 +911,36 @@ class PktPlanImportService {
       }
     }
 
-    check('dhcp', r'<DHCP_SERVER>\s*<ENABLED>1');
-    check('dns', r'<DNS_SERVER><ENABLED>1');
-    check('http', r'<HTTP_SERVER><ENABLED>1');
-    check('https', r'<HTTPSENABLED>1');
-    check('aaa', r'<ACS_SERVER><ENABLED>1');
-    check('ftp', r'<FTP_SERVER><ENABLED>1');
-    check('email', r'<SMTP_ENABLED>1');
-    check('syslog', r'<SYSLOG_SERVER><ENABLED>1');
-    check('ntp', r'<NTP_SERVER><ENABLED>1');
-    check('tftp', r'<TFTP_SERVER><ENABLED>1');
+    check('dhcp', r'<DHCP_SERVER>\s*<ENABLED>\s*1');
+    check('dns', r'<DNS_SERVER>\s*<ENABLED>\s*1');
+    // HTTP/HTTPS live strictly inside <HTTP_SERVER> / <HTTPS_SERVER>; stock
+    // Server-PT templates carry <IOX_SEVICE><HTTPSENABLED>1</HTTPSENABLED> even
+    // when web services are off, so an unscoped match creates false warnings.
+    check(
+      'http',
+      r'<HTTP_SERVER(?:\s[^>]*)?>[\s\S]*?<ENABLED>\s*1\s*</ENABLED>[\s\S]*?</HTTP_SERVER>',
+    );
+    final httpsEnabled =
+        RegExp(
+          r'<HTTPS_SERVER(?:\s[^>]*)?>[\s\S]*?<HTTPSENABLED>\s*1\s*</HTTPSENABLED>[\s\S]*?</HTTPS_SERVER>',
+        ).hasMatch(block) ||
+        RegExp(
+          r'<HTTP_SERVER(?:\s[^>]*)?>[\s\S]*?<HTTPSENABLED>\s*1\s*</HTTPSENABLED>[\s\S]*?</HTTP_SERVER>',
+        ).hasMatch(block);
+    if (httpsEnabled && !enabled.contains('http')) {
+      enabled.add('http');
+    }
+    check('aaa', r'<ACS_SERVER>\s*<ENABLED>\s*1');
+    check('ftp', r'<FTP_SERVER>\s*<ENABLED>\s*1');
+    check(
+      'email',
+      block.contains('<EMAIL_SERVER')
+          ? r'<EMAIL_SERVER(?:\s[^>]*)?>[\s\S]*?<SMTP_ENABLED>\s*1\s*</SMTP_ENABLED>[\s\S]*?</EMAIL_SERVER>'
+          : r'<SMTP_ENABLED>\s*1',
+    );
+    check('syslog', r'<SYSLOG_SERVER>\s*<ENABLED>\s*1');
+    check('ntp', r'<NTP_SERVER>\s*<ENABLED>\s*1');
+    check('tftp', r'<TFTP_SERVER>\s*<ENABLED>\s*1');
     return enabled;
   }
 
@@ -958,7 +1087,113 @@ class PktPlanImportService {
       }
     }
     if (records.isNotEmpty) rules['dns'] = {'records': records};
+    final httpsEnabled =
+        root
+            .findAllElements('HTTPS_SERVER')
+            .any((server) => value(server, 'HTTPSENABLED') == '1') ||
+        root
+            .findAllElements('HTTP_SERVER')
+            .any((server) => value(server, 'HTTPSENABLED') == '1');
+    if (httpsEnabled) rules['http'] = {'https': true};
     return rules;
+  }
+
+  static List<_SavedPortEntry> _savedPortEntries(String block) {
+    final entries = <_SavedPortEntry>[];
+    for (final (start, end) in iterPortSpans(block)) {
+      final entry = _parsePortEntry(block.substring(start, end));
+      if (entry != null) entries.add(entry);
+    }
+    return entries;
+  }
+
+  static _SavedPortEntry? _parsePortEntry(String portBlock) {
+    final type = _tagText(portBlock, 'TYPE') ?? '';
+    if (type.isEmpty) return null;
+    final ip = _tagText(portBlock, 'IP') ?? '';
+    final mask = _tagText(portBlock, 'SUBNET') ?? '';
+    final prefix = NetworkMath.prefixFromMask(mask);
+    final validIpv4 =
+        ip.isNotEmpty &&
+        ip != '0.0.0.0' &&
+        NetworkTools.ipToInt(ip) != null &&
+        prefix != null;
+    final lowerType = type.toLowerCase();
+    const nonIpPorts = ['bluetooth', 'console', 'aux', 'modem'];
+    if (!validIpv4 && nonIpPorts.any(lowerType.contains)) {
+      return null;
+    }
+    final name = _tagText(portBlock, 'NAME') ?? '';
+    final dhcp = (_tagText(portBlock, 'PORT_DHCP_ENABLE') ?? '').toLowerCase();
+    String? ipv6;
+    final v6Section = RegExp(
+      r'<IPV6_ADDRESSES(?:\s[^>]*)?>(.*?)</IPV6_ADDRESSES>',
+      dotAll: true,
+    ).firstMatch(portBlock)?.group(1);
+    if (v6Section != null) {
+      for (final match in RegExp(
+        r'<IPV6_ADDRESS(?:\s[^>]*)?>([^<]+)</IPV6_ADDRESS>',
+      ).allMatches(v6Section)) {
+        final raw = _unescape(match.group(1)!).trim();
+        if (raw.contains('/') && !raw.toUpperCase().startsWith('FE80')) {
+          ipv6 = raw;
+          break;
+        }
+      }
+    }
+    return _SavedPortEntry(
+      type: type,
+      family: _portFamily(type),
+      name: name,
+      ip: ip,
+      prefix: prefix,
+      dhcp: dhcp,
+      ipv6: ipv6,
+      hasValidStaticIpv4: validIpv4,
+    );
+  }
+
+  static String? _tagText(String block, String tag) {
+    final match = RegExp(
+      '<$tag(?:\\s[^>]*)?>([^<]*)</$tag>',
+      dotAll: true,
+    ).firstMatch(block);
+    if (match == null) return null;
+    return _unescape(match.group(1)!).trim();
+  }
+
+  static String _portFamily(String value) {
+    final lower = value.toLowerCase();
+    for (final family in const [
+      'gigabitethernet',
+      'fastethernet',
+      'ethernet',
+      'serial',
+      'fiber',
+      'wireless',
+    ]) {
+      if (lower.contains(family)) return family;
+    }
+    return '';
+  }
+
+  static String _pickHostPortName({
+    required _SavedPortEntry port,
+    required String nodeType,
+    required List<String> availableLinkPorts,
+  }) {
+    if (port.name.isNotEmpty &&
+        !port.name.contains(' ') &&
+        RegExp(r'\d').hasMatch(port.name)) {
+      return port.name;
+    }
+    if (port.family.isNotEmpty) {
+      for (final candidate in availableLinkPorts) {
+        if (_portFamily(candidate) == port.family) return candidate;
+      }
+    }
+    if (availableLinkPorts.isNotEmpty) return availableLinkPorts.first;
+    return deviceKindOf(nodeType)?.port ?? 'FastEthernet0';
   }
 
   /// DHCP pools and DNS records saved in a device's IOS config, mapped onto
@@ -1243,4 +1478,26 @@ void _pktPlanImportWorker(List<Object?> arguments) {
   } catch (error) {
     send.send({'error': error.toString()});
   }
+}
+
+class _SavedPortEntry {
+  final String type;
+  final String family;
+  final String name;
+  final String ip;
+  final int? prefix;
+  final String dhcp;
+  final String? ipv6;
+  final bool hasValidStaticIpv4;
+
+  const _SavedPortEntry({
+    required this.type,
+    required this.family,
+    required this.name,
+    required this.ip,
+    required this.prefix,
+    required this.dhcp,
+    required this.ipv6,
+    required this.hasValidStaticIpv4,
+  });
 }

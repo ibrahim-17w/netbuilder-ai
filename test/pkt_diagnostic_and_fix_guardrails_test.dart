@@ -601,5 +601,126 @@ void main() {
         expect(PktAnalysisChat.answer('fix the plan', snapshot), isNull);
       },
     );
+
+    test(
+      'auditReport matches out-of-order router ports by IP, fills partial routers & host links, and scopes HTTPSENABLED',
+      () {
+        final r2Ports =
+            '<PORT><TYPE>eCopperGigabitEthernet</TYPE><IP>10.0.0.2</IP><SUBNET>255.255.255.252</SUBNET><POWER>true</POWER></PORT>'
+            '<PORT><TYPE>eCopperGigabitEthernet</TYPE><IP>192.168.2.1</IP><SUBNET>255.255.255.0</SUBNET><POWER>true</POWER></PORT>'
+            '<PORT><TYPE>eCopperGigabitEthernet</TYPE><IP>10.0.0.5</IP><SUBNET>255.255.255.252</SUBNET><POWER>true</POWER></PORT>';
+        final r3Ports =
+            '<PORT><TYPE>eCopperGigabitEthernet</TYPE><IP>10.0.0.6</IP><SUBNET>255.255.255.252</SUBNET><POWER>true</POWER></PORT>'
+            '<PORT><TYPE>eCopperGigabitEthernet</TYPE><IP>192.168.3.1</IP><SUBNET>255.255.255.0</SUBNET><POWER>true</POWER></PORT>'
+            '<PORT><TYPE>eCopperGigabitEthernet</TYPE><POWER>false</POWER></PORT>';
+        final pcPorts =
+            '<PORT><TYPE>eCopperFastEthernet</TYPE><IP>192.168.2.10</IP><SUBNET>255.255.255.0</SUBNET><PORT_DHCP_ENABLE>false</PORT_DHCP_ENABLE></PORT>'
+            '<PORT><TYPE>eBluetooth</TYPE></PORT>';
+        final srvPorts =
+            '<PORT><TYPE>eCopperFastEthernet</TYPE><IP>192.168.2.17</IP><SUBNET>255.255.255.0</SUBNET><PORT_DHCP_ENABLE>false</PORT_DHCP_ENABLE></PORT>';
+
+        String dev(
+          String name,
+          String model,
+          String type,
+          String ref,
+          String portsXml, {
+          List<String> lines = const [],
+          String extra = '',
+        }) =>
+            '<DEVICE><ENGINE><TYPE model="$model">$type</TYPE>'
+            '<NAME translate="true">$name</NAME>'
+            '<SAVE_REF_ID>save-ref-id:$ref</SAVE_REF_ID>'
+            '<RUNNINGCONFIG>${lines.map((l) => '<LINE>$l</LINE>').join()}</RUNNINGCONFIG>'
+            '<MODULE><SLOT>$portsXml</SLOT></MODULE>$extra</ENGINE></DEVICE>';
+
+        final bytes = _pktBytes(
+          dev(
+                'R2',
+                '2911',
+                'Router',
+                '1',
+                r2Ports,
+                lines: const [
+                  'interface GigabitEthernet0/0',
+                  ' ip address 10.0.0.2 255.255.255.252',
+                  'exit',
+                  'interface GigabitEthernet0/2',
+                  ' ip address 10.0.0.5 255.255.255.252',
+                  'exit',
+                  'interface GigabitEthernet0/1',
+                  ' ip address 192.168.2.1 255.255.255.0',
+                  'exit',
+                ],
+              ) +
+              dev(
+                'R3',
+                '2911',
+                'Router',
+                '2',
+                r3Ports,
+                lines: const [
+                  'interface GigabitEthernet0/0',
+                  ' ip address 10.0.0.6 255.255.255.252',
+                  'exit',
+                  'interface GigabitEthernet0/1',
+                  ' ip address 192.168.3.1 255.255.255.0',
+                  'exit',
+                ],
+              ) +
+              dev('PC1', 'PC-PT', 'PC', '3', pcPorts) +
+              dev(
+                'SRV1',
+                'Server-PT',
+                'Server',
+                '4',
+                srvPorts,
+                extra:
+                    '<HTTP_SERVER><ENABLED>0</ENABLED></HTTP_SERVER>'
+                    '<HTTPS_SERVER><HTTPSENABLED>0</HTTPSENABLED></HTTPS_SERVER>'
+                    '<IOX_SEVICE><HTTPSENABLED>1</HTTPSENABLED></IOX_SEVICE>',
+              ),
+          '<LINK><FROM>save-ref-id:1</FROM><PORT>GigabitEthernet0/2</PORT><TO>save-ref-id:2</TO><PORT>GigabitEthernet0/0</PORT><TYPE>eCopper</TYPE></LINK>'
+          '<LINK><FROM>save-ref-id:1</FROM><PORT>GigabitEthernet0/1</PORT><TO>save-ref-id:3</TO><PORT>FastEthernet0</PORT><TYPE>eCopper</TYPE></LINK>'
+          '<LINK><FROM>save-ref-id:2</FROM><PORT>GigabitEthernet0/1</PORT><TO>save-ref-id:4</TO><PORT>FastEthernet0</PORT><TYPE>eCopper</TYPE></LINK>',
+        );
+
+        final report = OnDevicePktBuilder.auditReport(bytes, path: 'mixed.pkt');
+        final byName = {
+          for (final d in (report['devices'] as List).cast<Map>())
+            '${d['name']}': d,
+        };
+
+        final r2Ifaces = (byName['R2']!['interfaces'] as List).cast<Map>();
+        expect(
+          r2Ifaces.firstWhere((i) => i['name'] == 'GigabitEthernet0/1')['ip'],
+          '192.168.2.1',
+        );
+        expect(
+          r2Ifaces.firstWhere((i) => i['name'] == 'GigabitEthernet0/2')['ip'],
+          '10.0.0.5',
+        );
+
+        final r3Ifaces = (byName['R3']!['interfaces'] as List).cast<Map>();
+        expect(
+          r3Ifaces.firstWhere((i) => i['name'] == 'GigabitEthernet0/0')['ip'],
+          '10.0.0.6',
+        );
+        expect(
+          r3Ifaces.firstWhere((i) => i['name'] == 'GigabitEthernet0/1')['ip'],
+          '192.168.3.1',
+        );
+
+        final pc1Ifaces = (byName['PC1']!['interfaces'] as List).cast<Map>();
+        expect(
+          pc1Ifaces.firstWhere((i) => i['ip'] == '192.168.2.10')['name'],
+          'FastEthernet0',
+        );
+
+        final srv1 = byName['SRV1']!;
+        expect((srv1['serviceStates'] as Map)['https'], isFalse);
+        expect(srv1['services'], isNot(contains('https')));
+      },
+    );
   });
 }

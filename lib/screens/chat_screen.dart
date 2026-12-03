@@ -5171,11 +5171,20 @@ class _ChatScreenState extends State<ChatScreen> {
         !identical(_state, priorState)) {
       return 'The import belongs to the earlier project; it was not applied to the current selection.';
     }
+    final planIssues = ValidatorService.validate(
+      imported.intent,
+      target: _target,
+      offlineBuild: true,
+    );
+    final hasPlanBlocking = planIssues.any((issue) => issue.blocks);
     setState(() {
       _previousIntent = previous;
       _lastIntent = imported.intent;
       _lastBrief = nextState.lastBrief;
       _state = nextState;
+      _quickReplies = hasPlanBlocking
+          ? const ['Check the plan', 'How do I build this?', 'Show IPs']
+          : const ['How do I build this?', 'Build the .pkt', 'Show IPs'];
     });
     return PktImportReply.text(imported, fileName: name, replaced: previous);
   }

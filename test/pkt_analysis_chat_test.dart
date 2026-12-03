@@ -396,6 +396,43 @@ void main() {
       expect(reply!.text, contains('found no auto-repairable faults'));
       expect(reply.text, isNot(contains('Ask “what should I fix first?”')));
     });
+
+    test('error and warning questions never fall through on captures', () {
+      final clean = lanScanClean();
+      for (final prompt in const [
+        'what errors in this file  ?',
+        'any errors in this file?',
+        'list the errors',
+        'what warnings are in it?',
+      ]) {
+        final cleanReply = PktAnalysisChat.answer(prompt, clean);
+        expect(cleanReply, isNotNull, reason: prompt);
+        expect(
+          cleanReply!.text,
+          contains('Nothing in the saved configuration'),
+          reason: prompt,
+        );
+
+        final labReply = PktAnalysisChat.answer(prompt, labAnalysis);
+        expect(labReply, isNotNull, reason: prompt);
+        expect(labReply!.text, contains('Lab rubric review'), reason: prompt);
+      }
+    });
+
+    test(
+      'clean non-lab scan omits fix-first chip and avoids duplicate report',
+      () {
+        final clean = lanScanClean();
+        final chips = PktAnalysisChat.quickRepliesFor(clean);
+        expect(chips, isNot(contains('What should I fix first?')));
+        expect(chips, contains('Show devices'));
+
+        final reply = PktAnalysisChat.answer('What should I fix first?', clean);
+        expect(reply, isNotNull);
+        expect(reply!.text, contains('no saved faults queued to fix first'));
+        expect(reply.text, isNot(equals(PktAnalysisChat.reportText(clean))));
+      },
+    );
   });
 }
 

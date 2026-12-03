@@ -235,6 +235,14 @@ class PktAnalysisChat {
         'Use this file as my lab',
       ];
     }
+    if (findings.isEmpty) {
+      return [
+        'Show devices',
+        if (hasRouterOrServer) 'Troubleshoot DHCP' else 'Show links',
+        'What can this scan prove?',
+        'Use this file as my lab',
+      ];
+    }
     return [
       'What should I fix first?',
       'What can this scan prove?',
@@ -256,6 +264,22 @@ class PktAnalysisChat {
     final explanatory = _isExplanatory(q);
     if (_asksScanLimits(q)) {
       return PktAnalysisReply(_scanLimitsText(analysis));
+    }
+    if (_asksWhatToFixFirst(q) &&
+        findings.isEmpty &&
+        '${analysis['labReview'] ?? ''}'.trim().isEmpty) {
+      final fileName = '${analysis['name'] ?? 'this capture'}';
+      return PktAnalysisReply(
+        'Nothing failed the offline checks on `$fileName` '
+        '(${_number(analysis['deviceCount'])} devices, '
+        '${_number(analysis['linkCount'])} links), so there are no saved '
+        'faults queued to fix first.\n\n'
+        'To verify the topology live in Packet Tracer, test end-to-end pings, '
+        'check routing/neighbor state (`show ip route`, `show ip ospf neighbor`), '
+        'and confirm client addresses. You can also ask "show devices", '
+        '"show links", or "show ips", or say "Use this file as my lab" to edit '
+        'it as a plan.',
+      );
     }
     if (_asksForOverview(q)) {
       return PktAnalysisReply(reportText(analysis));
@@ -1138,38 +1162,84 @@ class PktAnalysisChat {
   static bool _startsWithAny(String text, List<String> values) =>
       values.any(text.startsWith);
 
-  static bool _asksForOverview(String q) => _containsAny(q, const [
-    'what is wrong',
-    'whats wrong',
-    "what's wrong",
-    'what issues',
-    'any issues',
-    'issues in it',
-    'issues in this',
-    'issues with it',
-    'issues with this',
-    'what problems',
-    'any problems',
-    'problems in it',
-    'problems with it',
-    'what is broken',
-    "what's broken",
-    'whats broken',
-    'what needs fixing',
-    'what needs to be fixed',
-    'what is missing',
+  static bool _asksWhatToFixFirst(String q) => _containsAny(q, const [
     'what should i fix',
     'what do i fix',
     'what to fix',
     'fix first',
-    'priority',
-    'priorities',
-    'summarize',
-    'summarise',
-    'overview',
-    'list the issues',
-    'show the findings',
   ]);
+
+  static bool _asksForOverview(String q) {
+    if (RegExp(r'\b(?:this|the|my)\s+plan\b').hasMatch(q)) return false;
+    if (_containsAny(q, const [
+      'what is wrong',
+      'whats wrong',
+      "what's wrong",
+      'what issues',
+      'any issues',
+      'issues in it',
+      'issues in this',
+      'issues with it',
+      'issues with this',
+      'what problems',
+      'any problems',
+      'problems in it',
+      'problems with it',
+      'what error',
+      'what errors',
+      'any error',
+      'any errors',
+      'error in this',
+      'error in it',
+      'errors in this',
+      'errors in it',
+      'errors with',
+      'what warning',
+      'what warnings',
+      'any warning',
+      'any warnings',
+      'warnings in',
+      'what fault',
+      'what faults',
+      'any faults',
+      'what mistake',
+      'what mistakes',
+      'any mistakes',
+      'what bugs',
+      'any bugs',
+      'what is broken',
+      "what's broken",
+      'whats broken',
+      'what needs fixing',
+      'what needs to be fixed',
+      'what is missing',
+      'what should i fix',
+      'what do i fix',
+      'what to fix',
+      'fix first',
+      'priority',
+      'priorities',
+      'summarize',
+      'summarise',
+      'overview',
+      'list the issues',
+      'list the errors',
+      'show the errors',
+      'show errors',
+      'find errors',
+      'check for errors',
+      'check errors',
+      'check this file',
+      'audit this file',
+      'show the findings',
+    ])) {
+      return true;
+    }
+    return !_isExplanatory(q) &&
+        RegExp(
+          r'\b(?:what|any|are\s+there|show|list|find|check|tell\s+me)\b.*\b(?:errors?|issues?|problems?|faults?|warnings?|mistakes?|bugs?|findings?)\b',
+        ).hasMatch(q);
+  }
 
   static bool _asksForExplanation(String q) => _containsAny(q, const [
     'explain more',

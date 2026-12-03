@@ -777,6 +777,7 @@ class OnDevicePktBuilder {
         'cable': typeTags.length > 1 ? typeTags.last : '',
       });
     }
+    _backfillLinkedPortNames(devices, links);
     final findingRows = <Map<String, dynamic>>[
       ..._semanticFindingRows(devices, links),
     ];
@@ -1195,7 +1196,91 @@ class OnDevicePktBuilder {
             : 'unknown',
       });
     }
-    final names = <String, List<String>>{};
+    final configIfaces = _parseConfigInterfaces(config);
+    final usedNames = <String>{
+      for (final port in ports)
+        if ('${port['name'] ?? ''}'.isNotEmpty) '${port['name']}',
+    };
+
+    // Pass 1: exact (ip, mask) match against saved IOS interface blocks.
+    // Packet Tracer can save <RUNNINGCONFIG> interface sections in a
+    // different order than hardware <PORT> elements, so zipping by position
+    // swaps interfaces on multi-homed routers.
+    for (final port in ports) {
+      if ('${port['name'] ?? ''}'.isNotEmpty) continue;
+      final portIp = '${port['ip'] ?? ''}'.trim();
+      final portMask = '${port['mask'] ?? ''}'.trim();
+      final portFamily = '${port['family'] ?? ''}';
+      if (portIp.isEmpty || portIp == '0.0.0.0' || portMask.isEmpty) continue;
+      final candidates = configIfaces
+          .where(
+            (cfg) =>
+                !usedNames.contains(cfg.name) &&
+                cfg.family.isNotEmpty &&
+                (portFamily.isEmpty || cfg.family == portFamily) &&
+                cfg.ip == portIp &&
+                cfg.mask == portMask,
+          )
+          .toList();
+      if (candidates.length == 1) {
+        final matched = candidates.single;
+        port['name'] = matched.name;
+        port['nameSource'] = 'saved-config-ip';
+        usedNames.add(matched.name);
+      }
+    }
+
+    // Pass 2: natural slot/port order fallback per family when the remaining
+    // unnamed ports match remaining unmapped config interfaces one-to-one.
+    final remainingByFamily = <String, List<String>>{};
+    for (final cfg in configIfaces) {
+      if (usedNames.contains(cfg.name) || cfg.family.isEmpty) continue;
+      (remainingByFamily[cfg.family] ??= []).add(cfg.name);
+    }
+    for (final entry in remainingByFamily.entries) {
+      final siblings = ports
+          .where(
+            (port) =>
+                port['family'] == entry.key && '${port['name'] ?? ''}'.isEmpty,
+          )
+          .toList();
+      final sortedNames = entry.value.toSet().toList()..sort(_comparePortNames);
+      if (siblings.length != sortedNames.length ||
+          entry.value.toSet().length != entry.value.length) {
+        continue;
+      }
+      for (var index = 0; index < siblings.length; index++) {
+        siblings[index]['name'] = sortedNames[index];
+        siblings[index]['nameSource'] = 'saved-config-family-order';
+      }
+    }
+    return ports;
+  }
+
+  static List<({String name, String family, String ip, String mask})>
+  _parseConfigInterfaces(String config) {
+    final out = <({String name, String family, String ip, String mask})>[];
+    String? currentName;
+    String currentFamily = '';
+    String currentIp = '';
+    String currentMask = '';
+
+    void flush() {
+      final name = currentName;
+      if (name != null && currentFamily.isNotEmpty) {
+        out.add((
+          name: name,
+          family: currentFamily,
+          ip: currentIp,
+          mask: currentMask,
+        ));
+      }
+      currentName = null;
+      currentFamily = '';
+      currentIp = '';
+      currentMask = '';
+    }
+
     for (final match in RegExp(
       r'<LINE(?:\s[^>]*)?>(.*?)</LINE>',
       dotAll: true,
@@ -1205,29 +1290,100 @@ class OnDevicePktBuilder {
         r'^interface\s+(\S+)$',
         caseSensitive: false,
       ).firstMatch(line);
-      if (nameMatch == null) continue;
-      final name = nameMatch.group(1)!;
-      if (name.contains('.')) continue; // not another physical port
-      final family = _portFamily(normalizePortName(name));
-      if (family.isEmpty) continue;
-      (names[family] ??= []).add(name);
-    }
-    for (final entry in names.entries) {
-      final siblings = ports
-          .where((port) => port['family'] == entry.key)
-          .toList();
-      if (siblings.length != entry.value.length ||
-          entry.value.toSet().length != entry.value.length) {
+      if (nameMatch != null) {
+        flush();
+        final name = nameMatch.group(1)!;
+        if (name.contains('.')) continue; // not another physical port
+        final family = _portFamily(normalizePortName(name));
+        if (family.isEmpty) continue;
+        currentName = name;
+        currentFamily = family;
         continue;
       }
-      for (var index = 0; index < siblings.length; index++) {
-        if (siblings[index]['name'] == '') {
-          siblings[index]['name'] = entry.value[index];
-          siblings[index]['nameSource'] = 'saved-config-family-order';
-        }
+      if (currentName == null) continue;
+      if (line == '!' || line == 'exit' || line == 'end') {
+        flush();
+        continue;
+      }
+      final addrMatch = RegExp(
+        r'^ip\s+address\s+(\d{1,3}(?:\.\d{1,3}){3})\s+(\d{1,3}(?:\.\d{1,3}){3})\b',
+        caseSensitive: false,
+      ).firstMatch(line);
+      if (addrMatch != null) {
+        currentIp = addrMatch.group(1)!;
+        currentMask = addrMatch.group(2)!;
       }
     }
-    return ports;
+    flush();
+    return out;
+  }
+
+  static int _comparePortNames(String a, String b) {
+    final numsA = RegExp(
+      r'\d+',
+    ).allMatches(a).map((m) => int.parse(m.group(0)!)).toList();
+    final numsB = RegExp(
+      r'\d+',
+    ).allMatches(b).map((m) => int.parse(m.group(0)!)).toList();
+    final minLen = numsA.length < numsB.length ? numsA.length : numsB.length;
+    for (var i = 0; i < minLen; i++) {
+      final cmp = numsA[i].compareTo(numsB[i]);
+      if (cmp != 0) return cmp;
+    }
+    final lenCmp = numsA.length.compareTo(numsB.length);
+    if (lenCmp != 0) return lenCmp;
+    return a.compareTo(b);
+  }
+
+  static void _backfillLinkedPortNames(
+    List<Map<String, dynamic>> devices,
+    List<Map<String, dynamic>> links,
+  ) {
+    final linkedPorts = <String, Set<String>>{};
+    for (final link in links) {
+      final a = '${link['a'] ?? ''}'.trim();
+      final aIf = '${link['aIf'] ?? ''}'.trim();
+      final b = '${link['b'] ?? ''}'.trim();
+      final bIf = '${link['bIf'] ?? ''}'.trim();
+      if (a.isNotEmpty && aIf.isNotEmpty) {
+        (linkedPorts[a] ??= {}).add(aIf);
+      }
+      if (b.isNotEmpty && bIf.isNotEmpty) {
+        (linkedPorts[b] ??= {}).add(bIf);
+      }
+    }
+    for (final device in devices) {
+      final name = '${device['name'] ?? ''}'.trim();
+      final interfaces =
+          (device['interfaces'] as List?)?.cast<Map<String, dynamic>>() ??
+          const <Map<String, dynamic>>[];
+      if (interfaces.isEmpty) continue;
+      final existing = {
+        for (final row in interfaces)
+          if ('${row['name'] ?? ''}'.trim().isNotEmpty)
+            normalizePortName('${row['name']}').toLowerCase(),
+      };
+      for (final linkPort in linkedPorts[name] ?? const <String>{}) {
+        final normLink = normalizePortName(linkPort).toLowerCase();
+        if (existing.contains(normLink)) continue;
+        final fam = _portFamily(normalizePortName(linkPort));
+        final matches = interfaces
+            .where(
+              (row) =>
+                  '${row['name'] ?? ''}'.isEmpty &&
+                  (fam.isEmpty || row['family'] == fam),
+            )
+            .toList();
+        if (matches.length == 1) {
+          matches.single['name'] = linkPort;
+          matches.single['nameSource'] = 'saved-link';
+          existing.add(normLink);
+        }
+      }
+      device['interfacesComplete'] =
+          interfaces.isNotEmpty &&
+          interfaces.every((row) => '${row['name'] ?? ''}'.isNotEmpty);
+    }
   }
 
   static Map<String, num>? _savedPosition(String block) {
@@ -1277,10 +1433,13 @@ class OnDevicePktBuilder {
       final flags = matches
           .map(
             (match) => enabled(
-              _savedTag(
-                match.group(1)!,
-                entry.key == 'email' ? 'SMTP_ENABLED' : 'ENABLED',
-              ),
+              entry.key == 'https'
+                  ? (_savedTag(match.group(1)!, 'HTTPSENABLED') ??
+                        _savedTag(match.group(1)!, 'ENABLED'))
+                  : _savedTag(
+                      match.group(1)!,
+                      entry.key == 'email' ? 'SMTP_ENABLED' : 'ENABLED',
+                    ),
             ),
           )
           .toList();
@@ -1290,7 +1449,7 @@ class OnDevicePktBuilder {
           ? false
           : null;
     }
-    if (!states.containsKey('https')) {
+    if (states['https'] == null) {
       final http = RegExp(
         r'<HTTP_SERVER(?:\s[^>]*)?>(.*?)</HTTP_SERVER>',
         dotAll: true,

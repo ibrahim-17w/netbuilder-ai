@@ -219,4 +219,129 @@ void main() {
       reason: 'a router serving DHCP from its own pools is a working design',
     );
   });
+
+  test(
+    'imports static host PORT addressing and ignores IOX HTTPS flags on servers',
+    () {
+      String portXml({
+        String type = 'eCopperFastEthernet',
+        String ip = '',
+        String mask = '',
+        String dhcp = 'false',
+      }) =>
+          '<PORT><TYPE>$type</TYPE>'
+          '<IP>$ip</IP><SUBNET>$mask</SUBNET>'
+          '<PORT_DHCP_ENABLE>$dhcp</PORT_DHCP_ENABLE></PORT>';
+
+      final xml =
+          '<PACKETTRACER5><NETWORK><DEVICES>'
+          '${device(name: 'R1', model: '2911', type: 'Router', ref: '1', config: const ['interface GigabitEthernet0/0', ' ip address 10.0.0.1 255.255.255.252', '!', 'interface GigabitEthernet0/1', ' ip address 192.168.1.1 255.255.255.0', '!', 'router ospf 1', ' network 10.0.0.0 0.0.0.3 area 0', ' network 192.168.1.0 0.0.0.255 area 0'])}'
+          '${device(name: 'R2', model: '2911', type: 'Router', ref: '2', config: const ['interface GigabitEthernet0/0', ' ip address 10.0.0.2 255.255.255.252', '!', 'interface GigabitEthernet0/1', ' ip address 192.168.2.1 255.255.255.0', '!', 'router ospf 1', ' network 10.0.0.0 0.0.0.3 area 0', ' network 192.168.2.0 0.0.0.255 area 0'])}'
+          '${device(name: 'SW1', model: '2960-24TT', type: 'Switch', ref: '3')}'
+          '${device(name: 'SW2', model: '2960-24TT', type: 'Switch', ref: '4')}'
+          '${device(
+            name: 'PC1',
+            model: 'PC-PT',
+            type: 'PC',
+            ref: '5',
+            extra: '<MODULE><SLOT>${portXml(ip: '192.168.1.10', mask: '255.255.255.0')}</SLOT><SLOT>${portXml(type: 'eBluetooth')}</SLOT></MODULE>',
+          )}'
+          '${device(
+            name: 'PC2',
+            model: 'PC-PT',
+            type: 'PC',
+            ref: '6',
+            extra: '<MODULE><SLOT>${portXml(ip: '192.168.2.10', mask: '255.255.255.0')}</SLOT></MODULE>',
+          )}'
+          '${device(
+            name: 'SRV1',
+            model: 'Server-PT',
+            type: 'Server',
+            ref: '7',
+            extra: '<MODULE><SLOT>${portXml(ip: '192.168.1.17', mask: '255.255.255.0')}</SLOT></MODULE>'
+                '<DHCP_SERVER><ENABLED>1</ENABLED><POOLS><POOL><NAME>LAN</NAME><MASK>255.255.255.0</MASK><DEFAULT_ROUTER>192.168.1.1</DEFAULT_ROUTER><START_IP>192.168.1.100</START_IP><DNS_SERVER>192.168.1.1</DNS_SERVER></POOL></POOLS></DHCP_SERVER>'
+                '<HTTP_SERVER><ENABLED>0</ENABLED></HTTP_SERVER><HTTPS_SERVER><HTTPSENABLED>0</HTTPSENABLED></HTTPS_SERVER><IOX_SEVICE><HTTPSENABLED>1</HTTPSENABLED></IOX_SEVICE>',
+          )}'
+          '${device(
+            name: 'SRV2',
+            model: 'Server-PT',
+            type: 'Server',
+            ref: '8',
+            extra: '<MODULE><SLOT>${portXml(ip: '192.168.1.18', mask: '255.255.255.0')}</SLOT></MODULE>'
+                '<HTTP_SERVER><ENABLED>0</ENABLED></HTTP_SERVER><HTTPS_SERVER><HTTPSENABLED>0</HTTPSENABLED></HTTPS_SERVER><IOX_SEVICE><HTTPSENABLED>1</HTTPSENABLED></IOX_SEVICE>',
+          )}'
+          '</DEVICES><LINKS>'
+          '<LINK><FROM>save-ref-id:1</FROM><PORT>GigabitEthernet0/0</PORT><TO>save-ref-id:2</TO><PORT>GigabitEthernet0/0</PORT><TYPE>eCopper</TYPE></LINK>'
+          '<LINK><FROM>save-ref-id:1</FROM><PORT>GigabitEthernet0/1</PORT><TO>save-ref-id:3</TO><PORT>GigabitEthernet0/1</PORT><TYPE>eCopper</TYPE></LINK>'
+          '<LINK><FROM>save-ref-id:2</FROM><PORT>GigabitEthernet0/1</PORT><TO>save-ref-id:4</TO><PORT>GigabitEthernet0/1</PORT><TYPE>eCopper</TYPE></LINK>'
+          '<LINK><FROM>save-ref-id:3</FROM><PORT>FastEthernet0/1</PORT><TO>save-ref-id:5</TO><PORT>FastEthernet0</PORT><TYPE>eCopper</TYPE></LINK>'
+          '<LINK><FROM>save-ref-id:4</FROM><PORT>FastEthernet0/1</PORT><TO>save-ref-id:6</TO><PORT>FastEthernet0</PORT><TYPE>eCopper</TYPE></LINK>'
+          '<LINK><FROM>save-ref-id:3</FROM><PORT>FastEthernet0/2</PORT><TO>save-ref-id:7</TO><PORT>FastEthernet0</PORT><TYPE>eCopper</TYPE></LINK>'
+          '<LINK><FROM>save-ref-id:3</FROM><PORT>FastEthernet0/3</PORT><TO>save-ref-id:8</TO><PORT>FastEthernet0</PORT><TYPE>eCopper</TYPE></LINK>'
+          '</LINKS></NETWORK></PACKETTRACER5>';
+
+      final imported = PktPlanImportService.fromXml(xml);
+      final addrs = {for (final a in imported.intent.addressing) a.node: a};
+      expect(addrs['PC1']?.iface, 'FastEthernet0');
+      expect(addrs['PC1']?.ipCidr, '192.168.1.10/24');
+      expect(addrs['PC2']?.ipCidr, '192.168.2.10/24');
+      expect(addrs['SRV1']?.ipCidr, '192.168.1.17/24');
+      expect(addrs['SRV2']?.ipCidr, '192.168.1.18/24');
+
+      final srv1 = imported.intent.nodes.firstWhere((n) => n.name == 'SRV1');
+      final srv2 = imported.intent.nodes.firstWhere((n) => n.name == 'SRV2');
+      expect(srv1.services, ['dhcp']);
+      expect(srv2.services, isEmpty);
+
+      final issues = ValidatorService.validate(
+        imported.intent,
+        target: 'packet-tracer',
+      );
+      expect(
+        issues.where((i) => i.severity == 'error' || i.severity == 'warning'),
+        isEmpty,
+        reason: issues.map((i) => '${i.severity}: ${i.message}').join('\n'),
+      );
+    },
+  );
+
+  test(
+    'imports DHCP client hosts as mode:dhcp and canonicalizes genuine HTTPS onto http',
+    () {
+      final xml =
+          '<PACKETTRACER5><NETWORK><DEVICES>'
+          '${device(name: 'SW1', model: '2960-24TT', type: 'Switch', ref: '1')}'
+          '${device(name: 'PC1', model: 'PC-PT', type: 'PC', ref: '2', extra: '<MODULE><SLOT><PORT><TYPE>eCopperFastEthernet</TYPE><IP>192.168.1.100</IP><SUBNET>255.255.255.0</SUBNET><PORT_DHCP_ENABLE>true</PORT_DHCP_ENABLE></PORT></SLOT></MODULE>')}'
+          '${device(name: 'PC2', model: 'PC-PT', type: 'PC', ref: '3', extra: '<MODULE><SLOT><PORT><TYPE>eCopperFastEthernet</TYPE><PORT_DHCP_ENABLE>true</PORT_DHCP_ENABLE></PORT></SLOT></MODULE>')}'
+          '${device(name: 'SRV1', model: 'Server-PT', type: 'Server', ref: '4', extra: '<MODULE><SLOT><PORT><TYPE>eCopperFastEthernet</TYPE><IP>192.168.1.17</IP><SUBNET>255.255.255.0</SUBNET><PORT_DHCP_ENABLE>false</PORT_DHCP_ENABLE></PORT></SLOT></MODULE>'
+              '<HTTPS_SERVER><HTTPSENABLED>1</HTTPSENABLED></HTTPS_SERVER>')}'
+          '</DEVICES><LINKS>'
+          '<LINK><FROM>save-ref-id:1</FROM><PORT>FastEthernet0/1</PORT><TO>save-ref-id:2</TO><PORT>FastEthernet0</PORT><TYPE>eCopper</TYPE></LINK>'
+          '<LINK><FROM>save-ref-id:1</FROM><PORT>FastEthernet0/2</PORT><TO>save-ref-id:3</TO><PORT>FastEthernet0</PORT><TYPE>eCopper</TYPE></LINK>'
+          '<LINK><FROM>save-ref-id:1</FROM><PORT>FastEthernet0/3</PORT><TO>save-ref-id:4</TO><PORT>FastEthernet0</PORT><TYPE>eCopper</TYPE></LINK>'
+          '</LINKS></NETWORK></PACKETTRACER5>';
+
+      final imported = PktPlanImportService.fromXml(xml);
+      final pc1 = imported.intent.nodes.firstWhere((n) => n.name == 'PC1');
+      final pc2 = imported.intent.nodes.firstWhere((n) => n.name == 'PC2');
+      final srv1 = imported.intent.nodes.firstWhere((n) => n.name == 'SRV1');
+
+      expect(pc1.serviceRules['addressing'], {'mode': 'dhcp'});
+      expect(pc2.serviceRules['addressing'], {'mode': 'dhcp'});
+      expect(pc1.services, isNot(contains('addressing')));
+      expect(srv1.services, contains('http'));
+      expect(srv1.services, isNot(contains('https')));
+      expect((srv1.serviceRules['http'] as Map?)?['https'], isTrue);
+
+      final issues = ValidatorService.validate(
+        imported.intent,
+        target: 'packet-tracer',
+      );
+      expect(
+        issues.where((i) => i.severity == 'error' || i.severity == 'warning'),
+        isEmpty,
+        reason: issues.map((i) => '${i.severity}: ${i.message}').join('\n'),
+      );
+    },
+  );
 }
