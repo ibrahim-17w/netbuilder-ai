@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:net_builder/models/network_intent.dart';
 import 'package:net_builder/screens/pkt_viewer_screen.dart';
+import 'package:net_builder/services/labs/lab_submission_service.dart';
 import 'package:net_builder/widgets/topology_canvas.dart';
 
 /// The built-in viewer: what a tap on a `.pkt` path shows when Packet Tracer
@@ -140,6 +141,76 @@ void main() {
     await tester.tap(find.textContaining('File and build findings'));
     await tester.pumpAndSettle();
     expect(find.text('Sample build warning'), findsOneWidget);
+  });
+
+  testWidgets('displayName overrides cache-prefixed path in header', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: PktViewerScreen(
+          filePath: 'assets/labs/starter-trunk-repair.pkt',
+          displayName: 'Friday Practice Lab.pkt',
+          intent: null,
+        ),
+      ),
+    );
+    await _finishReading(tester);
+
+    expect(find.text('Friday Practice Lab.pkt'), findsOneWidget);
+    expect(find.text('starter-trunk-repair.pkt'), findsNothing);
+    expect(find.text('Decoded file'), findsOneWidget);
+  });
+
+  testWidgets(
+    'tapping a decoded device opens cables, ports, and saved config',
+    (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: PktViewerScreen(
+            filePath: 'assets/labs/starter-trunk-repair.pkt',
+            intent: null,
+          ),
+        ),
+      );
+      await _finishReading(tester);
+      final semantics = tester.ensureSemantics();
+
+      await tester.tap(find.bySemanticsLabel(RegExp('^[^ ]+ SW1\\.')));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Cables ('), findsOneWidget);
+      expect(find.text('Interfaces'), findsOneWidget);
+      expect(find.text('Saved configuration'), findsOneWidget);
+      semantics.dispose();
+    },
+  );
+
+  testWidgets('Inspect & fix in chat button invokes onOpenInChat callback', (
+    tester,
+  ) async {
+    LabFileInspection? handedOffFile;
+    String? handedOffPath;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PktViewerScreen(
+          filePath: 'assets/labs/starter-trunk-repair.pkt',
+          intent: null,
+          onOpenInChat: (file, path) {
+            handedOffFile = file;
+            handedOffPath = path;
+          },
+        ),
+      ),
+    );
+    await _finishReading(tester);
+
+    await tester.tap(find.byTooltip('Inspect & fix in chat'));
+    await tester.pumpAndSettle();
+
+    expect(handedOffFile, isNotNull);
+    expect(handedOffPath, 'assets/labs/starter-trunk-repair.pkt');
+    expect(handedOffFile!.evidence.devices.length, 6);
   });
 }
 

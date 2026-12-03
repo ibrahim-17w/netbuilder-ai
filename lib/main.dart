@@ -14,7 +14,9 @@ import 'screens/chat_screen.dart';
 import 'widgets/action_hub.dart';
 import 'screens/import_screen.dart';
 import 'screens/pkt_files_screen.dart';
+import 'screens/pkt_viewer_screen.dart';
 import 'services/app_diagnostics.dart';
+import 'services/incoming_pkt_service.dart';
 import 'services/capability_registry.dart';
 import 'services/human_language.dart';
 import 'services/app_version.dart';
@@ -113,11 +115,16 @@ class NetBuilderApp extends StatefulWidget {
   /// that mount the shell without the app's startup pipeline.
   final StartupCoordinator? startup;
 
+  /// Optional platform bridge override for tests exercising Android "Open with"
+  /// `.pkt` delivery on non-Android hosts.
+  final IncomingPktService? incomingPktService;
+
   const NetBuilderApp({
     super.key,
     this.monitorDetailSidecar = true,
     this.storeError,
     this.startup,
+    this.incomingPktService,
   });
   @override
   State<NetBuilderApp> createState() => _NetBuilderAppState();
@@ -158,16 +165,29 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
   // "No MaterialLocalizations found".
   final _navKey = GlobalKey<NavigatorState>();
 
+  static const _incomingPktRouteName = '/incoming-pkt-viewer';
+
   bool _storeErrorShown = false;
   bool _tourStarted = false;
+  bool _openedIncomingPkt = false;
   String? _storeError;
+  StreamSubscription<IncomingPktFile>? _incomingPktSub;
+
+  IncomingPktService get _incomingPkt =>
+      widget.incomingPktService ?? IncomingPktService.instance;
 
   @override
   void initState() {
     super.initState();
     _storeError = widget.storeError;
     widget.startup?.addListener(_onStartupChanged);
+    if (_incomingPkt.isEnabled) {
+      _incomingPktSub = _incomingPkt.files.listen(_openIncomingPkt);
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_incomingPkt.isEnabled) {
+        unawaited(_initIncomingPkt());
+      }
       _maybeShowTour();
       _maybeShowStoreError();
     });
@@ -176,7 +196,48 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
   @override
   void dispose() {
     widget.startup?.removeListener(_onStartupChanged);
+    unawaited(_incomingPktSub?.cancel());
     super.dispose();
+  }
+
+  Future<void> _initIncomingPkt() async {
+    final initial = await _incomingPkt.start();
+    if (initial != null && mounted) {
+      _openIncomingPkt(initial);
+    }
+  }
+
+  void _openIncomingPkt(IncomingPktFile file) {
+    if (!mounted) return;
+    _openedIncomingPkt = true;
+    if (file.hasError) {
+      _messengerKey.currentState?.showSnackBar(
+        SnackBar(
+          content: Text(file.error!),
+          duration: const Duration(seconds: 8),
+        ),
+      );
+      return;
+    }
+    final nav = _navKey.currentState;
+    if (nav == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openIncomingPkt(file);
+      });
+      return;
+    }
+    unawaited(AppDiagnostics.instance.record('incoming_pkt', file.name));
+    nav.popUntil((route) => route.settings.name != _incomingPktRouteName);
+    nav.push(
+      MaterialPageRoute<void>(
+        settings: const RouteSettings(name: _incomingPktRouteName),
+        builder: (_) => PktViewerScreen(
+          filePath: file.path,
+          displayName: file.name,
+          intent: null,
+        ),
+      ),
+    );
   }
 
   void _onStartupChanged() {
@@ -279,7 +340,7 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
   /// prefs (so a widget test booting the shell without `load()` never gets an
   /// unexpected dialog) and for the shell context the Navigator lives under.
   Future<void> _maybeShowTour() async {
-    if (_tourStarted) return;
+    if (_tourStarted || _openedIncomingPkt) return;
     final settings = _settings;
     if (settings == null || !settings.loaded || settings.tourDone) return;
     _tourStarted = true;
@@ -288,7 +349,7 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
     // delay: 600 ms opened the tour over a half-painted screen on a slow
     // machine and opened it 600 ms late on a fast one.
     await WidgetsBinding.instance.endOfFrame;
-    if (!mounted) return;
+    if (!mounted || _openedIncomingPkt) return;
     final ctx = _shellContext;
     if (ctx == null || !ctx.mounted) return;
     // Finishing the tour opens the hub: the tour claims everything is a

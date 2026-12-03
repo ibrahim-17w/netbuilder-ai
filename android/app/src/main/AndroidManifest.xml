@@ -37,6 +37,64 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Open .pkt files from file managers, downloads, and browsers. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="content"/>
+                <data android:scheme="file"/>
+                <data android:host="*"/>
+                <data android:mimeType="*/*"/>
+                <data android:pathPattern=".*\\.pkt"/>
+                <data android:pathPattern=".*\\..*\\.pkt"/>
+                <data android:pathPattern=".*\\..*\\..*\\.pkt"/>
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.pkt"/>
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.pkt"/>
+                <data android:pathPattern=".*\\.PKT"/>
+                <data android:pathPattern=".*\\..*\\.PKT"/>
+                <data android:pathPattern=".*\\..*\\..*\\.PKT"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="content"/>
+                <data android:scheme="file"/>
+                <data android:host="*"/>
+                <data android:pathPattern=".*\\.pkt"/>
+                <data android:pathPattern=".*\\..*\\.pkt"/>
+                <data android:pathPattern=".*\\..*\\..*\\.pkt"/>
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.pkt"/>
+                <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.pkt"/>
+                <data android:pathPattern=".*\\.PKT"/>
+                <data android:pathPattern=".*\\..*\\.PKT"/>
+                <data android:pathPattern=".*\\..*\\..*\\.PKT"/>
+            </intent-filter>
+            <!-- Cover opaque content:// URIs (Files by Google, Chrome Downloads, Telegram)
+                 that omit the .pkt filename from the URI path itself. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="content"/>
+                <data android:scheme="file"/>
+                <data android:mimeType="application/x-packet-tracer"/>
+                <data android:mimeType="application/vnd.cisco.packettracer"/>
+                <data android:mimeType="application/pkt"/>
+                <data android:mimeType="application/x-pkt"/>
+                <data android:mimeType="application/octet-stream"/>
+            </intent-filter>
+            <!-- Allow "Share -> NetBuilder AI" for .pkt files from messaging apps and file managers. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="application/x-packet-tracer"/>
+                <data android:mimeType="application/vnd.cisco.packettracer"/>
+                <data android:mimeType="application/pkt"/>
+                <data android:mimeType="application/x-pkt"/>
+                <data android:mimeType="application/octet-stream"/>
+            </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->

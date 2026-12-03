@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../models/network_intent.dart';
 import '../services/labs/lab_compatibility.dart';
+import '../services/labs/lab_evidence.dart';
+import '../services/labs/lab_file_tools.dart';
 import '../services/labs/lab_submission_service.dart';
 import '../services/pkt_plan_import_service.dart';
 import '../theme/app_kit.dart';
@@ -9,6 +11,7 @@ import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
 import '../widgets/pkt_compatibility_panel.dart';
 import '../widgets/topology_canvas.dart';
+import 'chat_screen.dart';
 
 /// A read-only view of the saved file, with an explicitly labeled plan fallback.
 class PktViewerScreen extends StatefulWidget {
@@ -16,6 +19,10 @@ class PktViewerScreen extends StatefulWidget {
   /// viewer opened for `office-lab.pkt` can be told apart from one opened
   /// for an earlier build.
   final String filePath;
+
+  /// Optional display filename (for example when opening a cached copy of an
+  /// Android `content://` URI whose path carries a timestamp prefix).
+  final String? displayName;
 
   /// The plan the conversation holds (restored with the session, so a
   /// reopened chat still has it).
@@ -27,12 +34,18 @@ class PktViewerScreen extends StatefulWidget {
   final Map<String, Offset>? positions;
   final List<String> buildWarnings;
 
+  /// Optional callback invoked when the user taps "Inspect & fix in chat".
+  /// Defaults to pushing a chat screen bound to the decoded file.
+  final void Function(LabFileInspection file, String filePath)? onOpenInChat;
+
   const PktViewerScreen({
     super.key,
     required this.filePath,
     required this.intent,
+    this.displayName,
     this.positions,
     this.buildWarnings = const [],
+    this.onOpenInChat,
   });
 
   @override
@@ -44,6 +57,7 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
     ({LabFileInspection file, ImportedPktPlan? drawing, String? drawingError})
   >
   _read;
+  String? _selectedNode;
 
   @override
   void initState() {
@@ -54,14 +68,21 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
   @override
   void didUpdateWidget(covariant PktViewerScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.filePath != widget.filePath) _read = _readFile();
+    if (oldWidget.filePath != widget.filePath ||
+        oldWidget.displayName != widget.displayName) {
+      _selectedNode = null;
+      _read = _readFile();
+    }
   }
 
   Future<
     ({LabFileInspection file, ImportedPktPlan? drawing, String? drawingError})
   >
   _readFile() async {
-    final file = await LabSubmissionService.inspectFile(path: widget.filePath);
+    final file = await LabSubmissionService.inspectFile(
+      path: widget.filePath,
+      name: _fileName,
+    );
     try {
       final drawing = await PktPlanImportService.fromBytesInBackground(
         file.bytes,
@@ -76,7 +97,11 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
     }
   }
 
-  String get _fileName => widget.filePath.split(RegExp(r'[\\/]')).last;
+  String get _fileName {
+    final explicit = widget.displayName?.trim() ?? '';
+    if (explicit.isNotEmpty) return explicit;
+    return widget.filePath.split(RegExp(r'[\\/]')).last;
+  }
 
   void _showReport(PktCompatibilityReport report) {
     showModalBottomSheet<void>(
@@ -92,6 +117,217 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
             AppTheme.s16,
           ),
           child: PktCompatibilityPanel(report: report),
+        ),
+      ),
+    );
+  }
+
+  Map<String, List<String>> _nodeIssuesFor(LabFileInspection file) {
+    final known = {for (final d in file.evidence.devices) d.name};
+    final out = <String, List<String>>{};
+    void addIssue(String device, String text) {
+      if (!known.contains(device)) return;
+      final list = out.putIfAbsent(device, () => <String>[]);
+      if (!list.contains(text)) list.add(text);
+    }
+
+    for (final raw in (file.audit['findingRows'] as List? ?? const [])) {
+      if (raw is! Map) continue;
+      final severity = '${raw['severity'] ?? ''}'.trim().toLowerCase();
+      if (severity == 'info') continue;
+      final text = '${raw['text'] ?? ''}'.trim();
+      if (text.isEmpty) continue;
+      final direct = '${raw['device'] ?? ''}'.trim();
+      if (direct.isNotEmpty) addIssue(direct, text);
+      final ev = raw['evidence'];
+      if (ev is Map) {
+        final a = '${ev['a'] ?? ''}'.trim();
+        final b = '${ev['b'] ?? ''}'.trim();
+        if (a.isNotEmpty) addIssue(a, text);
+        if (b.isNotEmpty) addIssue(b, text);
+        final list = ev['devices'];
+        if (list is List) {
+          for (final item in list) {
+            final name = '$item'.trim();
+            if (name.isNotEmpty) addIssue(name, text);
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  Future<void> _showDecodedDevice(
+    String name,
+    LabFileInspection file,
+    List<String> deviceIssues,
+  ) async {
+    final device = file.evidence.device(name);
+    if (device == null) return;
+    setState(() => _selectedNode = name);
+    final links = file.evidence.links
+        .where((link) => link.a == name || link.b == name)
+        .toList();
+    final vlans = [...device.vlanIds]..sort();
+    final enabledServices = [
+      for (final entry in device.serviceStates.entries)
+        if (entry.value == true) entry.key,
+    ];
+    final configIfaces = device.parsed.interfaces.values.toList();
+    final seenPorts = {
+      for (final iface in configIfaces) canonicalInterface(iface.name),
+    };
+    final extraPorts = [
+      for (final port in device.ports)
+        if (!seenPorts.contains(canonicalInterface('${port['name'] ?? ''}')) &&
+            ('${port['ip'] ?? ''}'.trim().isNotEmpty ||
+                port['dhcp'] == true ||
+                '${port['status'] ?? ''}'.trim().isNotEmpty))
+          port,
+    ];
+
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheet).height * 0.75,
+          ),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(
+              AppTheme.s16,
+              0,
+              AppTheme.s16,
+              AppTheme.s24,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(_deviceIcon(device.type), size: 22),
+                    const SizedBox(width: AppTheme.s8),
+                    Expanded(
+                      child: Text(
+                        device.name,
+                        style: Theme.of(sheet).textTheme.titleMedium,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  [
+                    if (device.type.isNotEmpty) device.type,
+                    if (device.model.isNotEmpty) device.model,
+                  ].join(' · '),
+                  style: Theme.of(sheet).textTheme.bodySmall,
+                ),
+                if (deviceIssues.isNotEmpty) ...[
+                  const SizedBox(height: AppTheme.s12),
+                  for (final issue in deviceIssues)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: AppBanner(tone: AppTone.warning, message: issue),
+                    ),
+                ],
+                if (links.isNotEmpty) ...[
+                  const SizedBox(height: AppTheme.s12),
+                  Text(
+                    'Cables (${links.length})',
+                    style: Theme.of(sheet).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  for (final link in links)
+                    _DecodedLinkTile(deviceName: name, link: link),
+                ],
+                if (configIfaces.isNotEmpty || extraPorts.isNotEmpty) ...[
+                  const SizedBox(height: AppTheme.s12),
+                  Text(
+                    'Interfaces',
+                    style: Theme.of(sheet).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  for (final iface in configIfaces)
+                    _DecodedInterfaceRow(iface: iface),
+                  for (final port in extraPorts) _DecodedPortRow(port: port),
+                ],
+                if (vlans.isNotEmpty) ...[
+                  const SizedBox(height: AppTheme.s12),
+                  Text('VLANs: ${vlans.join(', ')}'),
+                ],
+                if (device.dhcpPools.isNotEmpty) ...[
+                  const SizedBox(height: AppTheme.s8),
+                  Text(
+                    'DHCP pools: '
+                    '${device.dhcpPools.map((p) => p.name.isEmpty ? p.network : p.name).join(', ')}',
+                  ),
+                ],
+                if (enabledServices.isNotEmpty) ...[
+                  const SizedBox(height: AppTheme.s8),
+                  Text('Services: ${enabledServices.join(', ')}'),
+                ],
+                if (device.configObserved &&
+                    device.config.trim().isNotEmpty) ...[
+                  const SizedBox(height: AppTheme.s8),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: const Text('Saved configuration'),
+                    children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: SelectableText(
+                          device.config.trim(),
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (mounted && _selectedNode == name) {
+      setState(() => _selectedNode = null);
+    }
+  }
+
+  Future<void> _openInChat(LabFileInspection file) async {
+    final override = widget.onOpenInChat;
+    if (override != null) {
+      override(file, widget.filePath);
+      return;
+    }
+    var resolvedPath = widget.filePath;
+    try {
+      final archived = await LabFileArchive.keep(file);
+      resolvedPath = archived.path;
+    } catch (_) {
+      // Keep the current readable file path if archiving into support dir fails.
+    }
+    if (!mounted) return;
+    final analysis = LabFileTools.context(file, path: resolvedPath);
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          appBar: AppBar(
+            title: Text(_fileName.isEmpty ? file.name : _fileName),
+          ),
+          body: ChatScreen(
+            initialProject: 'pkt-${file.hash}',
+            initialFileAnalysis: analysis,
+            initialDraft: 'What is in this file and are there any issues?',
+          ),
         ),
       ),
     );
@@ -130,6 +366,9 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
           : null;
       final intent = result?.drawing?.intent ?? widget.intent;
       final evidence = result?.file.evidence;
+      final nodeIssues = result == null
+          ? const <String, List<String>>{}
+          : _nodeIssuesFor(result.file);
       final devices = evidence?.devices.length ?? intent?.nodes.length;
       final links = evidence?.links.length ?? intent?.links.length;
       final warnings = {
@@ -150,6 +389,12 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
         appBar: AppBar(
           title: Text(_fileName.isEmpty ? 'Network viewer' : _fileName),
           actions: [
+            if (result != null)
+              IconButton(
+                tooltip: 'Inspect & fix in chat',
+                onPressed: () => _openInChat(result.file),
+                icon: const Icon(Icons.chat_outlined),
+              ),
             if (report != null)
               IconButton(
                 tooltip: 'File compatibility',
@@ -233,6 +478,15 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                             ? widget.positions
                             : intent.layout,
                         allowNodeDrag: false,
+                        nodeIssues: evidence == null ? null : nodeIssues,
+                        selectedNode: evidence == null ? null : _selectedNode,
+                        onNodeTap: result == null
+                            ? null
+                            : (name) => _showDecodedDevice(
+                                name,
+                                result.file,
+                                nodeIssues[name] ?? const [],
+                              ),
                       ),
                     ),
             ),
@@ -241,4 +495,83 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
       );
     },
   );
+}
+
+IconData _deviceIcon(String type) => switch (type.trim().toLowerCase()) {
+  'router' || 'wireless-router' => Icons.router_outlined,
+  'switch' || 'multilayer switch' => Icons.hub_outlined,
+  'firewall' => Icons.security_outlined,
+  'server' => Icons.dns_outlined,
+  'wireless' || 'wlc' => Icons.wifi_tethering_outlined,
+  'cloud' || 'modem' => Icons.cloud_outlined,
+  _ => Icons.computer_outlined,
+};
+
+class _DecodedLinkTile extends StatelessWidget {
+  final String deviceName;
+  final LabLink link;
+
+  const _DecodedLinkTile({required this.deviceName, required this.link});
+
+  @override
+  Widget build(BuildContext context) {
+    final isA = link.a == deviceName;
+    final localPort = isA ? link.aIf : link.bIf;
+    final peer = isA ? link.b : link.a;
+    final peerPort = isA ? link.bIf : link.aIf;
+    final left = localPort.isEmpty ? 'port' : localPort;
+    final right = peerPort.isEmpty ? peer : '$peer ($peerPort)';
+    final suffix = link.cable.isEmpty ? '' : ' · ${link.cable}';
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Text('$left <-> $right$suffix'),
+    );
+  }
+}
+
+class _DecodedInterfaceRow extends StatelessWidget {
+  final LabInterface iface;
+
+  const _DecodedInterfaceRow({required this.iface});
+
+  @override
+  Widget build(BuildContext context) {
+    final parts = <String>[
+      if (iface.ipCidr != null) iface.ipCidr!,
+      if (iface.isTrunk) 'trunk',
+      if (!iface.isTrunk && iface.accessVlan != null)
+        'VLAN ${iface.accessVlan}',
+      if (iface.isShutdown) 'shutdown',
+    ];
+    final detail = parts.isEmpty ? 'configured' : parts.join(' · ');
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Text('${iface.name}: $detail'),
+    );
+  }
+}
+
+class _DecodedPortRow extends StatelessWidget {
+  final Map<String, dynamic> port;
+
+  const _DecodedPortRow({required this.port});
+
+  @override
+  Widget build(BuildContext context) {
+    final name = '${port['name'] ?? ''}'.trim();
+    final ip = '${port['ip'] ?? ''}'.trim();
+    final mask = '${port['mask'] ?? ''}'.trim();
+    final status = '${port['status'] ?? ''}'.trim();
+    final addr = ip.isNotEmpty && ip != '0.0.0.0'
+        ? (mask.isEmpty ? ip : '$ip / $mask')
+        : (port['dhcp'] == true ? 'DHCP' : '');
+    final detail = [
+      if (addr.isNotEmpty) addr,
+      if (status.isNotEmpty) status,
+    ].join(' · ');
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Text('${name.isEmpty ? 'port' : name}: $detail'),
+    );
+  }
 }
