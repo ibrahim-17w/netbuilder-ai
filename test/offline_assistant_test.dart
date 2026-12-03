@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:net_builder/models/chat_message.dart';
 import 'package:net_builder/models/network_intent.dart';
 import 'package:net_builder/services/casual_english.dart';
 import 'package:net_builder/services/offline_assistant_service.dart';
@@ -221,6 +222,26 @@ void main() {
       // "cheers" is acknowledgement/small-talk territory elsewhere (the
       // scope gate); the greeting branch must not take it over.
       expect(ask('cheers').intent, isNot('greeting'));
+    });
+
+    test('vague reply does not parrot a prior question into "add to"', () {
+      final reply = OfflineAssistantService.reply(
+        rawText: 'help',
+        normalized: 'help',
+        target: 'pt',
+        plan: null,
+        suggestions: const [],
+        history: [
+          ChatMessage(
+            role: 'user',
+            text: 'What should I fix in this file?',
+            createdAt: '2026-12-03T00:35:15.000Z',
+          ),
+        ],
+      );
+      expect(reply.intent, 'vague');
+      expect(reply.text, isNot(contains('Tell me what to add to')));
+      expect(reply.text, contains('Tell me the devices and routing you want'));
     });
   });
 }

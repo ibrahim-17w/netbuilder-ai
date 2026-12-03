@@ -311,4 +311,105 @@ void main() {
       );
     });
   });
+
+  group('follow-up clarity on clean and graded-lab scans', () {
+    late Map<String, dynamic> labAnalysis;
+    setUp(() {
+      labAnalysis = {
+        ...PktAnalysisChat.snapshot(
+          {
+            'summary': {'device_count': 6, 'links': 5},
+            'linkCount': 5,
+            'devices': [
+              {
+                'name': 'SW1',
+                'type': 'Switch',
+                'interfaces': [],
+                'findings': [],
+              },
+              {
+                'name': 'SW2',
+                'type': 'Switch',
+                'interfaces': [],
+                'findings': [],
+              },
+            ],
+            'links': const [],
+          },
+          path: r'C:\labs\labs-campus-vlan-build-topology.pkt',
+          name: 'labs-campus-vlan-build-topology.pkt',
+        ),
+        'labReview': '0 of 50 assessed points earned\nVLAN 10 missing',
+      };
+    });
+
+    test(
+      '"What can this scan prove?" is answered offline without model key',
+      () {
+        final reply = PktAnalysisChat.answer(
+          'What can this scan prove?',
+          labAnalysis,
+        );
+        expect(reply, isNotNull);
+        expect(reply!.text, contains('What this offline scan'));
+        expect(reply.text, contains('cannot verify live ICMP pings'));
+        expect(reply.fixes, isEmpty);
+      },
+    );
+
+    test(
+      'overview and issue paraphrases surface labReview instead of clean',
+      () {
+        for (final prompt in const [
+          'What should I fix first?',
+          'what is wrong with this file ?',
+          'what issues in it ?',
+        ]) {
+          final reply = PktAnalysisChat.answer(prompt, labAnalysis);
+          expect(reply, isNotNull, reason: prompt);
+          expect(reply!.text, contains('Lab rubric review'), reason: prompt);
+          expect(reply.text, contains('VLAN 10 missing'), reason: prompt);
+          expect(
+            reply.text,
+            isNot(contains('Nothing in the saved configuration')),
+            reason: prompt,
+          );
+        }
+      },
+    );
+
+    test('"can tou fix it ?" on a labReview scan explains next steps', () {
+      final reply = PktAnalysisChat.answer('can tou fix it ?', labAnalysis);
+      expect(reply, isNotNull);
+      expect(reply!.text, contains('Automatic one-click `.pkt` patching'));
+      expect(reply.text, contains('VLAN 10 missing'));
+      expect(reply.fixes, isEmpty);
+    });
+
+    test('"fix the plan" hands off instead of hijacking plan repair', () {
+      expect(PktAnalysisChat.answer('fix the plan', labAnalysis), isNull);
+    });
+
+    test('"fix it" on a clean non-lab scan does not loop back to findings', () {
+      final reply = PktAnalysisChat.answer('fix it', lanScanClean());
+      expect(reply, isNotNull);
+      expect(reply!.text, contains('found no auto-repairable faults'));
+      expect(reply.text, isNot(contains('Ask “what should I fix first?”')));
+    });
+  });
 }
+
+Map<String, dynamic> lanScanClean() => PktAnalysisChat.snapshot(
+  const {
+    'summary': {'device_count': 2, 'links': 1},
+    'devices': [
+      {'name': 'PC1', 'type': 'PC', 'interfaces': [], 'findings': []},
+      {'name': 'PC2', 'type': 'PC', 'interfaces': [], 'findings': []},
+    ],
+    'links': [
+      {'a': 'PC1', 'aIf': 'Fa0', 'b': 'PC2', 'bIf': 'Fa0'},
+    ],
+  },
+  path: r'C:\labs\clean.pkt',
+  name: 'clean.pkt',
+);

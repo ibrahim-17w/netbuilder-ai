@@ -91,6 +91,44 @@ class DhcpTroubleshooter {
     final ids = gateways.map((item) => item.vlan).toSet();
     final id = vlan ?? (ids.length == 1 ? ids.single : null);
     if (id == null || id < 1 || id > 4094) {
+      final hasRouter = evidence.devices.any((d) => d.isRouter);
+      final hasDhcpServer = evidence.devices.any(
+        (d) => d.dhcpPools.isNotEmpty || d.serviceStates['dhcp'] == true,
+      );
+      if (vlan == null &&
+          ids.isEmpty &&
+          evidence.inventoryComplete &&
+          !hasRouter &&
+          !hasDhcpServer) {
+        final switchCount = evidence.devices.where((d) => d.isSwitch).length;
+        final hostCount = evidence.devices.where((d) => d.isHost).length;
+        return report(
+          _t(
+            'No DHCP server or Layer-3 gateway found',
+            'لا يوجد خادم DHCP أو بوابة طبقة ثالثة في الملف',
+          ),
+          _t(
+            'This saved file has ${evidence.devices.length} devices '
+                '($switchCount ${switchCount == 1 ? 'switch' : 'switches'}, '
+                '$hostCount ${hostCount == 1 ? 'host' : 'hosts'}) with no '
+                'router or SVI gateway and no DHCP server or pool configured, '
+                'so clients cannot receive a DHCP lease from this topology yet.',
+            'يحتوي الملف المحفوظ على ${evidence.devices.length} أجهزة '
+                '($switchCount سويتش، $hostCount جهاز مضيف) ولا يوجد فيه '
+                'راوتر أو واجهة SVI كبوابة، ولا خادم أو تجمع DHCP مهيّأ، '
+                'لذا لا يمكن للعملاء الحصول على عنوان DHCP من هذه الطوبولوجيا حالياً.',
+          ),
+          _t(
+            'Add a router or DHCP server with a pool for the client subnet, or '
+                'attach the Packet Tracer save that includes your DHCP server and '
+                'tell me the affected VLAN (for example, '
+                '`Troubleshoot DHCP on VLAN 20`).',
+            'أضف راوتراً أو خادم DHCP مع تجمع عناوين لشبكة العملاء، أو أرفق ملف '
+                'Packet Tracer الذي يحتوي خادم DHCP ثم اذكر رقم VLAN المتأثرة '
+                '(مثلاً `شخّص DHCP على VLAN 20`).',
+          ),
+        );
+      }
       return report(
         _t('Which VLAN is affected?', 'ما رقم VLAN المتأثرة؟'),
         _t(

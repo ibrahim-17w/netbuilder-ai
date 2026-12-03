@@ -113,6 +113,7 @@ class PktAnalysisChat {
 
   static String reportText(Map<String, dynamic> analysis) {
     final findings = _findings(analysis);
+    final labReview = '${analysis['labReview'] ?? ''}'.trim();
     final high = findings.where((f) => _severity(f) == 'high').length;
     final conditional = findings.where(_isConditional).length;
     final b = StringBuffer()
@@ -122,14 +123,14 @@ class PktAnalysisChat {
         'The saved file has ${_number(analysis['deviceCount'])} devices and '
         '${_number(analysis['linkCount'])} links.',
       );
-    if (findings.isEmpty) {
+    if (findings.isEmpty && labReview.isEmpty) {
       b
         ..writeln()
         ..writeln(
           'Nothing in the saved configuration or topology tripped the checks '
           'this scan can run.',
         );
-    } else {
+    } else if (findings.isNotEmpty) {
       b
         ..writeln(
           'I found ${HumanLanguage.count(findings.length, 'potential issue')}: '
@@ -147,6 +148,13 @@ class PktAnalysisChat {
       if (findings.length > 12) {
         b.writeln('- ${findings.length - 12} more findings are in the scan.');
       }
+    }
+    if (labReview.isNotEmpty) {
+      b
+        ..writeln()
+        ..writeln('**Lab rubric review**')
+        ..writeln()
+        ..writeln(labReview);
     }
     b
       ..writeln()
@@ -170,6 +178,9 @@ class PktAnalysisChat {
     if (q.startsWith('what if ')) return null;
     final findings = _findings(analysis);
     final explanatory = _isExplanatory(q);
+    if (_asksScanLimits(q)) {
+      return PktAnalysisReply(_scanLimitsText(analysis));
+    }
     if (_asksForOverview(q)) {
       return PktAnalysisReply(reportText(analysis));
     }
@@ -178,6 +189,13 @@ class PktAnalysisChat {
     // on the table, which may be a different network entirely.
     final reachability = _reachability(q, analysis);
     if (reachability != null) return reachability;
+    // "fix the plan" targets the conversation's active design plan rather
+    // than the scanned .pkt capture, so hand off to EarlyRequestHandler.planRepair.
+    if (RegExp(
+      r'\b(?:fix|repair)\s+(?:the\s+|this\s+|my\s+)?plan\b',
+    ).hasMatch(q)) {
+      return null;
+    }
     if (!explanatory && _isExplicitFix(q)) {
       return _prepareRepair(q, analysis, findings);
     }
@@ -219,6 +237,40 @@ class PktAnalysisChat {
       if (general != null) return PktAnalysisReply(general);
     }
     return null;
+  }
+
+  static bool _asksScanLimits(String q) => _containsAny(q, const [
+    'what can this scan prove',
+    'what can the scan prove',
+    'what does this scan prove',
+    'what does this scan check',
+    'what can this check prove',
+    'what can an offline scan prove',
+    'what can offline scan prove',
+    'what can you prove',
+    'what can it prove',
+    'limits of this scan',
+    'what does offline review prove',
+  ]);
+
+  static String _scanLimitsText(Map<String, dynamic> analysis) {
+    final name = '${analysis['name'] ?? 'this saved file'}';
+    final hasRubric = '${analysis['labReview'] ?? ''}'.trim().isNotEmpty;
+    final rubricNote = hasRubric
+        ? ' Because this file came from a graded lab, the offline scan also '
+              'checks the saved configuration against the lab rubric objectives.'
+        : '';
+    return '**What this offline scan of `$name` can prove**\n\n'
+        'It reads the decrypted `.pkt` save directly, so it can verify saved '
+        'device inventory and models, cabled ports and link types, saved '
+        'running-config lines, VLAN database entries, static interface '
+        'addresses, DHCP pools, and enabled service panel flags.$rubricNote\n\n'
+        '**What it cannot prove without Packet Tracer**\n\n'
+        'Packet Tracer never runs during this scan, so it cannot verify live '
+        'ICMP pings, dynamic DHCP leases, OSPF or STP runtime convergence, '
+        'live service replies, or whether a `shutdown` spare port was '
+        'intentionally disabled. Verify runtime behavior in Packet Tracer '
+        'after making changes.';
   }
 
   /// "Why can't PC1 ping PC2?", answered from the scan's own rows.
@@ -420,6 +472,25 @@ class PktAnalysisChat {
           'safe, complete repair for it. ${_explainFinding(named.first)} Tell '
           'me the intended addressing or link behavior and I can narrow down '
           'a change.',
+        );
+      }
+      if (findings.isEmpty) {
+        final fileName = '${analysis['name'] ?? 'the file'}';
+        final labReview = '${analysis['labReview'] ?? ''}'.trim();
+        if (labReview.isNotEmpty) {
+          return PktAnalysisReply(
+            'Automatic one-click `.pkt` patching only applies to structural '
+            'scan findings, not full graded lab builds, so `$fileName` has no '
+            'auto-repairable patch.\n\n'
+            'Configure the missing lab objectives on the devices in Packet '
+            'Tracer (or say “Use this file as my lab” to edit it as a plan):\n\n'
+            '$labReview',
+          );
+        }
+        return PktAnalysisReply(
+          'The offline scan found no auto-repairable faults in `$fileName`. '
+          'Name a specific change or interface you want prepared, or say '
+          '“Use this file as my lab” to edit it as a plan.',
         );
       }
       return PktAnalysisReply(
@@ -770,6 +841,12 @@ class PktAnalysisChat {
         'i want you to fix',
         'go ahead and fix',
       ]) ||
+      RegExp(
+        r'^(?:please\s+)?(?:can|could|would)\s+(?:you|tou|u)\s+(?:fix|repair)\b',
+      ).hasMatch(q) ||
+      RegExp(
+        r'^(?:please\s+)?(?:fix|repair)\s+(?:it|this|this file)\b',
+      ).hasMatch(q) ||
       q.contains(', fix ') ||
       q.contains(' and fix ');
 
@@ -778,6 +855,24 @@ class PktAnalysisChat {
 
   static bool _asksForOverview(String q) => _containsAny(q, const [
     'what is wrong',
+    'whats wrong',
+    "what's wrong",
+    'what issues',
+    'any issues',
+    'issues in it',
+    'issues in this',
+    'issues with it',
+    'issues with this',
+    'what problems',
+    'any problems',
+    'problems in it',
+    'problems with it',
+    'what is broken',
+    "what's broken",
+    'whats broken',
+    'what needs fixing',
+    'what needs to be fixed',
+    'what is missing',
     'what should i fix',
     'what do i fix',
     'what to fix',

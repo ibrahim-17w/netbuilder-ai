@@ -223,4 +223,43 @@ Ethernet adapter Ethernet:
       );
     },
   );
+
+  test('L2-only topology reports missing router/DHCP server upfront', () {
+    final l2Only = LabEvidence.fromAudit({
+      'artifactHash': 'dc2d5b8334da2465e0fd9ed015437730',
+      'inventoryComplete': true,
+      'devices': [
+        {
+          'name': 'SW1',
+          'type': 'Switch',
+          'configObserved': true,
+          'config': 'hostname SW1\n!',
+        },
+        {
+          'name': 'SW2',
+          'type': 'Switch',
+          'configObserved': true,
+          'config': 'hostname SW2\n!',
+        },
+        {'name': 'PC-STAFF-1', 'type': 'Pc', 'interfaces': []},
+        {'name': 'PC-GUEST-1', 'type': 'Pc', 'interfaces': []},
+      ],
+      'links': [
+        {
+          'a': 'SW1',
+          'aIf': 'FastEthernet0/24',
+          'b': 'SW2',
+          'bIf': 'FastEthernet0/24',
+        },
+      ],
+    });
+    final reply = const DhcpTroubleshooter(null).review(
+      l2Only,
+      fileName: 'labs-campus-vlan-build-topology.pkt',
+      readAt: '2026-12-03T00:38:59Z',
+    );
+    expect(reply, contains('No DHCP server or Layer-3 gateway found'));
+    expect(reply, contains('2 switches, 2 hosts'));
+    expect(reply, isNot(contains('Which VLAN is affected?')));
+  });
 }

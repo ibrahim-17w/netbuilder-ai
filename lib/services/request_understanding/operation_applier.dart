@@ -206,6 +206,7 @@ class OperationApplier {
         );
       }
     }
+    final newBlocking = <String>[];
     for (final finding in ValidatorService.validate(working, target: target)) {
       if (!finding.blocks) continue;
       final existingCount = beforeBlocking[finding.message] ?? 0;
@@ -213,11 +214,51 @@ class OperationApplier {
         beforeBlocking[finding.message] = existingCount - 1;
         continue;
       }
+      newBlocking.add(finding.message);
+    }
+    final missingAddressFindings = <String>[];
+    final missingAddressDevices = <String>[];
+    final otherBlocking = <String>[];
+    final missingAddrPattern = RegExp(
+      r'^(.+?)\s+needs Desktop > IP Configuration but has no addressing entry\b',
+    );
+    for (final message in newBlocking) {
+      final m = missingAddrPattern.firstMatch(message);
+      if (m != null) {
+        missingAddressFindings.add(message);
+        missingAddressDevices.add(m.group(1)!);
+      } else {
+        otherBlocking.add(message);
+      }
+    }
+    if (missingAddressDevices.length > 3) {
+      final examples = missingAddressDevices.take(4).join(', ');
+      final rest = missingAddressDevices.length - 4;
       issue(
         null,
         'candidate_validation_failed',
         RequestIssueKind.invalid,
-        'The edit would make the plan invalid: ${finding.message}',
+        'The edit would make the plan invalid: '
+            '${missingAddressDevices.length} devices need Desktop > IP '
+            'Configuration but have no addressing entry (for example '
+            '$examples, plus $rest more); assign them free .10+ hosts on their switch LAN.',
+      );
+    } else {
+      for (final message in missingAddressFindings) {
+        issue(
+          null,
+          'candidate_validation_failed',
+          RequestIssueKind.invalid,
+          'The edit would make the plan invalid: $message',
+        );
+      }
+    }
+    for (final message in otherBlocking) {
+      issue(
+        null,
+        'candidate_validation_failed',
+        RequestIssueKind.invalid,
+        'The edit would make the plan invalid: $message',
       );
     }
 

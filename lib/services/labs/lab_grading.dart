@@ -624,8 +624,6 @@ class _TrunkCarriesCheck extends LabCheck {
     var anyUnknown = false;
     for (final row in links) {
       final link = row.link;
-      final a = row.a.portFor(link.aIf);
-      final b = row.b.portFor(link.bIf);
       final label = '${row.a.name} — ${row.b.name}';
       if (!row.a.configurationUsable || !row.b.configurationUsable) {
         anyUnknown = true;
@@ -636,6 +634,16 @@ class _TrunkCarriesCheck extends LabCheck {
         detailsAr.add('$label: إعداد محفوظ مفقود، فلا يمكن قراءة الـ Trunk');
         continue;
       }
+      final a =
+          row.a.portFor(link.aIf) ??
+          (link.aIf.trim().isNotEmpty
+              ? LabInterface(link.aIf.trim(), const [])
+              : null);
+      final b =
+          row.b.portFor(link.bIf) ??
+          (link.bIf.trim().isNotEmpty
+              ? LabInterface(link.bIf.trim(), const [])
+              : null);
       if (a == null || b == null) {
         anyUnknown = true;
         detailsEn.add(

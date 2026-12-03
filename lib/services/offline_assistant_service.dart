@@ -3280,8 +3280,16 @@ class OfflineAssistantService {
     String tone = '',
     bool concise = false,
   }) {
-    if (originalAsk.isNotEmpty) {
-      return 'Tell me what to add to "$originalAsk" (devices, routing, or a question), or pick an example below.';
+    final trimmedAsk = originalAsk.trim();
+    final isQuestionAsk =
+        trimmedAsk.contains('?') ||
+        trimmedAsk.contains('؟') ||
+        RegExp(
+          r'^(?:what|why|how|when|where|which|who|can|could|would|should|is|are|do|does|did)\b',
+          caseSensitive: false,
+        ).hasMatch(trimmedAsk);
+    if (trimmedAsk.isNotEmpty && !isQuestionAsk) {
+      return 'Tell me what to add to "$trimmedAsk" (devices, routing, or a question), or pick an example below.';
     }
     if (concise) {
       return 'Tell me the devices and routing you want (for example, "2 routers, 1 switch and 4 PCs with OSPF"), or pick an example below.';

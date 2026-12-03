@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/services/labs/graded_lab_catalog.dart';
 import 'package:net_builder/services/labs/lab_evidence.dart';
+import 'package:net_builder/services/labs/lab_file_tools.dart';
 import 'package:net_builder/services/labs/lab_grading.dart';
 import 'package:net_builder/services/labs/lab_submission_service.dart';
 import 'package:net_builder/services/pkt/on_device_pkt_builder.dart';
@@ -179,6 +180,23 @@ void main() {
         grade.fileHash,
       );
     });
+
+    test(
+      'generated Campus VLAN build starter fails trunk instead of notChecked',
+      () async {
+        final starter = await LabFileTools.generate(build);
+        final grade = starter.grade(build);
+        expect(grade.earned, 0);
+        expect(grade.pending, 0);
+        expect(grade.assessed, 100);
+        final trunk = grade.results.firstWhere(
+          (row) => row.objective.id == 'trunk',
+        );
+        expect(trunk.status, LabObjectiveStatus.failed);
+        expect(trunk.observed, contains('not configured as a trunk'));
+        expect(trunk.observed, isNot(contains('does not name a port')));
+      },
+    );
   });
 
   group('Troubleshooting Challenge: the starter fails only the trunk', () {

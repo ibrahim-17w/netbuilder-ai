@@ -2580,6 +2580,20 @@ class NetworkIntent {
     ).hasMatch(lower)) {
       return null;
     }
+    // When a follow-up states device counts TOGETHER with services, server
+    // roles, routing, VLANs, security, or credentials ("make it 20 pc and 2
+    // switches and 3 routers and an AAA server ..."), inventory-only editing
+    // would drop the server roles and credentials or fail to pin them. Let the
+    // full brief re-parse in NetworkIntent.followUp instead.
+    final carriesNonInventorySpec = RegExp(
+      r'\b(?:dhcp|dns|https?|web|aaa|radius|tacacs|ftp|mail|email|ntp|syslog|'
+      r'ospf|eigrp|bgp|rip|vlans?|vpn|ipsec|hsrp|lacp|etherchannel|acls?|nat|pat|'
+      r'password|passwd|username|secret)\b',
+      caseSensitive: false,
+    ).hasMatch(lower);
+    if (carriesNonInventorySpec && _briefStatesDeviceCounts(brief)) {
+      return null;
+    }
     // A correction cue ("actually", "no wait") belongs to the correction
     // reader, which also carries services and addressing of its own.
     final correctionTurn =
@@ -2634,11 +2648,10 @@ class NetworkIntent {
       final current = countOf(plan, entry.key);
       if (entry.value < current) {
         plan = dropKind(plan, entry.key, current - entry.value);
-        changed.add(entry.key);
       } else if (entry.value > current) {
         growth[entry.key] = entry.value;
-        changed.add(entry.key);
       }
+      changed.add(entry.key);
     }
     for (final entry in read.additions.entries) {
       growth[entry.key] = countOf(plan, entry.key) + entry.value;

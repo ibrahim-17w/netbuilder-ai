@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/models/network_intent.dart';
 import 'package:net_builder/models/plan_operation.dart';
 import 'package:net_builder/services/request_understanding/request_coordinator.dart';
+import 'package:net_builder/services/validator_service.dart';
 
 import 'fixtures.dart';
 
@@ -313,6 +314,173 @@ void main() {
     );
     expect(base.nodes.any((node) => node.type == 'printer'), isFalse);
     expect(base.nodes.where((node) => node.type == 'server'), hasLength(2));
+  });
+
+  group('expanding an imported L2 .pkt plan', () {
+    const base = NetworkIntent(
+      projectName: 'labs-campus-vlan-build-topology',
+      routing: 'static',
+      planningSource: 'packet-tracer-import',
+      nodes: [
+        NetNode(
+          name: 'SW1',
+          type: 'switch',
+          model: '2960-24TT',
+          exactModel: true,
+        ),
+        NetNode(
+          name: 'PC-STAFF-1',
+          type: 'pc',
+          model: 'PC-PT',
+          exactModel: true,
+        ),
+        NetNode(
+          name: 'PC-GUEST-1',
+          type: 'pc',
+          model: 'PC-PT',
+          exactModel: true,
+        ),
+        NetNode(
+          name: 'SW2',
+          type: 'switch',
+          model: '2960-24TT',
+          exactModel: true,
+        ),
+        NetNode(
+          name: 'PC-STAFF-2',
+          type: 'pc',
+          model: 'PC-PT',
+          exactModel: true,
+        ),
+        NetNode(
+          name: 'PC-GUEST-2',
+          type: 'pc',
+          model: 'PC-PT',
+          exactModel: true,
+        ),
+      ],
+      links: [
+        NetLink(
+          a: 'SW1',
+          aIf: 'FastEthernet0/24',
+          b: 'SW2',
+          bIf: 'FastEthernet0/24',
+        ),
+        NetLink(
+          a: 'SW1',
+          aIf: 'FastEthernet0/1',
+          b: 'PC-STAFF-1',
+          bIf: 'FastEthernet0',
+        ),
+        NetLink(
+          a: 'SW1',
+          aIf: 'FastEthernet0/2',
+          b: 'PC-GUEST-1',
+          bIf: 'FastEthernet0',
+        ),
+        NetLink(
+          a: 'SW2',
+          aIf: 'FastEthernet0/1',
+          b: 'PC-STAFF-2',
+          bIf: 'FastEthernet0',
+        ),
+        NetLink(
+          a: 'SW2',
+          aIf: 'FastEthernet0/2',
+          b: 'PC-GUEST-2',
+          bIf: 'FastEthernet0',
+        ),
+      ],
+    );
+    const baseBrief = 'the file labs-campus-vlan-build-topology.pkt';
+
+    test(
+      'multi-device plus AAA/DHCP/HTTP service rebuild commits a valid plan',
+      () {
+        const request =
+            'make it 20 pc and 2 switches and 3 routers and an AAA server '
+            'name admina password secret123 and dhcp server and http server';
+        final parsed = NetworkIntent.parseSimple('chat', request);
+        final legacy = NetworkIntent.followUp(
+          previous: base,
+          previousBrief: baseBrief,
+          brief: request,
+          parsed: parsed,
+          project: 'chat',
+        );
+        final outcome = RequestCoordinator.coordinate(
+          text: request,
+          turnId: 'turn-import-full',
+          conversationId: 'default',
+          projectId: 'default',
+          target: 'packet-tracer',
+          base: base,
+          legacyCandidate: legacy.plan,
+          legacyBrief: legacy.brief,
+          baseBrief: baseBrief,
+        );
+
+        expect(
+          outcome.isBlocked,
+          isFalse,
+          reason: outcome.interpretation.issues
+              .map((issue) => '${issue.code}: ${issue.message}')
+              .join('\n'),
+        );
+        final candidate = outcome.candidate!;
+        expect(candidate.nodes.where((n) => n.type == 'pc'), hasLength(20));
+        expect(candidate.nodes.where((n) => n.type == 'switch'), hasLength(2));
+        expect(candidate.nodes.where((n) => n.type == 'router'), hasLength(3));
+        expect(candidate.security.aaa, isTrue);
+        expect(candidate.security.aaaUsername, 'admina');
+        expect(candidate.security.aaaAccountPassword, 'secret123');
+        expect(candidate.nodes.any((n) => n.services.contains('dhcp')), isTrue);
+        expect(candidate.nodes.any((n) => n.services.contains('http')), isTrue);
+        final blocking = ValidatorService.validate(
+          candidate,
+          target: 'packet-tracer',
+        ).where((finding) => finding.blocks);
+        expect(blocking, isEmpty);
+      },
+    );
+
+    test(
+      'pure device count expansion pins unchanged switches in tally and commits',
+      () {
+        const request = 'make it 20 pc and 2 switches and 3 routers';
+        final parsed = NetworkIntent.parseSimple('chat', request);
+        final legacy = NetworkIntent.followUp(
+          previous: base,
+          previousBrief: baseBrief,
+          brief: request,
+          parsed: parsed,
+          project: 'chat',
+        );
+        final outcome = RequestCoordinator.coordinate(
+          text: request,
+          turnId: 'turn-import-counts',
+          conversationId: 'default',
+          projectId: 'default',
+          target: 'packet-tracer',
+          base: base,
+          legacyCandidate: legacy.plan,
+          legacyBrief: legacy.brief,
+          baseBrief: baseBrief,
+        );
+
+        expect(
+          outcome.isBlocked,
+          isFalse,
+          reason: outcome.interpretation.issues
+              .map((issue) => '${issue.code}: ${issue.message}')
+              .join('\n'),
+        );
+        final candidate = outcome.candidate!;
+        expect(candidate.nodes.where((n) => n.type == 'pc'), hasLength(20));
+        expect(candidate.nodes.where((n) => n.type == 'switch'), hasLength(2));
+        expect(candidate.nodes.where((n) => n.type == 'router'), hasLength(3));
+      },
+    );
   });
 }
 
