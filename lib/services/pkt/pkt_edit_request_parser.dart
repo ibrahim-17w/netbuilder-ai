@@ -106,9 +106,10 @@ class PktEditRequestParser {
   _parseClause(String clause, _CaptureContext ctx) {
     final low = clause.toLowerCase();
 
-    // 1. Server DHCP pool creation/update.
+    // 1. DHCP pool creation/update (Server-PT or IOS router pool).
     if (RegExp(r'\bdhcp\s+pool\b', caseSensitive: false).hasMatch(low)) {
-      return _parseDhcpPool(clause, ctx);
+      return _parseDhcpPool(clause, ctx) ??
+          _parseRouterIosDhcpPool(clause, ctx);
     }
 
     // 2. Server DNS A-record creation/update.
@@ -147,9 +148,13 @@ class PktEditRequestParser {
       if (vlanRes != null) return vlanRes;
     }
 
-    // 6b. Structural topology mutations (add/remove device, add/remove link).
+    // 6b. Structural topology mutations (add/remove/rename device, add/remove link).
     final structuralRes = _parseStructuralEdit(clause, ctx);
     if (structuralRes != null) return structuralRes;
+
+    // 6c. Single-device NAT, port-security, PortFast, STP root, or extended ACL.
+    final advancedRes = _parseAdvancedSingleDeviceClause(clause, ctx);
+    if (advancedRes != null) return advancedRes;
 
     // 7. Server service toggles ("enable https on srv2", "turn off http on srv1").
     final svcToggle = _parseServerServiceToggle(clause, ctx);
@@ -822,6 +827,36 @@ class PktEditRequestParser {
 
   static ({List<Map<String, dynamic>> fixes, List<String> previews})?
   _parseStructuralEdit(String clause, _CaptureContext ctx) {
+    // 0. Rename device ("rename R1 to CoreR1", "rename SW2 as AccessSW2")
+    final ren = RegExp(
+      r'^(?:rename|change\s+(?:the\s+)?(?:hostname|name)\s+(?:of|on))\s+'
+      r'([A-Za-z0-9_.-]+)\s+(?:to|as)\s+([A-Za-z][A-Za-z0-9_-]{0,31})\s*$',
+      caseSensitive: false,
+    ).firstMatch(clause);
+    if (ren != null) {
+      final oldDev = ctx.resolveDeviceName(ren.group(1)!);
+      final newName = ren.group(2)!.trim();
+      if (oldDev != null &&
+          oldDev.toLowerCase() != newName.toLowerCase() &&
+          ctx.resolveDeviceName(newName) == null) {
+        final desc = 'Rename $oldDev to $newName';
+        return (
+          fixes: [
+            {
+              'device': oldDev,
+              'structural': {
+                'action': 'rename_device',
+                'device': oldDev,
+                'newName': newName,
+              },
+              'text': desc,
+            },
+          ],
+          previews: [desc],
+        );
+      }
+    }
+
     // 1. Remove link ("disconnect R1 from R2", "remove link between R1 and R2")
     final rmLink = RegExp(
       r'^(?:disconnect|unlink|remove\s+(?:the\s+)?(?:link|cable|connection)\s+(?:between|from))\s+'
@@ -985,6 +1020,216 @@ class PktEditRequestParser {
           previews: [desc],
         );
       }
+    }
+    return null;
+  }
+
+  static ({List<Map<String, dynamic>> fixes, List<String> previews})?
+  _parseRouterIosDhcpPool(String clause, _CaptureContext ctx) {
+    final router =
+        _findDeviceByRole(clause, ctx, preferredRole: 'router') ??
+        ctx.singleDeviceOfRole('router');
+    if (router == null || ctx.roleOf(router) != 'router') return null;
+
+    final nameMatch = RegExp(
+      r'\bdhcp\s+pool\s+([A-Za-z0-9_.-]+)',
+      caseSensitive: false,
+    ).firstMatch(clause);
+    final poolName = nameMatch?.group(1) ?? 'LAN';
+
+    final cidrMatch = _ipv4CidrRe.firstMatch(clause);
+    if (cidrMatch == null) return null;
+    final rawNet = cidrMatch.group(1)!;
+    final mask = _resolveMask(
+      prefixGroup: cidrMatch.group(2),
+      maskGroup: cidrMatch.group(3),
+      fallbackPrefix: 24,
+    );
+    final prefix = NetworkMath.prefixFromMask(mask) ?? 24;
+    final subnet = NetworkTools.subnet('$rawNet/$prefix');
+    if (subnet == null) return null;
+
+    final gw =
+        RegExp(
+          r'\b(?:gateway|default-router|router)\s+(\d{1,3}(?:\.\d{1,3}){3})\b',
+          caseSensitive: false,
+        ).firstMatch(clause)?.group(1) ??
+        subnet.firstHost;
+
+    final cli = [
+      'ip dhcp excluded-address $gw',
+      'ip dhcp pool $poolName',
+      'network ${subnet.network} $mask',
+      'default-router $gw',
+    ];
+    final desc =
+        '$router: configure IOS DHCP pool $poolName (${subnet.network}/$prefix, default-router $gw)';
+    return (
+      fixes: [
+        {'device': router, 'fix_cli': cli, 'text': desc},
+      ],
+      previews: [desc],
+    );
+  }
+
+  static ({List<Map<String, dynamic>> fixes, List<String> previews})?
+  _parseAdvancedSingleDeviceClause(String clause, _CaptureContext ctx) {
+    final low = clause.toLowerCase();
+
+    // NAT inside / outside on a router interface.
+    final natMatch = RegExp(
+      r'\bnat\s+(inside|outside)\b',
+      caseSensitive: false,
+    ).firstMatch(low);
+    if (natMatch != null) {
+      final router =
+          _findDeviceByRole(clause, ctx, preferredRole: 'router') ??
+          ctx.singleDeviceOfRole('router');
+      final ifMatch = _ifaceRe.firstMatch(clause);
+      if (router != null && ifMatch != null) {
+        final iface = SemanticIntentNormalizer.normalizeInterfaceToken(
+          ifMatch.group(1)!,
+        );
+        final side = natMatch.group(1)!.toLowerCase();
+        final desc = '$router $iface: set ip nat $side';
+        return (
+          fixes: [
+            {
+              'device': router,
+              'fix_cli': ['interface $iface', 'ip nat $side'],
+              'text': desc,
+            },
+          ],
+          previews: [desc],
+        );
+      }
+    }
+
+    // Port security or PortFast / BPDUGuard on switch port.
+    if (low.contains('port security') ||
+        low.contains('port-security') ||
+        low.contains('portfast') ||
+        low.contains('bpduguard')) {
+      final sw =
+          _findDeviceByRole(clause, ctx, preferredRole: 'switch') ??
+          ctx.singleDeviceOfRole('switch');
+      final ifMatch = _ifaceRe.firstMatch(clause);
+      if (sw != null && ifMatch != null) {
+        final iface = SemanticIntentNormalizer.normalizeInterfaceToken(
+          ifMatch.group(1)!,
+        );
+        final cmds = <String>['interface $iface', 'switchport mode access'];
+        final tags = <String>[];
+        if (low.contains('port security') || low.contains('port-security')) {
+          cmds.addAll([
+            'switchport port-security',
+            'switchport port-security maximum 1',
+            'switchport port-security mac-address sticky',
+            'switchport port-security violation restrict',
+          ]);
+          tags.add('port-security');
+        }
+        if (low.contains('portfast') || low.contains('bpduguard')) {
+          cmds.add('spanning-tree portfast');
+          if (low.contains('bpduguard') || low.contains('portfast')) {
+            cmds.add('spanning-tree bpduguard enable');
+          }
+          tags.add('PortFast/BPDUGuard');
+        }
+        final desc = '$sw $iface: enable ${tags.join(' + ')}';
+        return (
+          fixes: [
+            {'device': sw, 'fix_cli': cmds, 'text': desc},
+          ],
+          previews: [desc],
+        );
+      }
+    }
+
+    // STP root primary on a switch.
+    final stpRoot = RegExp(
+      r'\bstp\s+root\b|\bspanning[- ]tree\b.*\broot\b|\broot\s+bridge\b',
+      caseSensitive: false,
+    ).hasMatch(low);
+    if (stpRoot) {
+      final sw =
+          _findDeviceByRole(clause, ctx, preferredRole: 'switch') ??
+          ctx.singleDeviceOfRole('switch');
+      if (sw != null && ctx.roleOf(sw) == 'switch') {
+        final vlanM = RegExp(
+          r'\bvlan\s+(\d{1,4})\b',
+          caseSensitive: false,
+        ).firstMatch(clause);
+        final vlanId = vlanM?.group(1) ?? '1';
+        final desc = '$sw: set spanning-tree vlan $vlanId root primary';
+        return (
+          fixes: [
+            {
+              'device': sw,
+              'fix_cli': ['spanning-tree vlan $vlanId root primary'],
+              'text': desc,
+            },
+          ],
+          previews: [desc],
+        );
+      }
+    }
+
+    // Block <src> from reaching <dst> via extended ACL on router.
+    final blockM = RegExp(
+      r'^(?:block|deny)\s+([A-Za-z0-9_./-]+)\s+from\s+(?:reaching|accessing|pinging)\s+([A-Za-z0-9_./-]+)',
+      caseSensitive: false,
+    ).firstMatch(clause);
+    if (blockM != null) {
+      final router =
+          _findDeviceByRole(clause, ctx, preferredRole: 'router') ??
+          ctx.singleDeviceOfRole('router');
+      final srcSpec = _resolveAclSpec(blockM.group(1)!, ctx);
+      final dstSpec = _resolveAclSpec(blockM.group(2)!, ctx);
+      if (router != null && srcSpec != null && dstSpec != null) {
+        final inIf = ctx.interfaces
+            .where(
+              (r) =>
+                  '${r['device'] ?? ''}'.toLowerCase() ==
+                      router.toLowerCase() &&
+                  '${r['name'] ?? ''}'.trim().isNotEmpty,
+            )
+            .map((r) => '${r['name']}')
+            .firstOrNull;
+        final cli = [
+          'ip access-list extended NETBUILDER_ACL',
+          'deny ip $srcSpec $dstSpec',
+          'permit ip any any',
+          if (inIf != null) ...[
+            'interface $inIf',
+            'ip access-group NETBUILDER_ACL in',
+          ],
+        ];
+        final desc = '$router: extended ACL blocking $srcSpec -> $dstSpec';
+        return (
+          fixes: [
+            {'device': router, 'fix_cli': cli, 'text': desc},
+          ],
+          previews: [desc],
+        );
+      }
+    }
+    return null;
+  }
+
+  static String? _resolveAclSpec(String token, _CaptureContext ctx) {
+    final clean = token.trim();
+    if (clean.toLowerCase() == 'any') return 'any';
+    final sub = NetworkTools.subnet(clean);
+    if (sub != null) {
+      final wc = NetworkMath.wildcardFromPrefix(sub.prefix);
+      return '${sub.network} $wc';
+    }
+    if (NetworkTools.ipToInt(clean) != null) return 'host $clean';
+    final dev = ctx.resolveDeviceName(clean);
+    if (dev != null) {
+      final ip = ctx.primaryIpOf(dev);
+      if (ip != null) return 'host $ip';
     }
     return null;
   }

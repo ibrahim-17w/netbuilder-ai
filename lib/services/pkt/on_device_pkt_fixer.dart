@@ -1461,6 +1461,8 @@ class OnDevicePktFixer {
         return _structuralRemoveDevice(xmlDoc, op);
       case 'remove_link':
         return _structuralRemoveLink(xmlDoc, op);
+      case 'rename_device':
+        return _structuralRenameDevice(xmlDoc, op);
       default:
         throw OnDevicePktFixError(
           'Unsupported structural edit action "$action".',
@@ -1979,6 +1981,119 @@ class OnDevicePktFixer {
             },
           ],
           'diff': '- $desc',
+        },
+      ],
+    );
+  }
+
+  static ({String xmlDoc, List<Map<String, dynamic>> diffs})
+  _structuralRenameDevice(String xmlDoc, Map<String, dynamic> op) {
+    final targetRaw = '${op['device'] ?? ''}'.trim();
+    final newName = '${op['newName'] ?? op['name'] ?? ''}'.trim();
+    if (!RegExp(r'^[A-Za-z][A-Za-z0-9_-]{0,31}$').hasMatch(newName)) {
+      throw OnDevicePktFixError(
+        'Invalid device name `$newName`. Start with a letter and use up to 32 letters, digits, `_`, or `-`.',
+      );
+    }
+    final parsedDevices = _parsedDevices(xmlDoc);
+    final dev = parsedDevices.cast<SeedDevice?>().firstWhere(
+      (d) => d!.name.toLowerCase() == targetRaw.toLowerCase(),
+      orElse: () => null,
+    );
+    if (dev == null) {
+      throw OnDevicePktFixError('Device `$targetRaw` is not in this save.');
+    }
+    if (dev.name == newName) {
+      throw OnDevicePktFixError('Device is already named `${dev.name}`.');
+    }
+    final collision = parsedDevices.any(
+      (d) =>
+          d.name.toLowerCase() == newName.toLowerCase() && d.name != dev.name,
+    );
+    if (collision) {
+      throw OnDevicePktFixError(
+        'A device named `$newName` already exists in this save.',
+      );
+    }
+
+    final span = _findDeviceSpan(xmlDoc, dev.name);
+    if (span == null) {
+      throw OnDevicePktFixError('Could not locate `${dev.name}` block.');
+    }
+    var block = xmlDoc.substring(span.$1, span.$2);
+    final physParts = (_readXmlTag(block, 'PHYSICAL') ?? '')
+        .split(',')
+        .map((p) => p.trim())
+        .where((p) => p.isNotEmpty)
+        .toList();
+    final leafUuid = physParts.isEmpty ? '' : physParts.last;
+
+    block = block.replaceFirstMapped(
+      RegExp('(<NAME(?:\\s[^>]*)?>)\\s*${RegExp.escape(dev.name)}\\s*</NAME>'),
+      (m) => '${m.group(1)}${_escapeXml(newName)}</NAME>',
+    );
+    for (final cfgTag in const ['RUNNINGCONFIG', 'STARTUPCONFIG']) {
+      block = block.replaceAllMapped(
+        RegExp('<$cfgTag(\\s[^>]*)?>([\\s\\S]*?)</$cfgTag>'),
+        (m) {
+          final attrs = m.group(1) ?? '';
+          final body = m.group(2)!;
+          final updatedBody = body.replaceAllMapped(
+            RegExp(
+              r'(^|<LINE(?:\s[^>]*)?>\s*)hostname\s+\S+',
+              caseSensitive: false,
+              multiLine: true,
+            ),
+            (hm) => '${hm.group(1)}hostname $newName',
+          );
+          return '<$cfgTag$attrs>$updatedBody</$cfgTag>';
+        },
+      );
+    }
+
+    var updatedXml =
+        xmlDoc.substring(0, span.$1) + block + xmlDoc.substring(span.$2);
+
+    final pwsRe = RegExp(
+      r'<PHYSICALWORKSPACE(?:\s[^>]*)?>[\s\S]*?</PHYSICALWORKSPACE>',
+    );
+    final pwsMatch = pwsRe.firstMatch(updatedXml);
+    if (pwsMatch != null) {
+      final parsed = xml.XmlDocument.parse(pwsMatch.group(0)!);
+      var pwsChanged = false;
+      for (final node in parsed.rootElement.descendantElements) {
+        if (node.name.local != 'NODE') continue;
+        if (_xmlChildText(node, 'TYPE') != '6') continue;
+        final uuid = _xmlChildText(node, 'UUID_STR');
+        final nodeName = _xmlChildText(node, 'NAME');
+        if ((leafUuid.isNotEmpty && uuid == leafUuid) || nodeName == dev.name) {
+          _setXmlChildText(node, 'NAME', newName);
+          pwsChanged = true;
+        }
+      }
+      if (pwsChanged) {
+        updatedXml =
+            updatedXml.substring(0, pwsMatch.start) +
+            parsed.rootElement.toXmlString() +
+            updatedXml.substring(pwsMatch.end);
+      }
+    }
+
+    final msg = 'Rename ${dev.name} to $newName';
+    return (
+      xmlDoc: updatedXml,
+      diffs: [
+        {
+          'device': newName,
+          'changes': [
+            {
+              'section': 'Topology',
+              'command': msg,
+              'fixId': '',
+              'severity': '',
+            },
+          ],
+          'diff': '~ $msg',
         },
       ],
     );

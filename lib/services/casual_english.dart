@@ -95,6 +95,7 @@ class CasualEnglish {
     'srvs': 'servers',
     'fw': 'firewall',
     'fws': 'firewalls',
+    'aaaa': 'aaa',
     // Texting habits, and the contractions people type without the apostrophe.
     // Only spellings with one obvious expansion are listed: "its", "were"
     // and "id" are real words (an identifier is an id), so they stay put.

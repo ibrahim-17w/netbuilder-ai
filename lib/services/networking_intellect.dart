@@ -122,8 +122,13 @@ class NetworkingIntellect {
     // Two independent symptoms are answered as one hypothesis first: a report
     // that names two different failures usually has one shared dependency, and
     // treating them as two tickets is how a fault gets half-fixed twice.
-    final playbookMatches = NetworkingPlaybooks.matches(evidence, limit: 5);
-    final compound = NetworkingTriage.compound(evidence, playbookMatches);
+    final askConfigHowTo = _isConfigHowToWithoutFault(raw);
+    final playbookMatches = askConfigHowTo
+        ? const <PlaybookMatch>[]
+        : NetworkingPlaybooks.matches(evidence, limit: 5);
+    final compound = askConfigHowTo
+        ? null
+        : NetworkingTriage.compound(evidence, playbookMatches);
     if (compound != null) {
       return IntellectAnswer(compound.text, topic: compound.topic);
     }
@@ -1389,6 +1394,23 @@ class NetworkingIntellect {
     final text = value.toStringAsFixed(2);
     return text.endsWith('0') ? text.substring(0, text.length - 1) : text;
   }
+
+  static final RegExp _configHowToLead = RegExp(
+    r'\b(?:how\s+(?:do|to|can)\s+(?:i|we|you)|configure|enable|set\s*up|setup|'
+    r'turn\s+on|implement|steps?\s+to|syntax|commands?\s+(?:to|for))\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _faultSymptomWord = RegExp(
+    r'\b(?:stuck|down|fail(?:ed|ing|ure)?|cannot|can\x27?t|won\x27?t|'
+    r'not\s+working|broken|red|amber|orange|err-?disabled?|violation|'
+    r'shutting|shut\s*down|drop(?:ping|ped)?|block(?:ed|ing)?|mismatch|'
+    r'troubleshoot|fix|debug|why\s+is|issue|problem|error)\b',
+    caseSensitive: false,
+  );
+
+  static bool _isConfigHowToWithoutFault(String raw) =>
+      _configHowToLead.hasMatch(raw) && !_faultSymptomWord.hasMatch(raw);
 
   static String _bytes(double value) {
     if (value >= 1024 * 1024) {

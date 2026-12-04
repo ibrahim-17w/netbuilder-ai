@@ -214,6 +214,96 @@ class ProviderChatService {
     }
   }
 
+  /// Single-turn structured JSON completion for closed-schema translation helpers
+  /// (for example [AiIntentTranslator]). Uses the already-configured Gemini or
+  /// OpenAI transport without streaming UI chatter.
+  Future<String?> completeJsonText({
+    required String systemPrompt,
+    required String userPrompt,
+    required Map<String, Object?> schema,
+    int maxOutputTokens = 256,
+  }) async {
+    final plan = planContext(
+      history: const [],
+      text: userPrompt,
+      systemContext: systemPrompt,
+    );
+    plan.requireFits();
+    if (!isGemini) {
+      return OpenAiChatService(
+        config: config,
+        apiKey: openaiKey,
+        client: client,
+      ).completeStructured(
+        messages: openAiMessages(
+          history: const [],
+          text: userPrompt,
+          systemContext: systemPrompt,
+          plan: plan,
+        ),
+        schema: schema,
+        capability: config.interpretationCapability,
+        maxOutputTokens: maxOutputTokens,
+      );
+    }
+    if (geminiKey.trim().isEmpty) return null;
+    final request = http.Request(
+      'POST',
+      Uri.parse(
+        'https://generativelanguage.googleapis.com/v1beta/models/${config.model}:generateContent',
+      ),
+    );
+    request.headers.addAll({
+      'Content-Type': 'application/json',
+      'x-goog-api-key': geminiKey,
+    });
+    request.body = jsonEncode({
+      'systemInstruction': {
+        'parts': [
+          {'text': _assembleSystem(systemPrompt, plan)},
+        ],
+      },
+      'contents': [
+        {
+          'role': 'user',
+          'parts': [
+            {'text': userPrompt},
+          ],
+        },
+      ],
+      'generationConfig': {
+        'responseMimeType': 'application/json',
+        if (config.interpretationCapability ==
+            StructuredOutputCapability.schema)
+          'responseJsonSchema': schema,
+        'maxOutputTokens': maxOutputTokens,
+      },
+    });
+    final transport = client ?? http.Client();
+    try {
+      final streamed = await transport
+          .send(request)
+          .timeout(StreamDeadlines.firstByte);
+      final response = await http.Response.fromStream(
+        streamed,
+      ).timeout(StreamDeadlines.oneShot);
+      if (response.statusCode != 200) return null;
+      final json = jsonDecode(response.body);
+      if (json is! Map || json['candidates'] is! List) return null;
+      final candidates = json['candidates'] as List;
+      if (candidates.isEmpty || candidates.first is! Map) return null;
+      final content = (candidates.first as Map)['content'];
+      final parts = content is Map ? content['parts'] : null;
+      if (parts is! List) return null;
+      return parts
+          .whereType<Map>()
+          .map((part) => part['text'] is String ? part['text'] as String : '')
+          .join();
+    } finally {
+      if (client == null) transport.close();
+    }
+  }
+
   /// Remember what this request carried. Called on every real send (not on the
   /// UI's preview plan), so the log is a record of traffic, not of repaints.
   void _record(ContextPlan plan) {

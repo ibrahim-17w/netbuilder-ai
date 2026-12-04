@@ -65,7 +65,12 @@ class PktGoalRecipes {
     return _planCentralDhcp(body, devices, interfaces, links) ??
         _planOspfEverywhere(body, devices, interfaces) ??
         _planSshEverywhere(body, devices) ??
-        _planNoShutAllDown(body, devices, interfaces);
+        _planNoShutAllDown(body, devices, interfaces) ??
+        _planRouterOnAStick(body, devices, interfaces, links) ??
+        _planNatOverload(body, devices, interfaces, links) ??
+        _planExtendedAcl(body, devices, interfaces) ??
+        _planSwitchHardening(body, devices, interfaces, links) ??
+        _planRouterDhcpPools(body, devices, interfaces);
   }
 
   static PktGoalPlan? _planCentralDhcp(
@@ -602,6 +607,520 @@ class PktGoalRecipes {
       fixes: fixes,
       preview: previews.map((p) => '- $p').join('\n'),
       summary: 'Enable shut interfaces across ${fixes.length} device(s)',
+    );
+  }
+
+  static PktGoalPlan? _planRouterOnAStick(
+    String body,
+    List<Map<String, dynamic>> devices,
+    List<Map<String, dynamic>> interfaces,
+    List<Map<String, dynamic>> links,
+  ) {
+    final asksRoas = RegExp(
+      r'\b(?:router[\s-]+on[\s-]+a[\s-]+stick|inter[\s-]?vlan\s+routing|sub[\s-]?interfaces?)\b',
+      caseSensitive: false,
+    ).hasMatch(body);
+    if (!asksRoas) return null;
+
+    final routers = devices
+        .where((d) => '${d['type'] ?? ''}'.toLowerCase().contains('router'))
+        .map((d) => '${d['name']}'.trim())
+        .toList();
+    final switches = devices
+        .where((d) => '${d['type'] ?? ''}'.toLowerCase().contains('switch'))
+        .map((d) => '${d['name']}'.trim())
+        .toList();
+    if (routers.isEmpty || switches.isEmpty) return null;
+
+    final explicitVlans =
+        RegExp(
+            r'\bvlan\s+(\d{1,4})\b',
+            caseSensitive: false,
+          ).allMatches(body).map((m) => int.parse(m.group(1)!)).toSet().toList()
+          ..sort();
+    final savedVlans = <int>{
+      for (final d in devices)
+        for (final v in ((d['vlans'] as List?) ?? const []).whereType<num>())
+          if (v.toInt() > 1 && v.toInt() < 1002) v.toInt(),
+    }.toList()..sort();
+    final vlans = explicitVlans.isNotEmpty
+        ? explicitVlans
+        : (savedVlans.isNotEmpty ? savedVlans : <int>[10, 20]);
+
+    Map<String, dynamic>? trunkLink;
+    for (final l in links) {
+      final a = '${l['a'] ?? ''}'.trim();
+      final b = '${l['b'] ?? ''}'.trim();
+      if ((routers.contains(a) && switches.contains(b)) ||
+          (routers.contains(b) && switches.contains(a))) {
+        trunkLink = l;
+        break;
+      }
+    }
+    if (trunkLink == null) return null;
+
+    final a = '${trunkLink['a']}'.trim();
+    final aIf = '${trunkLink['aIf']}'.trim();
+    final b = '${trunkLink['b']}'.trim();
+    final bIf = '${trunkLink['bIf']}'.trim();
+    final routerName = routers.contains(a) ? a : b;
+    final routerIf = routers.contains(a) ? aIf : bIf;
+    final swName = routers.contains(a) ? b : a;
+    final swIf = routers.contains(a) ? bIf : aIf;
+
+    final routerCli = <String>['interface $routerIf', 'no shutdown'];
+    for (final vid in vlans) {
+      routerCli.addAll([
+        'interface $routerIf.$vid',
+        'encapsulation dot1Q $vid',
+        'ip address 192.168.$vid.1 255.255.255.0',
+      ]);
+    }
+    final swCli = <String>[
+      for (final vid in vlans) ...['vlan $vid', 'name VLAN_$vid'],
+      'interface $swIf',
+      'switchport mode trunk',
+      'switchport trunk allowed vlan ${vlans.join(',')}',
+    ];
+
+    return PktGoalPlan(
+      fixes: [
+        {
+          'device': routerName,
+          'fix_cli': routerCli,
+          'text':
+              '$routerName: Router-on-a-Stick on $routerIf (${vlans.map((v) => 'VLAN $v').join(', ')})',
+        },
+        {
+          'device': swName,
+          'fix_cli': swCli,
+          'text': '$swName: trunk $swIf for VLANs ${vlans.join(', ')}',
+        },
+      ],
+      preview:
+          '- $routerName $routerIf: subinterfaces for VLANs ${vlans.join(', ')} (`.1/24` gateways)\n'
+          '- $swName $swIf: `switchport mode trunk` allowing ${vlans.join(',')}',
+      summary: 'Configure Router-on-a-Stick between $routerName and $swName',
+    );
+  }
+
+  static PktGoalPlan? _planNatOverload(
+    String body,
+    List<Map<String, dynamic>> devices,
+    List<Map<String, dynamic>> interfaces,
+    List<Map<String, dynamic>> links,
+  ) {
+    final asksNat = RegExp(
+      r'\b(?:nat\s+overload|configure\s+nat|enable\s+nat|pat\b|nat\s+to\s+(?:the\s+)?(?:internet|wan|isp|cloud))\b',
+      caseSensitive: false,
+    ).hasMatch(body);
+    if (!asksNat) return null;
+
+    final routers = devices
+        .where((d) => '${d['type'] ?? ''}'.toLowerCase().contains('router'))
+        .map((d) => '${d['name']}'.trim())
+        .toList();
+    if (routers.isEmpty) return null;
+
+    String? chosenRouter;
+    for (final r in routers) {
+      if (RegExp(
+        '\\b${RegExp.escape(r)}\\b',
+        caseSensitive: false,
+      ).hasMatch(body)) {
+        chosenRouter = r;
+        break;
+      }
+    }
+    chosenRouter ??= routers.first;
+
+    final rolesByName = {
+      for (final d in devices)
+        '${d['name']}'.trim().toLowerCase(): '${d['type'] ?? ''}'
+            .trim()
+            .toLowerCase(),
+    };
+    final rIfs = interfaces
+        .where(
+          (i) =>
+              '${i['device'] ?? ''}'.toLowerCase() ==
+                  chosenRouter!.toLowerCase() &&
+              '${i['name'] ?? ''}'.trim().isNotEmpty,
+        )
+        .toList();
+    if (rIfs.length < 2) return null;
+
+    final insideIfs = <String>[];
+    final insideSubnets = <({String net, String wc})>[];
+    String? outsideIf;
+
+    for (final row in rIfs) {
+      final ifName = '${row['name']}'.trim();
+      final ip = '${row['ip'] ?? ''}'.trim();
+      final mask = '${row['mask'] ?? ''}'.trim();
+      final lowIf = ifName.toLowerCase();
+      var peerRole = '';
+      for (final l in links) {
+        if ('${l['a'] ?? ''}'.toLowerCase() == chosenRouter.toLowerCase() &&
+            '${l['aIf'] ?? ''}'.toLowerCase() == lowIf) {
+          peerRole = rolesByName['${l['b'] ?? ''}'.toLowerCase()] ?? '';
+        } else if ('${l['b'] ?? ''}'.toLowerCase() ==
+                chosenRouter.toLowerCase() &&
+            '${l['bIf'] ?? ''}'.toLowerCase() == lowIf) {
+          peerRole = rolesByName['${l['a'] ?? ''}'.toLowerCase()] ?? '';
+        }
+      }
+      final looksWan =
+          lowIf.startsWith('serial') ||
+          peerRole.contains('cloud') ||
+          peerRole.contains('router') ||
+          peerRole.contains('modem');
+      if (looksWan && outsideIf == null) {
+        outsideIf = ifName;
+      } else {
+        insideIfs.add(ifName);
+        if (ip.isNotEmpty && ip != '0.0.0.0' && mask.isNotEmpty) {
+          final prefix = NetworkMath.prefixFromMask(mask);
+          final sub = prefix == null
+              ? null
+              : NetworkTools.subnet('$ip/$prefix');
+          if (sub != null) {
+            insideSubnets.add((
+              net: sub.network,
+              wc: NetworkMath.wildcardFromPrefix(sub.prefix),
+            ));
+          }
+        }
+      }
+    }
+
+    outsideIf ??= '${rIfs.last['name']}'.trim();
+    if (insideIfs.isEmpty) {
+      final alt = rIfs.firstWhere((r) => '${r['name']}'.trim() != outsideIf);
+      insideIfs.add('${alt['name']}'.trim());
+    }
+
+    final cli = <String>[
+      for (final iif in insideIfs) ...['interface $iif', 'ip nat inside'],
+      'interface $outsideIf',
+      'ip nat outside',
+      if (insideSubnets.isEmpty)
+        'access-list 1 permit 192.168.0.0 0.0.255.255'
+      else
+        for (final s in insideSubnets) 'access-list 1 permit ${s.net} ${s.wc}',
+      'ip nat inside source list 1 interface $outsideIf overload',
+    ];
+
+    return PktGoalPlan(
+      fixes: [
+        {
+          'device': chosenRouter,
+          'fix_cli': cli,
+          'text':
+              '$chosenRouter: NAT/PAT overload (inside ${insideIfs.join(', ')}, outside $outsideIf)',
+        },
+      ],
+      preview:
+          '- $chosenRouter: `ip nat inside` on ${insideIfs.join(', ')}, `ip nat outside` on $outsideIf, ACL 1 + PAT `overload`',
+      summary: 'Configure NAT/PAT overload on $chosenRouter',
+    );
+  }
+
+  static PktGoalPlan? _planExtendedAcl(
+    String body,
+    List<Map<String, dynamic>> devices,
+    List<Map<String, dynamic>> interfaces,
+  ) {
+    final m = RegExp(
+      r'\b(?:acl|access[- ]list)\b.*\bblock\s+(\S+)\s+from\s+(?:reaching|accessing|pinging)\s+(\S+)',
+      caseSensitive: false,
+    ).firstMatch(body);
+    if (m == null) return null;
+
+    final routers = devices
+        .where((d) => '${d['type'] ?? ''}'.toLowerCase().contains('router'))
+        .map((d) => '${d['name']}'.trim())
+        .toList();
+    if (routers.isEmpty) return null;
+    final router = routers.first;
+    final src = NetworkTools.subnet(m.group(1)!);
+    final dst = NetworkTools.subnet(m.group(2)!);
+    if (src == null && dst == null) return null;
+    final srcClause = src != null
+        ? '${src.network} ${NetworkMath.wildcardFromPrefix(src.prefix)}'
+        : (NetworkTools.ipToInt(m.group(1)!) != null
+              ? 'host ${m.group(1)!}'
+              : 'any');
+    final dstClause = dst != null
+        ? '${dst.network} ${NetworkMath.wildcardFromPrefix(dst.prefix)}'
+        : (NetworkTools.ipToInt(m.group(2)!) != null
+              ? 'host ${m.group(2)!}'
+              : 'any');
+    final firstIf = interfaces
+        .where(
+          (i) =>
+              '${i['device'] ?? ''}'.toLowerCase() == router.toLowerCase() &&
+              '${i['name'] ?? ''}'.trim().isNotEmpty,
+        )
+        .map((i) => '${i['name']}')
+        .firstOrNull;
+    final cli = [
+      'ip access-list extended NETBUILDER_FILTER',
+      'deny ip $srcClause $dstClause',
+      'permit ip any any',
+      if (firstIf != null) ...[
+        'interface $firstIf',
+        'ip access-group NETBUILDER_FILTER in',
+      ],
+    ];
+    return PktGoalPlan(
+      fixes: [
+        {
+          'device': router,
+          'fix_cli': cli,
+          'text': '$router: extended ACL blocking $srcClause -> $dstClause',
+        },
+      ],
+      preview:
+          '- $router: extended ACL blocking `$srcClause` -> `$dstClause` (permit any else)',
+      summary: 'Configure extended ACL policy on $router',
+    );
+  }
+
+  static PktGoalPlan? _planSwitchHardening(
+    String body,
+    List<Map<String, dynamic>> devices,
+    List<Map<String, dynamic>> interfaces,
+    List<Map<String, dynamic>> links,
+  ) {
+    final wantsPortFast = RegExp(
+      r'\b(?:portfast|bpduguard)\b',
+      caseSensitive: false,
+    ).hasMatch(body);
+    final wantsPortSec = RegExp(
+      r'\b(?:port[- ]?security|sticky\s+mac)\b',
+      caseSensitive: false,
+    ).hasMatch(body);
+    final wantsStpRoot = RegExp(
+      r'\b(?:stp\s+root|root\s+bridge|spanning[- ]tree\s+root)\b',
+      caseSensitive: false,
+    ).hasMatch(body);
+    final wantsEtherChannel = RegExp(
+      r'\b(?:etherchannel|port[- ]channel|lacp|pagp)\b',
+      caseSensitive: false,
+    ).hasMatch(body);
+    if (!wantsPortFast &&
+        !wantsPortSec &&
+        !wantsStpRoot &&
+        !wantsEtherChannel) {
+      return null;
+    }
+
+    final switches = devices
+        .where((d) => '${d['type'] ?? ''}'.toLowerCase().contains('switch'))
+        .map((d) => '${d['name']}'.trim())
+        .toList();
+    if (switches.isEmpty) return null;
+
+    final rolesByName = {
+      for (final d in devices)
+        '${d['name']}'.trim().toLowerCase(): '${d['type'] ?? ''}'
+            .trim()
+            .toLowerCase(),
+    };
+    final fixes = <Map<String, dynamic>>[];
+    final previews = <String>[];
+
+    if (wantsEtherChannel && switches.length >= 2) {
+      final pairPorts = <(String, String)>[];
+      for (final l in links) {
+        final a = '${l['a'] ?? ''}'.trim();
+        final b = '${l['b'] ?? ''}'.trim();
+        if (rolesByName[a.toLowerCase()] == 'switch' &&
+            rolesByName[b.toLowerCase()] == 'switch') {
+          pairPorts.add(('${l['a']}::${l['aIf']}', '${l['b']}::${l['bIf']}'));
+        }
+      }
+      if (pairPorts.isNotEmpty) {
+        final bySw = <String, List<String>>{};
+        for (final (left, right) in pairPorts) {
+          final ls = left.split('::');
+          final rs = right.split('::');
+          bySw.putIfAbsent(ls[0], () => []).add(ls[1]);
+          bySw.putIfAbsent(rs[0], () => []).add(rs[1]);
+        }
+        for (final entry in bySw.entries) {
+          final cli = <String>[
+            for (final p in entry.value) ...[
+              'interface $p',
+              'channel-group 1 mode active',
+            ],
+            'interface Port-channel1',
+            'switchport mode trunk',
+          ];
+          fixes.add({
+            'device': entry.key,
+            'fix_cli': cli,
+            'text':
+                '${entry.key}: LACP Port-channel1 across ${entry.value.join(', ')}',
+          });
+          previews.add(
+            '${entry.key}: LACP `channel-group 1 mode active` on ${entry.value.join(', ')}',
+          );
+        }
+      }
+    }
+
+    if (wantsStpRoot) {
+      final targetSw = switches.firstWhere(
+        (s) => RegExp(
+          '\\b${RegExp.escape(s)}\\b',
+          caseSensitive: false,
+        ).hasMatch(body),
+        orElse: () => switches.first,
+      );
+      final vlans = RegExp(
+        r'\bvlan\s+(\d{1,4})\b',
+        caseSensitive: false,
+      ).allMatches(body).map((m) => int.parse(m.group(1)!)).toList();
+      final rootVlans = vlans.isEmpty ? [1] : vlans;
+      fixes.add({
+        'device': targetSw,
+        'fix_cli': [
+          for (final v in rootVlans) 'spanning-tree vlan $v root primary',
+        ],
+        'text':
+            '$targetSw: STP root primary for VLAN(s) ${rootVlans.join(', ')}',
+      });
+      previews.add(
+        '$targetSw: STP root primary for VLAN ${rootVlans.join(', ')}',
+      );
+    }
+
+    if (wantsPortFast || wantsPortSec) {
+      final hostRoles = {'pc', 'laptop', 'printer', 'server', 'phone'};
+      for (final sw in switches) {
+        final accessPorts = <String>[];
+        for (final l in links) {
+          final a = '${l['a'] ?? ''}'.trim();
+          final b = '${l['b'] ?? ''}'.trim();
+          if (a.toLowerCase() == sw.toLowerCase() &&
+              hostRoles.any(
+                (hr) => (rolesByName[b.toLowerCase()] ?? '').contains(hr),
+              )) {
+            accessPorts.add('${l['aIf'] ?? ''}'.trim());
+          } else if (b.toLowerCase() == sw.toLowerCase() &&
+              hostRoles.any(
+                (hr) => (rolesByName[a.toLowerCase()] ?? '').contains(hr),
+              )) {
+            accessPorts.add('${l['bIf'] ?? ''}'.trim());
+          }
+        }
+        if (accessPorts.isEmpty) continue;
+        final cli = <String>[];
+        for (final p in accessPorts) {
+          if (p.isEmpty) continue;
+          cli.addAll(['interface $p', 'switchport mode access']);
+          if (wantsPortFast) {
+            cli.addAll([
+              'spanning-tree portfast',
+              'spanning-tree bpduguard enable',
+            ]);
+          }
+          if (wantsPortSec) {
+            cli.addAll([
+              'switchport port-security',
+              'switchport port-security maximum 1',
+              'switchport port-security mac-address sticky',
+              'switchport port-security violation restrict',
+            ]);
+          }
+        }
+        if (cli.isEmpty) continue;
+        fixes.add({
+          'device': sw,
+          'fix_cli': cli,
+          'text': '$sw: harden ${accessPorts.length} access port(s)',
+        });
+        previews.add(
+          '$sw: harden ${accessPorts.length} host port(s) (${accessPorts.take(5).join(', ')})',
+        );
+      }
+    }
+
+    if (fixes.isEmpty) return null;
+    return PktGoalPlan(
+      fixes: fixes,
+      preview: previews.map((p) => '- $p').join('\n'),
+      summary: 'Apply switch L2 hardening across ${fixes.length} device(s)',
+    );
+  }
+
+  static PktGoalPlan? _planRouterDhcpPools(
+    String body,
+    List<Map<String, dynamic>> devices,
+    List<Map<String, dynamic>> interfaces,
+  ) {
+    final asksRouterDhcp = RegExp(
+      r'\b(?:router\s+(?:as\s+)?dhcp|ios\s+dhcp|dhcp\s+pools?\s+on\s+(?:the\s+)?routers?)\b',
+      caseSensitive: false,
+    ).hasMatch(body);
+    if (!asksRouterDhcp) return null;
+
+    final routers = devices
+        .where((d) => '${d['type'] ?? ''}'.toLowerCase().contains('router'))
+        .map((d) => '${d['name']}'.trim())
+        .toList();
+    if (routers.isEmpty) return null;
+
+    final fixes = <Map<String, dynamic>>[];
+    final previews = <String>[];
+    for (final r in routers) {
+      final lanIfs = interfaces.where((row) {
+        if ('${row['device'] ?? ''}'.toLowerCase() != r.toLowerCase()) {
+          return false;
+        }
+        final name = '${row['name'] ?? ''}'.toLowerCase();
+        if (name.startsWith('serial') || name.startsWith('loopback')) {
+          return false;
+        }
+        final ip = '${row['ip'] ?? ''}'.trim();
+        final mask = '${row['mask'] ?? ''}'.trim();
+        final prefix = NetworkMath.prefixFromMask(mask);
+        final sub = prefix == null ? null : NetworkTools.subnet('$ip/$prefix');
+        return sub != null && sub.prefix < 30;
+      }).toList();
+      if (lanIfs.isEmpty) continue;
+      final cli = <String>[];
+      var idx = 1;
+      for (final row in lanIfs) {
+        final ip = '${row['ip']}'.trim();
+        final mask = '${row['mask']}'.trim();
+        final prefix = NetworkMath.prefixFromMask(mask)!;
+        final sub = NetworkTools.subnet('$ip/$prefix')!;
+        final pool = '${r}_LAN$idx';
+        idx++;
+        cli.addAll([
+          'ip dhcp excluded-address $ip',
+          'ip dhcp pool $pool',
+          'network ${sub.network} $mask',
+          'default-router $ip',
+        ]);
+      }
+      fixes.add({
+        'device': r,
+        'fix_cli': cli,
+        'text': '$r: IOS DHCP pools for ${lanIfs.length} LAN subnet(s)',
+      });
+      previews.add(
+        '$r: ${lanIfs.length} IOS DHCP pool(s) with router IP excluded',
+      );
+    }
+    if (fixes.isEmpty) return null;
+    return PktGoalPlan(
+      fixes: fixes,
+      preview: previews.map((p) => '- $p').join('\n'),
+      summary: 'Configure IOS DHCP pools across ${fixes.length} router(s)',
     );
   }
 }

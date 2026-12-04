@@ -2258,14 +2258,33 @@ void main() {
       tester,
     ) async {
       _wide(tester);
-      final plan = basePlan(project: 'P1');
+      // A router-only plan with no switches cannot model VLAN switch
+      // segmentation when the user asks to split into VLANs, so the entire
+      // clarification turn must roll back atomically.
+      const plan = NetworkIntent(
+        projectName: 'P1',
+        nodes: [
+          NetNode(name: 'R1', type: 'router', model: '2911', exactModel: true),
+          NetNode(name: 'R2', type: 'router', model: '2911', exactModel: true),
+        ],
+        links: [
+          NetLink(
+            a: 'R1',
+            aIf: 's0/0/0',
+            b: 'R2',
+            bIf: 's0/0/0',
+            cable: 'serial-dce',
+            dce: 'R1',
+          ),
+        ],
+      );
       final saved =
           SessionState(
             project: 'P1',
             intentJson: jsonEncode(plan.toJson(includeSecrets: false)),
-            lastBrief: '2 routers, 2 switches, 10 PCs',
+            lastBrief: '2 routers',
           )..setPendingQuestions([
-            for (final id in ['scale', 'routing', 'segmentation'])
+            for (final id in ['routing', 'segmentation'])
               PendingQuestionContext(
                 questionId: id,
                 project: 'P1',
@@ -2280,7 +2299,7 @@ void main() {
       await tester.pumpWidget(_chat(store, initialProject: 'P1'));
       await tester.pumpAndSettle();
 
-      await tester.enterText(_composer(), '40 devices, OSPF, VLANs');
+      await tester.enterText(_composer(), 'OSPF, VLANs');
       await tester.testTextInput.receiveAction(TextInputAction.send);
       await tester.pumpAndSettle();
 
@@ -2304,6 +2323,52 @@ void main() {
         isTrue,
       );
     });
+
+    testWidgets(
+      'splitting into VLANs on clarification commits VLANs and routing',
+      (tester) async {
+        _wide(tester);
+        final plan = basePlan(project: 'P1');
+        final saved =
+            SessionState(
+              project: 'P1',
+              intentJson: jsonEncode(plan.toJson(includeSecrets: false)),
+              lastBrief: '2 routers, 2 switches, 10 PCs',
+            )..setPendingQuestions([
+              for (final id in ['scale', 'routing', 'segmentation'])
+                PendingQuestionContext(
+                  questionId: id,
+                  project: 'P1',
+                  baseRevision: plan.revision,
+                  property: id,
+                ),
+            ]);
+        final store = _FakeStore(
+          transcripts: const {'P1': []},
+          stateJson: saved.encode(),
+        );
+        await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          _composer(),
+          '40 devices, OSPF, Split into VLANs',
+        );
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+        await tester.pumpAndSettle();
+
+        final reopened = SessionState.decode(store.savedState!);
+        final committed = NetworkIntent.fromJson(
+          jsonDecode(reopened.intentJson),
+        );
+        final brief = DesignBrief.fromJson(jsonDecode(reopened.briefJson));
+        expect(committed.nodes.where((node) => node.type == 'pc').length, 40);
+        expect(committed.routing, 'ospf');
+        expect(committed.vlans, isNotEmpty);
+        expect(reopened.pendingQuestionIds, isEmpty);
+        expect(brief.value(DesignBrief.segmentation), 'vlans');
+      },
+    );
 
     testWidgets('reopening resumes unanswered pending clarification', (
       tester,

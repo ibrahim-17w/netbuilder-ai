@@ -253,6 +253,57 @@ class PhrasingMemoryService {
 
   // --- teaching ----------------------------------------------------------
 
+  /// Rewrites a `.pkt` follow-up or Q&A phrase when the user previously
+  /// clarified what an unclear phrase meant via `"Not what I meant?"` /
+  /// `"I meant: ..."`. Unlike [lookup], this does not bail on numeric device
+  /// counts because Q&A/capture commands can include VLANs or interface IDs.
+  static PhrasingMatch? rewriteForCaptureOrQa(String raw) {
+    if (_index.isEmpty) return null;
+    final clean = raw.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    final key = normalizeKey(raw);
+    if (key.isEmpty && clean.isEmpty) return null;
+
+    for (final e in _index) {
+      if ((key.isNotEmpty && e.phrasing == key) ||
+          (clean.isNotEmpty && e.phrasing.toLowerCase() == clean)) {
+        return PhrasingMatch(
+          key: e.phrasing,
+          rewrite: e.rewrite,
+          exact: true,
+          score: 1.0,
+        );
+      }
+    }
+
+    final keyTokens = contentTokens(key);
+    if (keyTokens.length < 2) return null;
+    _Entry? best;
+    var bestScore = 0.0;
+    for (final e in _index) {
+      final other = contentTokens(e.phrasing);
+      if (other.length < 2) continue;
+      final shared = keyTokens.intersection(other).length;
+      if (shared < 2) continue;
+      final smaller = keyTokens.length < other.length
+          ? keyTokens.length
+          : other.length;
+      final score = shared / smaller;
+      if (score > bestScore) {
+        bestScore = score;
+        best = e;
+      }
+    }
+    if (best != null && bestScore >= 0.75) {
+      return PhrasingMatch(
+        key: best.phrasing,
+        rewrite: best.rewrite,
+        exact: false,
+        score: bestScore,
+      );
+    }
+    return null;
+  }
+
   /// Decide whether this turn taught something, pure and testable.
   ///
   /// [keyText] is the EARLIER phrasing (the one that was underspecified),

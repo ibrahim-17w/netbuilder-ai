@@ -1448,9 +1448,9 @@ class NetworkIntent {
       'with',
     };
     final credentialPattern = RegExp(
-      r'(username|user|login|account|cli(?:ent)?\s?name|clinet\s?name)\s*'
+      r'\b(username|user|login|account|name|cli(?:ent)?\s?name|clinet\s?name)\s*'
       r'((?:is|:|=)\s*)?([A-Za-z0-9_.-]+)'
-      r'[\s\S]{0,80}?(?:password|pass|secret)\s*(?:is|:|=)?\s*([^\s,.;:]+)',
+      r'[\s\S]{0,80}?(?:password|pass|pwd|passwd|secret)\s*(?:is\s+|[:=]\s*)?([^\s,.;]+)',
       caseSensitive: false,
     );
     RegExpMatch? credentialMatch;
@@ -2080,6 +2080,26 @@ class NetworkIntent {
     // lab rather than on its own. It goes BEFORE the growth reading: "no
     // wait, actually more than 8 pcs" corrects an earlier floor instead of
     // being absorbed by one that can only grow.
+    final lowerBrief = brief.toLowerCase();
+    final statedProtocol = resolveRouting(lowerBrief);
+    final negatedRouting = RegExp(
+      r'\bno\s+(?:ospf|eigrp|rip|bgp|dynamic\s+rout(?:e|ing))\b',
+    ).hasMatch(lowerBrief);
+    ({NetworkIntent plan, String brief}) keepRouting(
+      ({NetworkIntent plan, String brief}) out,
+    ) {
+      if (out.plan.routing == 'static' &&
+          previous.routing != 'static' &&
+          statedProtocol == null &&
+          !negatedRouting) {
+        return (
+          plan: out.plan.copyWith(routing: previous.routing),
+          brief: out.brief,
+        );
+      }
+      return out;
+    }
+
     if (_readsAsCountCorrection(brief)) {
       final corrected = _mergeCountCorrection(
         previous: previous,
@@ -2087,7 +2107,7 @@ class NetworkIntent {
         brief: brief,
         project: project,
       );
-      if (corrected != null) return corrected;
+      if (corrected != null) return keepRouting(corrected);
       // Not confidently a correction of this lab - fall through to the
       // growth and naming readings below rather than guess.
     }
@@ -2099,9 +2119,9 @@ class NetworkIntent {
         addition: parsed,
         project: project,
       );
-      if (merged != null) return merged;
+      if (merged != null) return keepRouting(merged);
     }
-    if (namesAnyDeviceIn(brief.toLowerCase())) {
+    if (namesAnyDeviceIn(lowerBrief)) {
       if (_readsAsAddition(brief)) {
         final merged = _mergeAddition(
           previous: previous,
@@ -2110,7 +2130,7 @@ class NetworkIntent {
           addition: parsed,
           project: project,
         );
-        if (merged != null) return merged;
+        if (merged != null) return keepRouting(merged);
         // The addition could not be applied without losing what stands, so
         // the lab is kept and the brief is left alone - nothing claims to
         // have changed.
@@ -2131,12 +2151,12 @@ class NetworkIntent {
           addition: parsed,
           project: project,
         );
-        if (merged != null) return merged;
+        if (merged != null) return keepRouting(merged);
         // The re-read could not be trusted to keep the lab, so the lab that
         // exists is kept and nothing claims to have changed.
         return (plan: previous, brief: previousBrief);
       }
-      return (plan: parsed, brief: brief);
+      return keepRouting((plan: parsed, brief: brief));
     }
     final changed = applyFollowUpChange(previous: previous, brief: brief);
     if (changed != null) {
@@ -3656,6 +3676,7 @@ class NetworkIntent {
       r'\b(?:'
       r'username|user\s+name|user\s+id|login|account'
       r'|client\s+name|clinet\s+name|cli(?:ent)?\s+name|client\s+id'
+      r'|name(?=\s*[:=])'
       r'|user|client|clinet|cli'
       r')';
 
@@ -3691,10 +3712,10 @@ class NetworkIntent {
   /// "server", so a device hostname ("switch name SW1") is never read as a
   /// login.
   static final RegExp _serverCredentialPattern = RegExp(
-    r'\b(?:aaa|radius|tacacs\+?)?\s*servers?\s+(?:named|name)\s+'
+    r'\b(?:a{2,4}|radius|tacacs\+?)?\s*servers?\s+(?:named|name)\s*[:=]?\s*'
     r'([A-Za-z0-9_.-]{1,32})'
     r'\s*[,;]?\s*(?:(?:with|and|its|their|is|of)\s+)?'
-    r'\b(?:password|pass|pwd|passwd)\b\s*(?:is\s+|[:=]\s*)?'
+    r'\b(?:password|pass|pwd|passwd|secret)\b\s*(?:is\s+|[:=]\s*)?'
     r'([^\s,;.]+)',
     caseSensitive: false,
   );

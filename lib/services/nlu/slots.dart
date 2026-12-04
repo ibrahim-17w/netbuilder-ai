@@ -582,6 +582,20 @@ class BriefSlotPipeline {
 
   // --- quantities across clauses ------------------------------------------
 
+  static final RegExp _credentialValuePrefix = RegExp(
+    r'\b(?:password|passwd|pwd|pass|secret|psk|key|pin)\s*'
+    r'(?:is\s+|[:=]\s*)?$',
+  );
+
+  /// Rejects digits that appear as a credential value ("password 568\ndhcp
+  /// server", "secret: 123 servers") even when separated by whitespace or a
+  /// newline from the credential keyword.
+  static bool _numberIsCredentialValueAt(String text, int at) {
+    if (at <= 0) return false;
+    final start = at > 40 ? at - 40 : 0;
+    return _credentialValuePrefix.hasMatch(text.substring(start, at));
+  }
+
   static final _routerQty = RegExp(
     r'\b(\d{1,3}|a|an)\s*(?:(?:more|extra|additional|further)\s+)?'
     r'((?:(?:core|edge|distribution|backbone|wan|hq|branch|main|central)\s+)*)'
@@ -678,8 +692,9 @@ class BriefSlotPipeline {
       for (final m in pattern.allMatches(lower)) {
         final at = m.start;
         // A number glued to a password, address or name is not a count - see
-        // [_numberStartsMidToken].
+        // [_numberStartsMidToken] and [_numberIsCredentialValueAt].
         if (_numberStartsMidToken(lower, at, m.group(1) ?? '')) continue;
+        if (_numberIsCredentialValueAt(lower, at)) continue;
         // "domain controller" is a software role, not Packet Tracer's generic
         // controller device: counting one invented a CTRL1 nobody asked for.
         if (_softwareControllerAt(lower, at)) continue;

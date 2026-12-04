@@ -53,6 +53,7 @@ import '../services/design_brief_service.dart';
 import '../services/environment_profile_service.dart';
 import '../services/guide_request_reader.dart';
 import '../services/human_language.dart';
+import '../services/pkt/ai_intent_translator.dart';
 import '../services/networking_help_reader.dart';
 import '../services/concept_knowledge.dart';
 import '../services/learned_answers_service.dart';
@@ -522,6 +523,7 @@ class _ChatScreenState extends State<ChatScreen> {
   /// lab is read together with this, which is how "add an AAA server as well"
   /// keeps the 13 devices it was said about.
   String _lastBrief = '';
+  String _pendingPhrasingSource = '';
 
   /// One shared request decision is reused by the provider and local fallback
   /// for the in-flight turn, so a provider failure cannot re-parse and apply a
@@ -3622,6 +3624,79 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  NetworkIntent _resolvePendingClarificationsWithDefaults(
+    NetworkIntent plan, {
+    bool defaultLayout = false,
+  }) {
+    var updated = plan;
+    var nextBrief = _brief;
+    var nextLastBrief = _lastBrief.trim();
+    for (final id in List<String>.from(_state.pendingQuestionIds)) {
+      BriefFact? fact;
+      String? phrase;
+      if (id == DesignBrief.routing) {
+        final routerCount = updated.nodes
+            .where((n) => n.type == 'router')
+            .length;
+        final protocol = routerCount >= 2 ? 'ospf' : 'static';
+        fact = BriefFact(
+          value: protocol,
+          display: protocol == 'ospf' ? 'OSPF' : 'static routing',
+          source: 'default',
+          origin: BriefSource.plan,
+        );
+        phrase = protocol == 'ospf' ? 'use ospf' : 'static routing';
+      } else if (id == DesignBrief.segmentation) {
+        fact = const BriefFact(
+          value: 'none',
+          display: 'one flat network',
+          source: 'default',
+          origin: BriefSource.plan,
+        );
+        phrase = 'one flat network';
+      } else if (id == DesignBrief.scale) {
+        final pcCount = updated.nodes.where((n) => n.type == 'pc').length;
+        final count = pcCount > 0 ? pcCount : 10;
+        fact = BriefFact(
+          value: '$count',
+          display: '$count devices',
+          source: 'default',
+          origin: BriefSource.plan,
+          quantityKind: QuantityKind.deviceInventory,
+        );
+      }
+      if (fact == null) continue;
+      final reconciled = ClarificationService.reconcilePlanWithFact(
+        plan: updated,
+        questionId: id,
+        fact: fact,
+        previousBrief: nextLastBrief,
+      );
+      if (reconciled != null) {
+        updated = reconciled;
+      }
+      nextBrief = nextBrief.withFact(id, fact);
+      if (phrase != null &&
+          !nextLastBrief.toLowerCase().contains(phrase.toLowerCase())) {
+        nextLastBrief = nextLastBrief.isEmpty
+            ? phrase
+            : '$nextLastBrief $phrase';
+      }
+    }
+    if (defaultLayout && !_hasChosenNetworkDesign(updated)) {
+      updated = updated.copyWith(notes: [...updated.notes, 'layout: tree']);
+    }
+    _brief = nextBrief;
+    _lastBrief = nextLastBrief;
+    _lastIntent = updated;
+    _state = _state
+      ..briefJson = jsonEncode(nextBrief.toJson())
+      ..lastBrief = nextLastBrief
+      ..intentJson = jsonEncode(updated.toJson(includeSecrets: false));
+    _setPendingQuestionIds(const [], plan: updated);
+    return updated;
+  }
+
   Future<void> _buildCurrentPlan({
     bool keepBusy = false,
     String expectedRevision = '',
@@ -4757,12 +4832,13 @@ class _ChatScreenState extends State<ChatScreen> {
   /// saved, so builders and exporters always use the committed snapshot.
   Future<String> _runRequestedActions(
     RequestCoordinatorOutcome outcome,
-    int generationToken,
-  ) async {
+    int generationToken, {
+    NetworkIntent? overridePlan,
+  }) async {
     final actions = outcome.interpretation.requestedActions;
     final results = <String>[];
     final conversationId = outcome.interpretation.conversationId;
-    final candidatePlan = outcome.candidate;
+    final candidatePlan = overridePlan ?? outcome.candidate;
     if (candidatePlan == null) {
       return 'The requested outputs were not run because there is no valid plan.';
     }
@@ -4805,11 +4881,17 @@ class _ChatScreenState extends State<ChatScreen> {
             // The reason, not just the outcome: the user already saw the card
             // above, and "not completed" alone never says what to change.
             final failure = jobs.error.trim();
+            final blockReason =
+                _lastIntent == null || !_hasChosenNetworkDesign(_lastIntent)
+                ? ''
+                : (_buildBlockReason(_buildCardFor(_lastIntent!)) ?? '').trim();
             results.add(
               built
                   ? 'Packet Tracer file: built; see the build result above.'
                   : failure.isNotEmpty
                   ? 'Packet Tracer file: not built - $failure'
+                  : blockReason.isNotEmpty
+                  ? 'Packet Tracer file: not built - $blockReason'
                   : jobs.status == PktBuildJobStatus.cancelled
                   ? 'Packet Tracer file: the build was cancelled.'
                   : 'Packet Tracer file: not completed; see the build status above.',
@@ -5439,6 +5521,9 @@ class _ChatScreenState extends State<ChatScreen> {
           path: fixedPath,
           name: fixedName,
         );
+        if (_state.captureAnalysisJson.trim().isNotEmpty) {
+          _state.previousCaptureAnalysisJson = _state.captureAnalysisJson;
+        }
         _state.captureAnalysisJson = jsonEncode(nextSnap);
       }
       final mem = _memory;
@@ -5630,6 +5715,9 @@ class _ChatScreenState extends State<ChatScreen> {
               path: sourcePath,
               project: _project.text.trim(),
             );
+            if (_state.captureAnalysisJson.trim().isNotEmpty) {
+              _state.previousCaptureAnalysisJson = _state.captureAnalysisJson;
+            }
             _state.captureAnalysisJson = jsonEncode(
               PktAnalysisChat.snapshot(
                 audit,
@@ -6151,6 +6239,42 @@ class _ChatScreenState extends State<ChatScreen> {
       }
     }
     if ((text.isEmpty && _pending.isEmpty) || _busy) return;
+    if (text.toLowerCase().replaceAll(RegExp(r'[?.!\s]+$'), '') ==
+        'not what i meant') {
+      final priorUser = _messages.where((m) => m.isUser).lastOrNull;
+      _pendingPhrasingSource = priorUser?.text.trim() ?? '';
+      _input.clear();
+      final userTurn = await _commitUserTurn(_makeUserTurn(text, const []));
+      _state.observe(userTurn);
+      await _appendOfflineAnswer(
+        _pendingPhrasingSource.isEmpty
+            ? 'Tell me what you wanted instead (for example `"I meant: show DHCP pools"` or `"I meant: use OSPF"`).'
+            : 'Got it — reply with `"I meant: <what you wanted>"` and I\'ll remember that `"$_pendingPhrasingSource"` means that for next time.',
+      );
+      return;
+    }
+    if (_pendingPhrasingSource.isNotEmpty) {
+      final clarify = RegExp(
+        r'^i\s+meant\s*[:=-]?\s+(.+)$',
+        caseSensitive: false,
+      ).firstMatch(text);
+      final source = _pendingPhrasingSource;
+      _pendingPhrasingSource = '';
+      if (clarify != null) {
+        final target = clarify.group(1)!.trim();
+        if (target.isNotEmpty) {
+          final mem = _memory;
+          final key = PhrasingMemoryService.normalizeKey(source);
+          if (mem != null && mem.ready && key.isNotEmpty) {
+            try {
+              await mem.teachPhrasing(key, target);
+            } catch (_) {}
+          }
+          text = target;
+          _input.text = target;
+        }
+      }
+    }
     _activeRequestOutcome = null;
     _activeRequestText = '';
     _activeRequestToken = null;
@@ -6315,12 +6439,10 @@ class _ChatScreenState extends State<ChatScreen> {
         (campusBrief == null && RequestRouteSelector.isHelpOnly(text)) ||
         (attachments.isNotEmpty &&
             !AttachmentIntent.read(text).mutationRequested);
-    final requestedLayout = helpOnly || campusBrief != null
-        ? null
-        : LayoutRequest.read(text, currentStyle: _layoutStyleOf(_artifactPath));
     // A clear reply to an active clarification is a structured answer, not a
-    // new brief to parse. Keep the standing candidate intact until the
-    // clarification service has reconciled and persisted the answer.
+    // new brief or layout redraw. Evaluate it BEFORE LayoutRequest so answers
+    // like "Split into VLANs" or "ospf and split to Vlans" are never hijacked
+    // as a "split" column layout.
     final clarificationReply =
         campusBrief == null &&
         _state.pendingQuestionIds.isNotEmpty &&
@@ -6330,6 +6452,10 @@ class _ChatScreenState extends State<ChatScreen> {
         (await _resolvePendingClarification(
           CasualEnglish.normalize(text),
         )).isNotEmpty;
+    final requestedLayout =
+        helpOnly || campusBrief != null || clarificationReply
+        ? null
+        : LayoutRequest.read(text, currentStyle: _layoutStyleOf(_artifactPath));
     if ((campusBrief != null || !ScopeGate.isOffTopic(text)) &&
         !helpOnly &&
         !smallTalk &&
@@ -6916,9 +7042,20 @@ class _ChatScreenState extends State<ChatScreen> {
     if (coordinatedForTurn != null &&
         !coordinatedForTurn.isBlocked &&
         coordinatedForTurn.interpretation.requestedActions.isNotEmpty) {
+      final normalizedTurnText = CasualEnglish.normalize(text);
+      final forceText = normalizedTurnText.trim().isEmpty
+          ? text
+          : normalizedTurnText;
+      if (_isForcedBuild(forceText) && _lastIntent != null) {
+        _resolvePendingClarificationsWithDefaults(
+          _lastIntent!,
+          defaultLayout: forceText.toLowerCase().contains('default'),
+        );
+      }
       final actionReport = await _runRequestedActions(
         coordinatedForTurn,
         token,
+        overridePlan: _lastIntent,
       );
       await _appendOfflineAnswer(actionReport);
       _failedText = null;
@@ -8893,18 +9030,57 @@ class _ChatScreenState extends State<ChatScreen> {
               if (issue.severity == 'error' || issue.severity == 'warning')
                 '${issue.severity}: ${issue.message}',
           ];
+    final phrasingHit = PhrasingMemoryService.rewriteForCaptureOrQa(text);
+    final phrasedText = phrasingHit?.rewrite ?? text;
     final resolution = PktFollowupResolver.resolve(
-      text,
+      phrasedText,
       analysis,
       lastDevice: _state.lastCaptureDevice,
       lastEditPrompt: _state.lastCaptureEditPrompt,
     );
-    final effectiveText = resolution.resolvedPrompt;
-    final reply = PktAnalysisChat.answer(
+    var effectiveText = resolution.resolvedPrompt;
+    final previousAnalysis = PktAnalysisChat.decode(
+      _state.previousCaptureAnalysisJson,
+    );
+    var reply = PktAnalysisChat.answer(
       effectiveText,
       analysis,
       planIssueLines: planIssueLines,
+      previousAnalysis: previousAnalysis,
     );
+    if (reply == null && _settings?.privateMode != true) {
+      final hasKey =
+          _chat != null ||
+          _geminiKey.trim().isNotEmpty ||
+          _openAiKey.trim().isNotEmpty;
+      if (hasKey) {
+        final translated = await AiIntentTranslator.translateAndValidate(
+          question: effectiveText,
+          analysis: analysis,
+          planIssueLines: planIssueLines,
+          previousAnalysis: previousAnalysis,
+          callModel:
+              ({
+                required String systemPrompt,
+                required String userPrompt,
+              }) async {
+                final svc =
+                    _chat ??
+                    (_settings == null ? null : _buildChat(_settings!));
+                if (svc == null) return null;
+                return svc.completeJsonText(
+                  systemPrompt: systemPrompt,
+                  userPrompt: userPrompt,
+                  schema: AiIntentTranslator.responseSchema,
+                );
+              },
+        );
+        if (translated != null) {
+          reply = translated.reply;
+          effectiveText = translated.canonicalPrompt;
+        }
+      }
+    }
     if (reply == null) return false;
 
     final mentionedDevice =
@@ -9195,7 +9371,11 @@ class _ChatScreenState extends State<ChatScreen> {
     final wantsBuild = OfflineAssistantService.asksToBuildAfterRepair(text);
     final only = onlyFix == null ? null : {onlyFix.group(1)!};
     final reply = asksHow
-        ? OfflineAssistantService.explainPlanRepair(plan: plan, target: _target)
+        ? OfflineAssistantService.explainPlanRepair(
+            plan: plan,
+            target: _target,
+            pendingQuestionIds: _state.pendingQuestionIds,
+          )
         : OfflineAssistantService.fixPlan(
             plan: plan,
             target: _target,
@@ -11939,9 +12119,30 @@ class _ChatScreenState extends State<ChatScreen> {
               newValues: {'plan': candidatePlan.toJson(includeSecrets: false)},
             ),
     );
+    var nextBriefText = _lastBrief.trim();
+    for (final answer in applied) {
+      final canonicalPhrase = switch (answer.question.id) {
+        DesignBrief.routing when answer.fact.value == 'static' =>
+          'static routing',
+        DesignBrief.routing => 'use ${answer.fact.value}',
+        DesignBrief.segmentation when answer.fact.value == 'vlans' =>
+          'with VLANs',
+        DesignBrief.segmentation when answer.fact.value == 'none' =>
+          'one flat network',
+        _ => '',
+      };
+      if (canonicalPhrase.isNotEmpty &&
+          !nextBriefText.toLowerCase().contains(
+            canonicalPhrase.toLowerCase(),
+          )) {
+        nextBriefText = nextBriefText.isEmpty
+            ? canonicalPhrase
+            : '$nextBriefText $canonicalPhrase';
+      }
+    }
     final nextState = SessionState.decode(_state.encode())
       ..briefJson = jsonEncode(candidateBrief.toJson())
-      ..lastBrief = _lastBrief
+      ..lastBrief = nextBriefText
       ..requestOutcomeJson = jsonEncode(answerOutcome.toJson())
       ..requestOutcomeTurnCreatedAt = lastUser?.createdAt ?? '';
     nextState.setPendingQuestions([
@@ -11979,6 +12180,7 @@ class _ChatScreenState extends State<ChatScreen> {
       return;
     }
     _brief = candidateBrief;
+    _lastBrief = nextBriefText;
     _lastIntent = candidatePlan;
     _state = nextState;
     final ready = BuildReadiness.evaluate(

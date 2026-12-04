@@ -1,11 +1,19 @@
 import 'dart:convert';
+import 'dart:io';
 
+import 'config_explainer.dart';
 import 'human_language.dart';
+import 'labs/lab_evidence.dart';
 import 'network_math.dart';
 import 'network_tools.dart';
 import 'offline_knowledge.dart';
+import 'pkt/cli_output_diagnostics.dart';
+import 'pkt/on_device_pkt_builder.dart';
+import 'pkt/on_device_pkt_fixer.dart';
+import 'pkt/pkt_compound_request.dart';
 import 'pkt/pkt_edit_request_parser.dart';
 import 'pkt/pkt_goal_recipes.dart';
+import 'pkt_scan_diff.dart';
 import 'semantic_intent_normalizer.dart';
 
 /// A bounded, serializable snapshot of what the offline .pkt audit actually
@@ -311,6 +319,8 @@ class PktAnalysisChat {
     String question,
     Map<String, dynamic> analysis, {
     List<String> planIssueLines = const [],
+    Map<String, dynamic>? previousAnalysis,
+    bool allowCompound = true,
   }) {
     final normalizedQuestion = SemanticIntentNormalizer.normalize(
       question,
@@ -321,6 +331,17 @@ class PktAnalysisChat {
         .toLowerCase();
     if (q.isEmpty) return null;
     if (q.startsWith('what if ')) return null;
+    final cliDiag = CliOutputDiagnostics.analyze(question, analysis: analysis);
+    if (cliDiag != null) {
+      final fileName = '${analysis['name'] ?? 'capture.pkt'}';
+      return PktAnalysisReply(
+        cliDiag.text,
+        actionSummary: cliDiag.summary,
+        fixes: cliDiag.fixes,
+        path: cliDiag.fixes.isEmpty ? '' : '${analysis['path'] ?? ''}',
+        name: cliDiag.fixes.isEmpty ? '' : fileName,
+      );
+    }
     final findings = _findings(analysis);
     final explanatory = _isExplanatory(q);
     if (_asksScanLimits(q)) {
@@ -360,6 +381,15 @@ class PktAnalysisChat {
     ).hasMatch(q)) {
       return null;
     }
+    if (allowCompound && PktCompoundRequest.looksCompound(question)) {
+      final compound = PktCompoundRequest.tryHandle(
+        question,
+        analysis,
+        planIssueLines: planIssueLines,
+        previousAnalysis: previousAnalysis,
+      );
+      if (compound != null) return compound;
+    }
     final goalPlan = PktGoalRecipes.plan(question, analysis);
     if (goalPlan != null) {
       if (goalPlan.clarificationQuestion != null && goalPlan.fixes.isEmpty) {
@@ -395,7 +425,11 @@ class PktAnalysisChat {
         name: fileName,
       );
     }
-    final inventory = _answerInventoryQuery(q, analysis);
+    final inventory = _answerInventoryQuery(
+      q,
+      analysis,
+      previousAnalysis: previousAnalysis,
+    );
     if (inventory != null) return PktAnalysisReply(inventory);
     if (!explanatory && _isExplicitFix(q)) {
       return _prepareRepair(q, analysis, findings);
@@ -1255,8 +1289,9 @@ class PktAnalysisChat {
 
   static String? _answerInventoryQuery(
     String q,
-    Map<String, dynamic> analysis,
-  ) {
+    Map<String, dynamic> analysis, {
+    Map<String, dynamic>? previousAnalysis,
+  }) {
     final devices = ((analysis['devices'] as List?) ?? const [])
         .whereType<Map>()
         .map((d) => Map<String, dynamic>.from(d))
@@ -1282,6 +1317,191 @@ class PktAnalysisChat {
         mentionedDevice = name;
         break;
       }
+    }
+
+    if (_containsAny(q, const [
+      'what changed',
+      'what did we change',
+      'show diff',
+      'compare before and after',
+      'changes so far',
+      'diff with previous',
+    ])) {
+      if (previousAnalysis == null || previousAnalysis.isEmpty) {
+        return 'No earlier snapshot of `$fileName` is saved in this conversation yet. '
+            'Apply an edit or create a fixed copy first, then ask "what changed?".';
+      }
+      final diff = PktScanDiff.diff(previousAnalysis, analysis);
+      final beforeName = '${previousAnalysis['name'] ?? 'before'}';
+      return PktScanDiff.toMarkdown(
+        diff,
+        beforeName: beforeName,
+        afterName: fileName,
+      );
+    }
+
+    if (_containsAny(q, const [
+          'what routes',
+          'which routes',
+          'show routes',
+          'list routes',
+          'routing table',
+          'show routing',
+        ]) ||
+        (mentionedDevice != null &&
+            RegExp(r'\broute[sd]?\b', caseSensitive: false).hasMatch(q))) {
+      final routeLines = <String>[];
+      for (final d in devices) {
+        final devName = '${d['name'] ?? ''}';
+        if (mentionedDevice != null &&
+            devName.toLowerCase() != mentionedDevice.toLowerCase()) {
+          continue;
+        }
+        final type = '${d['type'] ?? ''}'.toLowerCase();
+        if (mentionedDevice == null && !type.contains('router')) continue;
+        final devRoutes = ((d['routes'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((r) => Map<String, dynamic>.from(r))
+            .toList();
+        final connected = <String>[];
+        for (final row in ifaces) {
+          if ('${row['device'] ?? ''}'.toLowerCase() != devName.toLowerCase()) {
+            continue;
+          }
+          final ip = '${row['ip'] ?? ''}'.trim();
+          final mask = '${row['mask'] ?? ''}'.trim();
+          if (ip.isEmpty || ip == '0.0.0.0' || mask.isEmpty) continue;
+          final prefix = NetworkMath.prefixFromMask(mask);
+          final sub = prefix == null
+              ? null
+              : NetworkTools.subnet('$ip/$prefix');
+          if (sub != null) {
+            connected.add('${sub.network}/${sub.prefix} via ${row['name']}');
+          }
+        }
+        if (devRoutes.isEmpty && connected.isEmpty) continue;
+        final parts = <String>[
+          for (final c in connected) 'C $c',
+          for (final r in devRoutes) _formatSavedRoute(r),
+        ];
+        routeLines.add('- `$devName`: ${parts.join('; ')}');
+      }
+      if (routeLines.isEmpty) {
+        return mentionedDevice == null
+            ? 'No saved static, OSPF, or connected routes were recorded in `$fileName`.'
+            : 'No saved routes or addressed interfaces were recorded on `$mentionedDevice` in `$fileName`.';
+      }
+      return '**Saved routes in `$fileName`**\n\n${routeLines.join('\n')}';
+    }
+
+    if (_containsAny(q, const [
+      'show switchports',
+      'list switchports',
+      'which ports are trunks',
+      'which ports are trunk',
+      'trunk ports',
+      'access ports',
+      'switchport mode',
+    ])) {
+      final lines = <String>[];
+      for (final d in devices) {
+        final devName = '${d['name'] ?? ''}';
+        if (mentionedDevice != null &&
+            devName.toLowerCase() != mentionedDevice.toLowerCase()) {
+          continue;
+        }
+        for (final rawSw in (d['switchports'] as List?) ?? const []) {
+          if (rawSw is! Map) continue;
+          final sw = Map<String, dynamic>.from(rawSw);
+          final port = '${sw['port'] ?? sw['name'] ?? ''}'.trim();
+          final mode = '${sw['mode'] ?? 'access'}'.trim();
+          if (q.contains('trunk') &&
+              !q.contains('switchport') &&
+              !mode.toLowerCase().contains('trunk')) {
+            continue;
+          }
+          if (q.contains('access port') &&
+              !q.contains('trunk') &&
+              mode.toLowerCase().contains('trunk')) {
+            continue;
+          }
+          final accessVlan = sw['accessVlan'] ?? sw['vlan'];
+          final nativeVlan = sw['nativeVlan'];
+          final allowed = sw['trunkAllowed'] ?? sw['allowedVlans'];
+          final details = <String>[
+            'mode `$mode`',
+            if (accessVlan != null && '$accessVlan'.isNotEmpty)
+              'VLAN $accessVlan',
+            if (nativeVlan != null && '$nativeVlan'.isNotEmpty)
+              'native $nativeVlan',
+            if (allowed != null && '$allowed'.isNotEmpty) 'allowed $allowed',
+          ];
+          lines.add('- `$devName` $port: ${details.join(' · ')}');
+        }
+      }
+      if (lines.isEmpty) {
+        return 'No matching switchport entries were recorded in `$fileName`.';
+      }
+      return '**Saved switchports in `$fileName`**\n\n${lines.join('\n')}';
+    }
+
+    if (_containsAny(q, const [
+      'which ports are free',
+      'what ports are free',
+      'free ports',
+      'unused ports',
+      'available ports',
+    ])) {
+      final freeLines = <String>[];
+      for (final d in devices) {
+        final devName = '${d['name'] ?? ''}';
+        if (mentionedDevice != null &&
+            devName.toLowerCase() != mentionedDevice.toLowerCase()) {
+          continue;
+        }
+        final type = '${d['type'] ?? ''}'.toLowerCase();
+        final model = '${d['model'] ?? ''}'.toLowerCase();
+        final candidatePorts = _standardPortsFor(type: type, model: model);
+        if (candidatePorts.isEmpty) continue;
+        final used = <String>{};
+        for (final l in links) {
+          if ('${l['a'] ?? ''}'.toLowerCase() == devName.toLowerCase()) {
+            used.add(canonicalInterface('${l['aIf'] ?? ''}'));
+          }
+          if ('${l['b'] ?? ''}'.toLowerCase() == devName.toLowerCase()) {
+            used.add(canonicalInterface('${l['bIf'] ?? ''}'));
+          }
+        }
+        final free = candidatePorts
+            .where((p) => !used.contains(canonicalInterface(p)))
+            .toList();
+        freeLines.add(
+          '- `$devName`: ${free.isEmpty ? 'none' : '${free.length} free (${free.take(8).join(', ')}${free.length > 8 ? ', …' : ''})'}',
+        );
+      }
+      if (freeLines.isEmpty) {
+        return 'No matching device ports were found in `$fileName`.';
+      }
+      return '**Free ports in `$fileName`**\n\n${freeLines.join('\n')}';
+    }
+
+    if (_containsAny(q, const [
+          'explain config',
+          'explain configuration',
+          'show running config',
+          'what is configured on',
+        ]) ||
+        RegExp(
+          r'\bexplain\b.{0,24}\bconfig(?:uration)?\b',
+          caseSensitive: false,
+        ).hasMatch(q)) {
+      final explained = _explainSavedDeviceConfig(
+        analysis,
+        devices: devices,
+        ifaces: ifaces,
+        targetDevice: mentionedDevice,
+      );
+      if (explained != null) return explained;
     }
 
     if (_containsAny(q, const [
@@ -1587,6 +1807,147 @@ class PktAnalysisChat {
       return b.toString().trimRight();
     }
     return null;
+  }
+
+  static String _formatSavedRoute(Map<String, dynamic> r) {
+    final kind = '${r['kind'] ?? r['protocol'] ?? 'route'}'.toUpperCase();
+    final net = '${r['network'] ?? r['prefix'] ?? ''}'.trim();
+    final mask = '${r['mask'] ?? ''}'.trim();
+    final nextHop = '${r['nextHop'] ?? r['gateway'] ?? ''}'.trim();
+    final area = '${r['area'] ?? ''}'.trim();
+    final prefix = mask.isEmpty ? null : NetworkMath.prefixFromMask(mask);
+    final suffix = prefix != null ? '/$prefix' : '/$mask';
+    final target = mask.isNotEmpty && !net.contains('/') ? '$net$suffix' : net;
+    final via = nextHop.isNotEmpty
+        ? ' via $nextHop'
+        : area.isNotEmpty
+        ? ' area $area'
+        : '';
+    return '$kind $target$via'.trim();
+  }
+
+  static List<String> _standardPortsFor({
+    required String type,
+    required String model,
+  }) {
+    if (type.contains('switch')) {
+      return [
+        for (var i = 1; i <= 24; i++) 'FastEthernet0/$i',
+        'GigabitEthernet0/1',
+        'GigabitEthernet0/2',
+      ];
+    }
+    if (type.contains('router')) {
+      if (model.contains('1941') || model.contains('4321')) {
+        return const [
+          'GigabitEthernet0/0',
+          'GigabitEthernet0/1',
+          'Serial0/0/0',
+          'Serial0/0/1',
+        ];
+      }
+      return const [
+        'GigabitEthernet0/0',
+        'GigabitEthernet0/1',
+        'GigabitEthernet0/2',
+        'Serial0/0/0',
+        'Serial0/0/1',
+      ];
+    }
+    if (type.contains('pc') ||
+        type.contains('laptop') ||
+        type.contains('server')) {
+      return const ['FastEthernet0'];
+    }
+    return const [];
+  }
+
+  static String? _explainSavedDeviceConfig(
+    Map<String, dynamic> analysis, {
+    required List<Map<String, dynamic>> devices,
+    required List<Map<String, dynamic>> ifaces,
+    String? targetDevice,
+  }) {
+    final path = '${analysis['path'] ?? ''}'.trim();
+    final chosenName =
+        targetDevice ??
+        devices
+            .where(
+              (d) =>
+                  '${d['type'] ?? ''}'.toLowerCase().contains('router') ||
+                  '${d['type'] ?? ''}'.toLowerCase().contains('switch'),
+            )
+            .map((d) => '${d['name'] ?? ''}')
+            .firstOrNull;
+    if (chosenName == null || chosenName.isEmpty) return null;
+
+    if (path.isNotEmpty) {
+      try {
+        final file = File(path);
+        if (file.existsSync()) {
+          final bytes = file.readAsBytesSync();
+          final report = OnDevicePktBuilder.auditReport(
+            bytes,
+            path: path,
+            includeConfigs: true,
+          );
+          for (final rawDev in (report['devices'] as List?) ?? const []) {
+            if (rawDev is! Map) continue;
+            if ('${rawDev['name'] ?? ''}'.toLowerCase() !=
+                chosenName.toLowerCase()) {
+              continue;
+            }
+            final cfg = '${rawDev['config'] ?? ''}'.trim();
+            if (cfg.isEmpty) break;
+            final redacted = cfg
+                .split('\n')
+                .map(OnDevicePktFixer.redact)
+                .join('\n');
+            return ConfigExplainer.explain(
+              redacted,
+              device: '${rawDev['name']}',
+            ).toMarkdown(readOnly: true);
+          }
+        }
+      } catch (_) {}
+    }
+
+    // Snapshot fallback when no .pkt bytes are readable on disk.
+    final dev = devices.cast<Map<String, dynamic>?>().firstWhere(
+      (d) => '${d!['name'] ?? ''}'.toLowerCase() == chosenName.toLowerCase(),
+      orElse: () => null,
+    );
+    if (dev == null) return null;
+    final devIfs = ifaces
+        .where(
+          (r) =>
+              '${r['device'] ?? ''}'.toLowerCase() == chosenName.toLowerCase(),
+        )
+        .toList();
+    final b = StringBuffer()
+      ..writeln('**Saved configuration summary for `$chosenName`**')
+      ..writeln();
+    if (devIfs.isNotEmpty) {
+      b.writeln(
+        '- Interfaces (${devIfs.length}): '
+        '${devIfs.take(10).map((r) => '${r['name']} (${r['status']}${('${r['ip'] ?? ''}').isNotEmpty && r['ip'] != '0.0.0.0' ? ', ${r['ip']}' : ''})').join(', ')}',
+      );
+    }
+    final routes = (dev['routes'] as List?) ?? const [];
+    if (routes.isNotEmpty) {
+      b.writeln(
+        '- Routes: ${routes.whereType<Map>().map((r) => _formatSavedRoute(Map<String, dynamic>.from(r))).join('; ')}',
+      );
+    }
+    final vlans = (dev['vlans'] as List?) ?? const [];
+    if (vlans.isNotEmpty) {
+      b.writeln('- VLANs: ${vlans.join(', ')}');
+    }
+    final pools = (dev['dhcpPools'] as List?) ?? const [];
+    if (pools.isNotEmpty) {
+      b.writeln('- DHCP pools: ${pools.length}');
+    }
+    return b.toString().trimRight();
   }
 
   static PktAnalysisReply _prepareRepair(

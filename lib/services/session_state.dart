@@ -135,6 +135,7 @@ class SessionState {
   String capturePath;
   String captureName;
   String captureAnalysisJson;
+  String previousCaptureAnalysisJson;
   Map<String, String> examFile;
   String fileComparison;
 
@@ -208,6 +209,7 @@ class SessionState {
     this.capturePath = '',
     this.captureName = '',
     this.captureAnalysisJson = '',
+    this.previousCaptureAnalysisJson = '',
     this.examFile = const {},
     this.fileComparison = '',
     this.labCaseId = '',
@@ -405,6 +407,7 @@ class SessionState {
     capturePath = '';
     captureName = '';
     captureAnalysisJson = '';
+    previousCaptureAnalysisJson = '';
     examFile = const {};
     return this;
   }
@@ -906,6 +909,8 @@ class SessionState {
     if (captureName.isNotEmpty) 'captureName': captureName,
     if (captureAnalysisJson.isNotEmpty)
       'captureAnalysisJson': captureAnalysisJson,
+    if (previousCaptureAnalysisJson.isNotEmpty)
+      'previousCaptureAnalysisJson': previousCaptureAnalysisJson,
     if (examFile.isNotEmpty) 'examFile': examFile,
     if (fileComparison.isNotEmpty) 'fileComparison': fileComparison,
     if (labCaseId.isNotEmpty) 'labCaseId': labCaseId,
@@ -968,6 +973,8 @@ class SessionState {
       capturePath: (j['capturePath'] ?? '').toString(),
       captureName: (j['captureName'] ?? '').toString(),
       captureAnalysisJson: (j['captureAnalysisJson'] ?? '').toString(),
+      previousCaptureAnalysisJson: (j['previousCaptureAnalysisJson'] ?? '')
+          .toString(),
       examFile: j['examFile'] is Map
           ? (j['examFile'] as Map).map(
               (key, value) => MapEntry('$key', '$value'),

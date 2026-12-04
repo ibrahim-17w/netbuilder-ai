@@ -356,7 +356,8 @@ class LayoutRequest {
     r'\b(one\s+columns?\s+per\s+(?:kind|type)|'
     r'(?:vertical|separate)\s+columns?|columns?\s+per\s+(?:kind|type)|'
     r'its\s+own\s+column|'
-    r'split)\b',
+    r'split\s+(?:layout|drawing|diagram|view|columns?)|'
+    r'split\s+into\s+columns?)\b',
     caseSensitive: false,
   );
   static final RegExp _namedLayered = RegExp(
@@ -576,10 +577,24 @@ class LayoutRequest {
   /// between devices" - the two most ordinary ways to ask for a redraw - were
   /// thrown away before anything looked at them. Only a vague turn falls
   /// through to the topic-and-change gate and the blind cycle.
+  static final RegExp _networkSegmentationOrRoutingTerm = RegExp(
+    r'\b(?:vlans?|subnets?|lans?|ospf|eigrp|bgp|static\s+rout(?:e|ing)?)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _explicitLayoutNoun = RegExp(
+    r'\b(?:layout|drawing|diagram|canvas|picture|columns?|rows?)\b',
+    caseSensitive: false,
+  );
+
   static LayoutRequest? read(String text, {String currentStyle = 'tree'}) {
     final t = text.trim().toLowerCase();
     if (t.isEmpty) return null;
     if (_deviceAddition.hasMatch(t)) return null;
+    if (_networkSegmentationOrRoutingTerm.hasMatch(t) &&
+        !_explicitLayoutNoun.hasMatch(t)) {
+      return null;
+    }
 
     // A placement is read before the bare device count, so "move 3 servers to
     // the side" is a placement while "make it 2 routers and 20 PCs" stays an

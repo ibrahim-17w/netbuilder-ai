@@ -297,21 +297,67 @@ class ClarificationService {
           parsed: NetworkIntent.parseSimple('clarification', briefText),
           project: plan.projectName,
         );
-        if (outcome.plan.nodes.where((node) => node.type == 'pc').length !=
-            wanted) {
-          return null;
+        final beforeNonPc = <String, int>{};
+        for (final node in plan.nodes) {
+          if (node.type == 'pc') continue;
+          beforeNonPc[node.type] = (beforeNonPc[node.type] ?? 0) + 1;
         }
-        // A scale answer changes the inventory total only. The re-read above
-        // can reconstruct the topology from an older prose brief that does
-        // not include a routing choice made by a later clarification, so
-        // carry the standing protocol through the count correction.
-        return outcome.plan.copyWith(routing: plan.routing);
+        bool keptNonPc(NetworkIntent candidate) {
+          if (candidate.nodes.where((node) => node.type == 'pc').length !=
+              wanted) {
+            return false;
+          }
+          for (final entry in beforeNonPc.entries) {
+            final count = candidate.nodes
+                .where((node) => node.type == entry.key)
+                .length;
+            if (count != entry.value) return false;
+          }
+          return true;
+        }
+
+        if (keptNonPc(outcome.plan)) {
+          // A scale answer changes the inventory total only. The re-read above
+          // can reconstruct the topology from an older prose brief that does
+          // not include routing/VLAN choices made later, so carry them through.
+          return outcome.plan.copyWith(
+            routing: plan.routing,
+            vlans: plan.vlans.isEmpty ? outcome.plan.vlans : plan.vlans,
+          );
+        }
+        // If previousBrief omitted some devices present on the standing plan
+        // (e.g. servers in a fixture), reconstruct from the standing counts
+        // plus the requested PC count so infrastructure never disappears.
+        final parts = <String>[
+          for (final entry in beforeNonPc.entries)
+            '${entry.value} ${_pluralKind(entry.key, entry.value)}',
+          '$wanted pcs',
+        ];
+        final rebuilt = NetworkIntent.parseSimple(
+          plan.projectName,
+          parts.join(', '),
+        );
+        if (!keptNonPc(rebuilt)) return null;
+        return rebuilt.copyWith(
+          routing: plan.routing,
+          vlans: plan.vlans.isEmpty ? rebuilt.vlans : plan.vlans,
+          security: plan.security,
+        );
       }
       if (questionId == DesignBrief.segmentation) {
-        if (fact.value == 'none' && plan.vlans.isEmpty) return plan;
-        if (fact.value == 'vlans' && plan.vlans.isNotEmpty) return plan;
-        // The plan currently has VLAN IDs but not enough membership/policy
-        // data to safely switch segmentation modes here.
+        if (fact.value == 'none') {
+          return plan.vlans.isEmpty ? plan : plan.copyWith(vlans: const []);
+        }
+        if (fact.value == 'vlans') {
+          if (plan.vlans.isNotEmpty) return plan;
+          final switchCount = plan.nodes
+              .where((n) => n.type == 'switch')
+              .length;
+          if (switchCount == 0) return null;
+          final vlanCount = switchCount.clamp(2, 6);
+          final vlans = <int>[for (var i = 1; i <= vlanCount; i++) i * 10];
+          return plan.copyWith(vlans: vlans);
+        }
         return null;
       }
     } catch (_) {
@@ -434,6 +480,15 @@ class ClarificationService {
       return const BriefFact(value: 'vlans', display: 'VLANs');
     }
     return null;
+  }
+
+  static String _pluralKind(String type, int count) {
+    if (count == 1) return type == 'pc' ? 'pc' : type;
+    return switch (type) {
+      'switch' => 'switches',
+      'pc' => 'pcs',
+      _ => '${type}s',
+    };
   }
 
   static String _display(ClarificationQuestion q, String canonicalValue) {

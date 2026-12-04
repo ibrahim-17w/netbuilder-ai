@@ -19,6 +19,7 @@ import 'plan_device_explainer.dart';
 import 'offline_knowledge.dart';
 import 'plan_config_composer.dart';
 import 'plan_repair_service.dart';
+import 'pkt/cli_output_diagnostics.dart';
 import 'request_understanding/normalizer.dart';
 import 'scope_gate.dart';
 import 'semantic_intent_normalizer.dart';
@@ -96,6 +97,14 @@ class AssistantReply {
 /// verified.
 class OfflineAssistantService {
   const OfflineAssistantService._();
+
+  static final RegExp _contextualLabFollowUp = RegExp(
+    r'^(?:how\s+(?:to|do\s+i|can\s+i)\s+fix\s+(?:the\s+|this\s+|my\s+)?lab|'
+    r'what\s+(?:should|do)\s+i\s+do\s+(?:with\s+it|next)|'
+    r'what\s+(?:errors?|issues?|problems?)\s+(?:are\s+)?(?:in|with)\s+(?:it|this(?:\s+lab)?|the\s+lab))'
+    r'\s*[?.!؟]*$',
+    caseSensitive: false,
+  );
 
   static final RegExp _whitespace = RegExp(r'\s+');
 
@@ -604,6 +613,14 @@ class OfflineAssistantService {
     // advisor because "what is" and "how do I" are not purchase decisions,
     // and before the concept table because that table answers a short list of
     // topics only. Its own gates keep build briefs and buying questions out.
+    final cliDiag = CliOutputDiagnostics.analyze(rawText);
+    if (cliDiag != null) {
+      return AssistantReply(
+        _join(opening, cliDiag.text),
+        quickReplies: _nextStepsFor(plan, help: true),
+        intent: 'howto',
+      );
+    }
     final intellect = NetworkingIntellect.answer(t);
     if (intellect != null) {
       return AssistantReply(
@@ -878,6 +895,22 @@ class OfflineAssistantService {
         );
       }
     }
+    if (plan != null &&
+        plan.nodes.isNotEmpty &&
+        _contextualLabFollowUp.hasMatch(t)) {
+      final blocking = _blocking(plan, target);
+      if (blocking.isNotEmpty) {
+        return explainPlanRepair(plan: plan, target: target);
+      }
+      return AssistantReply(
+        'Your current lab has ${_labLine(plan)} and no blocking issues.\n\n'
+        'You can ask me to "build the .pkt", explain any device '
+        '(e.g. "explain ${plan.nodes.first.name}"), or adjust the design '
+        '(e.g. "use OSPF" or "add a DHCP server").',
+        quickReplies: _nextStepsFor(plan),
+        intent: 'build',
+      );
+    }
     if (NetworkingHelpReader.matches(t)) {
       // A DEVICE OF THE STANDING PLAN, ASKED ABOUT BY NAME: the plan itself
       // is the whole answer - type, addresses, cables, roles, and the
@@ -1116,7 +1149,11 @@ class OfflineAssistantService {
   static String _naturalizeLastComma(String value) {
     final separator = value.lastIndexOf(', ');
     if (separator < 0) return value;
-    return '${value.substring(0, separator)} and ${value.substring(separator + 2)}';
+    final tail = value.substring(separator + 2);
+    if (RegExp(r'^and\b', caseSensitive: false).hasMatch(tail.trimLeft())) {
+      return '${value.substring(0, separator)} $tail';
+    }
+    return '${value.substring(0, separator)} and $tail';
   }
 
   /// Openers that are answered rather than planned - a full plan dump in reply
@@ -1470,6 +1507,7 @@ class OfflineAssistantService {
   static AssistantReply explainPlanRepair({
     required NetworkIntent? plan,
     required String target,
+    List<String> pendingQuestionIds = const [],
   }) {
     if (plan == null || plan.nodes.isEmpty) {
       return const AssistantReply(
@@ -1479,6 +1517,27 @@ class OfflineAssistantService {
     }
     final blocking = _blocking(plan, target);
     if (blocking.isEmpty) {
+      if (pendingQuestionIds.isNotEmpty) {
+        final questions = <ClarificationQuestion>[
+          for (final id in pendingQuestionIds)
+            ?ClarificationService.questionById(id),
+        ];
+        final prompts = questions.isEmpty
+            ? 'the pending design question(s)'
+            : questions.map((q) => '"${q.question}"').join(' ');
+        final quickReplies = <String>[
+          'Just build it with defaults',
+          for (final q in questions) ...q.quickReplies,
+        ].take(5).toList();
+        return AssistantReply(
+          'Nothing structural blocks this plan, but the Build card is waiting '
+          'for your answer to $prompts.\n\n'
+          'Reply with your choice (or say "just build it with defaults") to '
+          'unlock the Build button.',
+          quickReplies: quickReplies,
+          intent: 'clarify',
+        );
+      }
       return AssistantReply(
         'Nothing in this plan blocks the build. If an older build card is '
         'still disabled, it belongs to an earlier plan version; ask me to '
@@ -1630,12 +1689,15 @@ class OfflineAssistantService {
                 ? 'I didn\'t build or change this plan. It has '
                       '${plan.nodes.length} devices, above the '
                       '${ValidatorService.packetTracerMaxDevices}-device '
-                      'Packet Tracer build limit.'
+                      'Packet Tracer build limit (up to '
+                      '${ValidatorService.packetTracerOfflineMaxDevices} '
+                      'offline).'
                 : 'I left this plan unchanged: it has ${plan.nodes.length} '
                       'devices, above the '
                       '${ValidatorService.packetTracerMaxDevices}-device '
-                      'Packet Tracer build limit. Cable and IP repairs can\'t '
-                      'clear that.',
+                      'Packet Tracer build limit (up to '
+                      '${ValidatorService.packetTracerOfflineMaxDevices} '
+                      'offline). Cable and IP repairs can\'t clear that.',
           )
           ..writeln(
             'I won\'t guess which devices to remove or replace. Tell me the '
@@ -3124,9 +3186,11 @@ class OfflineAssistantService {
           plan.nodes.length > ValidatorService.packetTracerMaxDevices) {
         sb.writeln(
           'One size limit is in the way: this app can\'t build more than '
-          '${ValidatorService.packetTracerMaxDevices} devices in a single '
-          'Packet Tracer plan. Tell me which device counts and unsupported '
-          'models to keep - repeating "fix the plan" won\'t clear it.',
+          '${ValidatorService.packetTracerMaxDevices} devices in a live '
+          'Packet Tracer session (or '
+          '${ValidatorService.packetTracerOfflineMaxDevices} offline). Tell '
+          'me which device counts and unsupported models to keep - repeating '
+          '"fix the plan" won\'t clear it.',
         );
       } else {
         sb.writeln(
@@ -3468,13 +3532,17 @@ class OfflineAssistantService {
           RegExp(
             r'\b(?:error|warning|fix|edit|change|file|pkt|subnet|vlan|dhcp|ospf|config|gateway|ip)\b',
           ).hasMatch(t);
+      final baseChips = contextualCues
+          ? const ['Check the plan for errors', 'Show devices', 'Show IPs']
+          : _nextStepsFor(plan, help: true).take(3).toList();
       return AssistantReply(
         _join(opening, arabic ? _arabicMissing : _pick(_missingCoverage, seed)),
         // help: true - a gap answer must not advertise a build; the plan is
         // context for the question, not an offer.
-        quickReplies: contextualCues
-            ? const ['Check the plan for errors', 'Show devices', 'Show IPs']
-            : _nextStepsFor(plan, help: true),
+        quickReplies: [
+          ...baseChips,
+          if (baseChips.isNotEmpty) 'Not what I meant?',
+        ],
         intent: 'missing',
       );
     }
@@ -3492,7 +3560,10 @@ class OfflineAssistantService {
         opening,
         '${arabic ? '$_arabicLead\n\n' : ''}${b.toString().trimRight()}',
       ),
-      quickReplies: [for (final entry in near) entry.sample],
+      quickReplies: [
+        for (final entry in near.take(3)) entry.sample,
+        'Not what I meant?',
+      ],
       intent: 'missing',
     );
   }

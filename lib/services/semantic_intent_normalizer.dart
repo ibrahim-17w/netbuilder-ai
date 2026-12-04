@@ -92,6 +92,17 @@ class SemanticIntentNormalizer {
     'hw': 'how',
     'diff': 'difference',
     'pls': 'please',
+    'netwrk': 'network',
+    'remve': 'remove',
+    'renme': 'rename',
+    'delte': 'delete',
+    'confgr': 'configure',
+    'configr': 'configure',
+    'ruter': 'router',
+    'roter': 'router',
+    'swich': 'switch',
+    'servr': 'server',
+    'subnt': 'subnet',
   };
 
   /// Normalize casual typos and conversational shorthand while preserving
@@ -117,7 +128,8 @@ class SemanticIntentNormalizer {
         continue;
       }
       final low = token.toLowerCase();
-      out.add(_extraTokens[low] ?? token);
+      final mapped = _extraTokens[low] ?? _fuzzyCorrect(low);
+      out.add(mapped ?? token);
     }
     final joined = out.join(' ').replaceAll(RegExp(r'\s+'), ' ').trim();
     if (keepQuestionMark && hadQuestion && !joined.endsWith('?')) {
@@ -156,5 +168,224 @@ class SemanticIntentNormalizer {
       _ => match.group(1)!,
     };
     return '$canonicalBase$numPart$sub';
+  }
+
+  static const Set<String> _collisionStoplist = {
+    'could',
+    'would',
+    'should',
+    'about',
+    'world',
+    'first',
+    'other',
+    'their',
+    'there',
+    'where',
+    'which',
+    'start',
+    'point',
+    'short',
+    'right',
+    'ports',
+    'hosts',
+    'parts',
+    'share',
+    'clear',
+    'print',
+    'power',
+    'state',
+    'table',
+    'value',
+    'valid',
+    'check',
+    'click',
+    'class',
+    'close',
+    'group',
+    'grade',
+    'frame',
+    'front',
+    'stage',
+    'stack',
+    'store',
+    'scope',
+    'since',
+    'small',
+    'smart',
+    'sound',
+    'space',
+    'split',
+    'still',
+    'style',
+    'suite',
+    'super',
+    'water',
+    'watch',
+    'write',
+    'wrong',
+    'route',
+    'routes',
+    'switch',
+    'router',
+    'server',
+    'trust',
+    'local',
+    'quiet',
+    'quick',
+    'house',
+    'floor',
+    'after',
+    'below',
+    'above',
+    'these',
+    'those',
+    'never',
+    'using',
+    'being',
+  };
+
+  static const List<String> _fuzzyVocabulary = [
+    'address',
+    'addresses',
+    'authentication',
+    'bandwidth',
+    'bpduguard',
+    'broadcast',
+    'broadcasts',
+    'configure',
+    'configured',
+    'configures',
+    'configuration',
+    'connected',
+    'connection',
+    'connections',
+    'difference',
+    'differences',
+    'disconnect',
+    'disconnected',
+    'encapsulation',
+    'etherchannel',
+    'ethernet',
+    'fastethernet',
+    'firewall',
+    'firewalls',
+    'forwarding',
+    'gateway',
+    'gateways',
+    'gigabit',
+    'gigabitethernet',
+    'hostname',
+    'hostnames',
+    'interface',
+    'interfaces',
+    'loopback',
+    'loopbacks',
+    'management',
+    'mismatch',
+    'mismatches',
+    'neighbor',
+    'neighbors',
+    'network',
+    'networks',
+    'overload',
+    'password',
+    'passwords',
+    'portfast',
+    'portsecurity',
+    'reachability',
+    'routing',
+    'security',
+    'shutdown',
+    'snooping',
+    'spanning',
+    'switchport',
+    'switchports',
+    'troubleshoot',
+    'troubleshooting',
+    'unassigned',
+    'username',
+    'usernames',
+    'wildcard',
+    'wireless',
+    'workstation',
+    'workstations',
+  ];
+
+  static final Set<String> _vocabularySet = Set<String>.from(_fuzzyVocabulary);
+
+  /// Conservative Damerau-Levenshtein typo correction over core networking and
+  /// editing words only. Requires len >= 7, avoids collision words and exact
+  /// domain words, avoids collapsing English inflections, limits edit distance
+  /// by length, requires unique best match, and requires same initial character
+  /// for distance 2.
+  static String? _fuzzyCorrect(String low) {
+    if (low.length < 7) return null;
+    if (!RegExp(r'^[a-z]+$').hasMatch(low)) return null;
+    if (_vocabularySet.contains(low) || _collisionStoplist.contains(low)) {
+      return null;
+    }
+    final maxDist = low.length >= 8 ? 2 : 1;
+    String? best;
+    var bestDist = maxDist + 1;
+    var tied = false;
+
+    for (final candidate in _fuzzyVocabulary) {
+      if ((candidate.length - low.length).abs() > maxDist) continue;
+      if (low == '${candidate}s' ||
+          low == '${candidate}es' ||
+          low == '${candidate}d' ||
+          low == '${candidate}ed' ||
+          low == '${candidate}ing' ||
+          candidate == '${low}s' ||
+          candidate == '${low}es' ||
+          candidate == '${low}d' ||
+          candidate == '${low}ed') {
+        continue;
+      }
+      final d = _damerauLevenshtein(low, candidate, maxDist);
+      if (d > maxDist) continue;
+      if (d == 2 && low[0] != candidate[0]) continue;
+      if (d < bestDist) {
+        bestDist = d;
+        best = candidate;
+        tied = false;
+      } else if (d == bestDist) {
+        tied = true;
+      }
+    }
+    return (!tied && best != null) ? best : null;
+  }
+
+  static int _damerauLevenshtein(String a, String b, int maxDist) {
+    final n = a.length;
+    final m = b.length;
+    if ((n - m).abs() > maxDist) return maxDist + 1;
+    final d = List.generate(n + 1, (_) => List<int>.filled(m + 1, 0));
+    for (var i = 0; i <= n; i++) {
+      d[i][0] = i;
+    }
+    for (var j = 0; j <= m; j++) {
+      d[0][j] = j;
+    }
+    for (var i = 1; i <= n; i++) {
+      var rowMin = maxDist + 1;
+      for (var j = 1; j <= m; j++) {
+        final cost = a.codeUnitAt(i - 1) == b.codeUnitAt(j - 1) ? 0 : 1;
+        var v = d[i - 1][j] + 1;
+        if (d[i][j - 1] + 1 < v) v = d[i][j - 1] + 1;
+        if (d[i - 1][j - 1] + cost < v) v = d[i - 1][j - 1] + cost;
+        if (i > 1 &&
+            j > 1 &&
+            a.codeUnitAt(i - 1) == b.codeUnitAt(j - 2) &&
+            a.codeUnitAt(i - 2) == b.codeUnitAt(j - 1)) {
+          final trans = d[i - 2][j - 2] + 1;
+          if (trans < v) v = trans;
+        }
+        d[i][j] = v;
+        if (v < rowMin) rowMin = v;
+      }
+      if (rowMin > maxDist + 1) return maxDist + 1;
+    }
+    return d[n][m];
   }
 }
