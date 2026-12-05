@@ -10,12 +10,23 @@ import 'chat_capabilities.dart';
 import 'clarification_service.dart';
 import 'concept_knowledge.dart';
 import 'conversation_memory.dart';
+import 'diagnosis_case.dart';
+import 'diagnostic_playbooks.dart';
+import 'dialogue_followup.dart';
 import 'domain_vocabulary.dart';
 import 'english_networking_help.dart';
+import 'fault_report.dart';
 import 'human_language.dart';
+import 'knowledge_index.dart';
 import 'learned_answers_service.dart';
+import 'networking_catalog.dart';
+import 'networking_fact_book.dart';
 import 'networking_help_reader.dart';
 import 'networking_intellect.dart';
+import 'networking_language.dart';
+import 'networking_playbooks.dart';
+import 'networking_triage.dart';
+import 'network_tools.dart';
 import 'plan_device_explainer.dart';
 import 'offline_knowledge.dart';
 import 'plan_config_composer.dart';
@@ -109,6 +120,15 @@ class OfflineAssistantService {
 
   static final RegExp _whitespace = RegExp(r'\s+');
 
+  /// "I already did that", "same result", "still not working" - the turns
+  /// that ask to move a case forward rather than restart it.
+  static final RegExp _alreadyChecked = RegExp(
+    r"\b(?:already\s+(?:did|ran|tried|checked)|did\s+(?:that|this|it)|ran\s+"
+    r"(?:that|this|it)|tried\s+(?:that|this|it)|checked\s+(?:that|this|it)|"
+    r"same\s+result|still\s+(?:not|n't)\s+work(?:ing)?|still\s+red)\b",
+    caseSensitive: false,
+  );
+
   static AssistantReply reply({
     required String rawText,
     required String normalized,
@@ -152,6 +172,10 @@ class OfflineAssistantService {
     // "what firewall do we need for an office with guests?" advises at no
     // scale at all, and the plan it then builds carries zero hosts.
     int? briefScale,
+    // The read-only checks already performed in this troubleshooting case
+    // (see [DiagnosisCase]). "I already did that" then advances to the next
+    // check instead of repeating the ladder from the top.
+    DiagnosisCase? diagnosisCase,
     // The user's stored style ("Shorter answers" / "Less formal"), written
     // by the chat's per-message feedback menu and the Settings panel. The
     // model path reads these from its prompt; the offline path applies them
@@ -200,6 +224,10 @@ class OfflineAssistantService {
         if (looked >= 6) break;
       }
     }
+    // A misspelled protocol is put right before any reader sees the text.
+    // The correction only ever touches a whole word of letters that sits one
+    // edit from a single known term (see KnowledgeIndex.correctTypos).
+    t = KnowledgeIndex.correctTypos(t);
     // Deterministic variety: the same question gets the same words, but two
     // consecutive turns do not get the same opener.
     final seed = history.length;
@@ -349,8 +377,8 @@ class OfflineAssistantService {
                         'or ask a networking question.',
                     'Good day. This assistant runs entirely on this device - '
                         'no key, no cloud. State the network you want planned, '
-                        'or ask about a technology, and I will answer from my '
-                        'offline material.',
+                        'or ask about a technology, and I will answer from what '
+                        'I know on this device.',
                   ],
                 ),
         ),
@@ -440,6 +468,36 @@ class OfflineAssistantService {
         intent: 'ack',
       );
     }
+    // LEARNED ANSWER: this exact question was answered by the keyed model
+    // before and the answer passed the capture checks, so the same
+    // question asked offline gets the same answer - verbatim, with a
+    // provenance line. Exact-key only on purpose: the question the user
+    // actually asked gets the answer they were actually given, while
+    // paraphrases stay with the curated corpus, which is the better
+    // answer for wording it has never seen.
+    if (learnedAnswer != null && learnedAnswer.answer.trim().isNotEmpty) {
+      return AssistantReply(
+        _join(opening, learnedAnswer.answer),
+        quickReplies: _nextStepsFor(plan),
+        intent: 'learned',
+      );
+    }
+
+    // A FOLLOW-UP ABOUT THE ANSWER BEFORE IT: "why", "give me the commands",
+    // "and the timers?", "shorter", "still red". None of them names a topic,
+    // so read as a fresh message each one fell through to the plan prompt.
+    // The topic is the last thing that was answered, so the follow-up is
+    // rendered against that. Runs after the acknowledgements and the ping
+    // follow-ups, which already know what they continue.
+    if (!arabic && (activeFlow == null || activeFlow.isEmpty)) {
+      final resumed = _resumeLastAnswer(
+        originalText,
+        history: history,
+        plan: plan,
+        target: target,
+      );
+      if (resumed != null) return resumed;
+    }
     final englishFlowActive =
         !arabic && activeFlow != null && activeFlow.isNotEmpty;
     if (!englishFlowActive && (_isYes(t) || _isYesAr(t))) {
@@ -495,20 +553,6 @@ class OfflineAssistantService {
         flowState: turn.done ? const {} : turn.state,
       );
     }
-    // LEARNED ANSWER: this exact question was answered by the keyed model
-    // before and the answer passed the capture checks, so the same
-    // question asked offline gets the same answer - verbatim, with a
-    // provenance line. Exact-key only on purpose: the question the user
-    // actually asked gets the answer they were actually given, while
-    // paraphrases stay with the curated corpus, which is the better
-    // answer for wording it has never seen.
-    if (learnedAnswer != null && learnedAnswer.answer.trim().isNotEmpty) {
-      return AssistantReply(
-        _join(opening, learnedAnswer.answer),
-        quickReplies: _nextStepsFor(plan),
-        intent: 'learned',
-      );
-    }
     // CONCEPT KNOWLEDGE: the question is worded differently than anything
     // the exact replay holds, but the THING it asks about was learned
     // before. Answered from the saved concept with an honest confidence
@@ -540,6 +584,28 @@ class OfflineAssistantService {
         _join(opening, '$lead$body$provenance'),
         quickReplies: _nextStepsFor(plan),
         intent: 'learned',
+      );
+    }
+    // A CASE THAT ALREADY HAS EVIDENCE: "I already did that", "same result",
+    // "still not working". The evidence is the case file, not a guess, so the
+    // answer names what was already run and the one command that moves the
+    // case forward.
+    if (diagnosisCase != null &&
+        diagnosisCase.checks.isNotEmpty &&
+        _alreadyChecked.hasMatch('$rawText\n$t')) {
+      final checked = diagnosisCase.checkedCommands.toSet().toList();
+      final next = diagnosisCase.nextCommand;
+      final ran = checked.isEmpty
+          ? 'The checks so far are in context'
+          : 'You have already run ${checked.join(', ')}';
+      return AssistantReply(
+        next == null
+            ? '$ran. Paste the output you have, or tell me what changed '
+                  'since it last worked, and I will take the next step.'
+            : '$ran. The next read-only check is:\n\n- `$next`\n\nPaste its '
+                  'output and I will read it against the evidence.',
+        quickReplies: const ['Not what I meant?'],
+        intent: 'howto',
       );
     }
     // IDENTITY: "who are you", "what can you do", "how are you" - questions
@@ -648,6 +714,18 @@ class OfflineAssistantService {
         intent: 'howto',
       );
     }
+    // A PASTED SYSLOG LINE: the normalizer strips the "%" and the ":" that
+    // make a line a syslog line, so the raw text is read here. Without this,
+    // "%LINEPROTO-5-UPDOWN: ..." reached the retrieval index as ordinary
+    // words and came back as "closest to what you asked".
+    final syslog = arabic ? null : NetworkingTriage.syslog(originalText);
+    if (syslog != null) {
+      return AssistantReply(
+        _join(opening, syslog.text),
+        quickReplies: _nextStepsFor(plan, help: true),
+        intent: 'howto',
+      );
+    }
     final firstCheck = arabic
         ? null
         : EnglishNetworkingHelp.firstCheck(originalText);
@@ -735,6 +813,9 @@ class OfflineAssistantService {
     if (words.length <= 2 &&
         !hasDeviceWord &&
         concept == null &&
+        // "why" and "shorter" are short, and neither is an opener: they
+        // continue the answer before them and are answered below.
+        DialogueFollowup.read(originalText).isNone &&
         OfflineKnowledge.answerFor(t) == null) {
       return AssistantReply(
         _join(opening, _vagueAnswer(originalAsk, tone: tone, concise: concise)),
@@ -956,26 +1037,31 @@ class OfflineAssistantService {
           intent: 'howto',
         );
       }
-      // Anything else uncovered keeps the GUIDED near-miss below - the same
-      // answer with and without a plan, plus a pointer at the plan's own
-      // devices when one stands, because a lab on the table is ground the
-      // near-miss does not name by itself.
-      final gap = _missingReply(
-        t,
-        arabic: arabic,
-        opening: opening,
+      // Anything else uncovered is answered by [_uncovered]: the entry the
+      // question names, the method for a fault, or the nearest ground.
+      return _withLabLine(
+        _missingReply(
+          t,
+          rawText: rawText,
+          arabic: arabic,
+          opening: opening,
+          plan: plan,
+        ),
+        plan,
+      );
+    }
+    // A FAULT REPORT IS NEVER ANSWERED WITH THE LAB. "pc3 suddenly lost
+    // connection" with a plan on the table used to come back as the build
+    // answer: a statement is not question-shaped, so the standing plan took
+    // the turn. The report is answered, with a plan or without one.
+    if (!arabic && FaultReport.isReport('$rawText\n$t')) {
+      final resolved = _uncovered(
+        rawText: rawText,
+        t: t,
         plan: plan,
-        seed: seed,
+        opening: opening,
       );
-      if (plan == null || plan.nodes.isEmpty) return gap;
-      return AssistantReply(
-        '${gap.text}\n\nYour lab on the table: ${_labLine(plan)}. Name one of '
-        'its devices (for example ${plan.nodes.first.name}) and I\'ll '
-        'explain exactly what it does there.',
-        questions: gap.questions,
-        quickReplies: gap.quickReplies,
-        intent: gap.intent,
-      );
+      if (resolved != null) return resolved;
     }
     // NOT COVERED: a real question this material does not know. Say exactly
     // that - a guess dressed as fact is worse than an honest gap - but first
@@ -988,10 +1074,10 @@ class OfflineAssistantService {
     )) {
       final gap = _missingReply(
         t,
+        rawText: rawText,
         arabic: arabic,
         opening: opening,
         plan: plan,
-        seed: seed,
       );
       // The turn asked something AND described a lab: the gap answer is the
       // answer, but the lab it also wrote must not be dropped on the floor.
@@ -1024,9 +1110,9 @@ class OfflineAssistantService {
       if (mixed && wh) {
         final gap = _missingReply(
           t,
+          rawText: rawText,
           arabic: arabic,
           opening: opening,
-          seed: seed,
         );
         final chips = <String>[
           ...gap.quickReplies,
@@ -1066,6 +1152,22 @@ class OfflineAssistantService {
         ),
         intent: 'build',
       );
+    }
+    // Last stop for a message with networking in it that no reader matched:
+    // a question, a fault or a statement about the network gets the entry it
+    // names, the method, or the nearest ground - never the plan prompt. A
+    // message shaped like a brief is still a brief, and keeps asking for one.
+    final shaped = NetworkIntent.classifyBrief(originalText);
+    if (!arabic &&
+        !const {'build', 'change', 'addition'}.contains(shaped) &&
+        !_isChange(t)) {
+      final uncovered = _uncovered(
+        rawText: rawText,
+        t: t,
+        plan: plan,
+        opening: opening,
+      );
+      if (uncovered != null) return _withLabLine(uncovered, plan);
     }
     return AssistantReply(
       _join(
@@ -2202,9 +2304,9 @@ class OfflineAssistantService {
       case 'ai':
         return 'I\'m a local, rule-based assistant - no model, no cloud, no '
             'API key. That\'s why the same question always gets the same '
-            'answer, and why nothing you type ever leaves this device. It\'s '
-            'also why I say so plainly when something is not in my '
-            'offline material.';
+            'answer, and why nothing you type ever leaves this device. When '
+            'a question needs one more detail, I ask for it instead of '
+            'guessing.';
       case 'skills':
         return 'I can do a few concrete things, all on this device:\n\n'
             '- Plan a lab from plain words: "2 routers, 1 switch and 4 PCs '
@@ -2229,9 +2331,10 @@ class OfflineAssistantService {
             '- Desktop only: driving the real Packet Tracer window (open, '
             'place, cable, verify) needs Windows with Packet Tracer installed. '
             'That is live control, not file work.\n'
-            '- Needs an API key: open-ended questions my offline corpus does '
-            'not cover. Without one they get the honest "not in my offline '
-            'material" answer instead of a guess.\n'
+            '- Needs an API key: a question that needs a model\'s wider '
+            'reading. Without one I answer from what I have, ask for the one '
+            'detail that narrows it, or offer the closest topic - never a '
+            'guess.\n'
             '- Not implemented anywhere: reading a device screenshot or photo '
             '(the OCR step also runs only with the desktop engine), non-Cisco '
             'platforms, and anything outside networking.\n'
@@ -2459,6 +2562,9 @@ class OfflineAssistantService {
 
   static bool _isChange(String t) {
     if (t.isEmpty) return false;
+    // "After adding an ACL the network broke" reports a fault that followed a
+    // change; it is not an instruction to add one.
+    if (FaultReport.isReport(t)) return false;
     // "add 2 routers" is a build request, not a change to an existing plan.
     if (_deviceCount.hasMatch(t)) return false;
     // "how do I change the hostname?" asks HOW it is done; it is not an
@@ -2673,6 +2779,7 @@ class OfflineAssistantService {
       'routers',
       'nat',
       'acl',
+      'acls',
       'nd',
       'dr',
     ])
@@ -2783,14 +2890,19 @@ class OfflineAssistantService {
         !t.contains('snoop')) {
       return 'vlan';
     }
-    if ((t.contains('connect') ||
+    // A cable question that names a router ("which cable connects a router
+    // to a switch") is the cabling answer, not the two-router lesson.
+    if (!t.contains('cable') &&
+        (t.contains('connect') ||
             t.contains('link') ||
             t.contains('between')) &&
         (has('router') || has('routers'))) {
       return 'two_routers';
     }
     if (has('nat') || t.contains('internet')) return 'internet';
-    if (has('acl') || t.contains('access list')) return 'acl';
+    // "acls", plural, is the same entry: the exact-word test used to miss it,
+    // and "how do acls work" then had no route at all.
+    if (has('acl') || has('acls') || t.contains('access list')) return 'acl';
     // A subnet question carrying a real address/prefix is computed by the
     // offline knowledge table (network, broadcast, usable hosts); the
     // generic explainer only answers the "what is a subnet mask" style
@@ -3440,38 +3552,16 @@ class OfflineAssistantService {
       'أوامر الأجهزة إنجليزية، لذا سأشرح بالإنجليزية - واطلب توضيح أي خطوة '
       'وسأعيدها بالعربية.';
 
-  /// The honest answer when the offline material does not cover a question.
-  /// Two equivalent wordings, picked by the conversation seed like the rest
-  /// of the chat's variety.
-  static const _missingCoverage = [
-    'That\'s not in my offline material. Without a model I cover planning, '
-        'device configuration steps, verification commands, subnet math and '
-        'the common faults - try naming the device or protocol (for example '
-        '"how do OSPF areas work"), or add a model key in Settings for '
-        'open-ended questions.',
-    'I don\'t have that one offline. What I can answer here is planning, '
-        'config steps, verification commands, subnet math and the common '
-        'faults - name the device or protocol (say "how do OSPF areas work") '
-        'and I\'ll take it, or add a model key in Settings for anything '
-        'open-ended.',
-  ];
-
+  /// The Arabic reply when nothing near the question matches. It leads with
+  /// the next useful move, never with a statement about what the assistant
+  /// does or does not hold: the user asked for help, not a coverage report.
   static const _arabicMissing =
-      'هذا السؤال خارج ما لديّ دون اتصال. أُغطّي التخطيط وخطوات إعداد '
-      'الأجهزة وأوامر التحقق وحسابات الشبكات والأعطال الشائعة - جرّب تسمية '
-      'الجهاز أو البروتوكول (مثلاً "how do OSPF areas work")، أو أضف مفتاح '
-      'مزود في الإعدادات للأسئلة المفتوحة.';
+      'سآخذك إلى أقرب ما لديّ: سمِّ الجهاز أو البروتوكول أو العَرَض (مثلاً '
+      '"how do OSPF areas work") وسأتابع من هناك. وإذا كانت المشكلة أمامك '
+      'الآن، صف ما تراه وسأبدأ من أول فحص.';
 
-  /// The reply to a real question the offline material does not cover.
-  ///
-  /// A flat "not covered" line wastes the one thing this assistant HAS: a
-  /// wide, honest corpus one topic away. Before falling back to it, the
-  /// user's words are matched against [_topicCatalog] - the areas the
-  /// offline path genuinely answers - and the nearest topics are named,
-  /// with their sample questions offered as quick replies. Every sample is
-  /// a question the offline path really answers, so a tap is never a dead
-  /// end. With nothing near, the honest line stays: a wrong suggestion is
-  /// worse than none.
+  /// A question about the standing plan's own inventory - its devices, links
+  /// or addressing - answered from the plan itself.
   static String? _planInventoryAnswer(String t, NetworkIntent plan) {
     if (RegExp(
       r'\b(?:show|list|what|which)\s+(?:are\s+the\s+)?devices\b',
@@ -3548,26 +3638,25 @@ class OfflineAssistantService {
     return null;
   }
 
+  /// The reply to a real question the exact readers did not match.
+  ///
+  /// English is answered by [_uncovered]: the entry the question names, the
+  /// method for a fault, or the nearest ground - and never a line about what
+  /// the assistant does not cover. Arabic keeps the reply it had: the
+  /// question is matched against [_topicCatalog], the nearest topics are
+  /// named with their sample questions as quick replies, and with nothing
+  /// near the honest line stays. Every sample is a question the offline path
+  /// really answers, so a tap is never a dead end.
   static AssistantReply _missingReply(
     String t, {
+    required String rawText,
     required bool arabic,
     required String opening,
     NetworkIntent? plan,
-    int seed = 0,
   }) {
-    if (!arabic &&
-        (EnglishNetworkingHelp.hasNetworkingContext(t) ||
-            (plan != null &&
-                plan.nodes.isNotEmpty &&
-                NetworkingHelpReader.isFollowup(t)))) {
-      final question = NetworkingHelpReader.isFollowup(t)
-          ? 'Which part of this lab should the example focus on?'
-          : EnglishNetworkingHelp.clarification(t);
-      return AssistantReply(
-        _join(opening, question),
-        questions: [question],
-        intent: 'missing',
-      );
+    if (!arabic) {
+      return _uncovered(rawText: rawText, t: t, plan: plan, opening: opening) ??
+          AssistantReply(_join(opening, _vagueAnswer(t)), intent: 'missing');
     }
     final near = _nearTopics(t);
     if (near.isEmpty) {
@@ -3581,7 +3670,7 @@ class OfflineAssistantService {
           ? const ['Check the plan for errors', 'Show devices', 'Show IPs']
           : _nextStepsFor(plan, help: true).take(3).toList();
       return AssistantReply(
-        _join(opening, arabic ? _arabicMissing : _pick(_missingCoverage, seed)),
+        _join(opening, _arabicMissing),
         // help: true - a gap answer must not advertise a build; the plan is
         // context for the question, not an offer.
         quickReplies: [
@@ -3592,25 +3681,842 @@ class OfflineAssistantService {
       );
     }
     final b = StringBuffer()
-      ..writeln(
-        'That one\'s not in my offline material. Did you mean one of these '
-        'nearby topics?',
-      )
+      ..writeln('Here is the ground that fits best. Which one is closest?')
       ..writeln();
     for (final entry in near) {
       b.writeln('- ${entry.topic}');
     }
     return AssistantReply(
-      _join(
-        opening,
-        '${arabic ? '$_arabicLead\n\n' : ''}${b.toString().trimRight()}',
-      ),
+      _join(opening, '$_arabicLead\n\n${b.toString().trimRight()}'),
       quickReplies: [
         for (final entry in near.take(3)) entry.sample,
         'Not what I meant?',
       ],
       intent: 'missing',
     );
+  }
+
+  // --- uncovered asks, and the last answer continued -----------------------
+
+  /// The chips that continue any entry the retrieval index answered with.
+  /// Each one is a follow-up [DialogueFollowup] reads, so a tap continues the
+  /// answer instead of starting over.
+  static const List<String> _followUpChips = [
+    'Why?',
+    'Give me the commands',
+    'How do I verify it?',
+    'Simpler',
+    'More detail',
+  ];
+
+  /// Samples from [_topicCatalog], for a reply that has nothing nearer to
+  /// offer. Each is a question the offline path answers (enforced by test).
+  static const List<String> _catalogSamples = [
+    'How do I configure SSH on a switch',
+    'What is router-on-a-stick',
+    'Request timed out when pinging across routers',
+  ];
+
+  /// The reply for an English message with networking in it that none of the
+  /// exact readers matched. This is the end of the line for an uncovered
+  /// ask, and it is not a dead end:
+  ///
+  /// 1. a follow-up with nothing to continue is asked what it refers to;
+  /// 2. a fault gets the playbook that fits it, or the method for narrowing
+  ///    one that fits nothing yet ([NetworkingTriage.unmatched]);
+  /// 3. a question that names an entry gets that entry;
+  /// 4. otherwise the nearest entries are offered as chips beside a question
+  ///    that would narrow the ask.
+  ///
+  /// What it never says is that the question is outside some body of
+  /// material. The user asked for help, not for a coverage report. A message
+  /// with no networking in it at all gets the scope decline instead.
+  static AssistantReply? _uncovered({
+    required String rawText,
+    required String t,
+    required NetworkIntent? plan,
+    required String opening,
+  }) {
+    if (t.trim().isEmpty) return null;
+    final fault = FaultReport.isReport('$rawText\n$t');
+    final followUp = DialogueFollowup.read(rawText);
+    if (!followUp.isNone) {
+      // "hmm" or "and 2 switches" with nothing before them is an opener or
+      // a lab continuation, not a follow-up; the ordinary reply is right.
+      if ((followUp.kind == FollowUpKind.retry && followUp.bare) ||
+          DialogueFollowup.isCountedAspect(followUp)) {
+        return null;
+      }
+      // A follow-up gets here only when there was no answer to continue
+      // ([_resumeLastAnswer] runs first). Its own words get one chance
+      // before it is asked what it refers to: "what about the routers and
+      // switches?" is about routers and switches.
+      if (followUp.kind == FollowUpKind.aspect) {
+        final own = _ownAnswer(followUp.aspect, plan: plan);
+        if (own != null) return own;
+      }
+      // Nothing to continue is a question, never a refusal: the message is
+      // networking dialogue that lost its thread. With a lab on the table
+      // the lab is the most likely subject, so it is offered by name.
+      final hasLab = plan != null && plan.nodes.isNotEmpty;
+      final question = followUp.kind == FollowUpKind.retry
+          ? _retryQuestion
+          : hasLab
+          ? 'Which part of this lab should ${_followUpFocus(followUp.kind)} '
+                'focus on?'
+          : 'About which part? Name the device or the protocol and I\'ll '
+                'take it from there.';
+      return AssistantReply(
+        _join(opening, question),
+        questions: [question],
+        quickReplies: hasLab
+            ? [
+                for (final node in plan.nodes.take(4)) 'Explain ${node.name}',
+                'Not what I meant?',
+              ]
+            : const [
+                'What is OSPF?',
+                'How do I configure SSH on a switch',
+                'Not what I meant?',
+              ],
+        intent: 'missing',
+      );
+    }
+    final understood = NetworkingLanguage.understand(
+      KnowledgeIndex.correctTypos(CasualEnglish.canonical(t)),
+    );
+    // A lab brief with a question attached ("2 routers and 4 switches, where
+    // do I start?") is not a topic search: the goal is what is missing, and
+    // the nearest entries would be the devices the user has just counted.
+    if (_deviceCount.hasMatch(t) && !fault) {
+      final question = EnglishNetworkingHelp.clarification(t);
+      return AssistantReply(
+        _join(opening, question),
+        questions: [question],
+        quickReplies: [..._exampleReplies, 'Not what I meant?'],
+        intent: 'missing',
+      );
+    }
+    final named = KnowledgeIndex.named(understood, fault: fault);
+    if (named != null) {
+      return AssistantReply(
+        _join(opening, _renderHit(named, understood)),
+        quickReplies: [..._followUpChips, ..._nextStepsFor(plan, help: true)],
+        intent: 'howto',
+      );
+    }
+    if (fault) {
+      // Two or more playbooks each name part of the report, with a real
+      // symptom phrase and most of what was said: they are offered, because
+      // the user can tell which one is theirs at a glance.
+      final candidates =
+          KnowledgeIndex.search(
+                understood,
+                kind: KnowledgeKind.playbook,
+                limit: 4,
+              )
+              .where(
+                (hit) =>
+                    hit.named &&
+                    hit.score >= 6 &&
+                    hit.coverage >= 0.6 &&
+                    hit.phrase.length >= 8,
+              )
+              .toList();
+      if (candidates.length >= 2) {
+        final b = StringBuffer()..writeln('That reads like one of these:');
+        for (final hit in candidates) {
+          b.writeln('- **${hit.title}** - ${_oneLine(hit)}');
+        }
+        b
+          ..writeln()
+          ..writeln(
+            'Pick the closest one, or tell me the scope (one device, one '
+            'VLAN, or everything) and I\'ll narrow it:',
+          );
+        return AssistantReply(
+          _join(opening, b.toString().trimRight()),
+          quickReplies: [
+            for (final hit in candidates) KnowledgeIndex.sampleQuestion(hit),
+          ],
+          intent: 'howto',
+        );
+      }
+      return AssistantReply(
+        _join(opening, NetworkingTriage.unmatched(understood)),
+        quickReplies: _nextStepsFor(plan, help: true),
+        intent: 'howto',
+      );
+    }
+    // The nearest ground, from the corpus index and from the sample
+    // questions that are traced to real answers. Each line names the entry
+    // and says what it is about; each chip asks for it.
+    final hits = KnowledgeIndex.suggest(understood);
+    final entries = _nearTopics(t);
+    final offers = <String>[];
+    for (final sample in [
+      for (final hit in hits) KnowledgeIndex.sampleQuestion(hit),
+      for (final entry in entries) entry.sample,
+    ]) {
+      if (offers.length >= 4) break;
+      if (!offers.contains(sample)) offers.add(sample);
+    }
+    if (offers.isNotEmpty) {
+      // ANSWER FIRST: the nearest entry is not a coverage report, it is the
+      // best ground the question has. Lead with its one-line substance, then
+      // ask the ONE detail that decides which branch the user needs. The
+      // rest of the near entries stay as chips, not as a wall of text.
+      final b = StringBuffer();
+      if (hits.isNotEmpty) {
+        final lead = _oneLine(hits.first);
+        b.writeln('**${hits.first.title}**${lead.isEmpty ? '' : ' - $lead'}');
+        b.writeln();
+      }
+      final samples = [
+        for (final hit in hits.skip(hits.isEmpty ? 0 : 1))
+          '**${hit.title}** - ${_oneLine(hit)}',
+        for (final entry in entries.take(2))
+          '**${entry.topic}** - for example: "${entry.sample}"',
+      ];
+      if (samples.isNotEmpty) {
+        b.writeln(samples.take(3).join('\n'));
+        b.writeln();
+      }
+      b.writeln(
+        'Which part do you need - how it works, the configuration, or the '
+        'fault? Name the device, protocol or symptom and I\'ll go straight '
+        'to that part.',
+      );
+      return AssistantReply(
+        _join(opening, b.toString().trimRight()),
+        quickReplies: [...offers, 'Not what I meant?'],
+        intent: 'missing',
+      );
+    }
+    // Nothing near. A message with no networking in it at all is outside
+    // what this assistant does, and the scope decline is the honest answer.
+    // The test is whether an entry was NAMED: a shared ordinary word
+    // ("set up an email campaign") is not networking.
+    final nearest = KnowledgeIndex.search(understood, limit: 1).firstOrNull;
+    if (!ScopeGate.isNetworking(t) &&
+        (nearest == null || !nearest.named || nearest.score < 5)) {
+      return AssistantReply(
+        _join(
+          opening,
+          ScopeGate.declineFor(rawText.trim().isNotEmpty ? rawText : t),
+        ),
+        quickReplies: const [
+          'Plan a network for 10 employees on two floors',
+          'What is better, OSPF or static routing?',
+        ],
+        intent: 'offtopic',
+      );
+    }
+    // A networking message with no near entry is one answer away.
+    final question = EnglishNetworkingHelp.clarification(t);
+    return AssistantReply(
+      _join(opening, question),
+      questions: [question],
+      quickReplies: [..._catalogSamples, 'Not what I meant?'],
+      intent: 'missing',
+    );
+  }
+
+  /// What a follow-up is asking for, in a sentence: "the example", "the
+  /// commands", "the check".
+  static String _followUpFocus(FollowUpKind kind) => switch (kind) {
+    FollowUpKind.example => 'the example',
+    FollowUpKind.commands => 'the commands',
+    FollowUpKind.verify => 'the check',
+    FollowUpKind.why => 'the explanation',
+    FollowUpKind.aspect => 'that',
+    FollowUpKind.longer => 'the detail',
+    FollowUpKind.shorter || FollowUpKind.simpler => 'the shorter version',
+    FollowUpKind.retry || FollowUpKind.tone || FollowUpKind.none => 'that',
+  };
+
+  /// The gap answer followed by the standing lab, named device by device:
+  /// when the reply is still a question, the lab's own devices are ground
+  /// the reply does not name by itself.
+  static AssistantReply _withLabLine(AssistantReply gap, NetworkIntent? plan) {
+    if (plan == null || plan.nodes.isEmpty || gap.intent != 'missing') {
+      return gap;
+    }
+    return AssistantReply(
+      '${gap.text}\n\nYour lab on the table: ${_labLine(plan)}. Name one of '
+      'its devices (for example ${plan.nodes.first.name}) and I\'ll '
+      'explain exactly what it does there.',
+      questions: gap.questions,
+      quickReplies: gap.quickReplies,
+      intent: gap.intent,
+    );
+  }
+
+  /// True when [text] names a kind of device a lab is made of.
+  static final RegExp _deviceKind = RegExp(
+    r'\b(?:routers?|switches?|pcs?|servers?|firewalls?|access\s+points?)\b',
+  );
+
+  /// What the words of an aspect follow-up answer by themselves ("and
+  /// vlans?" is the VLAN answer), or null when they only mean something
+  /// together with the topic before them. When the words name a kind of
+  /// device and a lab stands, the answer also points at the lab's own ones.
+  static AssistantReply? _ownAnswer(String words, {NetworkIntent? plan}) {
+    final text = words.trim();
+    if (text.isEmpty) return null;
+    final answer = OfflineKnowledge.answerFor(text);
+    if (answer == null || answer.trim().isEmpty) return null;
+    final reply = AssistantReply(
+      answer.trim(),
+      quickReplies: [..._followUpChips, 'Not what I meant?'],
+      intent: 'howto',
+    );
+    if (plan == null || !_deviceKind.hasMatch(text.toLowerCase())) {
+      return reply;
+    }
+    return AssistantReply(
+      '${reply.text}\n\nYour lab on the table: ${_labLine(plan)}. Name one of '
+      'its devices (for example ${plan.nodes.first.name}) and I\'ll explain '
+      'exactly what it does there.',
+      quickReplies: [
+        for (final node in plan.nodes.take(4)) 'Explain ${node.name}',
+        'Not what I meant?',
+      ],
+      intent: 'howto',
+    );
+  }
+
+  /// "Still red" with nothing behind the last answer to continue.
+  static const String _retryQuestion =
+      'Then that did not clear it, and what you see now is the evidence. '
+      'Three things decide the next step:\n'
+      '1. What exactly is on screen or in the output - the colour, the '
+      'message, the line that looks wrong.\n'
+      '2. What changed since it last worked - a cable, a command, a restart, '
+      'a new device.\n'
+      '3. How wide it is - one device, one link, one VLAN, or everything.\n\n'
+      'Tell me those and I\'ll take it from there.';
+
+  static String _renderHit(KnowledgeHit hit, String question) {
+    final playbook = hit.playbook;
+    if (playbook != null) return NetworkingPlaybooks.render(playbook);
+    final fact = hit.fact;
+    if (fact != null) return fact.answer;
+    final tech = hit.topic;
+    if (tech == null) return '';
+    return NetworkingIntellect.renderTopic(question, tech);
+  }
+
+  /// One line about an entry, for the "closest to what you asked" list.
+  static String _oneLine(KnowledgeHit hit) {
+    final playbook = hit.playbook;
+    if (playbook != null) return _firstSentence(playbook.meaning);
+    final fact = hit.fact;
+    if (fact != null) return _firstSentence(fact.answer);
+    return hit.topic?.summary ?? '';
+  }
+
+  static String _firstSentence(String text) {
+    final trimmed = text.trim();
+    final stop = trimmed.indexOf('. ');
+    final cut = stop < 0 || stop > 170 ? trimmed.length : stop + 1;
+    return trimmed.substring(0, cut);
+  }
+
+  /// A follow-up turn, rendered against the topic of the answer before it.
+  ///
+  /// The topic is not stored anywhere; it is read back out of the
+  /// conversation, the same way the user would: the last thing that was
+  /// asked, resolved again by the same readers that answered it. That keeps
+  /// the assistant stateless - a reopened conversation continues exactly
+  /// where it stopped, with nothing new to persist.
+  ///
+  /// Returns null when the follow-up has nothing to continue (the last turn
+  /// was a greeting, a lab description or a question of the assistant's own),
+  /// so the turn is handled as an ordinary message.
+  static AssistantReply? _resumeLastAnswer(
+    String rawText, {
+    required List<ChatMessage> history,
+    required NetworkIntent? plan,
+    required String target,
+  }) {
+    final followUp = DialogueFollowup.read(rawText);
+    if (followUp.isNone) return null;
+    // "and 2 switches" continues a lab, not an answer: the planner owns it.
+    if (DialogueFollowup.isCountedAspect(followUp)) return null;
+    if (followUp.kind == FollowUpKind.tone) {
+      // The chat stores a typed tone preference the way its message menu
+      // does. This is only reached if it did not.
+      return const AssistantReply('Got it.', intent: 'ack');
+    }
+    // "And vlans?" is the VLAN answer; "and rstp?" the RSTP one. Words that
+    // answer by themselves are answered by themselves, whatever was said
+    // before - but only when they really do: "and the timers?" does not.
+    if (followUp.kind == FollowUpKind.aspect) {
+      final own = _ownAnswer(followUp.aspect, plan: plan);
+      if (own != null) return own;
+      // "What is <something>?" looks like a continuation and is a whole
+      // question. With no answer of its own it is handled as one, below.
+      if (followUp.standalone) return null;
+    }
+    final last = _lastAnsweredAsk(history, current: rawText);
+    if (last == null) {
+      // No earlier answer to continue, but a lab on the table: "the
+      // commands" are the lab's own. That answer was the plan dump. "Give me
+      // an example" stays what it was - a question about which part.
+      final wantsCommands = followUp.kind == FollowUpKind.commands;
+      return wantsCommands ? _planCommands(plan, target) : null;
+    }
+    final focus = _answerFocus(last.ask);
+    final tech = focus.tech;
+    final playbook = focus.playbook;
+    final String? body = switch (followUp.kind) {
+      FollowUpKind.shorter =>
+        tech != null
+            ? _shortVersion(tech)
+            : playbook != null
+            ? _shortPlaybook(playbook)
+            : _condense(last.answer),
+      FollowUpKind.simpler =>
+        tech != null
+            ? _plainVersion(tech)
+            : playbook != null
+            ? _shortPlaybook(playbook)
+            : _condense(last.answer),
+      FollowUpKind.longer =>
+        tech != null
+            ? NetworkingIntellect.renderAs(tech, 'what')
+            : playbook != null
+            ? NetworkingPlaybooks.render(playbook)
+            : null,
+      FollowUpKind.why =>
+        tech == null ? null : NetworkingIntellect.renderAs(tech, 'why'),
+      FollowUpKind.commands || FollowUpKind.example =>
+        tech == null ? null : NetworkingIntellect.renderAs(tech, 'how'),
+      FollowUpKind.verify =>
+        tech == null || tech.verify.isEmpty ? null : _verifyVersion(tech),
+      FollowUpKind.retry => _afterRetry(
+        last.ask,
+        tech: tech,
+        playbook: playbook,
+      ),
+      FollowUpKind.aspect =>
+        tech == null ? null : _aspectAnswer(followUp, tech),
+      FollowUpKind.tone || FollowUpKind.none => null,
+    };
+    if (body == null || body.trim().isEmpty) return null;
+    return AssistantReply(
+      body,
+      quickReplies: [
+        ..._resumeChips(followUp.kind, hasEntry: tech != null),
+        ..._nextStepsFor(plan, help: true),
+      ],
+      intent: 'howto',
+    );
+  }
+
+  /// "Give me the commands" with a lab on the table and no earlier answer to
+  /// continue: the commands are the lab's own, composed from its devices,
+  /// addressing and routing. Null when the plan carries nothing to compose.
+  static AssistantReply? _planCommands(NetworkIntent? plan, String target) {
+    if (plan == null || plan.nodes.isEmpty) return null;
+    final routing = plan.routing.toLowerCase();
+    final routingTopic = routing.contains('ospf')
+        ? 'ospf'
+        : routing.contains('eigrp')
+        ? 'eigrp'
+        : 'static';
+    final sections = <String>[];
+    for (final topic in [routingTopic, if (plan.vlans.length > 1) 'vlan']) {
+      final section = _groundedSection(topic, plan, target);
+      if (section != null && section.trim().isNotEmpty) sections.add(section);
+    }
+    final addressing = _addressingCommands(plan);
+    if (addressing != null) sections.add(addressing);
+    if (sections.isEmpty) return null;
+    return AssistantReply(
+      'The commands for the lab on the table (${_labLine(plan)}), built from '
+      'its own devices and addressing:\n\n'
+      '${sections.join('\n\n')}\n\n'
+      'For one device, name it ("explain R1"). To change the design, say '
+      'the change ("use OSPF").',
+      quickReplies: _nextStepsFor(plan, help: true),
+      intent: 'howto',
+    );
+  }
+
+  /// The plan's addressing as configuration: every router interface with its
+  /// `ip address` line, and every host with the address, mask and gateway
+  /// it is given. Nothing is invented - only interfaces the plan addressed
+  /// appear.
+  static String? _addressingCommands(NetworkIntent plan) {
+    if (plan.addressing.isEmpty) return null;
+    final kind = {
+      for (final node in plan.nodes)
+        node.name.toLowerCase(): node.type.toLowerCase(),
+    };
+    final routers = plan.addressing
+        .where((a) => kind[a.node.toLowerCase()] == 'router')
+        .toList();
+    final hosts = plan.addressing
+        .where(
+          (a) =>
+              kind[a.node.toLowerCase()] != 'router' &&
+              kind[a.node.toLowerCase()] != 'switch' &&
+              kind[a.node.toLowerCase()] != 'cloud',
+        )
+        .toList();
+    final b = StringBuffer();
+    if (routers.isNotEmpty) {
+      var current = '';
+      for (final a in routers.take(12)) {
+        if (a.node.toLowerCase() != current) {
+          current = a.node.toLowerCase();
+          b
+            ..writeln()
+            ..writeln(current.toUpperCase());
+        }
+        final slash = a.ipCidr.indexOf('/');
+        final ip = slash < 0 ? a.ipCidr : a.ipCidr.substring(0, slash);
+        final prefix = slash < 0
+            ? 24
+            : int.tryParse(a.ipCidr.substring(slash + 1)) ?? 24;
+        b
+          ..writeln('interface ${a.iface}')
+          ..writeln(' ip address $ip ${NetworkTools.prefixToMask(prefix)}')
+          ..writeln(' no shutdown');
+      }
+    }
+    if (hosts.isNotEmpty) {
+      b
+        ..writeln()
+        ..writeln('Hosts (Desktop > IP Configuration):');
+      for (final a in hosts.take(10)) {
+        final slash = a.ipCidr.indexOf('/');
+        final ip = slash < 0 ? a.ipCidr : a.ipCidr.substring(0, slash);
+        final prefix = slash < 0
+            ? 24
+            : int.tryParse(a.ipCidr.substring(slash + 1)) ?? 24;
+        final gateway = routers
+            .where((r) => NetworkTools.sameSubnet(r.ipCidr, a.ipCidr))
+            .firstOrNull;
+        final gatewayIp = gateway == null
+            ? ''
+            : ' gateway ${gateway.ipCidr.split('/').first}';
+        b.writeln(
+          '- ${a.node}: $ip ${NetworkTools.prefixToMask(prefix)}$gatewayIp',
+        );
+      }
+      if (hosts.length > 10) b.writeln('- ... and ${hosts.length - 10} more');
+    }
+    final text = b.toString().trim();
+    return text.isEmpty ? null : text;
+  }
+
+  /// The last exchange that answered a real question: the user's ask and the
+  /// answer that followed it. Acknowledgements, yes/no turns, earlier
+  /// follow-ups and build requests are not topics and are stepped over; so
+  /// is the turn being answered now ([current]), which the chat has already
+  /// appended.
+  static ({String ask, String answer})? _lastAnsweredAsk(
+    List<ChatMessage> history, {
+    required String current,
+  }) {
+    final now = current.trim().toLowerCase();
+    for (var i = history.length - 1; i >= 0; i--) {
+      final message = history[i];
+      if (!message.isUser) continue;
+      final text = message.text.trim().toLowerCase();
+      if (text.isEmpty || text == now) continue;
+      if (_isAck(text) || _isYes(text) || _isNo(text)) continue;
+      if (DialogueFollowup.isFollowUp(message.text)) continue;
+      if (NetworkingHelpReader.isFollowup(message.text)) continue;
+      // A lab request ("add a PC", "2 routers and a switch") changes the
+      // plan; it is not a topic a "why" or a "shorter" continues.
+      if (_isChange(text) ||
+          const {
+            'build',
+            'change',
+            'addition',
+          }.contains(NetworkIntent.classifyBrief(message.text))) {
+        continue;
+      }
+      for (var j = i + 1; j < history.length; j++) {
+        final reply = history[j];
+        if (reply.isUser) break;
+        if (reply.isError) continue;
+        return (ask: message.text, answer: reply.text);
+      }
+      return (ask: message.text, answer: '');
+    }
+    return null;
+  }
+
+  /// What an earlier question was about, read with the same readers that
+  /// answered it: the senior layer's own topic id first, then the concept
+  /// layer's key, then the retrieval index.
+  static ({NetworkTech? tech, DiagnosticPlaybook? playbook}) _answerFocus(
+    String ask,
+  ) {
+    final t = KnowledgeIndex.correctTypos(
+      NetworkingLanguage.understand(CasualEnglish.canonical(ask.toLowerCase())),
+    );
+    var id = NetworkingIntellect.answer(t)?.topic ?? '';
+    // A comparison names two entries; the first is the one to continue. A
+    // fact is not an entry to continue at all.
+    if (id.contains('-vs-')) id = id.split('-vs-').first;
+    if (id == 'fact') id = '';
+    final concept = id.isEmpty ? _concept(ask) : null;
+    if (concept != null) {
+      // The concept layer's own explainers have no catalog entry to
+      // continue, and no neighbour should be guessed in their place.
+      id = _conceptCatalogIds[concept] ?? '';
+      if (id.isEmpty) return (tech: null, playbook: null);
+    }
+    final direct = _corpusEntry(id);
+    if (direct.tech != null || direct.playbook != null) return direct;
+    final fault = FaultReport.isReport(ask);
+    final named = KnowledgeIndex.named(t, fault: fault);
+    if (named != null) {
+      return (tech: named.topic, playbook: named.playbook);
+    }
+    final near = KnowledgeIndex.search(t, limit: 1).firstOrNull;
+    if (near != null && near.score >= 6 && near.coverage >= 0.5) {
+      return (tech: near.topic, playbook: near.playbook);
+    }
+    return (tech: null, playbook: null);
+  }
+
+  /// The catalog entry behind each concept-layer key that has one.
+  static const Map<String, String> _conceptCatalogIds = {
+    'internet': 'nat',
+    'ospf_internals': 'ospf',
+    'wireless': 'wifi',
+    'stp': 'stp',
+    'etherchannel': 'lacp',
+    'qos': 'qos',
+    'tcp': 'tcp',
+    'mtu': 'mtu',
+    'eigrp': 'eigrp',
+    'bgp': 'bgp',
+  };
+
+  static ({NetworkTech? tech, DiagnosticPlaybook? playbook}) _corpusEntry(
+    String id,
+  ) {
+    if (id.isEmpty) return (tech: null, playbook: null);
+    return (
+      tech: networkCatalog.where((e) => e.id == id).firstOrNull,
+      playbook: NetworkingPlaybooks.byId(id),
+    );
+  }
+
+  static String _shortVersion(NetworkTech tech) {
+    final b = StringBuffer()..writeln('In short: ${tech.summary}');
+    if (tech.commands.trim().isNotEmpty) {
+      b
+        ..writeln()
+        ..writeln('On the box:')
+        ..write(_firstLines(tech.commands, 3));
+    }
+    b
+      ..writeln()
+      ..writeln()
+      ..write('Say "more detail" for the full version.');
+    return b.toString();
+  }
+
+  static String _plainVersion(NetworkTech tech) {
+    final b = StringBuffer()..writeln('In plain terms: ${tech.summary}');
+    b.writeln();
+    b.writeln('- Why it exists: ${tech.whenToUse}');
+    if (tech.pitfalls.isNotEmpty) {
+      b.writeln('- Where it bites: ${tech.pitfalls}');
+    }
+    if (tech.verify.isNotEmpty) {
+      b.writeln('- How you can see it working: ${tech.verify}');
+    }
+    return b.toString().trimRight();
+  }
+
+  static String _verifyVersion(NetworkTech tech) {
+    final b = StringBuffer()..writeln('Check it, read-only:');
+    b.writeln(tech.verify);
+    if (tech.pitfalls.isNotEmpty) {
+      b
+        ..writeln()
+        ..write(
+          'If the check shows nothing, this is what usually hides '
+          'behind it: ${tech.pitfalls}',
+        );
+    }
+    return b.toString().trimRight();
+  }
+
+  static String _shortPlaybook(DiagnosticPlaybook playbook) {
+    final b = StringBuffer()
+      ..writeln('${playbook.title}: ${_firstSentence(playbook.meaning)}')
+      ..writeln();
+    if (playbook.causes.isNotEmpty) b.writeln('- ${playbook.causes.first}');
+    if (playbook.checks.isNotEmpty) {
+      final check = playbook.checks.first;
+      b.writeln('- Check: `${check.command}` - ${check.proves}.');
+    }
+    return b.toString().trimRight();
+  }
+
+  /// "Still red": the last answer did not fix it. The checks that separate
+  /// the causes are the next rung, and the next playbook that fits the same
+  /// report is the one after that.
+  static String? _afterRetry(
+    String ask, {
+    required NetworkTech? tech,
+    required DiagnosticPlaybook? playbook,
+  }) {
+    if (playbook != null) {
+      final b = StringBuffer(
+        'So that did not clear it. Run these read-only checks and tell me '
+        'what the first odd-looking one shows:',
+      );
+      b.writeln();
+      b.writeln();
+      for (final check in playbook.checks.take(4)) {
+        b.writeln('- `${check.command}` - ${check.proves}.');
+      }
+      final understood = NetworkingLanguage.understand(
+        CasualEnglish.canonical(ask.trim().toLowerCase()),
+      );
+      final next = KnowledgeIndex.search(
+        understood,
+        limit: 4,
+        kind: KnowledgeKind.playbook,
+      ).where((hit) => hit.id != playbook.id && hit.score >= 6).firstOrNull;
+      if (next?.playbook != null) {
+        b
+          ..writeln()
+          ..writeln(
+            'If all of those look normal, **${next!.title}** is the next '
+            'thing that fits: ${_firstSentence(next.playbook!.meaning)}',
+          );
+      }
+      return b.toString().trimRight();
+    }
+    if (tech != null) {
+      final b = StringBuffer(
+        'Then the answer above was not the whole story. Check these, in '
+        'order:',
+      );
+      b.writeln();
+      if (tech.verify.isNotEmpty) b.writeln('- ${tech.verify}');
+      if (tech.pitfalls.isNotEmpty) {
+        b.writeln('- What usually hides behind it: ${tech.pitfalls}');
+      }
+      if (tech.commands.trim().isNotEmpty) {
+        b.writeln('- The exact configuration, in case a line is missing:');
+        b.write(_firstLines(tech.commands, 6));
+      }
+      b
+        ..writeln()
+        ..writeln()
+        ..write('Tell me what you see and I\'ll narrow it down.');
+      return b.toString().trimRight();
+    }
+    // Nothing behind the last answer to continue: the next step is what the
+    // user sees now, and asking for it beats repeating the first answer.
+    return _retryQuestion;
+  }
+
+  /// "And the timers?": the words added to the topic of the last answer. The
+  /// fact book is asked first, because a number or a short list is the whole
+  /// answer to "the timers" and the entry's full lesson is what the user
+  /// has just read; then the entry's own sentences about it; with neither,
+  /// the combined question goes through the ordinary readers.
+  static String? _aspectAnswer(FollowUp followUp, NetworkTech tech) {
+    final aspect = followUp.aspect;
+    // Words that answer by themselves are their own question ("and vlans?").
+    if (!followUp.combine && _answersAlone(aspect)) return null;
+    final names = [tech.name.toLowerCase(), ...tech.aliases]
+      ..sort((a, b) => b.length.compareTo(a.length));
+    // "Is it secure?" is answered by what the entry says about
+    // authentication and security, and by what is on by default.
+    final asked = aspect == 'secure'
+        ? const ['security', 'authentication', 'secure', 'default']
+        : [aspect];
+    for (final name in names) {
+      for (final word in asked) {
+        final fact = NetworkingFactBook.answer('$name $word');
+        if (fact != null) return fact;
+      }
+    }
+    final sentences = NetworkingIntellect.aspectSentences(tech, aspect);
+    if (sentences != null) return sentences;
+    final question = '${tech.name.toLowerCase()} $aspect';
+    return NetworkingIntellect.answer(question)?.text ??
+        OfflineKnowledge.answerFor(question) ??
+        NetworkingIntellect.renderAs(tech, 'what');
+  }
+
+  static bool _answersAlone(String aspect) =>
+      NetworkingIntellect.answer(aspect) != null ||
+      _concept(aspect) != null ||
+      OfflineKnowledge.answerFor(aspect) != null;
+
+  /// The same answer in less space: its first paragraph and up to three of
+  /// its points. For an answer that did not come from one corpus entry.
+  static String _condense(String text) {
+    final out = <String>[];
+    var points = 0;
+    for (final line in text.split('\n')) {
+      final trimmed = line.trim();
+      if (trimmed.isEmpty) {
+        if (points >= 3) break;
+        continue;
+      }
+      final point =
+          trimmed.startsWith('- ') ||
+          trimmed.startsWith('* ') ||
+          RegExp(r'^\d+[.)]').hasMatch(trimmed);
+      if (point) {
+        if (points >= 3) break;
+        points++;
+      }
+      out.add(trimmed);
+      if (out.join('\n').length > 520) break;
+    }
+    final body = out.join('\n').trimRight();
+    if (body.isEmpty) return '';
+    return '$body\n\nSay "more detail" for the full version.';
+  }
+
+  static String _firstLines(String text, int count) {
+    final lines = text.trimRight().split('\n');
+    return lines.take(count).join('\n');
+  }
+
+  /// The continuation chips offered after a follow-up was answered: every
+  /// kind but the one just used.
+  static List<String> _resumeChips(
+    FollowUpKind kind, {
+    required bool hasEntry,
+  }) {
+    if (!hasEntry) {
+      return kind == FollowUpKind.shorter || kind == FollowUpKind.simpler
+          ? const ['More detail']
+          : const [];
+    }
+    const repeats = {
+      FollowUpKind.why: 'Why?',
+      FollowUpKind.commands: 'Give me the commands',
+      FollowUpKind.example: 'Give me the commands',
+      FollowUpKind.verify: 'How do I verify it?',
+      FollowUpKind.shorter: 'Simpler',
+      FollowUpKind.simpler: 'Simpler',
+      FollowUpKind.longer: 'More detail',
+    };
+    return [
+      for (final chip in _followUpChips)
+        if (chip != repeats[kind]) chip,
+    ];
   }
 
   static AssistantReply? _englishPingReply(

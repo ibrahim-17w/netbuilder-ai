@@ -76,17 +76,22 @@ void main() {
     expect(reply.text, contains('ospf'));
   });
 
-  test('an uncovered ask with a plan points at the plan by name', () {
-    final reply = OfflineAssistantService.reply(
-      rawText: 'what about the routers and switches?',
-      normalized: 'what about the routers and switches?',
-      target: 'packet-tracer',
-      plan: plan,
-    );
-    // The honest near-miss, grounded: the plan's own devices are named as
-    // ground the user can point at.
-    expect(reply.intent, 'missing');
-    expect(reply.text, contains('Name one of its devices'));
-    expect(reply.text, contains(plan.nodes.first.name));
-  });
+  test(
+    'an ask about the plan\'s devices is answered and points at the plan',
+    () {
+      final reply = OfflineAssistantService.reply(
+        rawText: 'what about the routers and switches?',
+        normalized: 'what about the routers and switches?',
+        target: 'packet-tracer',
+        plan: plan,
+      );
+      // "Routers and switches" is a concept question with a real answer (the
+      // foundation entries), so it is no longer a near-miss. With a lab on the
+      // table the answer still names the plan's own devices, so the user can
+      // point at theirs.
+      expect(reply.intent, 'howto');
+      expect(reply.text, contains('Name one of its devices'));
+      expect(reply.text, contains(plan.nodes.first.name));
+    },
+  );
 }

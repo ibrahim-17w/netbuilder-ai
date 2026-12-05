@@ -894,6 +894,28 @@ class ConceptKnowledge {
 
   // --- capture -----------------------------------------------------------------
 
+  /// The curated concept a user-supplied topic names exactly, or null when
+  /// it is a free-form topic.
+  ///
+  /// A topic typed as "DHCP snooping" is the same thing as the curated
+  /// `dhcp-snooping` entry; storing it as a separate "dhcp snooping" row
+  /// would make the alias table miss knowledge it already organizes. Only an
+  /// exact curated name, label or alias is folded - "our company VPN" stays
+  /// a user topic rather than being silently merged into the general VPN
+  /// entry.
+  static String? canonicalName(String name) {
+    final n = name.trim().toLowerCase();
+    if (n.isEmpty) return null;
+    if (specs.containsKey(n)) return n;
+    for (final spec in specs.values) {
+      if (spec.label.toLowerCase() == n ||
+          spec.aliases.any((alias) => alias.toLowerCase() == n)) {
+        return spec.concept;
+      }
+    }
+    return null;
+  }
+
   /// The concept a learned question/answer pair belongs to, or null when
   /// the pair does not clearly name one.
   ///
@@ -1050,9 +1072,9 @@ class ConceptKnowledge {
     if (partial) {
       final names = [for (final m in retrieval.missing) m.label].join(' and ');
       b.write(
-        '\n\nWhat I cannot determine: I have no saved knowledge about '
-        '$names. I will not invent that part - enable your API provider '
-        'and ask again, and the answer can be saved alongside this.',
+        '\n\nFor $names, tell me one thing - what it connects to, or what you '
+        'are trying to do with it - and I\'ll take that part through with '
+        'you from there.',
       );
     }
     if (multi && !partial) {
@@ -1071,6 +1093,8 @@ class ConceptKnowledge {
     final source = row.source.isEmpty ? 'your AI provider' : row.source;
     final origin = row.origin == 'user'
         ? 'you taught me'
+        : row.origin == 'web'
+        ? 'found on $source'
         : 'learned from $source';
     final status = row.verified ? 'verified' : 'unverified';
     return 'From saved knowledge on this device - $origin · $status.';

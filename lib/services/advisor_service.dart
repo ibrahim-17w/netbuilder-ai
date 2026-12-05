@@ -62,6 +62,10 @@ class AdvisorService {
     }
     final kind = AdviceIntentReader.read(t);
     if (kind == AdviceKind.none) return null;
+    // A specification of a named model is a fact, not a purchase: "how many
+    // ports does a 2960 have" wants a number. "how many ports do I need" is
+    // sizing and stays the advisor's.
+    if (_modelSpec.hasMatch(t)) return null;
     final ctx = _AdvisorContext(
       t: t,
       plan: plan,
@@ -132,6 +136,13 @@ class AdvisorService {
         r'^(?:what|which|how|why|who|when|where|should|could|would|is|are|'
         r'do|does|can)\b',
       ).hasMatch(t);
+
+  /// A question about how a named model is built, as a fact: "how many ports
+  /// does a 2960 switch have", "what interfaces does a 2911 have".
+  static final RegExp _modelSpec = RegExp(
+    r'\b(?:ports?|interfaces?)\s+(?:does|do|did|has|have)\s+'
+    r'(?:a|an|the)\s',
+  );
 
   /// The phrasings that mean "tell me what YOU would do" even when no topic
   /// matched, so the design review is a real answer rather than a dead end.
@@ -257,17 +268,33 @@ class AdvisorService {
       answer: _routerVsSwitch,
     ),
     (
+      // A comparison between two devices is not a purchase. "Difference
+      // between a hub and a switch" used to land here and come back as
+      // "buy a managed switch"; it is now left for the comparison and the
+      // retrieval layers, which name both devices.
       match: (c) =>
-          c.words(const ['router', 'routers', 'gateway', 'modem']) ||
-          c.mentions('wifi router') ||
-          c.mentions('wireless router'),
+          c.kind != AdviceKind.comparison &&
+          (c.words(const ['router', 'routers', 'gateway', 'modem']) ||
+              c.mentions('wifi router') ||
+              c.mentions('wireless router')) &&
+          // ...and a cable question that names a router ("which cable
+          // connects a router to a switch") belongs to the cabling answer.
+          !c.words(const [
+            'cable',
+            'cables',
+            'cabling',
+            'copper',
+            'fiber',
+            'fibre',
+          ]),
       answer: _routerSelection,
     ),
     (
       // A cable question that names a switch ("what cable do I use between
       // two switches") belongs to the cabling knowledge answer, not to
-      // switch selection.
+      // switch selection. A comparison is not a purchase either.
       match: (c) =>
+          c.kind != AdviceKind.comparison &&
           c.words(const ['switch', 'switches']) &&
           !c.words(const [
             'cable',
@@ -400,6 +427,20 @@ class AdvisorService {
     (
       match: (c) =>
           c.kind != AdviceKind.review &&
+          // A how-to that merely happens in Packet Tracer ("which cable
+          // connects a router to a switch", "how do I open the CLI") is not
+          // a question about which device to place.
+          !c.mentionsAny(const [
+            'cable',
+            'connect',
+            'console',
+            'cli',
+            'command prompt',
+            'simulation',
+            'module',
+            'save',
+            'delete',
+          ]) &&
           (c.mentionsAny(const ['packet tracer', 'gns3']) ||
               c.words(const ['lab', 'labs']) ||
               c.mentionsAny(const [

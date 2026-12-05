@@ -114,6 +114,12 @@ class SessionState {
   /// [TroubleshootFlowEngine].
   Map<String, dynamic> flowState;
 
+  /// The read-only checks already performed in a troubleshooting case (see
+  /// [DiagnosisCase]), as JSON. Kept beside [flowState] rather than inside it
+  /// because a case is evidence, not a guided-flow step: a populated value
+  /// must never make the assistant treat the next turn as a flow answer.
+  String diagnosisCaseJson;
+
   /// The conversation's design brief (see [DesignBrief]), as JSON. This is
   /// what makes "what we've settled so far" survive a reopen: the brief card
   /// and the readiness gate read the same accumulated facts the user saw
@@ -203,6 +209,7 @@ class SessionState {
     List<Map<String, String>>? artifacts,
     this.intentJson = '',
     Map<String, dynamic>? flowState,
+    this.diagnosisCaseJson = '',
     this.briefJson = '',
     List<String>? pendingQuestionIds,
     List<PendingQuestionContext>? pendingQuestionContexts,
@@ -905,6 +912,7 @@ class SessionState {
           .map((context) => context.toJson())
           .toList(),
     if (flowState.isNotEmpty) 'flowState': flowState,
+    if (diagnosisCaseJson.isNotEmpty) 'diagnosisCaseJson': diagnosisCaseJson,
     if (capturePath.isNotEmpty) 'capturePath': capturePath,
     if (captureName.isNotEmpty) 'captureName': captureName,
     if (captureAnalysisJson.isNotEmpty)
@@ -970,6 +978,7 @@ class SessionState {
       flowState: j['flowState'] is Map
           ? Map<String, dynamic>.from(j['flowState'] as Map)
           : <String, dynamic>{},
+      diagnosisCaseJson: (j['diagnosisCaseJson'] ?? '').toString(),
       capturePath: (j['capturePath'] ?? '').toString(),
       captureName: (j['captureName'] ?? '').toString(),
       captureAnalysisJson: (j['captureAnalysisJson'] ?? '').toString(),

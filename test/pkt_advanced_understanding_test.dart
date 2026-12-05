@@ -630,7 +630,10 @@ void main() {
         normalized: 'how do i set up an email marketing campaign',
         target: 'packet-tracer',
       );
-      expect(nonNet.quickReplies, isEmpty);
+      // Not networking: the scope decline, never a gap answer and never a
+      // line about what the offline material covers.
+      expect(nonNet.intent, 'offtopic');
+      expect(nonNet.text.toLowerCase(), isNot(contains('offline material')));
     });
   });
 }

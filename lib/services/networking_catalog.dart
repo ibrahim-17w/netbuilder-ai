@@ -12,6 +12,7 @@
 library;
 
 part 'networking_catalog_field_topics.dart';
+part 'networking_catalog_foundation.dart';
 part 'networking_catalog_principal.dart';
 
 class NetworkTech {
@@ -49,6 +50,11 @@ class NetworkTech {
   /// Extra comparison dimensions (port, standard, range, unit...).
   final Map<String, String> facts;
 
+  /// A question that reaches this entry, shown as a chip when the entry is
+  /// offered as the nearest ground. Empty for the older entries, whose chips
+  /// are built from the name.
+  final String sample;
+
   const NetworkTech({
     required this.id,
     required this.name,
@@ -63,11 +69,17 @@ class NetworkTech {
     this.aspects = const [],
     this.conceptOwned = false,
     this.facts = const {},
+    this.sample = '',
   });
 }
 
-/// Entries are ordered only for readability; matching is by alias.
+/// Entries are ordered only for readability; matching is by alias. Ties in
+/// alias length go to the earlier entry, so the foundation entries come
+/// first: "ip sla" is the IP SLA feature, not one of PBR's aliases. Their
+/// other aliases are long phrases that never win against a technology's
+/// own name.
 const List<NetworkTech> networkCatalog = [
+  ..._foundationTopics,
   ..._fieldTopics,
   ..._principalTopics,
   NetworkTech(

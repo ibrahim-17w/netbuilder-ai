@@ -21,6 +21,7 @@
 /// `networking_playbooks.dart`.
 library;
 
+part 'diagnostic_playbooks_foundation.dart';
 part 'diagnostic_playbooks_principal.dart';
 
 class PlaybookCheck {
@@ -92,6 +93,7 @@ class DiagnosticPlaybook {
 
 /// Ordered for readability only; matching is by phrase length.
 const List<DiagnosticPlaybook> diagnosticPlaybooks = [
+  ..._foundationPlaybooks,
   ..._principalPlaybooks,
   DiagnosticPlaybook(
     id: 'bgp-active',
@@ -2152,6 +2154,16 @@ const List<DiagnosticPlaybook> diagnosticPlaybooks = [
       'fails to connect',
       'not associating',
       'authentication failed',
+      'password is not working',
+      'password not working',
+      'password is wrong',
+      'wrong password',
+      'passphrase is not working',
+      'keeps asking for the password',
+      'does not accept the password',
+      'doesnt accept the password',
+      'will not accept the password',
+      'wont accept the password',
       'no internet',
       'cant get on the wifi',
       'cannot get on the wifi',

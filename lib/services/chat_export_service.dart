@@ -333,8 +333,9 @@ class ChatExportService {
           '(conversations, turns, builds, attempts, changes, rules, learned '
           'answers, concepts, clarification answers and environment profile). '
           '"training" is one flat turn per entry for fine-tuning. '
-          '"openQuestions" are questions the offline material could not '
-          'answer. "buildJobs" records generated files and their status. '
+          '"openQuestions" are questions waiting in the learning queue and '
+          'not yet taught. "buildJobs" records generated files and their '
+          'status. '
           '"files" embeds attachments and generated files as base64, with '
           'SHA-256 checksums; "omitted" lists anything the size limits left '
           'out. Nothing here was uploaded by the app.',

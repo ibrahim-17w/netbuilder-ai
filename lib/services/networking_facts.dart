@@ -9,6 +9,7 @@
 /// `networking_facts.dart`.
 library;
 
+part 'networking_facts_foundation.dart';
 part 'networking_facts_principal.dart';
 
 class NetworkingFact {
@@ -29,16 +30,27 @@ class NetworkingFact {
 
   final String answer;
 
+  /// A short name for the fact, shown when it is offered as the nearest
+  /// ground to a question. Empty for the older entries, which are reached
+  /// through the exact readers and never offered.
+  final String title;
+
+  /// A question that reaches this fact, for a chip the user can tap.
+  final String sample;
+
   const NetworkingFact({
     required this.id,
     required this.requires,
     this.excludes = const [],
     this.priority = 0,
     required this.answer,
+    this.title = '',
+    this.sample = '',
   });
 }
 
 const List<NetworkingFact> networkingFacts = [
+  ..._foundationFacts,
   ..._principalFacts,
   NetworkingFact(
     id: 'dns-ttl',

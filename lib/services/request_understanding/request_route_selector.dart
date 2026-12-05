@@ -2,6 +2,8 @@ import '../../models/network_intent.dart';
 import '../casual_english.dart';
 import '../config_paste_reader.dart';
 import '../design_library.dart';
+import '../dialogue_followup.dart';
+import '../fault_report.dart';
 import '../file_edit_intent.dart';
 import '../lab_report.dart';
 import '../layout_intent.dart';
@@ -131,6 +133,17 @@ class RequestRouteSelector {
       turnId: 'route',
     ).isNotEmpty;
     if (hasRequestedAction) return false;
+    // A fault statement ("the link between the switches is down") and a
+    // follow-up ("and the timers?") are help as well. Read as a brief, the
+    // first was planned into a default lab it never described and the second
+    // was treated as a new design. A counted inventory keeps its existing
+    // routing: the classifier already reads "2 routers and 4 switches" as a
+    // brief, and a counted sentence that also asks something keeps the
+    // question.
+    if (!_deviceCount.hasMatch(text) &&
+        (FaultReport.isReport(text) || DialogueFollowup.isFollowUp(text))) {
+      return true;
+    }
     return NetworkingHelpReader.matches(text) ||
         const {
           'howto',
@@ -140,6 +153,13 @@ class RequestRouteSelector {
           'empty',
         }.contains(NetworkIntent.classifyBrief(CasualEnglish.normalize(text)));
   }
+
+  /// A counted inventory ("2 routers and 4 switches"): a lab brief, whatever
+  /// else the sentence says.
+  static final RegExp _deviceCount = RegExp(
+    r'\b\d{1,3}\s*(?:routers?|switches|switch|pcs?|servers?|laptops?|'
+    r'printers?|phones?|firewalls?|tablets?|access\s+points?|aps?)\b',
+  );
 
   static RequestRouteSelection select({
     required String text,

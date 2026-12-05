@@ -87,7 +87,10 @@ void main() {
   const lab = <String>[
     'which router should i use for this lab?',
     'which switch should i get for a packet tracer lab?',
-    'what is the difference between a router and a switch?',
+    // "What is the difference between a router and a switch?" moved out of
+    // this battery on purpose: it is a concept question, answered by the
+    // foundation entries, not a recommendation about what to place.
+    'router or switch for this lab: which do i need?',
     'should i use a 2960 or a 3560 for inter-vlan routing in the lab?',
     'which model should i use for an ospf lab in packet tracer?',
     'which is better, a 2911 or a 4331 for the lab?',

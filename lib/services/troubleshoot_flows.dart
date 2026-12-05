@@ -319,8 +319,215 @@ class TroubleshootFlowEngine {
         return o.value;
       }
     }
-    return null;
+    // FREE TEXT: "it says destination host unreachable", "the lights are
+    // green", "both down", "crcs are climbing" - how people answer the
+    // question when they type instead of tapping. Only answers THIS step
+    // offers are considered, and the longest phrase wins, so "no reply"
+    // beats the bare "no" of a different option.
+    String? best;
+    var bestLength = 0;
+    for (final o in options) {
+      for (final phrase in _synonyms[o.value] ?? const <String>[]) {
+        if (phrase.length <= bestLength) continue;
+        if (!RegExp(
+          '(?:^|[^a-z0-9])${RegExp.escape(phrase)}(?:[^a-z0-9]|\$)',
+        ).hasMatch(text)) {
+          continue;
+        }
+        best = o.value;
+        bestLength = phrase.length;
+      }
+    }
+    return best;
   }
+
+  /// The words people type for each option value, across the flows. A value
+  /// that means "it works" in one flow means the same in the next, so the
+  /// table is keyed by value; whether an answer is offered at all is
+  /// decided by the step's own options.
+  static const Map<String, List<String>> _synonyms = {
+    'upup': [
+      'up and up',
+      'up up',
+      'both up',
+      'all up',
+      'both interfaces up',
+      'green',
+      'lights are green',
+      'looks good',
+      'healthy',
+      'fine',
+    ],
+    'updown': [
+      'up and down',
+      'up down',
+      'up/down',
+      'line protocol down',
+      'link up but protocol',
+    ],
+    'downdown': [
+      'down and down',
+      'down down',
+      'both down',
+      'no link',
+      'no link light',
+      'link is dead',
+      'dead',
+      'nothing',
+    ],
+    'admindown': [
+      'administratively down',
+      'admin down',
+      'shutdown',
+      'shut down',
+      'disabled',
+      'manually shut',
+      'someone shut it',
+    ],
+    'apipa': [
+      '169.254',
+      'apipa',
+      'automatic private',
+      'self assigned',
+      'self-assigned',
+      'no address',
+      'no ip',
+      'dhcp failed',
+      'dhcp never answered',
+      'dhcp did not answer',
+    ],
+    'realip': [
+      'real address',
+      'real ip',
+      'has an address',
+      'got an address',
+      'has an ip',
+      'got an ip',
+      'dhcp works',
+      'in its lan',
+    ],
+    'yes': [
+      'it replies',
+      'replies',
+      'responds',
+      'it works',
+      'works',
+      'working',
+      'succeeds',
+      'success',
+      'pings',
+      'it pings',
+      'can ping it',
+      'reachable',
+    ],
+    'no': [
+      'it fails',
+      'fails',
+      'failed',
+      'does not',
+      'doesnt',
+      'no reply',
+      'nothing back',
+      'cannot',
+    ],
+    'timeout': [
+      'request timed out',
+      'timed out',
+      'times out',
+      'timeout',
+      'no reply',
+      'nothing comes back',
+      'no response',
+      'silent',
+    ],
+    'timedout': [
+      'request timed out',
+      'timed out',
+      'times out',
+      'timeout',
+      'no reply',
+      'nothing comes back',
+      'no response',
+    ],
+    'unreachable': [
+      'destination host unreachable',
+      'host unreachable',
+      'destination unreachable',
+      'unreachable',
+      'no route',
+      'gateway says',
+      'reply from the gateway',
+    ],
+    'replies': [
+      'it replies',
+      'replies',
+      'ping succeeds',
+      'it works',
+      'works',
+      'success',
+      'both directions',
+    ],
+    'entries': [
+      'shows translations',
+      'has translations',
+      'translations',
+      'nat works',
+      'translating',
+    ],
+    'empty': ['no translations', 'nothing', 'blank', 'none', 'empty list'],
+    'wired': ['wired', 'cable', 'ethernet', 'lan cable', 'rj45'],
+    'wifi': ['wifi', 'wi-fi', 'wireless', 'wlan'],
+    'errors': [
+      'errors climbing',
+      'error counters',
+      'input errors',
+      'crcs',
+      'crc',
+      'climbing',
+      'errors are climbing',
+      'dropping counters',
+    ],
+    'clean': [
+      'counters clean',
+      'no errors',
+      'zero errors',
+      '0 errors',
+      'nothing climbing',
+      'counters are clean',
+      'flat counters',
+    ],
+    'load': [
+      'under load',
+      'file copy',
+      'during transfers',
+      'large files',
+      'when busy',
+      'heavy use',
+    ],
+    'idle': [
+      'at random',
+      'random',
+      'idle',
+      'nothing happening',
+      'just sitting',
+      'not doing anything',
+    ],
+    'joins': [
+      'another device',
+      'new device',
+      'joins',
+      'someone connects',
+      'when a device',
+      'new phone',
+    ],
+    'tcn': [
+      'topology changes',
+      'topology change',
+      'tcn',
+      'stp changes',
+      'spanning tree changes',
+    ],
+  };
 }
 
 // --- the flow definitions --------------------------------------------------
@@ -553,6 +760,31 @@ final Map<String, _Flow> _flows = {
         FlowOption('up/down', 'updown'),
         FlowOption('down/down', 'downdown'),
         FlowOption('administratively down', 'admindown'),
+        FlowOption('I cannot see it yet', 'unknown'),
+      ],
+      next: {
+        'upup': 's2',
+        'updown': 'fix_updown',
+        'downdown': 'fix_downdown',
+        'admindown': 'fix_admindown',
+        'unknown': 's1help',
+      },
+    ),
+    // The answer nobody should be punished for: the user cannot read the port
+    // state yet. The two columns are named and the same ladder continues - a
+    // flow that re-asks the same question unchanged is a dead end wearing a
+    // question mark.
+    's1help': _Step(
+      's1help',
+      'On the switch run `show ip interface brief`. The last two columns '
+          'are Status and Protocol, and every row reads like "up  up", '
+          '"up  down", "down  down" or "administratively down  down". '
+          'Which row matches the PC\'s port?',
+      const [
+        FlowOption('up  up', 'upup'),
+        FlowOption('up  down', 'updown'),
+        FlowOption('down  down', 'downdown'),
+        FlowOption('administratively down  down', 'admindown'),
       ],
       next: {
         'upup': 's2',

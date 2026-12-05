@@ -1,4 +1,6 @@
 import 'casual_english.dart';
+import 'fault_report.dart';
+import 'knowledge_index.dart';
 import 'network_math.dart';
 import 'network_tools.dart';
 import 'networking_language.dart';
@@ -8,6 +10,7 @@ import 'networking_consultant.dart';
 import 'networking_design.dart';
 import 'networking_fact_book.dart';
 import 'networking_playbooks.dart';
+import 'phrase_match.dart';
 import 'networking_triage.dart';
 
 /// One answer from [NetworkingIntellect], with enough provenance for the chat
@@ -59,7 +62,9 @@ class NetworkingIntellect {
     // indexed by the technical phrasing, so this is what makes the corpus
     // reachable from ordinary English - and it is a deterministic table, not
     // a model guess.
-    final t = NetworkingLanguage.understand(canon);
+    // A misspelled protocol ("cdir", "osfp") is put right before any reader
+    // sees it. The correction is deliberately narrow: see KnowledgeIndex.
+    final t = KnowledgeIndex.correctTypos(NetworkingLanguage.understand(canon));
     if (t.isEmpty) return null;
     // Fault and reference matching reads all three forms. Canonicalisation
     // helpfully rewrites phrases like "link down" and "broadcast storm" into
@@ -138,10 +143,20 @@ class NetworkingIntellect {
       // The playbook is the ladder; the triage notes are what the user's own
       // wording already proves - one host, everyone, wireless only, since the
       // change. They are appended, never allowed to replace the ladder.
-      final notes = NetworkingTriage.annotate(evidence, playbook);
+      var notes = NetworkingTriage.annotate(evidence, playbook);
+      // "...and now nothing works": a fault that appears right after a
+      // change is that change until something proves otherwise, so a named
+      // change is said first and the ladder for the symptom follows it.
+      final change = NetworkingTriage.change(evidence);
+      final lead = FaultReport.afterChange(evidence) && change != null
+          ? '${change.text}\n\n'
+          : '';
+      if (lead.isNotEmpty && notes.toLowerCase().contains('change')) {
+        notes = '';
+      }
       return IntellectAnswer(
-        notes.isEmpty ? rendered : '$rendered\n\n$notes',
-        topic: playbook.id,
+        notes.isEmpty ? '$lead$rendered' : '$lead$rendered\n\n$notes',
+        topic: change?.topic ?? playbook.id,
       );
     }
 
@@ -179,6 +194,16 @@ class NetworkingIntellect {
     final design = NetworkingDesign.answer(evidence);
     if (design != null) {
       return IntellectAnswer(design.text, topic: design.topic);
+    }
+
+    // A plain question about a device itself - "what are routers", "hub vs
+    // switch" - is answered from the foundation entries before any gate
+    // built for technology questions can refuse it. It names its entry by
+    // the shape of the question (see DevicePrimer), so it only fires when
+    // the devices are all the question is about.
+    final primer = DevicePrimer.resolve(t);
+    if (primer != null) {
+      return IntellectAnswer(_render(t, primer), topic: primer.id);
     }
 
     // A selection question ("what VPN should I use for two offices") must not
@@ -244,6 +269,14 @@ class NetworkingIntellect {
     // still a fact question and "2 routers and 4 switches" is still a brief.
     if (_deviceCount.hasMatch(t)) return null;
 
+    // The same fact book, for a reference ask with no teaching word in it:
+    // "ospf timers", "stp port roles", "bgp weight". These name an entry and
+    // one more thing, and the number or the short list is the whole answer -
+    // where the entry's full lesson would be the same text the user has
+    // just read. A how-to keeps its commands and a fault keeps its ladder.
+    final reference = _referenceAsk(t);
+    if (reference != null) return IntellectAnswer(reference, topic: 'fact');
+
     if (topic == null) return null;
     // Some topics already have a concept answer that is pinned by tests and
     // shown by the concept layer. Those only answer a named aspect here -
@@ -255,6 +288,61 @@ class NetworkingIntellect {
     }
     return IntellectAnswer(_render(t, topic), topic: topic.id);
   }
+
+  /// The definition of a technology the question names and nothing else.
+  ///
+  /// [answer] steps aside for an entry marked `conceptOwned`: the concept
+  /// layer owns the plain "what is X" question and this layer only answers a
+  /// named aspect. That split has a hole - the concept layer has no answer
+  /// for several of those entries (OSPF, Wi-Fi, FHRP), so "what is OSPF" had
+  /// no route at all to the OSPF entry's own summary. This is that route. It
+  /// answers only where [answer] already refused, and with the same gates
+  /// that keep build briefs and purchases out.
+  static IntellectAnswer? definition(String rawText) {
+    final raw = rawText.trim().toLowerCase();
+    final canon = CasualEnglish.canonical(raw);
+    final t = KnowledgeIndex.correctTypos(NetworkingLanguage.understand(canon));
+    if (t.isEmpty) return null;
+    final topic = _bestTopic(t);
+    if (topic == null || !topic.conceptOwned) return null;
+    // Where the concept layer does have its own explainer, it keeps the
+    // question: its answer is the one tests pin and users have seen.
+    if (_explainedByConceptLayer.contains(topic.id)) return null;
+    if (_mentionsAspect(t, topic)) return null;
+    if (_deviceCount.hasMatch(t)) return null;
+    // Only a question that asks to be taught. A complaint ("ospf is broken")
+    // is a diagnosis, and "ospf" typed as a change to a plan is not a
+    // definition.
+    if (!_teachAsk.hasMatch(t) && !_questionShaped(t)) return null;
+    // "Why can't PC1 ping the internet" is a fault with a device in it, not
+    // the ICMP lesson.
+    if (_howOrFaultShape.hasMatch(t)) return null;
+    if (_adviceAsk.hasMatch(t) && !_judgementAsk.hasMatch(t)) return null;
+    if (_buildAsk.hasMatch(t) && !_questionShaped(t)) return null;
+    return IntellectAnswer(_render(t, topic), topic: topic.id);
+  }
+
+  /// One catalog entry rendered for [question], for a caller that has
+  /// already chosen the entry (the retrieval index names one; the concept
+  /// layer hands one over).
+  static String renderTopic(String question, NetworkTech tech) =>
+      _render(question, tech);
+
+  /// The concept-owned topics the concept layer answers by itself (through
+  /// `_concept` / `_conceptAnswer` in `OfflineAssistantService`). Keep the two
+  /// in step: a topic here must never fall through to [definition], and a
+  /// concept-owned topic missing here is exactly what [definition] is for.
+  static const Set<String> _explainedByConceptLayer = {
+    'bgp',
+    'eigrp',
+    'qos',
+    'stp',
+    'tcp',
+    'mtu',
+    'nat',
+    'dhcp',
+    'dns',
+  };
 
   // --- gates ---------------------------------------------------------------
 
@@ -1201,12 +1289,24 @@ class NetworkingIntellect {
   // --- single topic --------------------------------------------------------
 
   static NetworkTech? _bestTopic(String t) {
+    final exact = _longestAliasTopic(t, _hasPhrase);
+    // Nothing named outright: the same aliases read with a plural and a
+    // tense, so "how do acls work" and "what are routers" still find their
+    // entry. Second on purpose - an exact name always wins, and a loose one
+    // is consulted only when there is none.
+    return exact ?? _longestAliasTopic(t, PhraseMatch.has);
+  }
+
+  static NetworkTech? _longestAliasTopic(
+    String t,
+    bool Function(String, String) present,
+  ) {
     NetworkTech? best;
     var bestLength = 0;
     for (final tech in networkCatalog) {
       for (final alias in [tech.name.toLowerCase(), ...tech.aliases]) {
         if (alias.length <= bestLength) continue;
-        if (_hasPhrase(t, alias)) {
+        if (present(t, alias)) {
           best = tech;
           bestLength = alias.length;
         }
@@ -1218,13 +1318,111 @@ class NetworkingIntellect {
   static bool _mentionsAspect(String t, NetworkTech tech) =>
       tech.aspects.any((aspect) => _hasPhrase(t, aspect));
 
+  /// The fact book's answer to a short reference ask, or null.
+  static String? _referenceAsk(String t) {
+    if (t.length > 120) return null;
+    if (_howOrFaultShape.hasMatch(t)) return null;
+    return NetworkingFactBook.answer(t);
+  }
+
+  /// A configuration ask or a fault: "how do I set the OSPF cost" is a
+  /// configuration, and the entry's commands are the answer; "ospf neighbors
+  /// keep dropping" is a fault, with its own ladder. Neither is a reference
+  /// question, and neither is a definition.
+  static final RegExp _howOrFaultShape = RegExp(
+    r'\b(?:how\s+(?:do|to|can|should|would)|configure|commands?|syntax|'
+    r'set\s*up|implement|troubleshoot\w*|not\s+working|fails?|failing|'
+    r'failure|broken|debug|diagnose|issue|problem|stuck|down|cannot|'
+    r'can\x27t|keeps?|drops?|flapping|err-?disabled?|unreachable|no\s+link|'
+    r'times?\s*out|timed\s*out)\b',
+  );
+
   static bool _hasPhrase(String t, String phrase) {
     final escaped = RegExp.escape(phrase);
     return RegExp('(?:^|[^a-z0-9])$escaped(?:[^a-z0-9]|\$)').hasMatch(t);
   }
 
-  static String _render(String t, NetworkTech tech) {
-    final shape = _shape(t);
+  static String _render(String t, NetworkTech tech) =>
+      _renderShape(_shape(t), tech);
+
+  /// One entry rendered for a shape the caller already knows: a follow-up
+  /// turn ("why", "give me the commands") chooses the shape, not the words.
+  static String renderAs(NetworkTech tech, String shape) =>
+      _renderShape(shape, tech);
+
+  static final RegExp _sentenceEnd = RegExp(r'(?<=[.;])\s+');
+  static final RegExp _aspectWord = RegExp(r'[a-z]{3,}');
+  static const Set<String> _aspectStop = {
+    'the',
+    'and',
+    'for',
+    'with',
+    'about',
+    'that',
+    'this',
+    'are',
+    'its',
+    'what',
+    'how',
+    'why',
+    'does',
+    'mean',
+  };
+
+  /// The sentences of [tech] that speak about [aspect], for a follow-up that
+  /// asks about one part of an entry ("and the timers?") when no fact holds
+  /// the answer. Null when the entry says nothing about it - the entry is
+  /// then not repeated with a different heading.
+  static String? aspectSentences(NetworkTech tech, String aspect) {
+    final stems = <String>[];
+    for (final match in _aspectWord.allMatches(aspect.toLowerCase())) {
+      final word = match[0]!;
+      if (_aspectStop.contains(word)) continue;
+      var stem = word;
+      if (stem.endsWith('ies')) {
+        stem = '${stem.substring(0, stem.length - 3)}y';
+      } else if (stem.endsWith('es') && stem.length > 4) {
+        stem = stem.substring(0, stem.length - 2);
+      } else if (stem.endsWith('s') && !stem.endsWith('ss')) {
+        stem = stem.substring(0, stem.length - 1);
+      }
+      if (!_aspectStop.contains(stem)) stems.add(stem);
+    }
+    if (stems.isEmpty) return null;
+    final patterns = [
+      for (final stem in stems) RegExp('(?:^|[^a-z])${RegExp.escape(stem)}'),
+    ];
+    final text = [
+      tech.summary,
+      tech.mechanism,
+      tech.whenToUse,
+      tech.tradeoffs,
+      tech.pitfalls,
+      tech.verify,
+      ...tech.facts.values,
+    ].join(' ');
+    var best = 0;
+    final scored = <(String, int)>[];
+    for (final sentence in text.split(_sentenceEnd)) {
+      final trimmed = sentence.trim();
+      if (trimmed.isEmpty) continue;
+      var hits = 0;
+      for (final pattern in patterns) {
+        if (pattern.hasMatch(trimmed.toLowerCase())) hits++;
+      }
+      if (hits == 0) continue;
+      if (hits > best) best = hits;
+      scored.add((trimmed, hits));
+    }
+    if (best == 0) return null;
+    final chosen = scored.where((s) => s.$2 == best).take(2).toList();
+    var out = chosen.map((s) => s.$1).join(' ');
+    if (out.length > 700) out = '${out.substring(0, 700)}...';
+    final label = aspect.trim();
+    return '${label[0].toUpperCase()}${label.substring(1)}: $out';
+  }
+
+  static String _renderShape(String shape, NetworkTech tech) {
     final b = StringBuffer();
 
     if (shape == 'how') {

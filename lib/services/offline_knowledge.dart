@@ -61,7 +61,10 @@ class OfflineKnowledge {
         }
       }
     }
-    return null;
+    // Last, the definition of an entry the senior layer steps aside for
+    // because the concept layer "owns" it - when the concept layer has no
+    // answer of its own. "what is ospf" used to end as a question here.
+    return NetworkingIntellect.definition(t)?.text;
   }
 
   // --- helpers -------------------------------------------------------------
@@ -707,18 +710,33 @@ class OfflineKnowledge {
     // Server panels.
     (
       match: (t) =>
-          _anyw(t, const [
-            'http',
-            'https',
-            'ftp',
-            'email',
-            'smtp',
-            'ntp',
-            'tftp',
-            'syslog',
-            'iot',
-          ]) &&
-          _w(t, 'server'),
+          (_anyw(t, const [
+                'http',
+                'https',
+                'ftp',
+                'email',
+                'smtp',
+                'tftp',
+                'iot',
+              ]) &&
+              _w(t, 'server')) ||
+          // NTP and syslog have a device-side entry right below. The panels
+          // answer is for setting the SERVER up; "configure syslog to a
+          // server on my switch" is the switch's command, and used to be
+          // answered with the server's panel.
+          (_anyw(t, const ['ntp', 'syslog']) &&
+              _w(t, 'server') &&
+              !_anyw(t, const [
+                'switch',
+                'switches',
+                'router',
+                'routers',
+                'logging',
+                'client',
+                'clients',
+                'send',
+                'point',
+              ])),
       answer: (t) =>
           'Server services live on the Server-PT Services tab - '
           'enable the service, then fill its panel:\n'
@@ -1283,8 +1301,8 @@ class OfflineKnowledge {
           'provider knows who is asking and bills them.\n\n'
           '- This app does not need one. Planning, building the .pkt, subnet '
           'math and the offline answers are all computed on this device.\n'
-          '- Add one in Settings under API key when you want answers for '
-          'questions the offline material does not cover.\n'
+          '- Add one in Settings under API key when you want hosted-model '
+          'answers in addition to the built-in ones.\n'
           '- With a key, the message you send (plus the plan and context the '
           'app attaches) goes to that provider over HTTPS. Without one, '
           'nothing you type leaves the device.\n'

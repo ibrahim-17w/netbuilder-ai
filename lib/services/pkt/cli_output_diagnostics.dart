@@ -25,7 +25,248 @@ class CliOutputDiagnostics {
         _analyzeInterfacesTrunk(text) ??
         _analyzeVlanBrief(text) ??
         _analyzeIpconfig(text, analysis: analysis) ??
-        _analyzePingOrTracert(text);
+        _analyzePingOrTracert(text) ??
+        _analyzeLoneLines(text);
+  }
+
+  // --- single lines, copied without the command or the header -------------
+
+  /// Up to this many pasted lines are read line by line; more is a whole
+  /// output and belongs to the readers above.
+  static const int _loneLineLimit = 12;
+
+  static final RegExp _interfaceState = RegExp(
+    r'^([A-Za-z][A-Za-z0-9/-]*\d(?:/\d+)*)\s+is\s+'
+    r'(administratively\s+down|up|down),?\s+line\s+protocol\s+is\s+(up|down)'
+    r'(?:\s+\(([^)]+)\))?\s*[.]*$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _portStatusRow = RegExp(
+    r'^((?:Fa|Gi|Te|Se|Fo|Tw|Hu)\d+(?:/\d+){1,2}|'
+    r'(?:Fast|Gigabit|TenGigabit|FortyGigabit)Ethernet[\d/]+)\s+'
+    r'((?:[A-Za-z].*?\s+){0,3})?'
+    r'(connected|notconnect|err-disabled|disabled|suspended|monitoring)\s+'
+    r'(\S+)\s+(a-full|a-half|full|half|auto)\s+(\S+)\s+(\S+)\s*$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _macRow = RegExp(
+    r'^(\d{1,4})\s+([0-9a-fA-F]{4}\.[0-9a-fA-F]{4}\.[0-9a-fA-F]{4})\s+'
+    r'(dynamic|static|self)\s+(\S+)\s*$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _arpRow = RegExp(
+    r'^Internet\s+(\d{1,3}(?:\.\d{1,3}){3})\s+(\S+)\s+'
+    r'(Incomplete|[0-9a-fA-F]{4}\.[0-9a-fA-F]{4}\.[0-9a-fA-F]{4})\s+'
+    r'(\S+)\s+(\S+)\s*$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _routeRow = RegExp(
+    r'^(C|L|S\*?|O|D|R|B|I|i|E)\s+(\S+)\s+(?:\[[^\]]+\]\s+)?'
+    r'(?:is directly connected,\s*|via\s+)(\S+?)'
+    r'(?:,\s*(?:\d\d:\d\d:\d\d,\s*)?(\S+))?\s*$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _ospfNeighborRow = RegExp(
+    r'^(\d{1,3}(?:\.\d{1,3}){3})\s+(\d+)\s+([A-Za-z][A-Za-z0-9/-]*)\s+'
+    r'(\d\d:\d\d:\d\d)\s+(\d{1,3}(?:\.\d{1,3}){3})\s+(\S+)\s*$',
+    caseSensitive: false,
+  );
+
+  static final RegExp _replyFrom = RegExp(
+    r'^Reply from (\d{1,3}(?:\.\d{1,3}){3})[:\s]+(.*)$',
+    caseSensitive: false,
+  );
+
+  /// One pasted line of output with no command in front of it: a row of
+  /// `show interfaces status` or of the MAC address table, an interface
+  /// state line, a single ping reply, an ARP entry, one route. The readers
+  /// above need their header; a student copies the one line that looks wrong.
+  static ({
+    String text,
+    List<Map<String, dynamic>> fixes,
+    String preview,
+    String summary,
+  })?
+  _analyzeLoneLines(String text) {
+    final lines = text
+        .split('\n')
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .toList();
+    if (lines.isEmpty || lines.length > _loneLineLimit) return null;
+    final b = StringBuffer();
+    var matched = 0;
+    for (final line in lines) {
+      final note = _loneLineNote(line);
+      if (note == null) continue;
+      matched++;
+      if (matched == 1) b.writeln('What that line says:');
+      final shown = line.length > 56 ? '${line.substring(0, 56)}...' : line;
+      b.writeln('- `$shown`');
+      b.writeln('  $note');
+    }
+    if (matched == 0) return null;
+    return (
+      text: b.toString().trimRight(),
+      fixes: const [],
+      preview: '',
+      summary: '',
+    );
+  }
+
+  static String? _loneLineNote(String line) {
+    final state = _interfaceState.firstMatch(line);
+    if (state != null) {
+      final iface = state.group(1)!;
+      final status = state
+          .group(2)!
+          .toLowerCase()
+          .replaceAll(RegExp(r'\s+'), ' ');
+      final proto = state.group(3)!.toLowerCase();
+      final reason = state.group(4)?.toLowerCase() ?? '';
+      final tail = reason.isEmpty ? '' : ' The line adds: "$reason".';
+      if (status == 'administratively down') {
+        return '$iface is shut down in the configuration: `interface $iface` '
+            'then `no shutdown`.';
+      }
+      if (status == 'down') {
+        return '$iface has no physical link (the first "down" is layer 1). '
+            'Check the cable, the port it is in, and that the device at the '
+            'other end is on and has finished booting.$tail';
+      }
+      if (proto == 'down') {
+        return '$iface has a link but its line protocol is down (layer 2). '
+            'On Ethernet the far end is usually shut or err-disabled; on a '
+            'serial link the clock rate, the encapsulation or the far end is '
+            'missing.$tail';
+      }
+      return '$iface is up/up: the link and the line protocol are both '
+          'working, so anything failing above it is not this port.$tail';
+    }
+
+    final port = _portStatusRow.firstMatch(line);
+    if (port != null) {
+      final name = port.group(1)!;
+      final status = port.group(3)!.toLowerCase();
+      final vlan = port.group(4)!;
+      final duplex = port.group(5)!;
+      final speed = port.group(6)!;
+      switch (status) {
+        case 'connected':
+          return 'Port $name is up: VLAN $vlan, duplex $duplex, speed $speed. '
+              'Nothing to fix on this port.';
+        case 'notconnect':
+          return 'Port $name has no link: nothing is plugged in, the cable is '
+              'in another port, or the device at the other end is off.';
+        case 'err-disabled':
+          return 'Port $name was shut off by a protection feature (port '
+              'security, BPDU Guard, a loop). Fix the cause, then `shutdown` '
+              'and `no shutdown` on the port.';
+        case 'disabled':
+          return 'Port $name is shut down in the configuration: '
+              '`interface $name` then `no shutdown`.';
+        case 'suspended':
+          return 'Port $name is suspended: its VLAN no longer exists or is '
+              'suspended. `show vlan brief` shows whether VLAN $vlan is there.';
+      }
+      return 'Port $name reports "$status" (VLAN $vlan, $duplex, $speed).';
+    }
+
+    final mac = _macRow.firstMatch(line);
+    if (mac != null) {
+      final vlan = mac.group(1)!;
+      final address = mac.group(2)!;
+      final type = mac.group(3)!.toLowerCase();
+      final portName = mac.group(4)!;
+      if (type == 'self') {
+        return '$address is the switch\'s own address on $portName '
+            '(VLAN $vlan).';
+      }
+      return 'The switch has learned $address on port $portName in VLAN '
+          '$vlan${type == 'static' ? ' (configured by hand)' : ''}: the '
+          'device on that port has sent at least one frame.';
+    }
+
+    final arp = _arpRow.firstMatch(line);
+    if (arp != null) {
+      final ip = arp.group(1)!;
+      final entry = arp.group(3)!;
+      final iface = arp.group(5)!;
+      if (entry.toLowerCase() == 'incomplete') {
+        return 'ARP for $ip got no answer on $iface: no device with that '
+            'address is on this segment - a wrong address, a different VLAN, '
+            'or a host that is off.';
+      }
+      return '$ip is at $entry, reached through $iface.';
+    }
+
+    final route = _routeRow.firstMatch(line);
+    if (route != null) {
+      final code = route.group(1)!;
+      final prefix = route.group(2)!;
+      final via = route.group(3)!;
+      const sources = {
+        'C': 'a directly connected network',
+        'L': 'a local address of this router',
+        'S': 'a static route',
+        'S*': 'the static default route',
+        'O': 'learned by OSPF',
+        'D': 'learned by EIGRP',
+        'R': 'learned by RIP',
+        'B': 'learned by BGP',
+        'I': 'learned by IS-IS',
+        'i': 'learned by IS-IS',
+        'E': 'learned by EIGRP (external)',
+      };
+      final source = sources[code] ?? 'a route of code $code';
+      if (via.toLowerCase() == 'connected,') {
+        final iface = route.group(4) ?? '';
+        return '$prefix is $source, on $iface.';
+      }
+      return '$prefix is $source, through $via.';
+    }
+
+    final neighbor = _ospfNeighborRow.firstMatch(line);
+    if (neighbor != null) {
+      final id = neighbor.group(1)!;
+      final ospfState = neighbor.group(3)!.toUpperCase();
+      final address = neighbor.group(5)!;
+      final iface = neighbor.group(6)!;
+      if (ospfState.startsWith('FULL')) {
+        return 'OSPF neighbour $id ($address on $iface) is in state '
+            '$ospfState: the adjacency is fully formed.';
+      }
+      return 'OSPF neighbour $id ($address on $iface) is only in state '
+          '$ospfState. EXSTART or EXCHANGE usually means an MTU mismatch, '
+          '2WAY without a DR is normal on broadcast links, and anything '
+          'lower means hellos are not getting through.';
+    }
+
+    final reply = _replyFrom.firstMatch(line);
+    if (reply != null) {
+      final ip = reply.group(1)!;
+      final rest = reply.group(2)!;
+      final time = RegExp(
+        r'time[=<](\d+)\s*ms',
+        caseSensitive: false,
+      ).firstMatch(rest);
+      final ttl = RegExp(
+        r'ttl[=<](\d+)',
+        caseSensitive: false,
+      ).firstMatch(rest);
+      final bits = [
+        if (time != null) 'in ${time.group(1)} ms',
+        if (ttl != null) 'with TTL ${ttl.group(1)}',
+      ];
+      return '$ip answered${bits.isEmpty ? '' : ' (${bits.join(', ')})'}: the '
+          'path there and back is working.';
+    }
+    return null;
   }
 
   static ({
@@ -49,8 +290,9 @@ class CliOutputDiagnostics {
       multiLine: true,
     );
     final rows = rowRe.allMatches(text).toList();
-    if (!hasHeader && rows.length < 2) return null;
-    if (rows.isEmpty) return null;
+    // One row copied without its header is still a row: the shape alone
+    // (interface, address, YES/NO, method, status, protocol) is distinctive.
+    if (!hasHeader && rows.isEmpty) return null;
 
     final adminDown = <String>[];
     final protoDown = <String>[];

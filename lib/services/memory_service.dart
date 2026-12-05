@@ -686,6 +686,165 @@ CREATE TABLE IF NOT EXISTS open_question(
     } catch (_) {}
   }
 
+  /// The user answered a question the offline material missed.
+  ///
+  /// This closes the learning loop in one write: the answer is kept for the
+  /// exact question (the replay tier), filed under [topic] as user-taught
+  /// concept knowledge (so a paraphrase reaches it), and the question leaves
+  /// the learning queue. User-written answers are knowledge the app is
+  /// entitled to keep, so the entry starts confirmed and the provenance line
+  /// says "you taught me". Nothing here leaves the device.
+  Future<void> teachOpenQuestion({
+    required String question,
+    required String topic,
+    required String answer,
+  }) async {
+    final db = _active;
+    if (db == null) return;
+    final rawQuestion = question.trim();
+    final cleanAnswer = answer.trim();
+    if (rawQuestion.isEmpty || cleanAnswer.isEmpty) return;
+    final requestedName = topic.trim().isEmpty ? rawQuestion : topic.trim();
+    // A topic that names a curated concept exactly is filed under that
+    // concept, so the alias table and paraphrases reach it; a free-form
+    // topic keeps the user's own name.
+    final name = ConceptKnowledge.canonicalName(requestedName) ?? requestedName;
+    // Both tiers redact exactly as every other write does, so a pasted
+    // credential can never become replayable knowledge.
+    final safeQuestion = NetworkIntent.redactSecrets(rawQuestion);
+    final safeAnswer = NetworkIntent.redactSecrets(cleanAnswer);
+    final key = LearnedAnswers.keyFor(safeQuestion);
+    final now = DateTime.now().toIso8601String();
+    try {
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'learned_answer',
+          where: 'qkey = ?',
+          whereArgs: [key],
+          limit: 1,
+        );
+        if (existing.isEmpty) {
+          await txn.insert('learned_answer', {
+            'qkey': key,
+            'question': safeQuestion,
+            'answer': safeAnswer,
+            'source': 'you taught me',
+            'seenCount': 1,
+            'confirmed': 1,
+            'createdAt': now,
+            'lastSeenAt': now,
+          });
+        } else {
+          await txn.update(
+            'learned_answer',
+            {
+              'question': safeQuestion,
+              'answer': safeAnswer,
+              'source': 'you taught me',
+              // The user's answer is the authority for this question; it is
+              // confirmed rather than left waiting for a second sighting.
+              'seenCount': 1,
+              'confirmed': 1,
+              'lastSeenAt': now,
+            },
+            where: 'id = ?',
+            whereArgs: [existing.first['id']],
+          );
+        }
+        await txn.delete(
+          'open_question',
+          where: 'question = ?',
+          whereArgs: [_openQuestionKey(rawQuestion)],
+        );
+      });
+    } catch (_) {
+      // A store hiccup must not lose the lesson silently: the concept write
+      // below still runs, and the caller reports the refreshed state.
+    }
+    await saveConcept(concept: name, label: requestedName, answer: safeAnswer);
+    notifyListeners();
+  }
+
+  /// Keep one scoped web lookup as knowledge.
+  ///
+  /// The result is unverified (a web page is a source, not a proof), carries
+  /// its source and URL, and is stored in both offline tiers: the exact
+  /// question replays it, and the topic lets a paraphrase reach it. An
+  /// existing answer for the same question is never overwritten - a user or
+  /// model answer outranks a web excerpt.
+  Future<void> saveLookupAnswer({
+    required String question,
+    required String topic,
+    required String answer,
+    required String source,
+    required String sourceUrl,
+  }) async {
+    final db = _active;
+    if (db == null) return;
+    final rawQuestion = question.trim();
+    final cleanAnswer = answer.trim();
+    if (rawQuestion.isEmpty || cleanAnswer.isEmpty) return;
+    final safeQuestion = NetworkIntent.redactSecrets(rawQuestion);
+    final safeAnswer = NetworkIntent.redactSecrets(cleanAnswer);
+    final key = LearnedAnswers.keyFor(safeQuestion);
+    final now = DateTime.now().toIso8601String();
+    try {
+      await db.transaction((txn) async {
+        final existing = await txn.query(
+          'learned_answer',
+          where: 'qkey = ?',
+          whereArgs: [key],
+          limit: 1,
+        );
+        if (existing.isEmpty) {
+          await txn.insert('learned_answer', {
+            'qkey': key,
+            'question': safeQuestion,
+            'answer': safeAnswer,
+            'source': source,
+            'seenCount': 1,
+            'confirmed': 0,
+            'createdAt': now,
+            'lastSeenAt': now,
+          });
+        }
+      });
+    } catch (_) {
+      // Knowledge capture never breaks the turn that produced it.
+    }
+    final requested = topic.trim().isEmpty ? safeQuestion : topic.trim();
+    final name =
+        ConceptKnowledge.canonicalName(requested) ?? requested.toLowerCase();
+    await _upsertConcept(
+      concept: name,
+      label: requested,
+      answer: safeAnswer,
+      source: sourceUrl.trim().isEmpty ? source : '$source - $sourceUrl',
+      origin: 'web',
+      qkey: key,
+      confirmed: false,
+    );
+    notifyListeners();
+  }
+
+  /// Drop one question from the learning queue without teaching it. Used
+  /// when the user decides the question is not worth keeping - the list is
+  /// their to-do, not a debt.
+  Future<void> dismissOpenQuestion(String question) async {
+    final db = _active;
+    if (db == null) return;
+    final raw = question.trim();
+    if (raw.isEmpty) return;
+    try {
+      await db.delete(
+        'open_question',
+        where: 'question = ?',
+        whereArgs: [_openQuestionKey(raw)],
+      );
+      notifyListeners();
+    } catch (_) {}
+  }
+
   /// The dedupe key for an open question: case and whitespace collapsed,
   /// trailing punctuation stripped - the same ask typed as a question and
   /// as a sentence is one miss, not two.
@@ -1747,14 +1906,16 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
     String beginner = '',
     String example = '',
   }) async {
-    final name = concept.trim().toLowerCase();
-    if (name.isEmpty || answer.trim().isEmpty) return;
+    final requested = concept.trim();
+    if (requested.isEmpty || answer.trim().isEmpty) return;
+    final name =
+        ConceptKnowledge.canonicalName(requested) ?? requested.toLowerCase();
     // The user may paste a running config or a note with credentials in it:
     // everything that goes to the store passes the same redaction the
     // capture path uses, so a secret can never become replayable knowledge.
     await _upsertConcept(
       concept: name,
-      label: label.trim(),
+      label: label.trim().isEmpty ? requested : label.trim(),
       answer: NetworkIntent.redactSecrets(answer),
       source: '',
       origin: 'user',

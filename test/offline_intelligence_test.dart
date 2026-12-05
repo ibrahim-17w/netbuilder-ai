@@ -165,15 +165,15 @@ void main() {
   });
 
   group('a question outside the material gets a guided near-miss', () {
-    test('something unrelated says so plainly and offers no chips', () {
+    test('something unrelated is declined in one line, never as a gap', () {
       final r = ask('how do I set up an email marketing campaign');
-      expect(r.intent, 'missing');
-      expect(r.text.toLowerCase(), contains('not in my offline material'));
-      expect(
-        r.quickReplies,
-        isEmpty,
-        reason: 'nothing nearby, so nothing is offered',
-      );
+      // Not a networking question: the scope decline, the same one the scope
+      // gate gives, and two things the assistant can do. Never a line about
+      // what its material does not cover.
+      expect(r.intent, 'offtopic');
+      expect(r.text.toLowerCase(), isNot(contains('offline material')));
+      expect(r.text.toLowerCase(), isNot(contains('not in my')));
+      expect(r.quickReplies, isNotEmpty);
     });
 
     test('a switch-neighbor question gets the neighbor commands', () {
@@ -383,10 +383,11 @@ void main() {
       expect(r.text.toLowerCase(), contains('crypto key generate'));
     });
 
-    test('the same question without a plan asks what OSPF help is needed', () {
+    test('the same question without a plan gets the OSPF configuration', () {
       final r = ask('how do I configure ospf');
-      expect(r.intent, 'missing');
-      expect(r.questions.single, contains('missing neighbor'));
+      expect(r.intent, 'howto');
+      expect(r.text.toLowerCase(), contains('router ospf'));
+      expect(r.text.toLowerCase(), contains('network'));
     });
   });
 

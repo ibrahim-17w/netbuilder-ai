@@ -309,35 +309,51 @@ class NetworkingTriage {
 
   /// A complaint with no symptom. Three questions cut it down faster than any
   /// guess, and the checks are read-only.
+  /// The three answers that narrow any fault, and the read-only checks to run
+  /// while they are being found. Shared by [vague], for a complaint with no
+  /// symptom, and [unmatched], for a symptom no playbook fits.
+  static const String _narrowingMethod =
+      '1. Scope - one host, one VLAN, one site, or everyone? Compare a working '
+      'device with a broken one on the same switch and VLAN. That single '
+      'comparison decides whether the fault is at the edge or in shared '
+      'infrastructure.\n'
+      '2. Layer - does ping work, does the name resolve, does the TCP port '
+      'open? Ping proves the path, `nslookup` proves DNS, and a TCP test '
+      'proves policy and the listener. The first failure names the layer.\n'
+      '3. Time - constant, intermittent, or since a change? A constant fault '
+      'is a broken dependency; an intermittent one is a timer, RF or a '
+      'physical link; a fault after a change is that change until proved '
+      'otherwise.\n\n'
+      'Read-only checks to run while you find out:\n'
+      '- `show interfaces | include errors|drops|duplex|reset` - the physical '
+      'layer and any output drops.\n'
+      '- `ping <gateway>`, then `ping 8.8.8.8`, then `nslookup <name>` - the '
+      'three boundaries in under a minute.\n'
+      '- `show logging` around the first complaint - the device usually '
+      'logged the cause before the user noticed.\n'
+      '- `show ip route <prefix>` and `show ip arp` - the routed and '
+      'same-subnet cases.\n\n'
+      'Answer those three and the fault becomes a playbook, not a mystery.';
+
   static TriageAnswer? vague(String evidence) {
     if (!_vagueComplaint.hasMatch(evidence)) return null;
     return TriageAnswer(
       '"Something is wrong" is a starting point, not a symptom. Three answers '
-          'narrow it faster than any guess, and each one changes the next step:\n\n'
-          '1. Scope - one host, one VLAN, one site, or everyone? Compare a working '
-          'device with a broken one on the same switch and VLAN. That single '
-          'comparison decides whether the fault is at the edge or in shared '
-          'infrastructure.\n'
-          '2. Layer - does ping work, does the name resolve, does the TCP port '
-          'open? Ping proves the path, `nslookup` proves DNS, and a TCP test '
-          'proves policy and the listener. The first failure names the layer.\n'
-          '3. Time - constant, intermittent, or since a change? A constant fault '
-          'is a broken dependency; an intermittent one is a timer, RF or a '
-          'physical link; a fault after a change is that change until proved '
-          'otherwise.\n\n'
-          'Read-only checks to run while you find out:\n'
-          '- `show interfaces | include errors|drops|duplex|reset` - the physical '
-          'layer and any output drops.\n'
-          '- `ping <gateway>`, then `ping 8.8.8.8`, then `nslookup <name>` - the '
-          'three boundaries in under a minute.\n'
-          '- `show logging` around the first complaint - the device usually '
-          'logged the cause before the user noticed.\n'
-          '- `show ip route <prefix>` and `show ip arp` - the routed and '
-          'same-subnet cases.\n\n'
-          'Answer those three and the fault becomes a playbook, not a mystery.',
+          'narrow it faster than any guess, and each one changes the next '
+          'step:\n\n$_narrowingMethod',
       'vague-triage',
     );
   }
+
+  /// The method answer for a fault no playbook fits: what the report's own
+  /// scope already rules out when it names a boundary, and otherwise the
+  /// three answers that narrow any fault. A report that names no known state
+  /// used to fall through to a reply about building a lab.
+  static String unmatched(String evidence) =>
+      scopeAnswer(evidence)?.text ??
+      'The report is the evidence here, and it narrows with three answers - '
+          'each one changes the next step, so none of this is a guess:\n\n'
+          '$_narrowingMethod';
 
   // --- scope reasoning -----------------------------------------------------
 
@@ -545,9 +561,11 @@ class NetworkingTriage {
 
   static final RegExp _changeMarker = RegExp(
     r'\b(?:since|after|ever since|right after|following|because of)\b'
-    r'[^.?!]{0,70}?\b(?:change|changed|changes|upgrade|upgraded|update|'
-    r'updated|migration|migrated|move|moved|replace|replaced|swap|swapped|'
-    r'install|installed|add|added|new)\b|'
+    r'[^.?!]{0,70}?\b(?:change|changed|changes|changing|upgrade|upgraded|'
+    r'upgrading|update|updated|updating|migration|migrated|migrating|move|'
+    r'moved|moving|replace|replaced|replacing|swap|swapped|swapping|install|'
+    r'installed|installing|add|added|adding|removing|deleting|creating|'
+    r'configuring|new)\b|'
     r'\b(?:we|they|i|someone|somebody|the team|ops|it)\s+(?:changed|'
     r'upgraded|updated|replaced|moved|added|installed|swapped|migrated|'
     r'deployed|patched|renumbered)\b|'
@@ -567,7 +585,9 @@ class NetworkingTriage {
     r'timeout|flapping|unreachable|broken|errors?|dead|offline|disconnects?|'
     r'not forwarding|not reachable|not by name|printing|'
     r'lost (?:network|connectivity|connection)|'
-    r'will not work|does not work|no connectivity|no internet)\b',
+    r'will not work|does not work|no connectivity|no internet|'
+    r'nothing (?:works?|responds?)|no longer (?:works?|responds?)|but not|'
+    r'broke)\b',
   );
 
   static final RegExp _purchase = RegExp(
@@ -842,7 +862,14 @@ class NetworkingTriage {
         r'(?:the )?name\b|'
         r'\bworks? by (?:the )?ip\b.{0,60}?\b(?:not|fails?) by (?:the )?name\b|'
         r'\bdns\b.{0,40}?\b(?:fails?|broken|not working)\b.{0,60}?\b'
-        r'(?:ip|ping)\b.{0,20}?\b(?:works|is fine)\b',
+        r'(?:ip|ping)\b.{0,20}?\b(?:works|is fine)\b|'
+        // "I can ping 8.8.8.8 but not google.com": the address works and the
+        // name does not, said the way people say it.
+        r'\b(?:ping|pinging|reach|access)\s+(?:\w+\s+){0,3}?'
+        r'\d{1,3}(?:\.\d{1,3}){3}.{0,60}?\b(?:but|however)\s+'
+        r'(?:not|cannot|can.t|won.t)\b.{0,50}?\b(?:[a-z0-9-]+\.(?:com|net|'
+        r'org|edu|gov|io|co|local|lan|dev|me|tv|info)|name|domain|hostname|'
+        r'website|url)\b',
       ),
       'IP works and the name does not',
       [
@@ -904,7 +931,12 @@ class NetworkingTriage {
       RegExp(
         r'\b(?:every day at|same time (?:every|each) day|at the same time '
         r'every|in the morning|after lunch|at night|end of (?:the )?day|'
-        r'start of (?:the )?day|every morning|every night)\b',
+        r'start of (?:the )?day|every morning|every night|'
+        // The clock times people report in: "only at 9am", "drops every
+        // hour", "every 20 minutes".
+        r'only at \d{1,2}\s?(?:am|pm)|at \d{1,2}\s?(?:am|pm)\s+(?:every|each)|'
+        r'every hour|hourly|every \d{1,3}\s+(?:minutes?|hours?)|'
+        r'(?:drops?|goes down|slows?) every)\b',
       ),
       'The fault keeps a schedule',
       [
@@ -978,6 +1010,32 @@ class NetworkingTriage {
   // --- change rules --------------------------------------------------------
 
   static final List<_ChangeRule> _changeRules = [
+    _ChangeRule(
+      RegExp(
+        r'\b(?:ip address(?:es)?|addressing|subnet mask|default gateway|host '
+        r'address|static ip)\b|'
+        r'\b(?:changed|moved|set|renumbered|re-?ip(?:ped)?|updated|edited)\b'
+        r'[^.,;]{0,30}?\b(?:ip|address|addresses)\b|'
+        r'\b(?:ip|address)\b[^.,;]{0,20}?\b(?:was changed|has changed|'
+        r'changed)\b',
+      ),
+      const _Change(
+        'addressing',
+        'The IP address change',
+        'an address change breaks a device in one of three ways: the new '
+            'address is outside its subnet, the mask or the gateway was typed '
+            'wrong, or the address is already in use. Nothing else on the '
+            'device changed, so the fault follows the address.',
+        '`ipconfig /all` on the device, compared with a working device on '
+            'the same network: address, mask and gateway. `ping <gateway>` '
+            'must answer before anything else will. On the switch, `show mac '
+            'address-table | include <port>` shows whether the device is '
+            'still seen.',
+        'put the previous address, mask and gateway back, confirm the device '
+            'reaches its gateway, then apply the new address with the mask '
+            'and gateway checked digit by digit.',
+      ),
+    ),
     _ChangeRule(
       RegExp(r'\bmtu\b|\bjumbo\b'),
       const _Change(

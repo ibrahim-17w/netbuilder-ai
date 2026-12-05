@@ -43,6 +43,12 @@ class NetworkingHelpReader {
 
   static bool isFollowup(String text) => _followup.hasMatch(_normalize(text));
 
+  /// True when the message states a symptom ("cannot ping", "not working",
+  /// "no internet"). Public for the chat's routing, which has to know a fault
+  /// report is a request for help before the planner reads it as a brief.
+  static bool describesSymptom(String text) =>
+      _symptom.hasMatch(_normalize(text));
+
   /// True for wording that asks the assistant to explain or diagnose. A bare
   /// networking topic can still be an answer to an open clarification, so it
   /// is intentionally excluded even though [matches] can answer it as help.

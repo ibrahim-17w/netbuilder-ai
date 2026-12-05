@@ -1,0 +1,574 @@
+/// Deterministic readers for the read-only command output a network engineer
+/// pastes into chat.
+///
+/// The diagnostic playbooks already name the command that separates a cause
+/// from its alternatives. This turns the output of that command into findings:
+/// which interface is down, which neighbor is stuck, which ACL line is
+/// matching, which errors are climbing. It is pure and offline, so the answer
+/// is the same on a phone with no engine.
+class ShowOutputReport {
+  /// The command this output came from, e.g. `show ip interface brief`.
+  final String command;
+
+  /// What the output proves, one finding per line. Positive findings are
+  /// included: \"all 24 interfaces are up/up\" is evidence too.
+  final List<String> findings;
+
+  /// Read-only commands that would separate what remains.
+  final List<String> nextCommands;
+
+  const ShowOutputReport({
+    required this.command,
+    required this.findings,
+    required this.nextCommands,
+  });
+
+  bool get hasProblem =>
+      findings.any((f) => !f.toLowerCase().startsWith('all '));
+
+  String toText({int priorChecks = 0}) {
+    final b = StringBuffer()
+      ..writeln('**$command**')
+      ..writeln();
+    for (final finding in findings) {
+      b.writeln('- $finding');
+    }
+    if (priorChecks > 0) {
+      b
+        ..writeln()
+        ..writeln(
+          'This is check ${priorChecks + 1} in this case; I kept the earlier '
+          'ones in context.',
+        );
+    }
+    if (nextCommands.isNotEmpty) {
+      b
+        ..writeln()
+        ..writeln('Next checks:');
+      for (final command in nextCommands) {
+        b.writeln('- `$command`');
+      }
+    }
+    return b.toString().trim();
+  }
+}
+
+class ShowOutputReader {
+  const ShowOutputReader._();
+
+  static ShowOutputReport? analyze(String text) {
+    final raw = text.trim();
+    if (!raw.contains('\n')) return null;
+    final lines = [for (final line in raw.split('\n')) line.trimRight()];
+    final nonEmpty = lines.where((line) => line.trim().isNotEmpty).toList();
+    if (nonEmpty.length < 2) return null;
+
+    if (_hasAll(nonEmpty.first, [
+      'IP-Address',
+      'OK?',
+      'Method',
+      'Status',
+      'Protocol',
+    ])) {
+      return _ipBrief(lines);
+    }
+    if (_hasAny(raw, ['Gateway of last resort', 'Codes: L - local'])) {
+      return _routes(lines);
+    }
+    if (_hasAll(nonEmpty.first, ['Neighbor ID', 'State', 'Dead Time'])) {
+      return _ospfNeighbors(lines);
+    }
+    if (_hasAll(nonEmpty.first, ['vlan', 'name', 'status', 'ports'])) {
+      return _vlans(lines);
+    }
+    if (_hasAny(raw, [
+      'Spanning tree enabled protocol',
+      'Root ID    Priority',
+      'Root ID\tPriority',
+    ])) {
+      return _spanningTree(lines);
+    }
+    if (_hasAny(raw, [
+      'line protocol is',
+      'input errors',
+      'output errors',
+      '5 minute input rate',
+    ])) {
+      return _interfaces(lines);
+    }
+    if (_hasAny(raw, ['IP access list', '(matches)'])) {
+      return _accessLists(lines);
+    }
+    final syslog = RegExp(
+      r'%\s*([A-Z0-9_]+)-([0-7])-([A-Z0-9_]+)',
+      caseSensitive: false,
+    );
+    if (nonEmpty.where((line) => syslog.hasMatch(line)).length >= 2) {
+      return _logging(lines, syslog);
+    }
+    return null;
+  }
+
+  static bool _hasAll(String line, List<String> needles) {
+    final lower = line.toLowerCase();
+    return needles.every((needle) => lower.contains(needle.toLowerCase()));
+  }
+
+  static bool _hasAny(String text, List<String> needles) =>
+      needles.any((needle) => text.contains(needle));
+
+  // --- show ip interface brief ---------------------------------------------
+
+  static ShowOutputReport _ipBrief(List<String> lines) {
+    final findings = <String>[];
+    final next = <String>[];
+    var total = 0;
+    var upUp = 0;
+    String? firstProblem;
+    // The columns are fixed-width, not consistently two-space separated
+    // ("YES manual up" is one run of single spaces), so read the row by its
+    // shape rather than by splitting on whitespace runs.
+    final row = RegExp(
+      r'^(\S+)\s+(\S+)\s+(?:YES|NO)\s+(\S+)\s+'
+      r'(administratively down|up|down)\s+(up|down)\s*$',
+      caseSensitive: false,
+    );
+    for (final line in lines) {
+      final match = row.firstMatch(line.trim());
+      if (match == null) continue;
+      final name = match.group(1)!;
+      if (name.toLowerCase().startsWith('interface')) continue;
+      total++;
+      final ip = match.group(2)!;
+      final status = match.group(4)!.toLowerCase();
+      final protocol = match.group(5)!.toLowerCase();
+      if (status == 'up' && protocol == 'up') upUp++;
+      final problem = _interfaceBriefProblem(name, ip, status, protocol);
+      if (problem != null) {
+        findings.add(problem);
+        firstProblem ??= name;
+      }
+      if (ip.toLowerCase() == 'unassigned') {
+        findings.add('$name has no IP address.');
+      }
+    }
+    if (total == 0) {
+      findings.add('No interface rows were read from this output.');
+    } else if (findings.isEmpty) {
+      findings.add('All $total interfaces are up/up and addressed.');
+    } else {
+      findings.insert(0, '$upUp of $total interfaces are up/up.');
+    }
+    if (firstProblem != null) {
+      next.add('show interfaces $firstProblem');
+      next.add('show running-config interface $firstProblem');
+    }
+    next.add('show ip interface brief | include down');
+    return ShowOutputReport(
+      command: 'show ip interface brief',
+      findings: findings,
+      nextCommands: next,
+    );
+  }
+
+  static String? _interfaceBriefProblem(
+    String name,
+    String ip,
+    String status,
+    String protocol,
+  ) {
+    if (status.contains('administratively down')) {
+      return '$name is administratively down - it is shut in the config.';
+    }
+    if (status == 'down' && protocol == 'down') {
+      return '$name is down/down - the line is not up: cable, speed/duplex, '
+          'or the far end.';
+    }
+    if (status == 'up' && protocol == 'down') {
+      return '$name is up/down - Layer 2 is up but the protocol is down: '
+          'encapsulation, keepalive, or a mismatch at the far end.';
+    }
+    return null;
+  }
+
+  // --- show ip route --------------------------------------------------------
+
+  static ShowOutputReport _routes(List<String> lines) {
+    final findings = <String>[];
+    final next = <String>[];
+    final gateway = lines.firstWhere(
+      (line) => line.contains('Gateway of last resort is'),
+      orElse: () => '',
+    );
+    if (gateway.contains('not set')) {
+      findings.add(
+        'There is no default route: the router has no gateway of last resort.',
+      );
+      next.add('show ip route 0.0.0.0');
+      next.add('show running-config | include ip route|default-information');
+    } else if (gateway.isNotEmpty) {
+      findings.add(gateway.trim());
+    }
+    var connected = 0;
+    var staticRoutes = 0;
+    var dynamic = 0;
+    var defaultRoute = false;
+    for (final line in lines) {
+      final t = line.trim();
+      final match = RegExp(r'^([A-Z*][A-Z0-9* ]{0,4})\s+').firstMatch(t);
+      if (match == null) continue;
+      final code = match.group(1)!.trim();
+      if (code.startsWith('C')) connected++;
+      if (code.startsWith('S')) staticRoutes++;
+      if (code.startsWith('O') ||
+          code.startsWith('D') ||
+          code.startsWith('B')) {
+        dynamic++;
+      }
+      if (t.contains('0.0.0.0/0') || RegExp(r'\s0\.0\.0\.0,').hasMatch(t)) {
+        defaultRoute = true;
+      }
+    }
+    if (connected + staticRoutes + dynamic == 0) {
+      findings.add('No route entries were read from this output.');
+    } else {
+      findings.add(
+        'Routes read: $connected connected, $staticRoutes static, '
+        '$dynamic learned dynamically.',
+      );
+      if (!defaultRoute && gateway.isEmpty) {
+        findings.add(
+          'No default route appears in the table, so off-subnet traffic has '
+          'nowhere to go unless a summary covers it.',
+        );
+      }
+    }
+    next.add('show ip protocols');
+    next.add('show ip route summary');
+    return ShowOutputReport(
+      command: 'show ip route',
+      findings: findings,
+      nextCommands: next,
+    );
+  }
+
+  // --- show ip ospf neighbor ------------------------------------------------
+
+  static ShowOutputReport _ospfNeighbors(List<String> lines) {
+    final findings = <String>[];
+    final next = <String>[
+      'show ip ospf neighbor detail',
+      'show ip ospf interface brief',
+    ];
+    final states = <String, int>{};
+    String? firstStuck;
+    for (final line in lines) {
+      final match = RegExp(
+        r'^(\d{1,3}(?:\.\d{1,3}){3})\s+(\d+)\s+(\S+)\s+(\S+)\s+'
+        r'(\d{1,3}(?:\.\d{1,3}){3})\s+(\S+)$',
+      ).firstMatch(line.trim());
+      if (match == null) continue;
+      final state = match.group(3)!.toUpperCase();
+      final base = state.split('/').first;
+      states[base] = (states[base] ?? 0) + 1;
+      if (base != 'FULL' && base != '2WAY') {
+        findings.add(
+          'Neighbor ${match.group(1)} on ${match.group(6)} is $state - the '
+          'adjacency has not completed.',
+        );
+        firstStuck ??= match.group(6);
+      }
+    }
+    if (states.isEmpty) {
+      findings.add(
+        'No OSPF neighbors are listed: the interface may not be in OSPF, or '
+        'the neighbor is not answering.',
+      );
+    } else {
+      final full = states['FULL'] ?? 0;
+      final twoWay = states['2WAY'] ?? 0;
+      findings.insert(0, '$full neighbor(s) FULL, $twoWay in 2WAY.');
+      if (twoWay > 0) {
+        findings.add(
+          '2WAY is normal on a broadcast segment for a non-DR/BDR router; '
+          'on a point-to-point link it is not.',
+        );
+      }
+    }
+    if (firstStuck != null) {
+      next.insert(0, 'show ip ospf interface $firstStuck');
+      next.insert(1, 'show running-config interface $firstStuck');
+    }
+    return ShowOutputReport(
+      command: 'show ip ospf neighbor',
+      findings: findings,
+      nextCommands: next,
+    );
+  }
+
+  // --- show vlan brief ------------------------------------------------------
+
+  static ShowOutputReport _vlans(List<String> lines) {
+    final findings = <String>[];
+    final next = <String>[
+      'show interfaces trunk',
+      'show interfaces switchport',
+    ];
+    var active = 0;
+    var inactive = 0;
+    for (final line in lines) {
+      final match = RegExp(
+        r'^(\d{1,4})\s+(\S+)\s+(active|act/unsup|suspended)\b',
+        caseSensitive: false,
+      ).firstMatch(line.trim());
+      if (match == null) continue;
+      if (match.group(3)!.toLowerCase() == 'active') {
+        active++;
+      } else {
+        inactive++;
+        findings.add(
+          'VLAN ${match.group(1)} (${match.group(2)}) is ${match.group(3)}.',
+        );
+      }
+    }
+    if (active == 0 && inactive == 0) {
+      findings.add('No VLAN rows were read from this output.');
+    } else {
+      findings.insert(0, '$active active VLAN(s), $inactive not active.');
+      if (active <= 1) {
+        findings.add(
+          'Only one active VLAN is present. If you expected segmentation, '
+          'the VLANs were never created or the ports are all in VLAN 1.',
+        );
+      }
+    }
+    return ShowOutputReport(
+      command: 'show vlan brief',
+      findings: findings,
+      nextCommands: next,
+    );
+  }
+
+  // --- show spanning-tree ---------------------------------------------------
+
+  static ShowOutputReport _spanningTree(List<String> lines) {
+    final findings = <String>[];
+    final next = <String>['show spanning-tree detail'];
+    final root = lines.any((line) => line.contains('This bridge is the root'));
+    final blocked = <String>[];
+    var topologyChanges = '';
+    for (final line in lines) {
+      final t = line.trim();
+      if (RegExp(r'\b(Altn|Blk)\b').hasMatch(t)) {
+        final name = t.split(RegExp(r'\s+')).first;
+        if (name.isNotEmpty) blocked.add(name);
+      }
+      final changes = RegExp(
+        r'Number of topology changes\s+(\d+)',
+        caseSensitive: false,
+      ).firstMatch(t);
+      if (changes != null) topologyChanges = changes.group(1)!;
+    }
+    findings.add(
+      root
+          ? 'This switch is the root bridge for the listed VLAN(s).'
+          : 'This switch is not the root bridge; the root is another switch.',
+    );
+    if (blocked.isNotEmpty) {
+      findings.add(
+        'Blocking/alternate ports: ${blocked.toSet().join(', ')}. That is '
+        'expected on a redundant path, but a blocked port on the only path '
+        'is the fault.',
+      );
+      next.add('show spanning-tree interface ${blocked.first} detail');
+    } else {
+      findings.add('No blocking or alternate port appears in this output.');
+    }
+    if (topologyChanges.isNotEmpty) {
+      findings.add('Topology changes counted: $topologyChanges.');
+    }
+    return ShowOutputReport(
+      command: 'show spanning-tree',
+      findings: findings,
+      nextCommands: next,
+    );
+  }
+
+  // --- show interfaces ------------------------------------------------------
+
+  static ShowOutputReport _interfaces(List<String> lines) {
+    final findings = <String>[];
+    final next = <String>[];
+    final interfaceLine = RegExp(
+      r'^(\S+) is (up|down|administratively down), line protocol is (up|down)',
+    );
+    String? current;
+    final errors = <String, Map<String, int>>{};
+    for (final line in lines) {
+      final t = line.trim();
+      final start = interfaceLine.firstMatch(t);
+      if (start != null) {
+        current = start.group(1);
+        final status = start.group(2)!;
+        final protocol = start.group(3)!;
+        if (status != 'up' || protocol != 'up') {
+          findings.add('$current is $status / $protocol.');
+          next.add('show interfaces $current');
+        }
+        continue;
+      }
+      if (current == null) continue;
+      final counts = errors.putIfAbsent(current, () => {});
+      for (final entry in const [
+        ('input errors', 'input errors'),
+        ('CRC', 'CRC'),
+        ('late collisions', 'late collisions'),
+        ('output errors', 'output errors'),
+        ('resets', 'resets'),
+        ('collisions', 'collisions'),
+      ]) {
+        final match = RegExp(
+          '\\b(\\d+)\\s+${RegExp.escape(entry.$1)}\\b',
+          caseSensitive: false,
+        ).firstMatch(t);
+        if (match != null) {
+          counts[entry.$2] = int.tryParse(match.group(1)!) ?? 0;
+        }
+      }
+      if (RegExp(
+        r'duplex mismatch|auto-duplex',
+        caseSensitive: false,
+      ).hasMatch(t)) {
+        findings.add('$current reports a duplex mismatch.');
+      }
+    }
+    for (final entry in errors.entries) {
+      final bad = entry.value.entries.where((e) => e.value > 0).toList();
+      if (bad.isEmpty) continue;
+      findings.add(
+        '${entry.key}: ${bad.map((e) => '${e.value} ${e.key}').join(', ')}.',
+      );
+      if (!next.contains('show interfaces ${entry.key}')) {
+        next.add('show interfaces ${entry.key}');
+      }
+    }
+    if (findings.isEmpty) {
+      findings.add(
+        'The interface counters shown here carry no errors or down state.',
+      );
+    }
+    next.add('show controllers <interface>');
+    return ShowOutputReport(
+      command: 'show interfaces',
+      findings: findings,
+      nextCommands: next.take(4).toList(),
+    );
+  }
+
+  // --- show access-lists ----------------------------------------------------
+
+  static ShowOutputReport _accessLists(List<String> lines) {
+    final findings = <String>[];
+    final next = <String>[
+      'show ip access-lists',
+      'show running-config | include access-list',
+    ];
+    (String, int)? topDeny;
+    (String, int)? topPermit;
+    for (final line in lines) {
+      final t = line.trim();
+      final match = RegExp(
+        r'^\d*\s*(permit|deny)\s+(.+?)\s*\((\d+)\s+matches?\)',
+        caseSensitive: false,
+      ).firstMatch(t);
+      if (match == null) continue;
+      final action = match.group(1)!.toLowerCase();
+      final rule = '${match.group(1)} ${match.group(2)}'.trim();
+      final hits = int.tryParse(match.group(3)!) ?? 0;
+      if (action == 'deny' && (topDeny == null || hits > topDeny.$2)) {
+        topDeny = (rule, hits);
+      }
+      if (action == 'permit' && (topPermit == null || hits > topPermit.$2)) {
+        topPermit = (rule, hits);
+      }
+    }
+    if (topDeny != null && topDeny.$2 > 0) {
+      findings.add(
+        'The busiest deny rule is `${topDeny.$1}` with ${topDeny.$2} match(es) '
+        '- that line is dropping traffic.',
+      );
+    }
+    if (topPermit != null && topPermit.$2 > 0) {
+      findings.add(
+        'The busiest permit rule is `${topPermit.$1}` with ${topPermit.$2} '
+        'match(es).',
+      );
+    }
+    if (findings.isEmpty) {
+      findings.add(
+        'No matched permit or deny lines were read. If traffic is being '
+        'dropped, the rule may be implicit deny at the end of the list.',
+      );
+    }
+    findings.add(
+      'ACL counters read the order of the list: the first matching line wins.',
+    );
+    return ShowOutputReport(
+      command: 'show access-lists',
+      findings: findings,
+      nextCommands: next,
+    );
+  }
+
+  // --- show logging ---------------------------------------------------------
+
+  static ShowOutputReport _logging(List<String> lines, RegExp syslog) {
+    const severities = {
+      '0': 'emergency',
+      '1': 'alert',
+      '2': 'critical',
+      '3': 'error',
+      '4': 'warning',
+      '5': 'notice',
+      '6': 'informational',
+      '7': 'debug',
+    };
+    final findings = <String>[];
+    final counts = <String, int>{};
+    final severe = <String>[];
+    for (final line in lines) {
+      final match = syslog.firstMatch(line);
+      if (match == null) continue;
+      final facility = match.group(1)!.toUpperCase();
+      final severity = match.group(2)!;
+      final mnemonic = match.group(3)!.toUpperCase();
+      final key = '$facility-$mnemonic';
+      counts[key] = (counts[key] ?? 0) + 1;
+      if (int.tryParse(severity)! <= 3) {
+        severe.add(
+          '$key is severity $severity (${severities[severity]}): '
+          '${line.trim()}',
+        );
+      }
+    }
+    if (severe.isNotEmpty) {
+      findings.addAll(severe.take(5));
+    }
+    final top = counts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    if (top.isNotEmpty) {
+      findings.add(
+        'Most frequent messages: '
+        '${top.take(3).map((e) => '${e.key} (${e.value})').join(', ')}.',
+      );
+    }
+    if (findings.isEmpty) {
+      findings.add('No syslog lines were read from this output.');
+    }
+    return ShowOutputReport(
+      command: 'show logging',
+      findings: findings,
+      nextCommands: const ['show logging | include <MNEMONIC>'],
+    );
+  }
+}

@@ -12,6 +12,7 @@ import '../models/environment_profile.dart';
 import '../services/app_version.dart';
 import '../services/autopilot_service.dart';
 import '../services/concept_knowledge.dart';
+import '../services/coverage_report.dart';
 import '../services/engine_status.dart';
 import '../services/human_language.dart';
 import '../services/memory_service.dart';
@@ -63,8 +64,8 @@ class _MemoryScreenState extends State<MemoryScreen> {
   List<KnowledgeConcept> _concepts = [];
   String _conceptQuery = '';
 
-  /// Questions the offline material could not answer, most recent first.
-  /// The corpus's backlog, recorded from real misses.
+  /// Questions waiting in the learning queue, most recent first. Recorded
+  /// from real asks so the user can teach the answer in one place.
   List<({String question, int hits, String lastSeenAt})> _openQuestions =
       const [];
 
@@ -1622,6 +1623,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        _coveragePanel(theme),
         _openQuestionsPanel(theme),
         _conceptsPanel(theme),
         AppPanel(
@@ -1712,6 +1714,95 @@ class _MemoryScreenState extends State<MemoryScreen> {
           ],
         ),
       ],
+    );
+  }
+
+  /// The honest count of what this device can answer offline, taken from the
+  /// same stores the panels below show. It is a view, not a score: waiting
+  /// questions are work the learning queue can pick up, not failures.
+  Widget _coveragePanel(ThemeData theme) {
+    final coverage = KnowledgeCoverage(
+      exactAnswers: _learnedAnswers.length,
+      concepts: _concepts.length,
+      verifiedConcepts: _concepts.where((c) => c.verified).length,
+      waiting: _openQuestions.length,
+    );
+    return AppPanel(
+      icon: Icons.donut_small_outlined,
+      title: 'Coverage',
+      subtitle:
+          'What this device can answer offline right now, counted from the '
+          'stores below. Nothing leaves the device.',
+      children: [
+        Wrap(
+          spacing: AppTheme.s8,
+          runSpacing: AppTheme.s8,
+          children: [
+            _coverageTile(
+              theme,
+              'Concepts',
+              '${coverage.concepts}',
+              coverage.concepts == 0
+                  ? 'none yet'
+                  : '${coverage.verifiedPercent}% verified',
+            ),
+            _coverageTile(
+              theme,
+              'Exact answers',
+              '${coverage.exactAnswers}',
+              'replay word for word',
+            ),
+            _coverageTile(
+              theme,
+              'Waiting',
+              '${coverage.waiting}',
+              'in the learning queue',
+            ),
+          ],
+        ),
+        const SizedBox(height: AppTheme.s8),
+        Text(
+          coverage.summaryLine,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _coverageTile(
+    ThemeData theme,
+    String label,
+    String value,
+    String note,
+  ) {
+    return Container(
+      width: 156,
+      padding: const EdgeInsets.all(AppTheme.s12),
+      decoration: BoxDecoration(
+        color: AppPalette.panelAlt(theme.colorScheme),
+        borderRadius: BorderRadius.circular(AppTheme.rMd),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            value,
+            style: theme.textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          Text(label, style: theme.textTheme.labelMedium),
+          const SizedBox(height: 2),
+          Text(
+            note,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1865,23 +1956,25 @@ class _MemoryScreenState extends State<MemoryScreen> {
     );
   }
 
-  /// The questions the offline material could not answer, most recently
-  /// asked first. This is the corpus's backlog: each row is a real miss,
-  /// and the hit count is how often it was asked. Nothing here ever left
-  /// the device.
+  /// The questions the assistant has not answered yet, most recently asked
+  /// first. This is the learning queue, not a coverage report: the hit count
+  /// is how often it came up, and the answer the user teaches here becomes
+  /// offline knowledge for the exact question and for paraphrases of it.
+  /// Nothing here ever leaves the device.
   Widget _openQuestionsPanel(ThemeData theme) {
     return AppPanel(
-      icon: Icons.help_outline,
-      title: 'Questions I could not answer',
+      icon: Icons.school_outlined,
+      title: 'Learning queue',
       subtitle:
-          'Asked without a key and not covered by the offline material. '
-          'The hit count is how often it came up - the top of this list is '
-          'what to teach the app next. On this device only.',
+          'Questions the assistant has not answered yet. The count is how '
+          'often it came up - the top of this list is worth teaching first. '
+          'An answer you add here works offline from then on. On this '
+          'device only.',
       children: [
         if (_openQuestions.isEmpty)
           Text(
-            'Nothing recorded. When the offline assistant cannot answer '
-            'something, the question lands here.',
+            'Nothing waiting. Questions the assistant cannot answer land '
+            'here so they can be taught in one place.',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -1889,7 +1982,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
         else ...[
           for (final q in _openQuestions)
             Padding(
-              padding: const EdgeInsets.only(bottom: AppTheme.s6),
+              padding: const EdgeInsets.only(bottom: AppTheme.s8),
               child: Container(
                 padding: const EdgeInsets.fromLTRB(
                   AppTheme.s12,
@@ -1901,21 +1994,42 @@ class _MemoryScreenState extends State<MemoryScreen> {
                   color: AppPalette.panelAlt(theme.colorScheme),
                   borderRadius: BorderRadius.circular(AppTheme.rMd),
                 ),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: Text(
-                        q.question,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            q.question,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: AppTheme.s8),
+                        Text(
+                          '${q.hits}x',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: AppTheme.s8),
-                    Text(
-                      '${q.hits}x',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
+                    const SizedBox(height: AppTheme.s4),
+                    Row(
+                      children: [
+                        TextButton.icon(
+                          onPressed: () => _teachOpenQuestion(q.question),
+                          icon: const Icon(Icons.edit_outlined, size: 16),
+                          label: const Text('Answer this'),
+                        ),
+                        const Spacer(),
+                        IconButton(
+                          tooltip: 'Dismiss this question',
+                          icon: const Icon(Icons.close, size: 18),
+                          onPressed: () => _dismissOpenQuestion(q.question),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -1931,12 +2045,135 @@ class _MemoryScreenState extends State<MemoryScreen> {
                 await _refresh();
               },
               icon: const Icon(Icons.clear_all, size: 18),
-              label: const Text('Clear the list'),
+              label: const Text('Clear the queue'),
             ),
           ),
         ],
       ],
     );
+  }
+
+  /// The default topic for a queued question: the question with its own
+  /// question scaffolding stripped, so "what is vxlan flooding?" files under
+  /// "vxlan flooding" and a paraphrased ask still overlaps. The user can
+  /// edit it before saving.
+  static String _topicFromQuestion(String question) {
+    var t = question.trim().replaceAll(RegExp(r'[?.!؟]+$'), '').trim();
+    for (final prefix in const [
+      "what's",
+      'what is',
+      'what are',
+      'whats',
+      'what',
+      'how do i',
+      'how can i',
+      'how does',
+      'how to',
+      'how',
+      'why does',
+      'why is',
+      'why',
+      'when should i',
+      'when do i',
+      'when',
+      'where is',
+      'which',
+      'who',
+      'explain',
+      'tell me about',
+      'describe',
+    ]) {
+      final re = RegExp(
+        '^${RegExp.escape(prefix)}\\b\\s*',
+        caseSensitive: false,
+      );
+      if (re.hasMatch(t)) {
+        t = t.replaceFirst(re, '').trim();
+        break;
+      }
+    }
+    return t.isEmpty ? question.trim() : t;
+  }
+
+  /// Teach one queued question. The answer is written to both offline tiers
+  /// by [MemoryService.teachOpenQuestion]: an exact replay for this wording
+  /// and concept knowledge for paraphrases. The row leaves the queue.
+  Future<void> _teachOpenQuestion(String question) async {
+    final topicCtl = TextEditingController(text: _topicFromQuestion(question));
+    final answerCtl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Teach this answer'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                question,
+                style: const TextStyle(fontStyle: FontStyle.italic),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: topicCtl,
+                decoration: const InputDecoration(
+                  labelText: 'Topic',
+                  helperText: 'A differently-worded question finds this too',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: answerCtl,
+                maxLines: 8,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'Answer',
+                  hintText: 'What the app should answer with, offline',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    if (answerCtl.text.trim().isEmpty) return;
+    final mem = context.read<MemoryService>();
+    await mem.teachOpenQuestion(
+      question: question,
+      topic: topicCtl.text,
+      answer: answerCtl.text,
+    );
+    if (!mounted) return;
+    await _refresh();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Saved - this question answers offline now'),
+      ),
+    );
+  }
+
+  Future<void> _dismissOpenQuestion(String question) async {
+    final mem = context.read<MemoryService>();
+    await mem.dismissOpenQuestion(question);
+    if (!mounted) return;
+    await _refresh();
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Question dismissed')));
   }
 
   // --- environment ---------------------------------------------------------

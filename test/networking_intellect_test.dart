@@ -209,10 +209,10 @@ void main() {
     test('unrelated and empty input is ignored', () {
       expect(NetworkingIntellect.answer(''), isNull);
       expect(NetworkingIntellect.answer('hello there'), isNull);
+      // A concept question about the devices themselves has a foundation
+      // entry now; the purchase-shaped comparison is still the advisor's.
       expect(
-        NetworkingIntellect.answer(
-          'what is the difference between a router and a switch?',
-        ),
+        NetworkingIntellect.answer('do i need a router or a switch for 4 pcs?'),
         isNull,
       );
     });

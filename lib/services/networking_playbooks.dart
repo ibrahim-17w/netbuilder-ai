@@ -97,13 +97,30 @@ class NetworkingPlaybooks {
   /// technology bonus. A longer, more specific phrase always beats a short
   /// generic one, which is what keeps "slow wifi" out of the generic slow
   /// playbook.
+  /// An interface named the way a config or a prompt spells it: `gi0/1`,
+  /// `GigabitEthernet0/0`, `fa0/24`, `s0/0/0`, `te1/0/1`, `vlan 10`,
+  /// `port-channel1`, `loopback0`. "gi0/1 is err-disabled" is a port fault
+  /// that never says the word "port".
+  static final RegExp interfaceName = RegExp(
+    r'(?:^|[^a-z0-9])(?:'
+    r'(?:gigabitethernet|fastethernet|tengigabitethernet|ethernet|serial|'
+    r'vlan|loopback|tunnel|dialer|port-channel|bridge|gi|fa|te|se|ge|fe|po|'
+    r'lo|tu|di|br)\s?\d{1,4}(?:/\d{1,3}){0,2}'
+    r'|[gfset]\d{1,3}/\d{1,3}(?:/\d{1,3})?'
+    r')(?:[^a-z0-9/]|$)',
+  );
+
   static PlaybookMatch? _match(DiagnosticPlaybook playbook, String t) {
     if (playbook.excludes.any((phrase) => PhraseMatch.has(t, phrase))) {
       return null;
     }
     if (playbook.subjects.isNotEmpty &&
         !playbook.subjects.any((subject) => PhraseMatch.has(t, subject))) {
-      return null;
+      // An interface name stands in for the words "interface" and "port".
+      final namesPort = playbook.subjects.any(
+        (s) => s == 'interface' || s == 'port',
+      );
+      if (!namesPort || !interfaceName.hasMatch(t)) return null;
     }
     var signal = 0;
     for (final phrase in playbook.signals) {

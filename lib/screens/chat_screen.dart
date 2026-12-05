@@ -32,6 +32,9 @@ import '../services/advisor_service.dart' show AdviceAnswer;
 import '../services/ai_provider.dart';
 import '../services/app_diagnostics.dart';
 import '../services/dhcp_troubleshooter.dart';
+import '../services/diagnosis_case.dart';
+import '../services/dialogue_followup.dart';
+import '../services/show_output_reader.dart';
 import '../services/labs/graded_lab_catalog.dart';
 import '../services/labs/lab_grading.dart' show LabGrade;
 import '../services/labs/lab_evidence.dart';
@@ -55,6 +58,7 @@ import '../services/guide_request_reader.dart';
 import '../services/human_language.dart';
 import '../services/pkt/ai_intent_translator.dart';
 import '../services/networking_help_reader.dart';
+import '../services/networking_lookup_service.dart';
 import '../services/concept_knowledge.dart';
 import '../services/learned_answers_service.dart';
 import '../services/chat_service.dart';
@@ -6028,6 +6032,11 @@ class _ChatScreenState extends State<ChatScreen> {
   /// decides a turn may start, so an early return there leaves the draft
   /// sitting in the box rather than throwing it away.
   Future<void> _sendQuickReply(String text) async {
+    if (text.trim() == NetworkingLookupService.chip) {
+      if (_busy) return;
+      await _lookupLastQuestion();
+      return;
+    }
     if (_busy) {
       if (_input.text.trim().isEmpty) {
         setState(() => _input.text = text);
@@ -6039,6 +6048,194 @@ class _ChatScreenState extends State<ChatScreen> {
       _quickReplies = const [];
     });
     await _send();
+  }
+
+  /// Add the one-tap lookup to a reply that did not answer a networking
+  /// question. The chip is only offered where the question passed the
+  /// networking scope gate and private mode is off, so this can never become
+  /// a general web assistant or a way around the privacy switch.
+  List<String> _withLookupChip(
+    List<String> chips, {
+    required AssistantReply reply,
+    required String question,
+  }) {
+    if (_settings?.privateMode ?? false) return chips;
+    if (reply.intent != 'missing') return chips;
+    if (!NetworkingLookupService.canLookUp(question)) return chips;
+    if (chips.contains(NetworkingLookupService.chip)) return chips;
+    return [...chips, NetworkingLookupService.chip];
+  }
+
+  /// Look up the last networking question after an explicit approval.
+  ///
+  /// The dialog shows the exact redacted query - the only text that leaves
+  /// the device - and the source that will be tried. The result is shown with
+  /// its URL and saved as unverified knowledge, so the next ask answers
+  /// offline and can be corrected in Memory.
+  Future<void> _lookupLastQuestion() async {
+    String? question;
+    for (final message in _messages.reversed) {
+      if (message.isUser && message.text.trim().isNotEmpty) {
+        question = message.text.trim();
+        break;
+      }
+    }
+    if (question == null) return;
+    if (_settings?.privateMode ?? false) {
+      _appendSystem(
+        'Private mode is on, so nothing leaves this device. Turn it off in '
+        'Settings if you want a web lookup.',
+      );
+      return;
+    }
+    if (!NetworkingLookupService.canLookUp(question)) return;
+    final query = NetworkingLookupService.queryFor(question);
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Look this up?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Only this query leaves the device:'),
+            const SizedBox(height: 8),
+            SelectableText(
+              '"$query"',
+              style: const TextStyle(fontStyle: FontStyle.italic),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Tried in order: DuckDuckGo instant answers, then Wikipedia. '
+              'The result is kept with its source so it answers offline next '
+              'time.',
+              style: TextStyle(fontSize: 12),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Look up'),
+          ),
+        ],
+      ),
+    );
+    if (approved != true || !mounted) return;
+    final ask = ChatMessage(
+      role: 'user',
+      text: NetworkingLookupService.chip,
+      createdAt: DateTime.now().toIso8601String(),
+    );
+    _state.observe(ask);
+    final conversationId = _conversation;
+    final mem = _memory;
+    setState(() {
+      _messages = [..._messages, ask];
+      _busy = true;
+      _status = 'Looking that up...';
+      _quickReplies = const [];
+    });
+    _jumpToEnd();
+    if (mem != null && mem.ready) {
+      try {
+        await mem.logChat(ask, conversation: conversationId);
+      } catch (_) {}
+    }
+    LookupResult? result;
+    try {
+      result = await NetworkingLookupService.lookup(question: question);
+    } catch (_) {
+      result = null;
+    }
+    if (!mounted) return;
+    if (result == null) {
+      await _appendOfflineAnswer(
+        'I could not reach a usable source just now. Tell me the device, '
+        'protocol or symptom and I will take it from what I have, or try the '
+        'lookup again in a moment.',
+      );
+      if (mounted) {
+        setState(() => _quickReplies = const ['Not what I meant?']);
+      }
+      return;
+    }
+    final source = result.sourceUrl.trim().isEmpty
+        ? result.sourceLabel
+        : '${result.sourceLabel} - ${result.sourceUrl}';
+    final body =
+        '**${result.title}**\n\n${result.text}\n\n'
+        'Source: $source\n\n'
+        '_Looked up with: "${result.query}"_';
+    await _appendOfflineAnswer(body);
+    if (mounted) {
+      setState(
+        () => _quickReplies = const [
+          'Why?',
+          'Give me the commands',
+          'How do I verify it?',
+          'Not what I meant?',
+        ],
+      );
+    }
+    if (mem != null && mem.ready) {
+      try {
+        await mem.saveLookupAnswer(
+          question: question,
+          topic: result.title,
+          answer: result.text,
+          source: result.sourceLabel,
+          sourceUrl: result.sourceUrl,
+        );
+      } catch (_) {}
+    }
+  }
+
+  /// Answer a pasted read-only command output with the deterministic reader,
+  /// then keep the check in the case file so "I already did that" advances
+  /// instead of starting the ladder over.
+  Future<void> _reviewShowOutput(String text, ShowOutputReport report) async {
+    final ask = _makeUserTurn(text, const []);
+    _state.observe(ask);
+    await _commitUserTurn(ask);
+    if (!mounted) return;
+    final prior = DiagnosisCase.decode(_state.diagnosisCaseJson);
+    final updated = prior.add(
+      DiagnosisCheck(
+        command: report.command,
+        findings: report.findings,
+        nextCommands: report.nextCommands,
+        at: DateTime.now().toIso8601String(),
+      ),
+    );
+    _state.diagnosisCaseJson = updated.encode();
+    final mem = _memory;
+    if (mem != null && mem.ready) {
+      try {
+        await mem.setSessionState(_conversation, _state.encode());
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = true;
+      _status = 'Reading the command output...';
+      _quickReplies = const [];
+    });
+    await _appendOfflineAnswer(report.toText(priorChecks: prior.checks.length));
+    if (mounted) {
+      setState(
+        () => _quickReplies = const [
+          'Why?',
+          'Give me the commands',
+          'How do I verify it?',
+          'Not what I meant?',
+        ],
+      );
+    }
   }
 
   /// A greeting is a local conversation turn, not a planning or model job.
@@ -6276,6 +6473,25 @@ class _ChatScreenState extends State<ChatScreen> {
         }
       }
     }
+    // A TYPED TONE PREFERENCE ("less formal", "be casual") is stored the way
+    // the message menu stores it, instead of travelling through the
+    // assistant as if it were a networking message. A phrase that asks for a
+    // shorter or a fuller answer stays a message: the answer before it is
+    // re-rendered, not a setting.
+    if (editingMessage == null &&
+        _pending.isEmpty &&
+        DialogueFollowup.isToneRequest(text)) {
+      _input.clear();
+      final formal = DialogueFollowup.read(text).tone == 'formal';
+      await _setVoicePreference(
+        AssistantVoice.toneKey,
+        formal ? AssistantVoice.formal : AssistantVoice.casual,
+        formal
+            ? 'Got it - I\'ll keep it formal.'
+            : 'Got it - I\'ll keep it casual.',
+      );
+      return;
+    }
     _activeRequestOutcome = null;
     _activeRequestText = '';
     _activeRequestToken = null;
@@ -6381,6 +6597,16 @@ class _ChatScreenState extends State<ChatScreen> {
         _input.clear();
         return;
       }
+    }
+    // A PASTED `show` OUTPUT IS EVIDENCE, NOT A BRIEF. Read-only command
+    // output is answered by the deterministic readers before any parse or
+    // model: the command the user already ran becomes findings and the next
+    // check, and the case keeps what was already proven.
+    final showReport = ShowOutputReader.analyze(text);
+    if (showReport != null) {
+      _input.clear();
+      await _reviewShowOutput(text, showReport);
+      return;
     }
     final settings = _settings;
     final mem = _memory;
@@ -7699,6 +7925,21 @@ class _ChatScreenState extends State<ChatScreen> {
         RequestRouteSelector.isHelpOnly(text) ||
         (attachments.isNotEmpty &&
             !AttachmentIntent.read(text).mutationRequested);
+    // THE PHRASING LESSON APPLIES TO QUESTIONS TOO. "Not what I meant?" ->
+    // "I meant: ..." taught that one phrase means another, and the planner
+    // has always replayed that lesson for build requests. A question was
+    // sent exactly as typed, so the same misunderstanding came back a second
+    // time. Only a rewrite that is a question itself is used here: a rewrite
+    // into a lab request belongs to the planner's own path.
+    if (helpOnly) {
+      final phrasing = PhrasingMemoryService.rewriteForCaptureOrQa(text);
+      final rewrite = phrasing?.rewrite.trim() ?? '';
+      if (rewrite.isNotEmpty &&
+          rewrite != text.trim() &&
+          RequestRouteSelector.isHelpOnly(rewrite)) {
+        text = rewrite;
+      }
+    }
     NetworkIntent? plan = helpOnly ? _lastIntent : null;
     List<String> suggestions = const [];
     bool briefChanged = false;
@@ -7968,6 +8209,7 @@ class _ChatScreenState extends State<ChatScreen> {
       // concept-level match underneath it, when the exact store is empty.
       learnedAnswer: learned,
       conceptKnowledge: concept,
+      diagnosisCase: DiagnosisCase.decode(_state.diagnosisCaseJson),
       // The remembered venue/scale/budget/skill, when one has been learned.
       environmentProfile: envProfile,
       // The scale this conversation already settled - "20 employees" said
@@ -8083,12 +8325,16 @@ class _ChatScreenState extends State<ChatScreen> {
       _messages = [..._messages, turn];
       _status = '';
       _quickReplies = unsupportedGroup == null
-          ? reply.quickReplies
-                .where(
-                  (suggestion) =>
-                      !helpOnly || !BuildRequestReader.matches(suggestion),
-                )
-                .toList()
+          ? _withLookupChip(
+              reply.quickReplies
+                  .where(
+                    (suggestion) =>
+                        !helpOnly || !BuildRequestReader.matches(suggestion),
+                  )
+                  .toList(),
+              reply: reply,
+              question: text,
+            )
           : PacketTracerModelCompatibility.compatibleModels(unsupportedGroup)
                 .map(
                   (model) =>
@@ -8152,8 +8398,16 @@ class _ChatScreenState extends State<ChatScreen> {
         // could not answer is the corpus's backlog, recorded locally
         // only. Ranked by how often it was asked, it is exactly which
         // topics to teach [OfflineKnowledge] next - real misses, not
-        // guesses.
-        if (reply.intent == 'missing') {
+        // guesses. Every miss counts: the reply that asked what was meant
+        // (missing), and the plan prompt given to a message that was really
+        // a question (a "why" that lost its thread).
+        final askedAndMissed =
+            reply.intent == 'missing' ||
+            (reply.intent == 'vague' &&
+                RegExp(
+                  r'\b(?:what|why|how|when|where|which|who)\b|\?',
+                ).hasMatch(text));
+        if (askedAndMissed) {
           try {
             await mem.recordOpenQuestion(text);
           } catch (_) {}
@@ -8239,6 +8493,7 @@ class _ChatScreenState extends State<ChatScreen> {
       activeFlow: _state.flowState.isNotEmpty ? _state.flowState : null,
       learnedAnswer: learned,
       conceptKnowledge: concept,
+      diagnosisCase: DiagnosisCase.decode(_state.diagnosisCaseJson),
       environmentProfile: await _loadEnvironmentProfile(),
       // The questions wait: a what-if is not an answer to one, and asking
       // again in the middle of somebody wondering out loud is how a
@@ -8269,7 +8524,11 @@ class _ChatScreenState extends State<ChatScreen> {
     setState(() {
       _messages = [..._messages, turn];
       _status = '';
-      _quickReplies = reply.quickReplies;
+      _quickReplies = _withLookupChip(
+        reply.quickReplies,
+        reply: reply,
+        question: text,
+      );
     });
     _jumpToEnd();
     final answer = ChatMessage(
@@ -10266,8 +10525,8 @@ class _ChatScreenState extends State<ChatScreen> {
           child: Text(
             'Creates one JSON file on this device. It includes every '
             'conversation, the plans and builds it produced, generated .pkt '
-            'files, chat attachments, questions the offline material could '
-            'not answer, and a redacted app log. Nothing is uploaded by the '
+            'files, chat attachments, questions set aside for teaching, and a '
+            'redacted app log. Nothing is uploaded by the '
             'app.\n\n'
             'Review the file before sending it: chats can contain network '
             'details, and generated .pkt files can contain lab credentials. '
@@ -10800,6 +11059,24 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     final answer = fixed.trim();
     if (answer.isEmpty || answer == correction.value) return;
+    // THE MISPARSE LEDGER: this is the one place a user says "you read that
+    // wrong, it was X". The correction is stored with the original wording so
+    // a wording that keeps needing the same fix can be proposed as a taught
+    // phrase, instead of the same correction being typed every time. The
+    // card only ever shows for the latest user turn, so that turn is the
+    // wording to record.
+    final mem = _memory;
+    if (mem != null && mem.ready) {
+      try {
+        await mem.recordMisparse(
+          original: _messages.lastWhere((m) => m.isUser).text,
+          understood: correction.value,
+          corrected: answer,
+          slot: correction.slot,
+          source: 'chat-correction',
+        );
+      } catch (_) {}
+    }
     final text = correction.slot == 'routing'
         ? 'change routing to $answer'
         : correction.slot.startsWith('count:')
@@ -11328,6 +11605,7 @@ class _ChatScreenState extends State<ChatScreen> {
               onSelected: (value) {
                 if (value == 'again') _regenerate();
                 if (value == 'remember') _rememberFromMessage(message);
+                if (value == 'nothelp') _markNotHelpful(index);
                 if (value == 'shorter') {
                   _setVoicePreference(
                     AssistantVoice.lengthKey,
@@ -11376,6 +11654,17 @@ class _ChatScreenState extends State<ChatScreen> {
                     dense: true,
                     leading: Icon(Icons.bookmark_add_outlined),
                     title: Text('Remember as a rule'),
+                  ),
+                ),
+                // The one piece of feedback the corpus learns from: the
+                // question behind this answer goes on the list of questions
+                // it could not answer.
+                PopupMenuItem(
+                  value: 'nothelp',
+                  child: ListTile(
+                    dense: true,
+                    leading: Icon(Icons.thumb_down_outlined),
+                    title: Text('Not helpful'),
                   ),
                 ),
                 PopupMenuItem(
@@ -12399,6 +12688,42 @@ class _ChatScreenState extends State<ChatScreen> {
     } catch (e) {
       _appendSystem('Could not save that rule: $e');
     }
+  }
+
+  /// "Not helpful" under an answer. The question that got it goes on the
+  /// unanswered-questions list - the same list every question the corpus
+  /// could not answer goes on, ranked by how often it is asked - and the user
+  /// is asked what they were after, in their own words.
+  Future<void> _markNotHelpful(int answerIndex) async {
+    ChatMessage? ask;
+    for (var i = answerIndex - 1; i >= 0; i--) {
+      final message = _messages[i];
+      if (!message.isUser) continue;
+      ask = message;
+      break;
+    }
+    final mem = _memory;
+    if (mem == null || !mem.ready) {
+      _appendSystem(
+        'I can\'t remember feedback in this session, but tell me what you '
+        'were after and I\'ll take another run at it.',
+      );
+      return;
+    }
+    if (ask != null) {
+      try {
+        await mem.recordOpenQuestion(ask.text);
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Noted - that answer missed. Tell me what you were after, in your '
+          'own words, and I\'ll take another run at it.',
+        ),
+      ),
+    );
   }
 
   /// Style feedback from a message's menu. It is stored in the same local
