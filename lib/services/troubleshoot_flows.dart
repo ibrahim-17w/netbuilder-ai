@@ -292,6 +292,20 @@ class TroubleshootFlowEngine {
     for (final o in options) {
       if (text == clean(o.label) || text == clean(o.value)) return o.value;
     }
+    final polarity = switch (text) {
+      'yes' || 'yeah' || 'yep' || 'yup' => 'yes',
+      'no' || 'nope' || 'nah' => 'no',
+      _ => null,
+    };
+    if (polarity != null) {
+      final matches = options.where((option) {
+        final label = clean(option.label);
+        return option.value == polarity ||
+            label == polarity ||
+            label.startsWith('$polarity ');
+      }).toList();
+      if (matches.length == 1) return matches.single.value;
+    }
     for (final o in options) {
       final label = clean(o.label);
       if (label.contains(' ') && text.contains(label)) return o.value;

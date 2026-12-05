@@ -192,36 +192,17 @@ class _LayoutGalleryScreenState extends State<LayoutGalleryScreen> {
       body: Column(
         children: [
           AppToolbar(
-            leading: Row(
-              mainAxisSize: MainAxisSize.min,
+            leading: Wrap(
+              spacing: AppTheme.s6,
+              runSpacing: AppTheme.s6,
               children: [
                 AppTag(
                   label: intent.projectName,
                   tone: AppTone.accent,
                   icon: Icons.folder_outlined,
                 ),
-                const SizedBox(width: AppTheme.s6),
-                AppTag(
-                  label: '${intent.nodes.length} devices',
-                  tone: AppTone.neutral,
-                ),
-                const SizedBox(width: AppTheme.s6),
-                AppTag(
-                  label: '${intent.links.length} cables',
-                  tone: AppTone.neutral,
-                ),
-                const SizedBox(width: AppTheme.s8),
-                Flexible(
-                  child: Text(
-                    'Pick how it should be drawn - the build uses exactly '
-                    'this picture.',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
+                AppTag(label: '${intent.nodes.length} devices'),
+                AppTag(label: '${intent.links.length} cables'),
               ],
             ),
           ),
@@ -257,8 +238,11 @@ class _LayoutGalleryScreenState extends State<LayoutGalleryScreen> {
                 AppTheme.gutter(context),
                 AppTheme.gutter(context),
               ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              child: Wrap(
+                spacing: AppTheme.s8,
+                runSpacing: AppTheme.s4,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
                     '$_visibleStyleCount of ${_orderedStyles.length} designs shown',

@@ -1,3 +1,5 @@
+import 'english_networking_help.dart';
+
 /// Recognizes requests to learn or diagnose, rather than change a topology.
 class NetworkingHelpReader {
   const NetworkingHelpReader._();
@@ -49,7 +51,10 @@ class NetworkingHelpReader {
     return _instruction.hasMatch(t) ||
         _whQuestion.hasMatch(t) ||
         _symptom.hasMatch(t) ||
-        _followup.hasMatch(t);
+        _followup.hasMatch(t) ||
+        EnglishNetworkingHelp.isVaguePing(t) ||
+        EnglishNetworkingHelp.firstCheck(t) != null ||
+        EnglishNetworkingHelp.isTroubleReport(t);
   }
 
   static final _deviceCount = RegExp(
@@ -63,6 +68,11 @@ class NetworkingHelpReader {
     if (_followup.hasMatch(t)) return true;
     if (_deviceCount.hasMatch(t)) return false;
     if (_change.hasMatch(t)) return false;
+    if (EnglishNetworkingHelp.isVaguePing(t) ||
+        EnglishNetworkingHelp.firstCheck(t) != null ||
+        EnglishNetworkingHelp.isTroubleReport(t)) {
+      return true;
+    }
     if (_instruction.hasMatch(t) || _symptom.hasMatch(t)) return true;
     if (_whQuestion.hasMatch(t)) return true;
     return _topic.hasMatch(t) ||

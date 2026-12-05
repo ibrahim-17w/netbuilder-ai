@@ -154,4 +154,26 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byIcon(Icons.send), findsOneWidget);
   });
+
+  testWidgets(
+    'the Android keyboard leaves the composer visible with large Arabic text',
+    (tester) async {
+      tester.view
+        ..physicalSize = const Size(320, 600)
+        ..devicePixelRatio = 1
+        ..viewInsets = const FakeViewPadding(bottom: 345);
+      addTearDown(tester.view.reset);
+      SettingsService.mobileOverrideForTests = true;
+      addTearDown(() => SettingsService.mobileOverrideForTests = null);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.8;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(_chatHarness());
+      await tester.pumpAndSettle();
+      await tester.enterText(_composer(), 'أريد بناء شبكة محلية');
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(tester.getBottomRight(_composer()).dy, lessThanOrEqualTo(255));
+      expect(find.byTooltip('Send').hitTestable(), findsOneWidget);
+    },
+  );
 }

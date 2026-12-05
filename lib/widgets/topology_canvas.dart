@@ -710,6 +710,11 @@ class TopologyCanvas extends StatefulWidget {
   final Map<String, Offset?>? layout;
   final ValueChanged<Map<String, Offset>>? onLayoutChanged;
   final ValueChanged<String>? onNodeTap;
+  final ValueChanged<Map<String, Offset>>? onNodesMoved;
+  final void Function(NetLink? link, Offset position)? onWorkspaceTap;
+  final Set<String>? draggableNodes;
+  final Set<(String, String)> highlightedLinks;
+  final double workspaceMargin;
   final Map<String, List<String>>? nodeIssues;
   final bool allowNodeDrag;
   final String? selectedNode;
@@ -721,6 +726,11 @@ class TopologyCanvas extends StatefulWidget {
     this.layout,
     this.onLayoutChanged,
     this.onNodeTap,
+    this.onNodesMoved,
+    this.onWorkspaceTap,
+    this.draggableNodes,
+    this.highlightedLinks = const {},
+    this.workspaceMargin = 0,
     this.nodeIssues,
     this.allowNodeDrag = true,
     this.selectedNode,
@@ -737,6 +747,7 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
   TopologyFrame? _frame;
   Size _lastSize = Size.zero;
   String? _dragging;
+  Map<String, Offset>? _dragStart;
   Offset _dragPointer = Offset.zero;
   NetworkIntent? _vlanIntent;
   Map<String, int> _cachedVlans = const {};
@@ -759,13 +770,16 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
   void didUpdateWidget(covariant TopologyCanvas oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.intent != widget.intent ||
-        oldWidget.layout != widget.layout) {
+        oldWidget.layout != widget.layout ||
+        oldWidget.workspaceMargin != widget.workspaceMargin) {
       // A parent echoing a drag must not reset the user's pan or zoom.
       final supplied = widget.layout ?? widget.intent.layout;
       final isDragEcho =
           supplied.length == _positions.length &&
           supplied.entries.every((e) => _positions[e.key] == e.value);
-      if (!isDragEcho || oldWidget.intent != widget.intent) {
+      if (!isDragEcho ||
+          oldWidget.intent != widget.intent ||
+          oldWidget.workspaceMargin != widget.workspaceMargin) {
         _frame = null;
       }
     }
@@ -773,6 +787,8 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
 
   void _fit(Size viewport) {
     final frame = _frame!;
+    final focus = TopologyFrame.fromPositions(_positions);
+    final centre = focus.origin - frame.origin + focus.size.center(Offset.zero);
     // Keep a visible margin, and never shrink a large lab to a speck: below
     // 5% the device glyphs stop being readable, so the pan/zoom controls are
     // the better answer at that point.  This is a fit, not a shrink-to-fit at
@@ -782,17 +798,20 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
     final availableHeight = math.max(viewport.height - padding * 2, 1.0);
     final scale = math
         .min(
-          availableWidth / frame.size.width,
-          availableHeight / frame.size.height,
+          availableWidth / focus.size.width,
+          availableHeight / focus.size.height,
         )
         .clamp(0.05, 1.5);
     _view.value = Matrix4.diagonal3Values(scale, scale, scale)
       ..setTranslationRaw(
-        (viewport.width - frame.size.width * scale) / 2,
-        (viewport.height - frame.size.height * scale) / 2,
+        viewport.width / 2 - centre.dx * scale,
+        viewport.height / 2 - centre.dy * scale,
         0,
       );
   }
+
+  bool _canDrag(String name) =>
+      widget.allowNodeDrag && (widget.draggableNodes?.contains(name) ?? true);
 
   void _zoom(double factor, Size viewport) {
     final centre = viewport.center(Offset.zero);
@@ -829,7 +848,10 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
         widget.intent.copyWith(layout: widget.layout ?? widget.intent.layout),
         viewport,
       );
-      _frame = TopologyFrame.fromPositions(_positions);
+      _frame = TopologyFrame.fromPositions(
+        _positions,
+        extraMargin: widget.workspaceMargin,
+      );
       _lastSize = viewport;
       _fit(viewport);
     }
@@ -888,12 +910,49 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                                     selectedNodes: widget.selectedNodes,
                                     vlanIds: vlans,
                                     visibleRect: visible,
+                                    highlightedLinks: widget.highlightedLinks,
                                   ),
                                 ),
                               );
                             },
                           ),
                         ),
+                        if (widget.onWorkspaceTap != null)
+                          Positioned.fill(
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.translucent,
+                              onTapUp: (event) {
+                                final tap = event.localPosition;
+                                final scale = _view.value.getMaxScaleOnAxis();
+                                NetLink? closest;
+                                var distance = 13 / scale;
+                                for (final link in intent.wiredLinks) {
+                                  final a = displayed[link.a];
+                                  final b = displayed[link.b];
+                                  if (a == null || b == null || a == b) {
+                                    continue;
+                                  }
+                                  final segment = b - a;
+                                  final delta = tap - a;
+                                  final fraction =
+                                      ((delta.dx * segment.dx +
+                                                  delta.dy * segment.dy) /
+                                              segment.distanceSquared)
+                                          .clamp(0.0, 1.0);
+                                  final candidate =
+                                      (tap - a - segment * fraction).distance;
+                                  if (candidate < distance) {
+                                    distance = candidate;
+                                    closest = link;
+                                  }
+                                }
+                                widget.onWorkspaceTap!(
+                                  closest,
+                                  tap + frame.origin,
+                                );
+                              },
+                            ),
+                          ),
                         Positioned.fill(
                           child: ValueListenableBuilder<Matrix4>(
                             valueListenable: _view,
@@ -938,16 +997,19 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                                               );
                                             }
                                           },
-                                          onPanStart: !widget.allowNodeDrag
+                                          onPanStart: !_canDrag(entry.key)
                                               ? null
                                               : (d) {
                                                   _dragPointer =
                                                       d.globalPosition;
+                                                  _dragStart = Map.of(
+                                                    _positions,
+                                                  );
                                                   setState(
                                                     () => _dragging = entry.key,
                                                   );
                                                 },
-                                          onPanUpdate: !widget.allowNodeDrag
+                                          onPanUpdate: !_canDrag(entry.key)
                                               ? null
                                               : (d) {
                                                   final delta =
@@ -964,6 +1026,9 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                                                       : <String>{entry.key};
                                                   setState(() {
                                                     for (final name in moving) {
+                                                      if (!_canDrag(name)) {
+                                                        continue;
+                                                      }
                                                       final current =
                                                           _positions[name];
                                                       if (current == null) {
@@ -990,21 +1055,36 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                                                     }
                                                   });
                                                 },
-                                          onPanEnd: !widget.allowNodeDrag
+                                          onPanEnd: !_canDrag(entry.key)
                                               ? null
                                               : (_) {
                                                   setState(
                                                     () => _dragging = null,
                                                   );
+                                                  final start = _dragStart;
+                                                  _dragStart = null;
                                                   widget.onLayoutChanged?.call(
                                                     Map.of(_positions),
                                                   );
+                                                  if (start != null) {
+                                                    widget.onNodesMoved?.call({
+                                                      for (final entry
+                                                          in _positions.entries)
+                                                        if (start[entry.key] !=
+                                                            entry.value)
+                                                          entry.key:
+                                                              entry.value,
+                                                    });
+                                                  }
                                                 },
-                                          onPanCancel: !widget.allowNodeDrag
+                                          onPanCancel: !_canDrag(entry.key)
                                               ? null
-                                              : () => setState(
-                                                  () => _dragging = null,
-                                                ),
+                                              : () => setState(() {
+                                                  _positions =
+                                                      _dragStart ?? _positions;
+                                                  _dragStart = null;
+                                                  _dragging = null;
+                                                }),
                                         ),
                                       ),
                                 ],
@@ -1581,7 +1661,10 @@ class TopologyFrame {
   final Size size;
   const TopologyFrame(this.origin, this.size);
 
-  factory TopologyFrame.fromPositions(Map<String, Offset> positions) {
+  factory TopologyFrame.fromPositions(
+    Map<String, Offset> positions, {
+    double extraMargin = 0,
+  }) {
     if (positions.isEmpty) {
       return const TopologyFrame(Offset.zero, Size(320, 240));
     }
@@ -1590,8 +1673,8 @@ class TopologyFrame {
     final maxX = points.map((p) => p.dx).reduce(math.max);
     final minY = points.map((p) => p.dy).reduce(math.min);
     final maxY = points.map((p) => p.dy).reduce(math.max);
-    const padX = 64.0;
-    const padY = 72.0;
+    final padX = 64 + extraMargin;
+    final padY = 72 + extraMargin;
     return TopologyFrame(
       Offset(minX - padX, minY - padY),
       Size(maxX - minX + padX * 2, maxY - minY + padY * 2),
@@ -1607,6 +1690,7 @@ class TopologyDiagramPainter extends CustomPainter {
   final String? dragging;
   final String? selected;
   final Set<String> selectedNodes;
+  final Set<(String, String)> highlightedLinks;
   final Map<String, int>? vlanIds;
   final Rect? visibleRect;
   final bool showLabels;
@@ -1619,6 +1703,7 @@ class TopologyDiagramPainter extends CustomPainter {
     this.dragging,
     this.selected,
     this.selectedNodes = const <String>{},
+    this.highlightedLinks = const {},
     this.vlanIds,
     this.visibleRect,
     this.showLabels = true,
@@ -1655,6 +1740,17 @@ class TopologyDiagramPainter extends CustomPainter {
       final unit = delta / length;
       final start = a + unit * 23;
       final end = b - unit * 23;
+      if (highlightedLinks.contains((link.a, link.b)) ||
+          highlightedLinks.contains((link.b, link.a))) {
+        canvas.drawLine(
+          start,
+          end,
+          Paint()
+            ..color = const Color(0xFF38BDF8)
+            ..strokeWidth = 5
+            ..strokeCap = StrokeCap.round,
+        );
+      }
       final ink = Paint()
         ..color = ptCableColor(link.cable)
         ..strokeWidth = link.isSerial ? 1.6 : 1.4
@@ -1787,6 +1883,7 @@ class TopologyDiagramPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant TopologyDiagramPainter old) =>
       old.positions != positions ||
+      old.highlightedLinks != highlightedLinks ||
       old.intent != intent ||
       old.dragging != dragging ||
       old.selected != selected ||

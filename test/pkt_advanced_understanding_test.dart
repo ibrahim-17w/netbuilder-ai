@@ -585,56 +585,52 @@ void main() {
       },
     );
 
-    test(
-      'expanded TroubleshootFlows and gentle Did You Mean fallback preserve contracts',
-      () {
-        expect(
-          TroubleshootFlows.matchStart('ospf not forming neighbor'),
-          'ospf-no-neighbor',
-        );
-        expect(
-          TroubleshootFlows.matchStart('pc is getting 169.254 address'),
-          'dhcp-apipa',
-        );
-        expect(
-          TroubleshootFlows.matchStart('inter-vlan not working'),
-          'vlan-trunk-broken',
-        );
-        expect(
-          TroubleshootFlows.matchStart('nat not translating'),
-          'nat-failing',
-        );
-        // Must NEVER hijack how-to / verification questions.
-        expect(
-          TroubleshootFlows.matchStart('how do I verify OSPF neighbors'),
-          isNull,
-        );
-        expect(TroubleshootFlows.matchStart('how do I configure OSPF'), isNull);
+    test('expanded troubleshooting flows and switch-neighbor help', () {
+      expect(
+        TroubleshootFlows.matchStart('ospf not forming neighbor'),
+        'ospf-no-neighbor',
+      );
+      expect(
+        TroubleshootFlows.matchStart('pc is getting 169.254 address'),
+        'dhcp-apipa',
+      );
+      expect(
+        TroubleshootFlows.matchStart('inter-vlan not working'),
+        'vlan-trunk-broken',
+      );
+      expect(
+        TroubleshootFlows.matchStart('nat not translating'),
+        'nat-failing',
+      );
+      // Must NEVER hijack how-to / verification questions.
+      expect(
+        TroubleshootFlows.matchStart('how do I verify OSPF neighbors'),
+        isNull,
+      );
+      expect(TroubleshootFlows.matchStart('how do I configure OSPF'), isNull);
 
-        final startTurn = TroubleshootFlows.open('ospf-no-neighbor')!;
-        final endTurn = TroubleshootFlowEngine.advance(
-          startTurn.state,
-          'interface not listed',
-        );
-        expect(endTurn.done, isTrue);
-        expect(endTurn.fix, contains('router ospf'));
+      final startTurn = TroubleshootFlows.open('ospf-no-neighbor')!;
+      final endTurn = TroubleshootFlowEngine.advance(
+        startTurn.state,
+        'interface not listed',
+      );
+      expect(endTurn.done, isTrue);
+      expect(endTurn.fix, contains('router ospf'));
 
-        final near = OfflineAssistantService.reply(
-          rawText: 'how do I see the neighbors of a switch',
-          normalized: 'how do i see the neighbors of a switch',
-          target: 'packet-tracer',
-        );
-        expect(near.text, contains('Did you mean'));
-        expect(near.text, contains('not in my offline material'));
-        expect(near.quickReplies, isNotEmpty);
+      final near = OfflineAssistantService.reply(
+        rawText: 'how do I see the neighbors of a switch',
+        normalized: 'how do i see the neighbors of a switch',
+        target: 'packet-tracer',
+      );
+      expect(near.text, contains('show cdp neighbors'));
+      expect(near.text, contains('show lldp neighbors'));
 
-        final nonNet = OfflineAssistantService.reply(
-          rawText: 'how do I set up an email marketing campaign',
-          normalized: 'how do i set up an email marketing campaign',
-          target: 'packet-tracer',
-        );
-        expect(nonNet.quickReplies, isEmpty);
-      },
-    );
+      final nonNet = OfflineAssistantService.reply(
+        rawText: 'how do I set up an email marketing campaign',
+        normalized: 'how do i set up an email marketing campaign',
+        target: 'packet-tracer',
+      );
+      expect(nonNet.quickReplies, isEmpty);
+    });
   });
 }

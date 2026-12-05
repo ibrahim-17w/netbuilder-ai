@@ -145,6 +145,25 @@ void main() {
         expect(find.text('OSPF Exam.pkt'), findsOneWidget);
         expect(find.text('Campus Lab.pkt'), findsNothing);
         expect(find.byType(TopologyCanvas), findsOneWidget);
+
+        await tester.tap(find.text('Edit layout'));
+        await tester.pumpAndSettle();
+        await tester.drag(
+          find.bySemanticsLabel(RegExp(r'^[^ ]+ R1\.')),
+          const Offset(35, 27),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Edited lab'), findsOneWidget);
+        await _dispatchPlatformCall(channel.name, 'onIncomingFile', {
+          'path': 'assets/labs/starter-trunk-repair.pkt',
+          'name': 'Campus Lab.pkt',
+        });
+        await _finishViewerLoading(tester);
+        expect(find.text('Campus Lab.pkt'), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.text('OSPF Exam.pkt'), findsOneWidget);
+        expect(find.text('Edited lab'), findsOneWidget);
       },
     );
 

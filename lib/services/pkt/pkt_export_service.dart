@@ -122,6 +122,7 @@ class PktExportService {
     File file, {
     File? companion,
     String? suggestedName,
+    String? protectedPath,
     Future<String?> Function({
       required String fileName,
       required Uint8List bytes,
@@ -130,7 +131,27 @@ class PktExportService {
     })?
     saveBytes,
   }) async {
-    final saver = saveBytes ?? _platformSave;
+    Future<String?> saver({
+      required String fileName,
+      required Uint8List bytes,
+      String? type,
+      String? dialogTitle,
+    }) {
+      return saveBytes?.call(
+            fileName: fileName,
+            bytes: bytes,
+            type: type,
+            dialogTitle: dialogTitle,
+          ) ??
+          _platformSave(
+            fileName: fileName,
+            bytes: bytes,
+            type: type,
+            dialogTitle: dialogTitle,
+            protectedPath: protectedPath,
+          );
+    }
+
     final name = suggestedName ?? file.uri.pathSegments.last;
     try {
       final saved = await saver(
@@ -193,6 +214,7 @@ class PktExportService {
     required Uint8List bytes,
     String? type,
     String? dialogTitle,
+    String? protectedPath,
   }) async {
     final pickerWrites = Platform.isAndroid || Platform.isIOS;
     final path = await FilePicker.platform.saveFile(
@@ -204,6 +226,12 @@ class PktExportService {
       dialogTitle: dialogTitle,
     );
     if (!pickerWrites && path != null && path.trim().isNotEmpty) {
+      if (protectedPath != null &&
+          await File(protectedPath).exists() &&
+          await File(path).exists() &&
+          await FileSystemEntity.identical(protectedPath, path)) {
+        throw const FileSystemException('Choose a different name for the copy');
+      }
       final file = await File(path).writeAsBytes(bytes, flush: true);
       if (await file.length() != bytes.length) {
         throw FileSystemException('The saved file is incomplete', path);

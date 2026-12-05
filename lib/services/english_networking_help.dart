@@ -1,0 +1,286 @@
+import 'scope_gate.dart';
+import 'semantic_intent_normalizer.dart';
+
+typedef PingEndpoints = ({String source, String destination});
+
+/// Recognizes underspecified English troubleshooting turns and reuses exact
+/// device names from the active topology. It does not infer configuration.
+class EnglishNetworkingHelp {
+  const EnglishNetworkingHelp._();
+
+  static const pingQuestion =
+      'Which two devices are you trying to ping between?';
+
+  static final _otherScript = RegExp(
+    r'[\u0370-\u052f\u0590-\u08ff\u0900-\u0dff\u3040-\u30ff\u3400-\u9fff]',
+  );
+  static final _ping = RegExp(r'\bpings?\b');
+  static final _requestChange = RegExp(
+    r'^(?:(?:pls|please|now|can you|could you)\s+)*'
+    r'(?:add|build|configure|connect|create|delete|disable|enable|make|'
+    r'remove|rename|replace|set up|update|use)\b',
+  );
+  static final _fault = RegExp(
+    r"\b(?:aint|borked|can't|cant|cannot|cooked|dead|ded|fail\w*|no|nope|not|stuck|"
+    r'time(?:s|d)?\s*out|wont|won\x27t)\b',
+  );
+  static final _plainReport = RegExp(
+    r"\b(?:borked|cooked|dead|ded|fail(?:s|ed|ing)?|"
+    r'no\s+(?:reply|traffic|connectivity|lease|address|neighbors?)|'
+    r'not\s+(?:working|responding|forming)|stuck|time(?:s|d)?\s*out)\b',
+  );
+  static final _rough = RegExp(
+    r"\b(?:aint|borked|cooked|ded|frens?|lol|nope|rip|thru|thingy|wont|weird)\b|"
+    r'\bgate\s+way\b|\b(?:trnik|exstart)\b',
+  );
+  static final _vlan = RegExp(r'\bvlan\s*([1-9]\d{0,3})\b');
+  static final _shortPing = RegExp(
+    r"^(?:pls |please )?(?:why (?:can(?:not|'?t) |(?:does|do)n'?t )"
+    r'(?:it |they |this |that )?ping|'
+    r'(?:it |they |this |that )?(?:can(?:not|\x27?t)|won\x27?t) ping|'
+    r'ping(?: is)?(?: dead| ded| fail(?:s|ed|ing)?| no| nope| no reply)?|'
+    r'no ping|ping (?:times?|timed) out)[?.!\s]*$',
+  );
+  static final _retry = RegExp(
+    r'^(?:still (?:no|nope|fails?|dead|nothing|broken|not working|times? out)|'
+    r'no(?:pe)?[, ]+still (?:nothing|fails?|no reply)|'
+    r'nope|same (?:thing|issue|problem|result)|(?:request )?timed out)[.!?\s]*$',
+  );
+  static final _ack = RegExp(
+    r'^(?:ok(?:ay)?|thanks?|thx|got it|yes|no|yep|nope)[!.?\s]*$',
+  );
+
+  static bool applies(String text) =>
+      RegExp(r'[a-z]', caseSensitive: false).hasMatch(text) &&
+      !_otherScript.hasMatch(text);
+
+  static bool isVaguePing(String text) => _shortPing.hasMatch(_clean(text));
+
+  static bool isRetry(String text) => _retry.hasMatch(_clean(text));
+
+  static bool mentionsPing(String text) => _ping.hasMatch(_clean(text));
+
+  static bool isShortAnswer(String text) => RegExp(
+    r'^(?:yes|yeah|yep|yup|no|nope|nah)[.!?\s]*$',
+  ).hasMatch(_clean(text));
+
+  static bool followsDiagnostic(String text, Iterable<String> recentFirst) {
+    if (!isRetry(text)) return false;
+    final previous = previousRequest(text, recentFirst);
+    if (previous == null) return false;
+    if (mentionsPing(previous) || followupCheck(previous) != null) return true;
+    final earlier = previousRequest(previous, recentFirst);
+    return earlier != null &&
+        isVaguePing(earlier) &&
+        RegExp(r'\bto\b|->|→').hasMatch(previous.toLowerCase());
+  }
+
+  static String _clean(String text) => text
+      .trim()
+      .toLowerCase()
+      .replaceAll('’', "'")
+      .replaceAll(RegExp(r'\s+'), ' ');
+
+  static String? previousRequest(String current, Iterable<String> recentFirst) {
+    final now = _clean(current);
+    for (final message in recentFirst.take(8)) {
+      final prior = _clean(message);
+      if (prior.isEmpty ||
+          prior == now ||
+          _ack.hasMatch(prior) ||
+          isRetry(prior)) {
+        continue;
+      }
+      return message;
+    }
+    return null;
+  }
+
+  static PingEndpoints? previousPingPair(
+    String recent,
+    Iterable<String> names,
+    Iterable<String> recentFirst,
+  ) {
+    final direct = namedPing(recent, names);
+    if (direct != null) return direct;
+    final opener = previousRequest(recent, recentFirst);
+    if (opener == null || !isVaguePing(opener)) return null;
+    return namedPing(recent, names, answeringPingQuestion: true);
+  }
+
+  /// Only accepts a pair of names that occur explicitly in the request.
+  /// "PC2 from PC1" is read in the specified direction.
+  static PingEndpoints? namedPing(
+    String text,
+    Iterable<String> names, {
+    bool answeringPingQuestion = false,
+  }) {
+    if (!applies(text)) return null;
+    final input = _clean(text);
+    if (_requestChange.hasMatch(input) ||
+        (!_ping.hasMatch(input) && !answeringPingQuestion)) {
+      return null;
+    }
+    final known = names.where((name) => name.isNotEmpty).toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    if (known.isEmpty) return null;
+    final byName = {for (final name in known) name.toLowerCase(): name};
+    if (byName.length != known.length) return null;
+    final matches = RegExp(
+      r'(?<![a-z0-9_.-])(?:' +
+          known.map((name) => RegExp.escape(name.toLowerCase())).join('|') +
+          r')(?![a-z0-9_]|[.-][a-z0-9])',
+    ).allMatches(input).toList();
+    if (matches.length != 2) return null;
+    final first = matches.first;
+    final last = matches.last;
+    final a = byName[first[0]]!;
+    final b = byName[last[0]]!;
+    if (a == b) return null;
+    final between = input.substring(first.end, last.start);
+    if (RegExp(r'\bfrom\s*$').hasMatch(between)) {
+      return (source: b, destination: a);
+    }
+    if (_ping.hasMatch(between) || RegExp(r'\bto\b|->|→').hasMatch(between)) {
+      return (source: a, destination: b);
+    }
+    return null;
+  }
+
+  static String askForPingEndpoints(Iterable<String> devices, {String? file}) {
+    final names = devices.take(6).toList();
+    final context = file == null ? '' : ' in `$file`';
+    if (names.isEmpty) {
+      return '$pingQuestion Tell me the device sending the ping and the destination name or IP address.';
+    }
+    return '$pingQuestion Pick a source and destination$context. '
+        'Devices include ${names.map((name) => '`$name`').join(', ')}.';
+  }
+
+  /// A first check for a loosely worded fault. Strong CLI and topology
+  /// results take precedence in the callers.
+  static String? firstCheck(String raw) {
+    if (!applies(raw)) return null;
+    final input = _clean(raw);
+    final normalized = _clean(SemanticIntentNormalizer.normalize(raw))
+        .replaceAll(RegExp(r'\bgate\s+way\b'), 'gateway')
+        .replaceAll(RegExp(r'\btrnik\b'), 'trunk');
+    if (_requestChange.hasMatch(normalized)) return null;
+    if (RegExp(r'\b(?:ipv6\s*[- ]?only|only\s+ipv6)\b').hasMatch(normalized) &&
+        RegExp(r'\bno\s+(?:ip(?:v4)?|address)\b').hasMatch(normalized)) {
+      return 'An IPv6-only network can work without an IPv4 address. '
+          'For an IPv6 connectivity problem, does the client have only a '
+          '`fe80::` link-local address, or does it also have an address '
+          'that can be used beyond the local link?';
+    }
+    if (RegExp(
+      r'\b(?:neighbors?|neighbours?)\s+(?:of|on|for)\s+(?:a |the |my )?switch\b',
+    ).hasMatch(normalized)) {
+      return 'On a Cisco switch, run `show cdp neighbors` for directly connected '
+          'CDP peers or `show lldp neighbors` for LLDP peers. '
+          'Check the local and remote port columns to identify the connection.';
+    }
+    if (_rough.hasMatch(input) &&
+        !_fault.hasMatch(input) &&
+        RegExp(r'\bvlan\b').hasMatch(normalized) &&
+        RegExp(r'\b(?:thing|thingy|stuff)\b').hasMatch(normalized)) {
+      return clarification(normalized);
+    }
+    final hasFault = _fault.hasMatch('$input $normalized');
+    final hasSlang = _rough.hasMatch(input);
+    if (!hasFault && !hasSlang) {
+      return null;
+    }
+    if (RegExp(r'\bexstart\b').hasMatch(normalized)) {
+      return 'If the OSPF neighbor is stuck in EXSTART, compare the IP MTU '
+          'on the two facing interfaces. On Cisco IOS, start with '
+          '`show ip ospf interface` and `show interfaces <port>` on both routers.';
+    }
+    if (!hasSlang &&
+        (input.split(' ').length > 6 || !_plainReport.hasMatch(normalized))) {
+      return null;
+    }
+    if (RegExp(r'\bospf\b').hasMatch(normalized)) {
+      return 'On a Cisco router, run `show ip ospf neighbor` on both routers. '
+          'Is the peer absent, or does it appear with a state such as INIT, '
+          'EXSTART, or FULL? Paste that line and the two facing interfaces.';
+    }
+    if (!RegExp(r'\b(?:dhcpv6|ipv6|slaac)\b').hasMatch(normalized) &&
+        RegExp(r'\bdhcp(?:ing)?\b|\bno ip\b').hasMatch(normalized)) {
+      final id = _vlan.firstMatch(normalized)?[1];
+      final vlan = id == null ? 'that VLAN' : 'VLAN $id';
+      return 'First check the affected client’s IP address and mask. '
+          'On a Windows or Packet Tracer PC, use `ipconfig`. A 169.254.x.x '
+          'address suggests the client did not get a DHCP lease. '
+          'Is one client affected or every client on $vlan?';
+    }
+    if (RegExp(r'\b(?:trunk|vlans?)\b').hasMatch(normalized)) {
+      final id = _vlan.firstMatch(normalized)?[1];
+      final vlan = id == null ? 'the affected VLAN' : 'VLAN $id';
+      return 'On Cisco switches, run `show interfaces trunk` at both ends. '
+          'Check whether $vlan is allowed and forwarding on the uplink. '
+          'Which two ports are connected?';
+    }
+    if (RegExp(r'\bgateway\b').hasMatch(normalized)) {
+      return 'First compare the client’s IP address and subnet mask with its '
+          'default gateway. The gateway normally belongs in the same subnet. '
+          'What IP address, mask, and gateway does the client show?';
+    }
+    return null;
+  }
+
+  static bool hasNetworkingContext(String text) =>
+      applies(text) && (ScopeGate.isNetworking(text) || isVaguePing(text));
+
+  static bool isTroubleReport(String text) {
+    final input = _clean(text);
+    return hasNetworkingContext(input) &&
+        !_requestChange.hasMatch(input) &&
+        _plainReport.hasMatch(input);
+  }
+
+  static String? followupCheck(String previous) {
+    if (!_fault.hasMatch(_clean(previous)) || firstCheck(previous) == null) {
+      return null;
+    }
+    final topic = _clean(
+      SemanticIntentNormalizer.normalize(previous),
+    ).replaceAll('gate way', 'gateway').replaceAll('trnik', 'trunk');
+    if (RegExp(r'\b(?:ospf|exstart)\b').hasMatch(topic)) {
+      return 'What does `show ip ospf neighbor` show on each router? '
+          'Paste the state column or tell me if the peer is absent.';
+    }
+    if (RegExp(r'\bdhcp\b|\bno ip\b').hasMatch(topic)) {
+      return 'What IPv4 address does the affected client show in `ipconfig`? '
+          'Paste the IPv4 Address line.';
+    }
+    if (RegExp(r'\b(?:trunk|vlans?)\b').hasMatch(topic)) {
+      final id = _vlan.firstMatch(topic)?[1];
+      final vlan = id == null ? 'the affected VLAN' : 'VLAN $id';
+      return 'Does $vlan appear under allowed and forwarding VLANs in '
+          '`show interfaces trunk` on both switches?';
+    }
+    if (RegExp(r'\bgateway\b').hasMatch(topic)) {
+      return 'What IP address, subnet mask, and default gateway does the affected client show?';
+    }
+    return null;
+  }
+
+  static String clarification(String text) {
+    final input = _clean(text);
+    if (RegExp(r'\b(?:vlans?|trunk)\b').hasMatch(input)) {
+      return 'What are you trying to do with the VLAN: assign an access port, '
+          'carry it over a trunk, or route between VLANs?';
+    }
+    if (RegExp(r'\bospf\b').hasMatch(input)) {
+      return 'Are you setting up OSPF, diagnosing a missing neighbor, or '
+          'checking why a route is missing?';
+    }
+    if (RegExp(r'\bdhcp\b').hasMatch(input)) {
+      return 'Is the DHCP client getting no address, the wrong address, or '
+          'the right address with the wrong gateway?';
+    }
+    return 'Which device or connection is involved, and what are you trying '
+        'to do or seeing on it?';
+  }
+}

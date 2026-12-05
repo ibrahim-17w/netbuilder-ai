@@ -1,14 +1,239 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:net_builder/models/network_intent.dart';
 import 'package:net_builder/screens/pkt_viewer_screen.dart';
 import 'package:net_builder/services/labs/lab_submission_service.dart';
+import 'package:net_builder/services/pkt/pkt_codec.dart';
+import 'package:net_builder/services/pkt/pkt_layout_editor.dart';
+import 'package:net_builder/services/pkt/seed_library.dart';
+import 'package:net_builder/services/pkt_analysis_chat.dart';
+import 'package:net_builder/services/pkt_plan_import_service.dart';
 import 'package:net_builder/widgets/topology_canvas.dart';
 
 /// The built-in viewer: what a tap on a `.pkt` path shows when Packet Tracer
 /// is not installed.
 void main() {
+  const starter = 'assets/labs/starter-trunk-repair.pkt';
+
+  testWidgets(
+    'wide Windows viewer docks the device inspector and supports undo',
+    (tester) async {
+      tester.view
+        ..physicalSize = const Size(1220, 780)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: PktViewerScreen(filePath: starter, intent: null),
+        ),
+      );
+      await _finishReading(tester);
+      final node = find.bySemanticsLabel(RegExp(r'^[^ ]+ SW1\.'));
+      final canvas = find.byType(TopologyCanvas);
+      await tester.tap(node);
+      await tester.pumpAndSettle();
+      expect(find.text('Device details and settings'), findsOneWidget);
+      expect(canvas.hitTestable(), findsOneWidget);
+      await tester.tap(find.text('Edit layout'));
+      await tester.pumpAndSettle();
+      final original = tester.widget<TopologyCanvas>(canvas).layout!['SW1'];
+      await tester.drag(node, const Offset(48, 22));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TopologyCanvas>(canvas).layout!['SW1'],
+        isNot(original),
+      );
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TopologyCanvas>(canvas).layout!['SW1'], original);
+    },
+    skip: !Platform.isWindows,
+  );
+
+  testWidgets('large findings leave the diagram available on a compact phone', (
+    tester,
+  ) async {
+    tester.view
+      ..physicalSize = const Size(360, 490)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PktViewerScreen(
+          filePath: starter,
+          intent: null,
+          buildWarnings: List.generate(25, (i) => 'Finding ${i + 1}'),
+        ),
+      ),
+    );
+    await _finishReading(tester);
+    final findings = find.textContaining('File and build findings (');
+    await tester.ensureVisible(findings);
+    await tester.tap(findings);
+    await tester.pumpAndSettle();
+    expect(find.text('Finding 1'), findsOneWidget);
+    expect(
+      tester.getSize(find.byType(TopologyCanvas)).height,
+      greaterThan(135),
+    );
+    await tester.tap(find.byType(CloseButton));
+    await tester.pumpAndSettle();
+    final connect = find.text('Connect');
+    await tester.ensureVisible(connect);
+    await tester.tap(connect);
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Tap a device to choose a port'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  test('a layout copy changes only the selected logical coordinates', () async {
+    final original = await File(starter).readAsBytes();
+    final seed = SeedLibrary.fromPkt(original);
+    final before = seed.devices.singleWhere((device) => device.name == 'SW1');
+    const position = Offset(382.25, 525.5);
+    final copy = await PktLayoutEditor.moveDevices(original, {'SW1': position});
+    final updated = SeedLibrary.fromPkt(copy);
+    final after = updated.devices.singleWhere((device) => device.name == 'SW1');
+    final logical = RegExp(r'<LOGICAL>[\s\S]*?</LOGICAL>');
+    final originalLogical = logical.firstMatch(before.xml)![0]!;
+    expect(after.xml.replaceFirst(logical, originalLogical), before.xml);
+    expect(updated.document.replaceFirst(after.xml, before.xml), seed.document);
+    expect(PktPlanImportService.fromBytes(copy).intent.layout['SW1'], position);
+    expect(
+      utf8.decode(decryptPkt(await File(starter).readAsBytes())),
+      seed.document,
+    );
+  });
+
+  test(
+    'manual ping sees the guest VLAN trunk fault and the working control',
+    () async {
+      Future<PktAnalysisReply> check(String path, String prefix) async {
+        final file = await LabSubmissionService.inspectFile(path: path);
+        final snapshot = PktAnalysisChat.snapshot(
+          file.audit,
+          path: '',
+          name: file.name,
+          forPing: true,
+        );
+        final endpoints = (snapshot['interfaces'] as List)
+            .whereType<Map>()
+            .where((row) => '${row['ip']}'.startsWith(prefix))
+            .where(
+              (row) =>
+                  '${row['ip']}'.endsWith('.11') ||
+                  '${row['ip']}'.endsWith('.12'),
+            )
+            .toList();
+        expect(endpoints, hasLength(2));
+        return PktAnalysisChat.checkPing(
+          snapshot,
+          source: endpoints.first['device'] as String,
+          sourceIp: endpoints.first['ip'] as String,
+          destination: endpoints.last['device'] as String,
+          destinationIp: endpoints.last['ip'] as String,
+        );
+      }
+
+      final broken = await check(starter, '192.168.20.');
+      expect(broken.pingStatus, PktPingStatus.blocked);
+      expect(broken.pingPath, containsAll(['SW1', 'SW2']));
+      expect(broken.text, contains('VLAN 20'));
+
+      final repaired = await check(
+        'test/fixtures/labs/trunk-correct.pkt',
+        '192.168.20.',
+      );
+      expect(repaired.pingStatus, PktPingStatus.likelyReachable);
+    },
+  );
+
+  testWidgets('move selected devices together and undo in one step', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: PktViewerScreen(filePath: starter, intent: null)),
+    );
+    await _finishReading(tester);
+    final canvas = find.byType(TopologyCanvas);
+    final sw1 = find.bySemanticsLabel(RegExp('^[^ ]+ SW1\\.'));
+    final sw2 = find.bySemanticsLabel(RegExp('^[^ ]+ SW2\\.'));
+    final initial = Map.of(tester.widget<TopologyCanvas>(canvas).layout!);
+    await tester.tap(find.text('Edit layout'));
+    await tester.pumpAndSettle();
+    await tester.tap(sw1);
+    await tester.tap(sw2);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TopologyCanvas>(canvas).selectedNodes, {'SW1', 'SW2'});
+    await tester.drag(sw1, const Offset(40, 36));
+    await tester.pumpAndSettle();
+    final moved = Map.of(tester.widget<TopologyCanvas>(canvas).layout!);
+    expect(moved['SW1'], isNot(initial['SW1']));
+    expect(moved['SW2'], isNot(initial['SW2']));
+
+    await tester.tap(find.byTooltip('Undo move'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TopologyCanvas>(canvas).layout, initial);
+    await tester.tap(find.byTooltip('Redo move'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TopologyCanvas>(canvas).layout, moved);
+  });
+
+  testWidgets('chooses a ping target by IPv4 address and highlights the path', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: PktViewerScreen(filePath: starter, intent: null)),
+    );
+    await _finishReading(tester);
+    await tester.tap(find.text('Check ping'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose source'));
+    await tester.pumpAndSettle();
+    final search = find.widgetWithText(
+      TextField,
+      'Device name or IPv4 address',
+    );
+    await tester.enterText(search, '192.168.20.11');
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, '192.168.20.11'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose destination'));
+    await tester.pumpAndSettle();
+    await tester.enterText(search, '192.168.20.12');
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, '192.168.20.12'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<TopologyCanvas>(find.byType(TopologyCanvas))
+          .highlightedLinks,
+      isNotEmpty,
+    );
+    await tester.tap(find.text('Blocked'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('VLAN 20'), findsWidgets);
+    expect(find.textContaining('No ICMP packets were sent'), findsOneWidget);
+    await tester.ensureVisible(find.text('Step through trace'));
+    await tester.tap(find.text('Step through trace'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Hop 1 of'), findsOneWidget);
+    await tester.ensureVisible(find.byTooltip('Next hop'));
+    await tester.tap(find.byTooltip('Next hop'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Hop 2 of'), findsOneWidget);
+  });
+
   testWidgets('draws the plan at the given positions', (tester) async {
     const intent = NetworkIntent(
       projectName: 'office-lab',

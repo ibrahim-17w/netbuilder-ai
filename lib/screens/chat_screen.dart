@@ -98,6 +98,7 @@ import '../services/skill_catalog.dart';
 import '../services/session_state.dart';
 import '../services/tentative_language.dart';
 import '../services/offline_assistant_service.dart';
+import '../services/english_networking_help.dart';
 import '../services/plan_repair_service.dart';
 import '../services/build_artifact_service.dart';
 import '../services/planner_memory_service.dart';
@@ -6283,10 +6284,24 @@ class _ChatScreenState extends State<ChatScreen> {
     _activePriorRequestOutcomeJson = _state.requestOutcomeJson;
     _activePriorOutcomeTurnCreatedAt = _state.requestOutcomeTurnCreatedAt;
     _activeBriefChanged = false;
+    final continuesTroubleshooting =
+        editingMessage == null &&
+        _pending.isEmpty &&
+        EnglishNetworkingHelp.applies(text) &&
+        ((_state.flowState.isNotEmpty &&
+                EnglishNetworkingHelp.isShortAnswer(text)) ||
+            (_state.pendingQuestionIds.isEmpty &&
+                EnglishNetworkingHelp.followsDiagnostic(
+                  text,
+                  _messages.reversed
+                      .where((message) => message.isUser)
+                      .map((m) => m.text),
+                )));
     final earlySelection = RequestRouteSelector.selectEarly(
       text: text,
       isEditing: editingMessage != null,
       hasPendingAttachments: _pending.isNotEmpty,
+      continuesTroubleshooting: continuesTroubleshooting,
     );
     // A plain greeting, even in a conversation that already has a lab, has no
     // reason to enter planner parsing, memory lookups, context assembly, or a
@@ -6421,7 +6436,10 @@ class _ChatScreenState extends State<ChatScreen> {
     // invented a default 1-router lab and the reply announced a network the
     // user never described. With no plan standing there is nothing to edit
     // and nothing to plan from, so the turn is conversation only.
-    final smallTalk = !hadStandingPlan && ScopeGate.isSmallTalk(text);
+    final smallTalk =
+        !continuesTroubleshooting &&
+        !hadStandingPlan &&
+        ScopeGate.isSmallTalk(text);
     // TENTATIVE LANGUAGE: "could we do it with 40 PCs?" is the user wondering
     // about the design, not ordering a rebuild. The gate reads the turn BEFORE
     // the parse, so an exploring sentence never reaches NetworkIntent.followUp
@@ -6436,6 +6454,7 @@ class _ChatScreenState extends State<ChatScreen> {
           CasualEnglish.normalize(text).trim(),
         ).tentative;
     final helpOnly =
+        continuesTroubleshooting ||
         (campusBrief == null && RequestRouteSelector.isHelpOnly(text)) ||
         (attachments.isNotEmpty &&
             !AttachmentIntent.read(text).mutationRequested);
@@ -9042,11 +9061,30 @@ class _ChatScreenState extends State<ChatScreen> {
     final previousAnalysis = PktAnalysisChat.decode(
       _state.previousCaptureAnalysisJson,
     );
+    final captureTurns = _messages.reversed.takeWhile(
+      (message) =>
+          !message.images.any(
+            (file) => file.name.toLowerCase().endsWith('.pkt'),
+          ) &&
+          !message.actions.any(
+            (action) =>
+                action.kind == 'pkt_import_plan' || action.kind == 'pkt_undo',
+          ) &&
+          !message.text.startsWith('**Undone.** Active capture restored'),
+    );
     var reply = PktAnalysisChat.answer(
       effectiveText,
       analysis,
       planIssueLines: planIssueLines,
       previousAnalysis: previousAnalysis,
+      recentUserTurns: captureTurns.where((m) => m.isUser).map((m) => m.text),
+      answeringPingQuestion:
+          captureTurns
+              .where((m) => !m.isUser && !m.isError)
+              .firstOrNull
+              ?.text
+              .contains(EnglishNetworkingHelp.pingQuestion) ==
+          true,
     );
     if (reply == null && _settings?.privateMode != true) {
       final hasKey =
@@ -9658,7 +9696,7 @@ class _ChatScreenState extends State<ChatScreen> {
             }
           });
         }
-        final chat = _chatColumn(roomForSidebar);
+        final chat = _chatColumn(roomForSidebar, constraints.maxHeight);
         final sidebar = ConversationSidebar(
           conversations: _conversations,
           activeId: _conversation,
@@ -9756,12 +9794,8 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   /// The conversation itself: header, transcript, status, composer.
-  Widget _chatColumn(bool roomForSidebar) {
-    // The composer travels. On an empty conversation it sits in the middle of
-    // the page under the greeting, so the first thing the eye lands on is the
-    // thing the user is about to use; once there is a transcript it pins to
-    // the bottom edge where a chat box belongs. Everything else about this
-    // column is the page: a title bar, the conversation, and the box.
+  Widget _chatColumn(bool roomForSidebar, double height) {
+    final compact = height < 340;
     final empty = _messages.isEmpty;
     final settings = _settings;
     final showReadiness =
@@ -9771,14 +9805,15 @@ class _ChatScreenState extends State<ChatScreen> {
         !settings.readinessDismissed;
     return Column(
       children: [
-        _conversationHeader(roomForSidebar),
-        _reviewedFileBar(),
-        if (showReadiness)
+        if (height >= 150) _conversationHeader(roomForSidebar),
+        if (!compact) _reviewedFileBar(),
+        if (showReadiness && !compact)
           ReadinessPanel(
             items: _readinessItems(settings),
             onDismiss: settings.dismissReadiness,
           ),
-        if (!SettingsService.isMobile &&
+        if (!compact &&
+            !SettingsService.isMobile &&
             _engineReachable == false &&
             !showReadiness)
           // One status bar at a time: while a build notice is on screen it
@@ -9814,8 +9849,13 @@ class _ChatScreenState extends State<ChatScreen> {
                         // placeholder under a growing message. The activity
                         // panel rides after the last turn, where the work it
                         // describes just happened.
-                        itemCount: _messages.length + (_waiting ? 1 : 0),
+                        itemCount:
+                            _messages.length +
+                            (_waiting ? 1 : 0) +
+                            (compact ? 1 : 0),
                         itemBuilder: (context, index) {
+                          if (compact && index == 0) return _reviewedFileBar();
+                          if (compact) index--;
                           if (index == _messages.length && _waiting) {
                             return _centred(const TypingBubble());
                           }
@@ -9844,7 +9884,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   ],
                 ),
         ),
-        if (_status.isNotEmpty)
+        if (_status.isNotEmpty && height >= 135)
           Container(
             width: double.infinity,
             color: AppPalette.panelAlt(Theme.of(context).colorScheme),
@@ -9852,7 +9892,12 @@ class _ChatScreenState extends State<ChatScreen> {
             child: Row(
               children: [
                 Expanded(
-                  child: Text(_status, style: const TextStyle(fontSize: 12)),
+                  child: Text(
+                    _status,
+                    maxLines: compact ? 1 : 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12),
+                  ),
                 ),
                 // RETRY: a failed turn keeps the typed message, so this
                 // re-sends it without any retyping.
@@ -9869,7 +9914,10 @@ class _ChatScreenState extends State<ChatScreen> {
         // a permanent strip of it between the transcript and the box made the
         // chat look like a developer console. Its full report is still one
         // tap away in the tools sheet.
-        if (!empty && !_activityDismissed && (_activity.isNotEmpty || _busy))
+        if (!compact &&
+            !empty &&
+            !_activityDismissed &&
+            (_activity.isNotEmpty || _busy))
           ActivityTodoBar(
             entries: _activity,
             expanded: _activityOpen,
@@ -9877,47 +9925,19 @@ class _ChatScreenState extends State<ChatScreen> {
             onToggle: () => setState(() => _activityOpen = !_activityOpen),
             onDismiss: () => setState(() => _activityDismissed = true),
           ),
-        if (!empty) _composer(),
+        _composer(compact: compact, height: height),
       ],
     );
   }
 
-  /// The opening screen: a greeting, a few things worth saying, and the box
-  /// to say them in.
-  ///
-  /// The composer is ANCHORED to the bottom, the way every chat app anchors
-  /// it: an input that floats mid-screen with dead space underneath reads as
-  /// broken, and its position would jump once the first answer arrives. The
-  /// greeting and the suggestion chips flex above it - scrolling inside
-  /// themselves when the window is too short for them - so on a landscape
-  /// phone or with large system text the box never leaves the window.
-  Widget _openingScreen() {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final compact = constraints.maxHeight < 260;
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            AppTheme.s16,
-            compact ? AppTheme.s8 : AppTheme.s16,
-            AppTheme.s16,
-            compact ? AppTheme.s4 : AppTheme.s8,
-          ),
-          child: Column(
-            // Stretch, not centre: the composer holds an Expanded text field
-            // and needs bounded width. In a short landscape window, reclaim
-            // vertical space from decoration before squeezing the composer.
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Spacer(),
-              Flexible(child: SingleChildScrollView(child: _welcomeHead)),
-              SizedBox(height: compact ? 0 : AppTheme.s16),
-              _composer(),
-            ],
-          ),
-        );
-      },
-    );
-  }
+  Widget _openingScreen() => Align(
+    alignment: Alignment.bottomCenter,
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      child: _welcomeHead,
+    ),
+  );
 
   Widget get _welcomeHead => ChatWelcome(
     embedded: true,
@@ -12770,9 +12790,11 @@ class _ChatScreenState extends State<ChatScreen> {
     return 'Current lab: ${parts.join(' · ')}';
   }
 
-  Widget _composer() {
+  Widget _composer({required bool compact, required double height}) {
     final scheme = Theme.of(context).colorScheme;
     return ChatComposer(
+      compact: compact,
+      accessoryHeight: (height * 0.30).clamp(0.0, 210.0),
       busy: _busy,
       standing: _standingLabLine(),
       canCancelWhileBusy:

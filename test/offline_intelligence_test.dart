@@ -176,17 +176,11 @@ void main() {
       );
     });
 
-    test('a near question is pointed at ground the offline path covers', () {
-      // Uncovered by the knowledge table, but its words sit right next to
-      // topics the offline path answers - the reply should say so and hand
-      // over real questions as quick replies.
+    test('a switch-neighbor question gets the neighbor commands', () {
       final r = ask('how do I see the neighbors of a switch');
-      expect(r.intent, 'missing');
-      expect(r.text.toLowerCase(), contains('not in my offline material'));
-      expect(r.text.toLowerCase(), contains('nearby'));
-      expect(r.quickReplies, isNotEmpty);
-      expect(r.quickReplies.length, lessThanOrEqualTo(4));
-      expect(r.quickReplies, contains('how do I verify OSPF neighbors'));
+      expect(r.intent, 'howto');
+      expect(r.text, contains('show cdp neighbors'));
+      expect(r.text, contains('show lldp neighbors'));
     });
 
     test('covered questions never reach the missing reply', () {
@@ -389,10 +383,10 @@ void main() {
       expect(r.text.toLowerCase(), contains('crypto key generate'));
     });
 
-    test('the same question without a plan keeps the honest near-miss', () {
+    test('the same question without a plan asks what OSPF help is needed', () {
       final r = ask('how do I configure ospf');
       expect(r.intent, 'missing');
-      expect(r.quickReplies, isNotEmpty, reason: 'near-miss chips guide on');
+      expect(r.questions.single, contains('missing neighbor'));
     });
   });
 

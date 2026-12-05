@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle, TextInputAction;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:net_builder/main.dart';
@@ -19,9 +20,14 @@ import 'package:net_builder/services/plan_version_service.dart';
 import 'package:net_builder/services/project_checks.dart';
 import 'package:net_builder/services/project_package.dart';
 import 'package:net_builder/services/pkt/pkt_codec.dart';
+import 'package:net_builder/services/pkt/pkt_workspace_editor.dart';
+import 'package:net_builder/services/labs/lab_evidence.dart';
+import 'package:net_builder/services/labs/lab_submission_service.dart';
 import 'package:net_builder/models/network_intent.dart';
 import 'package:net_builder/models/build_record.dart';
 import 'package:net_builder/screens/home_screen.dart';
+import 'package:net_builder/screens/pkt_viewer_screen.dart';
+import 'package:net_builder/widgets/topology_canvas.dart';
 
 class _TestSecrets extends FlutterSecureStorage {
   final Map<String, String> values = {};
@@ -351,4 +357,129 @@ void main() {
       );
     });
   });
+
+  testWidgets(
+    'an imported lab can be moved, checked for ping, and reconnected',
+    (tester) async {
+      final file = await tester.runAsync(() async {
+        final asset = await rootBundle.load(
+          'assets/labs/starter-trunk-repair.pkt',
+        );
+        final directory = await Directory.systemTemp.createTemp(
+          'netbuilder-viewer-',
+        );
+        addTearDown(() => directory.delete(recursive: true));
+        return File('${directory.path}/trunk.pkt').writeAsBytes(
+          asset.buffer.asUint8List(asset.offsetInBytes, asset.lengthInBytes),
+        );
+      });
+      await tester.pumpWidget(
+        MaterialApp(home: PktViewerScreen(filePath: file!.path, intent: null)),
+      );
+      for (
+        var attempt = 0;
+        attempt < 20 && find.byType(TopologyCanvas).evaluate().isEmpty;
+        attempt++
+      ) {
+        await _drain(tester, frames: 3);
+      }
+      final canvas = find.byType(TopologyCanvas);
+      final sw1 = find.bySemanticsLabel(RegExp(r'^[^ ]+ SW1\.'));
+      expect(canvas, findsOneWidget);
+      final original = tester.widget<TopologyCanvas>(canvas).layout!['SW1'];
+      await tester.tap(find.text('Edit layout'));
+      await tester.pumpAndSettle();
+      await tester.drag(sw1, const Offset(30, 36));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TopologyCanvas>(canvas).layout!['SW1'],
+        isNot(original),
+      );
+      await tester.tap(find.byTooltip('Undo move'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TopologyCanvas>(canvas).layout!['SW1'], original);
+
+      await tester.tap(find.text('Check ping'));
+      await tester.pumpAndSettle();
+      for (final (picker, ip) in [
+        ('Choose source', '192.168.20.11'),
+        ('Choose destination', '192.168.20.12'),
+      ]) {
+        await tester.tap(find.text(picker));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Device name or IPv4 address'),
+          ip,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(ListTile, ip));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('Blocked'), findsOneWidget);
+      expect(
+        tester.widget<TopologyCanvas>(canvas).highlightedLinks,
+        isNotEmpty,
+      );
+      final inspected = (await tester.runAsync(
+        () => LabSubmissionService.inspectFile(path: file.path),
+      ))!;
+      final cable = inspected.evidence.links.firstWhere(
+        (link) =>
+            (link.a == 'SW1' && link.b == 'SW2') ||
+            (link.a == 'SW2' && link.b == 'SW1'),
+      );
+      final spare = PktWorkspaceEditor.freePorts(
+        inspected.evidence,
+        cable.b,
+      ).first;
+      await tester.tap(find.byTooltip('Lab actions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cables'));
+      await tester.pumpAndSettle();
+      final cableRow = find.text('${cable.a} ↔ ${cable.b}');
+      await tester.ensureVisible(cableRow);
+      await tester.tap(cableRow);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Reconnect'));
+      await tester.pumpAndSettle();
+      for (final (device, port) in [(cable.a, cable.aIf), (cable.b, spare)]) {
+        await tester.tap(find.bySemanticsLabel(RegExp('^[^ ]+ $device\\.')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Find an Ethernet port'),
+          port,
+        );
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+        final portRow = find.widgetWithText(ListTile, port);
+        await tester.ensureVisible(portRow);
+        await tester.pumpAndSettle();
+        expect(portRow.hitTestable(), findsOneWidget);
+        await tester.tap(portRow);
+        await _drain(tester, frames: 4);
+      }
+      for (
+        var i = 0;
+        i < 35 && find.text('Edited lab').evaluate().isEmpty;
+        i++
+      ) {
+        await _drain(tester, frames: 3);
+      }
+      expect(find.text('Edited lab'), findsOneWidget);
+      expect(
+        tester
+            .widget<TopologyCanvas>(canvas)
+            .intent
+            .links
+            .any(
+              (link) =>
+                  link.a == cable.a &&
+                  link.b == cable.b &&
+                  canonicalInterface(link.bIf) == canonicalInterface(spare),
+            ),
+        isTrue,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

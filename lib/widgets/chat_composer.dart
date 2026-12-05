@@ -16,6 +16,8 @@ import '../theme/app_theme.dart';
 /// composer reach back into it for every action.
 class ChatComposer extends StatelessWidget {
   final bool busy;
+  final bool compact;
+  final double accessoryHeight;
   final bool canCancelWhileBusy;
   final bool editing;
   final TextEditingController input;
@@ -62,6 +64,8 @@ class ChatComposer extends StatelessWidget {
     this.planPrompt,
     this.standing = '',
     this.canCancelWhileBusy = true,
+    this.compact = false,
+    this.accessoryHeight = 210,
   });
 
   @override
@@ -80,7 +84,7 @@ class ChatComposer extends StatelessWidget {
     // A landscape phone leaves the opening screen about a hundred pixels for
     // the box. Suggestion chips there cost more than they give: the welcome
     // screen above already carries them and scrolls.
-    final shortScreen = MediaQuery.sizeOf(context).height < 420;
+    final shortScreen = compact || MediaQuery.sizeOf(context).height < 420;
     return SafeArea(
       top: false,
       child: Padding(
@@ -93,141 +97,164 @@ class ChatComposer extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (editing)
-              Padding(
-                padding: const EdgeInsets.only(bottom: AppTheme.s6),
-                child: Material(
-                  color: scheme.secondaryContainer,
-                  borderRadius: BorderRadius.circular(AppTheme.rMd),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.edit_outlined,
-                          size: 16,
-                          color: scheme.onSecondaryContainer,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Editing your message. Sending replaces this turn.',
-                            style: TextStyle(
-                              color: scheme.onSecondaryContainer,
-                              fontSize: 12,
+            if (editing ||
+                skillMenu != null ||
+                planPrompt != null ||
+                quickReplies.isNotEmpty ||
+                pending.isNotEmpty ||
+                standing.isNotEmpty)
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: accessoryHeight),
+                child: SingleChildScrollView(
+                  primary: false,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (editing)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: AppTheme.s6),
+                          child: Material(
+                            color: scheme.secondaryContainer,
+                            borderRadius: BorderRadius.circular(AppTheme.rMd),
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.edit_outlined,
+                                    size: 16,
+                                    color: scheme.onSecondaryContainer,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'Editing your message. Sending replaces this turn.',
+                                      style: TextStyle(
+                                        color: scheme.onSecondaryContainer,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: onCancelEdit,
+                                    child: const Text('Cancel'),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
-                        TextButton(
-                          onPressed: onCancelEdit,
-                          child: const Text('Cancel'),
+                      // The "/" menu: what the app can do, while a command is being
+                      // typed. It sits closest to the box because it is about the very
+                      // next keystroke.
+                      if (skillMenu != null)
+                        KeyedSubtree(
+                          key: const ValueKey('skill-menu'),
+                          child: skillMenu!,
                         ),
-                      ],
-                    ),
+                      // A plan question waiting on an answer - the headcount a brief
+                      // stated versus the PCs it listed, for one - sits directly above
+                      // the box as a short list of options, so it is read and answered
+                      // where the next message would be typed.
+                      if (planPrompt != null)
+                        KeyedSubtree(
+                          key: const ValueKey('plan-prompt'),
+                          child: planPrompt!,
+                        ),
+                      // The assistant's own suggestions, as one-tap chips: a chat where
+                      // the answer is "say \"use ospf\"" should make that a button, not
+                      // a typing exercise.
+                      if (skillMenu == null &&
+                          quickReplies.isNotEmpty &&
+                          !busy &&
+                          !((mobile && keyboardOpen) || shortScreen))
+                        Padding(
+                          key: const ValueKey('quick-replies'),
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              // Each chip is a suggested NEXT MESSAGE, not a label:
+                              // a screen reader hears what tapping it will do.
+                              for (final quick in quickReplies.take(4))
+                                Semantics(
+                                  label: 'Suggested next step: $quick',
+                                  button: true,
+                                  onTap: () => onQuickReply(quick),
+                                  child: ExcludeSemantics(
+                                    child: ActionChip(
+                                      avatar: const Icon(
+                                        Icons.bolt_outlined,
+                                        size: 15,
+                                      ),
+                                      label: Text(
+                                        quick,
+                                        style: const TextStyle(fontSize: 12),
+                                      ),
+                                      onPressed: () => onQuickReply(quick),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      if (pending.isNotEmpty)
+                        Padding(
+                          key: const ValueKey('pending-chips'),
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              for (final image in pending)
+                                InputChip(
+                                  avatar: const Icon(
+                                    Icons.image_outlined,
+                                    size: 16,
+                                  ),
+                                  label: Text(
+                                    image.name,
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                  onDeleted: () => onRemovePending(image),
+                                ),
+                            ],
+                          ),
+                        ),
+                      // WHAT THE CONVERSATION IS STANDING ON. One muted line, not a
+                      // card: the lab is context for the sentence being typed, and a
+                      // chat that has a plan should say so where the next message is
+                      // written. Hidden on a landscape phone and while the keyboard is
+                      // open, where the transcript needs the rows more.
+                      if (standing.isNotEmpty && !shortScreen && !keyboardOpen)
+                        Padding(
+                          key: const ValueKey('composer-standing-lab'),
+                          padding: const EdgeInsets.fromLTRB(6, 0, 6, 4),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.hub_outlined,
+                                size: 13,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  standing,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
                   ),
-                ),
-              ),
-            // The "/" menu: what the app can do, while a command is being
-            // typed. It sits closest to the box because it is about the very
-            // next keystroke.
-            if (skillMenu != null)
-              KeyedSubtree(
-                key: const ValueKey('skill-menu'),
-                child: skillMenu!,
-              ),
-            // A plan question waiting on an answer - the headcount a brief
-            // stated versus the PCs it listed, for one - sits directly above
-            // the box as a short list of options, so it is read and answered
-            // where the next message would be typed.
-            if (planPrompt != null)
-              KeyedSubtree(
-                key: const ValueKey('plan-prompt'),
-                child: planPrompt!,
-              ),
-            // The assistant's own suggestions, as one-tap chips: a chat where
-            // the answer is "say \"use ospf\"" should make that a button, not
-            // a typing exercise.
-            if (skillMenu == null &&
-                quickReplies.isNotEmpty &&
-                !busy &&
-                !((mobile && keyboardOpen) || shortScreen))
-              Padding(
-                key: const ValueKey('quick-replies'),
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    // Each chip is a suggested NEXT MESSAGE, not a label:
-                    // a screen reader hears what tapping it will do.
-                    for (final quick in quickReplies.take(4))
-                      Semantics(
-                        label: 'Suggested next step: $quick',
-                        button: true,
-                        onTap: () => onQuickReply(quick),
-                        child: ExcludeSemantics(
-                          child: ActionChip(
-                            avatar: const Icon(Icons.bolt_outlined, size: 15),
-                            label: Text(
-                              quick,
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                            onPressed: () => onQuickReply(quick),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            if (pending.isNotEmpty)
-              Padding(
-                key: const ValueKey('pending-chips'),
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final image in pending)
-                      InputChip(
-                        avatar: const Icon(Icons.image_outlined, size: 16),
-                        label: Text(
-                          image.name,
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                        onDeleted: () => onRemovePending(image),
-                      ),
-                  ],
-                ),
-              ),
-            // WHAT THE CONVERSATION IS STANDING ON. One muted line, not a
-            // card: the lab is context for the sentence being typed, and a
-            // chat that has a plan should say so where the next message is
-            // written. Hidden on a landscape phone and while the keyboard is
-            // open, where the transcript needs the rows more.
-            if (standing.isNotEmpty && !shortScreen && !keyboardOpen)
-              Padding(
-                key: const ValueKey('composer-standing-lab'),
-                padding: const EdgeInsets.fromLTRB(6, 0, 6, 4),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.hub_outlined,
-                      size: 13,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        standing,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  ],
                 ),
               ),
             // One unified composer capsule - field, attach and send inside a
@@ -353,7 +380,7 @@ class ChatComposer extends StatelessWidget {
                               // user instead of written down. A disabled field also
                               // swallows the caret and the Android keyboard, which
                               // reads as "the app is broken" rather than "busy".
-                              autofocus: true,
+                              autofocus: !mobile,
                               minLines: 1,
                               // A phone gets fewer visible lines: six rows plus
                               // the chips and the keyboard left the transcript
@@ -392,7 +419,7 @@ class ChatComposer extends StatelessWidget {
                                 // what the app is for and what it will do with
                                 // the sentence.
                                 hintText: narrow || mobile
-                                    ? 'Describe the lab you want, or ask me anything'
+                                    ? 'Ask about a lab'
                                     : 'Describe the lab you want, or ask me anything '
                                           '(Enter sends - Shift+Enter = new line)',
                                 // The capsule IS the field's surface: the fill and

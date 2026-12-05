@@ -1,19 +1,42 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/network_intent.dart';
 import '../services/labs/lab_compatibility.dart';
 import '../services/labs/lab_evidence.dart';
 import '../services/labs/lab_file_tools.dart';
 import '../services/labs/lab_submission_service.dart';
+import '../services/network_tools.dart';
+import '../services/packet_tracer_locator.dart';
+import '../services/pkt/pkt_export_service.dart';
+import '../services/pkt/pkt_layout_editor.dart';
+import '../services/pkt/pkt_workspace_editor.dart';
+import '../services/pkt_analysis_chat.dart';
 import '../services/pkt_plan_import_service.dart';
+import '../services/pkt_scan_diff.dart';
 import '../theme/app_kit.dart';
 import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
 import '../widgets/pkt_compatibility_panel.dart';
 import '../widgets/topology_canvas.dart';
 import 'chat_screen.dart';
+import 'pkt_workspace_controls.dart';
 
-/// A read-only view of the saved file, with an explicitly labeled plan fallback.
+enum _ViewerTool { inspect, layout, ping, connect, place }
+
+typedef _OpenedLab = ({
+  LabFileInspection file,
+  ImportedPktPlan? drawing,
+  String? drawingError,
+});
+typedef _EditRevision = ({_OpenedLab? edited, Map<String, Offset> moves});
+
+typedef _PingEndpoint = ({String device, String? ip});
+
+/// Opens a saved topology for inspection, layout editing and offline checks.
 class PktViewerScreen extends StatefulWidget {
   /// The built file this viewer is looking at - named in the header so a
   /// viewer opened for `office-lab.pkt` can be told apart from one opened
@@ -63,11 +86,33 @@ class PktViewerScreen extends StatefulWidget {
 }
 
 class _PktViewerScreenState extends State<PktViewerScreen> {
-  late Future<
-    ({LabFileInspection file, ImportedPktPlan? drawing, String? drawingError})
-  >
-  _read;
+  late Future<_OpenedLab> _read;
+  _OpenedLab? _edited;
+  _OpenedLab? _original;
   String? _selectedNode;
+  _ViewerTool _tool = _ViewerTool.inspect;
+  Map<String, Offset> _moves = const {};
+  _EditRevision _exported = (edited: null, moves: const {});
+  final _undo = <_EditRevision>[];
+  final _redo = <_EditRevision>[];
+  PktCableEnd? _cableFrom;
+  LabLink? _replacement;
+  String? _placingRole;
+  bool _editing = false;
+  int _traceStep = -1;
+  final _layoutSelection = <String>{};
+  _PingEndpoint? _source;
+  _PingEndpoint? _destination;
+  PktAnalysisReply? _ping;
+  bool _saving = false;
+
+  _EditRevision get _current => (edited: _edited, moves: _moves);
+  bool get _hasChanges => _edited != null || _moves.isNotEmpty;
+  bool get _unsaved =>
+      _hasChanges &&
+      (_edited?.file.hash != _exported.edited?.file.hash ||
+          !mapEquals(_moves, _exported.moves));
+  bool get _busy => _editing || _saving;
 
   @override
   void initState() {
@@ -81,18 +126,741 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
     if (oldWidget.filePath != widget.filePath ||
         oldWidget.displayName != widget.displayName) {
       _selectedNode = null;
+      _tool = _ViewerTool.inspect;
+      _moves = const {};
+      _original = _edited = null;
+      _exported = (edited: null, moves: const {});
+      _cableFrom = null;
+      _replacement = null;
+      _placingRole = null;
+      _editing = false;
+      _traceStep = -1;
+      _undo.clear();
+      _redo.clear();
+      _layoutSelection.clear();
+      _source = _destination = null;
+      _ping = null;
+      _saving = false;
       _read = _readFile();
     }
   }
 
-  Future<
-    ({LabFileInspection file, ImportedPktPlan? drawing, String? drawingError})
-  >
-  _readFile() async {
+  void _acceptRevision(_EditRevision next) {
+    setState(() {
+      _undo.add(_current);
+      // Retain layout history while bounding the size of inspected backups.
+      while (_undo.length > 40 ||
+          _undo.length > 1 &&
+              _undo
+                      .map((item) => item.edited?.file)
+                      .nonNulls
+                      .toSet()
+                      .fold<int>(
+                        0,
+                        (bytes, file) => bytes + file.bytes.length,
+                      ) >
+                  48 * 1024 * 1024) {
+        _undo.removeAt(0);
+      }
+      _restoreRevision(next);
+      _redo.clear();
+    });
+  }
+
+  void _restoreRevision(_EditRevision revision) {
+    if (_edited != revision.edited) {
+      _source = _destination = null;
+      _ping = null;
+      _traceStep = -1;
+      _selectedNode = null;
+      _cableFrom = null;
+      _replacement = null;
+      _layoutSelection.clear();
+    }
+    _edited = revision.edited;
+    _moves = revision.moves;
+  }
+
+  void _undoEdit() {
+    if (_undo.isEmpty || _busy) return;
+    setState(() {
+      _redo.add(_current);
+      _restoreRevision(_undo.removeLast());
+    });
+  }
+
+  void _redoEdit() {
+    if (_redo.isEmpty || _busy) return;
+    setState(() {
+      _undo.add(_current);
+      _restoreRevision(_redo.removeLast());
+    });
+  }
+
+  Future<void> _editFile(Future<LabFileInspection> Function() edit) async {
+    if (_busy) return;
+    final revision = _read;
+    setState(() => _editing = true);
+    try {
+      final file = await edit();
+      if (!mounted || _read != revision) return;
+      final drawing = await _drawFile(file);
+      if (!mounted || _read != revision) return;
+      if (drawing.drawing == null) {
+        _notice('The edited topology could not be drawn.');
+        return;
+      }
+      _acceptRevision((edited: drawing, moves: _moves));
+      if (_tool == _ViewerTool.place) _switchTool(_ViewerTool.inspect);
+    } catch (error) {
+      if (mounted && _read == revision) _notice(error.toString());
+    } finally {
+      if (mounted && _read == revision) setState(() => _editing = false);
+    }
+  }
+
+  void _move(
+    Map<String, Offset> positions,
+    Map<String, Offset?> originalLayout,
+  ) {
+    if (_busy || positions.isEmpty) return;
+    final next = Map<String, Offset>.of(_moves);
+    for (final entry in positions.entries) {
+      final original = originalLayout[entry.key];
+      if (original == null) continue;
+      if ((entry.value - original).distance < 0.01) {
+        next.remove(entry.key);
+      } else {
+        next[entry.key] = entry.value;
+      }
+    }
+    _acceptRevision((edited: _edited, moves: next));
+  }
+
+  void _selectForLayout(String name) => setState(() {
+    if (!_layoutSelection.remove(name)) _layoutSelection.add(name);
+  });
+
+  Future<void> _saveLayout(LabFileInspection file) async {
+    if (_busy) return;
+    final edited = _current;
+    final moves = Map<String, Offset>.of(_moves);
+    final sourcePath = widget.filePath;
+    final revision = _read;
+    setState(() => _saving = true);
+    Directory? directory;
+    try {
+      final bytes = await PktLayoutEditor.moveDevices(file.bytes, moves);
+      if (!mounted || _read != revision) return;
+      directory = await Directory.systemTemp.createTemp('netbuilder-layout-');
+      final copy = await File(
+        '${directory.path}/layout.pkt',
+      ).writeAsBytes(bytes);
+      final name = file.name.replaceFirst(
+        RegExp(r'\.pkt$', caseSensitive: false),
+        '',
+      );
+      final result = await PktExportService.saveToChosenFolder(
+        copy,
+        suggestedName: _edited == null
+            ? '$name-layout.pkt'
+            : '$name-edited.pkt',
+        protectedPath: sourcePath,
+      );
+      if (!mounted || _read != revision) return;
+      if (!result.cancelled) setState(() => _exported = edited);
+      if (result.failed || !result.cancelled) {
+        _notice(
+          Platform.isAndroid && !result.failed
+              ? 'Edited copy saved in Files.'
+              : result.message,
+        );
+      }
+    } catch (error) {
+      if (mounted && _read == revision) {
+        _notice('Could not save the edited copy. $error');
+      }
+    } finally {
+      try {
+        await directory?.delete(recursive: true);
+      } on FileSystemException {
+        // The operating system can reclaim the temporary export.
+      }
+      if (mounted && _read == revision) setState(() => _saving = false);
+    }
+  }
+
+  void _notice(String message) => ScaffoldMessenger.of(
+    context,
+  ).showSnackBar(SnackBar(content: Text(message)));
+
+  Future<void> _discardChanges() async {
+    if (_saving) return;
+    final discard = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Discard unsaved lab changes?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialog).pop(false),
+            child: const Text('Keep editing'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialog).pop(true),
+            child: const Text('Discard'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || discard != true) return;
+    setState(() => _restoreRevision(_exported));
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  void _switchTool(_ViewerTool tool) => setState(() {
+    _tool = tool;
+    _selectedNode = null;
+    _layoutSelection.clear();
+    _cableFrom = null;
+    _replacement = null;
+    _placingRole = null;
+  });
+
+  Future<void> _chooseCablePort(LabFileInspection file, String device) async {
+    if (_busy || _cableFrom?.device == device) return;
+    final revision = _current;
+    final available = PktWorkspaceEditor.freePorts(
+      file.evidence,
+      device,
+      replacing: _replacement,
+    );
+    if (available.isEmpty) {
+      _notice('$device has no available saved Ethernet ports.');
+      return;
+    }
+    final selected = await showPktPortPicker(context, device, available);
+    if (!mounted || _current != revision || selected == null) return;
+    final end = (device: device, port: selected);
+    final from = _cableFrom;
+    if (from == null) {
+      setState(() => _cableFrom = end);
+      return;
+    }
+    await _editFile(
+      () => PktWorkspaceEditor.editCable(
+        file,
+        replacing: _replacement,
+        from: from,
+        to: end,
+      ),
+    );
+  }
+
+  Future<void> _showCable(LabFileInspection file, LabLink link) async {
+    final canEdit =
+        !_busy && PktWorkspaceEditor.canEditCable(file.evidence, link);
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Cable details'),
+        content: Text(
+          '${link.a} · ${link.aIf}\n${link.b} · ${link.bIf}\n${link.cable}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Close'),
+          ),
+          if (canEdit) ...[
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, 'disconnect'),
+              child: const Text('Disconnect'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, 'reconnect'),
+              child: const Text('Reconnect'),
+            ),
+          ],
+        ],
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'disconnect') {
+      await _editFile(
+        () => PktWorkspaceEditor.editCable(file, replacing: link),
+      );
+    } else {
+      _switchTool(_ViewerTool.connect);
+      setState(() => _replacement = link);
+    }
+  }
+
+  void _showCables(LabFileInspection file) {
+    _showFilePanel(
+      'Cables',
+      Builder(
+        builder: (sheet) => Column(
+          children: [
+            for (final link in file.evidence.links)
+              ListTile(
+                leading: const Icon(Icons.cable),
+                title: Text('${link.a} ↔ ${link.b}'),
+                subtitle: Text('${link.aIf} ↔ ${link.bIf}'),
+                onTap: () {
+                  Navigator.pop(sheet);
+                  _showCable(file, link);
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _editHost(LabFileInspection file, LabDevice device) async {
+    final revision = _current;
+    final port = PktWorkspaceEditor.ethernetPorts(device).values.single;
+    final settings = await showPktHostSettings(context, device, port);
+    if (!mounted || _current != revision || settings == null) return;
+    await _editFile(
+      () => PktWorkspaceEditor.editHost(
+        file,
+        device.name,
+        dhcp: settings.dhcp,
+        ip: settings.ip,
+        mask: settings.mask,
+        gateway: settings.gateway,
+      ),
+    );
+  }
+
+  Future<void> _editSwitchport(
+    LabFileInspection file,
+    LabDevice device,
+    LabInterface port,
+  ) async {
+    final revision = _current;
+    final settings = await showPktSwitchportSettings(context, device, port);
+    if (!mounted || _current != revision || settings == null) return;
+    await _editFile(
+      () => PktWorkspaceEditor.editSwitchPort(
+        file,
+        device.name,
+        port.name,
+        enabled: settings.enabled,
+        mode: settings.mode,
+        vlans: settings.vlans,
+      ),
+    );
+  }
+
+  void _showDevicePalette(LabFileInspection file) {
+    _showFilePanel(
+      'Add a device',
+      Builder(
+        builder: (sheet) => Column(
+          children: [
+            for (final (role, name) in [
+              ('pc', 'PC'),
+              ('switch', 'Switch'),
+              ('router', 'Router'),
+            ])
+              ListTile(
+                enabled: file.evidence.devices.any(
+                  (device) => device.kind == role,
+                ),
+                leading: Icon(_deviceIcon(role)),
+                title: Text(name),
+                onTap:
+                    file.evidence.devices.any((device) => device.kind == role)
+                    ? () {
+                        Navigator.pop(sheet);
+                        _switchTool(_ViewerTool.place);
+                        setState(() => _placingRole = role);
+                      }
+                    : null,
+              ),
+            const Padding(
+              padding: EdgeInsets.all(12),
+              child: Text(
+                'Available devices use hardware already present in this file.',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _tapCanvas(LabFileInspection file, NetLink? link, Offset position) {
+    if (_busy) return;
+    if (_placingRole case final role?) {
+      _editFile(() => PktWorkspaceEditor.placeDevice(file, role, position));
+      return;
+    }
+    if (link == null) return;
+    final target = file.evidence.links
+        .where(
+          (saved) =>
+              saved.a == link.a &&
+              saved.b == link.b &&
+              canonicalInterface(saved.aIf) == canonicalInterface(link.aIf) &&
+              canonicalInterface(saved.bIf) == canonicalInterface(link.bIf),
+        )
+        .firstOrNull;
+    if (target != null) _showCable(file, target);
+  }
+
+  List<String> _addresses(LabDevice device) => {
+    for (final row in device.ports) '${row['ip'] ?? ''}'.trim(),
+    for (final iface in device.parsed.interfaces.values)
+      if (iface.ipCidr case final cidr?) cidr.split('/').first,
+  }.where((ip) => ip != '0.0.0.0' && NetworkTools.ipToInt(ip) != null).toList();
+
+  Future<_PingEndpoint?> _findDevice(
+    LabFileInspection file, {
+    required String title,
+    bool chooseAddress = false,
+    String? only,
+    String? exclude,
+  }) {
+    final entries = [
+      for (final device in file.evidence.devices)
+        if ((only == null || device.name == only) && device.name != exclude)
+          for (final ip
+              in chooseAddress && _addresses(device).isNotEmpty
+                  ? _addresses(device)
+                  : <String?>[null])
+            (
+              device: device.name,
+              ip: ip,
+              type: device.type,
+              model: device.model,
+            ),
+    ];
+    var query = '';
+    return showModalBottomSheet<_PingEndpoint>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheet) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(sheet).bottom,
+          ),
+          child: FractionallySizedBox(
+            heightFactor: 0.85,
+            child: StatefulBuilder(
+              builder: (context, update) {
+                final matches = entries
+                    .where(
+                      (item) =>
+                          '${item.device} ${item.type} ${item.model} ${item.ip ?? ''}'
+                              .toLowerCase()
+                              .contains(query),
+                    )
+                    .toList();
+                return CustomScrollView(
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: Center(
+                        child: Text(
+                          title,
+                          style: Theme.of(sheet).textTheme.titleMedium,
+                        ),
+                      ),
+                    ),
+                    if (only == null)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: TextField(
+                            autocorrect: false,
+                            decoration: InputDecoration(
+                              prefixIcon: const Icon(Icons.search),
+                              labelText: chooseAddress
+                                  ? 'Device name or IPv4 address'
+                                  : 'Device name or model',
+                            ),
+                            onChanged: (value) => update(
+                              () => query = value.trim().toLowerCase(),
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (matches.isEmpty)
+                      const SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: Center(child: Text('No matching devices')),
+                      )
+                    else
+                      SliverList.builder(
+                        itemCount: matches.length,
+                        itemBuilder: (context, index) {
+                          final item = matches[index];
+                          return ListTile(
+                            leading: Icon(_deviceIcon(item.type)),
+                            title: Text(item.device),
+                            subtitle: Text(item.ip ?? item.model),
+                            onTap: () => Navigator.of(
+                              sheet,
+                            ).pop((device: item.device, ip: item.ip)),
+                          );
+                        },
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _selectPingEndpoint(
+    LabFileInspection file, {
+    bool source = false,
+    String? device,
+  }) async {
+    final revision = _read;
+    final single = device == null ? null : file.evidence.device(device);
+    final ips = single == null ? const <String>[] : _addresses(single);
+    final endpoint = single != null && ips.length <= 1
+        ? (device: single.name, ip: ips.firstOrNull)
+        : await _findDevice(
+            file,
+            title: source ? 'Choose the source' : 'Choose the destination',
+            only: device,
+            exclude: source ? null : _source?.device,
+            chooseAddress: true,
+          );
+    if (!mounted || _read != revision || endpoint == null) return;
+    if (source || _source == null) {
+      setState(() {
+        _tool = _ViewerTool.ping;
+        _source = endpoint;
+        _destination = null;
+        _ping = null;
+        _traceStep = -1;
+      });
+      return;
+    }
+    final from = _source!;
+    if (from.device == endpoint.device) {
+      _notice('Choose a different destination device.');
+      return;
+    }
+    final analysis = PktAnalysisChat.snapshot(
+      file.audit,
+      path: '',
+      name: file.name,
+      forPing: true,
+    );
+    final reply = PktAnalysisChat.checkPing(
+      analysis,
+      source: from.device,
+      sourceIp: from.ip,
+      destination: endpoint.device,
+      destinationIp: endpoint.ip,
+    );
+    setState(() {
+      _destination = endpoint;
+      _ping = reply;
+      _traceStep = -1;
+    });
+  }
+
+  String _pingLabel(PktAnalysisReply reply) => switch (reply.pingStatus) {
+    PktPingStatus.likelyReachable => 'Likely reachable',
+    PktPingStatus.blocked => 'Blocked',
+    PktPingStatus.inconclusive => 'Inconclusive',
+  };
+
+  void _showPingResult(PktAnalysisReply reply) {
+    _showFilePanel(
+      'Offline IPv4 ping check',
+      Builder(
+        builder: (sheet) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(_pingLabel(reply)),
+            if (reply.pingPath.isNotEmpty)
+              Text('Saved cable path: ${reply.pingPath.join(' → ')}'),
+            const SizedBox(height: 12),
+            SelectableText(reply.text.replaceAll('**', '').replaceAll('`', '')),
+            const SizedBox(height: 12),
+            const Text(
+              'Estimated from the lab configuration. No ICMP packets were sent.',
+            ),
+            if (reply.pingPath.length > 1)
+              FilledButton.icon(
+                onPressed: () {
+                  Navigator.pop(sheet);
+                  setState(() => _traceStep = 0);
+                },
+                icon: const Icon(Icons.skip_next),
+                label: const Text('Step through trace'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _traceControls(LabFileInspection file) {
+    final path = _ping!.pingPath;
+    final from = path[_traceStep];
+    final to = path[_traceStep + 1];
+    final links = file.evidence.links
+        .where(
+          (link) =>
+              (link.a == from && link.b == to) ||
+              (link.a == to && link.b == from),
+        )
+        .toList();
+    String label = '$from → $to';
+    if (links.length == 1) {
+      final link = links.single;
+      final forward = link.a == from;
+      final first = forward ? link.aIf : link.bIf;
+      final second = forward ? link.bIf : link.aIf;
+      String details(String device, String port) {
+        final record = file.evidence.device(device);
+        final settings = record?.portFor(port);
+        if (settings == null) return '$device $port';
+        if (settings.isShutdown) return '$device $port (shut)';
+        if (settings.isTrunk) {
+          final allowed = settings.trunkAllowed?.toList()?..sort();
+          return '$device $port (trunk · ${allowed?.join(', ') ?? 'all VLANs'})';
+        }
+        if (settings.accessVlan case final vlan?) {
+          return '$device $port (VLAN $vlan)';
+        }
+        final saved = record?.savedPort(port);
+        final gateway = '${saved?['gateway'] ?? ''}';
+        return '$device $port${gateway.isEmpty ? '' : ' (gateway $gateway)'}';
+      }
+
+      label = '${details(from, first)} → ${details(to, second)}';
+    }
+    return Row(
+      children: [
+        IconButton(
+          tooltip: 'Previous hop',
+          onPressed: _traceStep == 0
+              ? null
+              : () => setState(() => _traceStep--),
+          icon: const Icon(Icons.chevron_left),
+        ),
+        Expanded(
+          child: Text('Hop ${_traceStep + 1} of ${path.length - 1} · $label'),
+        ),
+        IconButton(
+          tooltip: 'Next hop',
+          onPressed: _traceStep + 2 == path.length
+              ? null
+              : () => setState(() => _traceStep++),
+          icon: const Icon(Icons.chevron_right),
+        ),
+        CloseButton(onPressed: () => setState(() => _traceStep = -1)),
+      ],
+    );
+  }
+
+  void _showComparison(LabFileInspection current) {
+    final original = _original?.file;
+    if (original == null) return;
+    Map<String, dynamic> scan(LabFileInspection file) =>
+        PktAnalysisChat.snapshot(
+          file.audit,
+          path: '',
+          name: file.name,
+          forPing: true,
+        );
+    final diff = PktScanDiff.diff(scan(original), scan(current));
+    Map<String, (Object?, Object?, Object?, Object?)> addressing(
+      LabDevice device,
+    ) => {
+      for (final port in device.ports)
+        if ('${port['name'] ?? ''}'.isNotEmpty)
+          canonicalInterface('${port['name']}'): (
+            port['ip'],
+            port['mask'],
+            port['gateway'],
+            port['dhcp'],
+          ),
+    };
+    final config = [
+      for (final device in current.evidence.devices)
+        if (original.evidence.device(device.name) case final before?)
+          if (before.config != device.config ||
+              !mapEquals(addressing(before), addressing(device)))
+            device.name,
+    ];
+    _showFilePanel(
+      'Compare with original',
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (!diff.isEmpty)
+            SelectableText(
+              PktScanDiff.toMarkdown(
+                diff,
+                beforeName: 'Original',
+                afterName: 'Current lab',
+              ).replaceAll('**', '').replaceAll('`', ''),
+            ),
+          if (config.isNotEmpty)
+            Text('Device settings changed: ${config.join(', ')}'),
+          if (_moves.isNotEmpty) Text('Moved: ${_moves.keys.join(', ')}'),
+          if (diff.isEmpty && config.isEmpty && _moves.isEmpty)
+            const Text('The current lab matches the original.'),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openInPacketTracer(LabFileInspection file) async {
+    if (_busy) return;
+    final revision = _current;
+    setState(() => _saving = true);
+    try {
+      final copy = _moves.isEmpty
+          ? file
+          : await LabSubmissionService.inspectBytes(
+              await PktLayoutEditor.moveDevices(file.bytes, _moves),
+              file.name,
+            );
+      final archived = await LabFileArchive.keep(copy);
+      if (!mounted || _current != revision) return;
+      if (!await PacketTracerLocator.instance.openWindowsFile(archived.path)) {
+        if (mounted) {
+          _notice(
+            'Could not launch Packet Tracer. The lab copy is at ${archived.path}.',
+          );
+        }
+        return;
+      }
+      if (mounted) _notice('Sent the current lab copy to Packet Tracer.');
+    } catch (error) {
+      if (mounted) _notice('Could not open the lab copy. $error');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<_OpenedLab> _readFile() async {
     final file = await LabSubmissionService.inspectFile(
       path: widget.filePath,
       name: _fileName,
     );
+    return _drawFile(file);
+  }
+
+  Future<_OpenedLab> _drawFile(LabFileInspection file) async {
     try {
       final drawing = await PktPlanImportService.fromBytesInBackground(
         file.bytes,
@@ -113,20 +881,40 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
     return widget.filePath.split(RegExp(r'[\\/]')).last;
   }
 
-  void _showReport(PktCompatibilityReport report) {
+  void _showReport(PktCompatibilityReport report) => _showFilePanel(
+    'File compatibility',
+    PktCompatibilityPanel(report: report),
+  );
+
+  void _showFilePanel(
+    String title,
+    Widget content, {
+    bool scrollContent = true,
+  }) {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (sheet) => SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(
-            AppTheme.s16,
-            0,
-            AppTheme.s16,
-            AppTheme.s16,
+        top: false,
+        child: SizedBox(
+          height: MediaQuery.sizeOf(sheet).height * 0.60,
+          child: Column(
+            children: [
+              ListTile(
+                title: Text(title),
+                trailing: CloseButton(onPressed: () => Navigator.pop(sheet)),
+              ),
+              Expanded(
+                child: scrollContent
+                    ? SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                        child: content,
+                      )
+                    : content,
+              ),
+            ],
           ),
-          child: PktCompatibilityPanel(report: report),
         ),
       ),
     );
@@ -183,7 +971,15 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
       for (final entry in device.serviceStates.entries)
         if (entry.value == true) entry.key,
     ];
-    final configIfaces = device.parsed.interfaces.values.toList();
+    final ethernet = PktWorkspaceEditor.ethernetPorts(device);
+    final configIfaces = [
+      ...device.parsed.interfaces.values,
+      if (device.isSwitch)
+        for (final port in ethernet.values)
+          if (device.portFor(port) == null) LabInterface(port, const []),
+    ];
+    final canEdit =
+        !_busy && PktWorkspaceEditor.supportsTopologyEdits(file.evidence);
     final seenPorts = {
       for (final iface in configIfaces) canonicalInterface(iface.name),
     };
@@ -196,7 +992,7 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
           port,
     ];
 
-    await showModalBottomSheet<void>(
+    final peer = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
@@ -237,6 +1033,24 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                   ].join(' · '),
                   style: Theme.of(sheet).textTheme.bodySmall,
                 ),
+                const SizedBox(height: 8),
+                ActionChip(
+                  avatar: const Icon(Icons.alt_route, size: 16),
+                  label: const Text('Check ping from here'),
+                  onPressed: () {
+                    Navigator.of(sheet).pop();
+                    _selectPingEndpoint(file, source: true, device: name);
+                  },
+                ),
+                if (canEdit && device.kind == 'pc' && ethernet.length == 1)
+                  ActionChip(
+                    avatar: const Icon(Icons.edit_outlined, size: 16),
+                    label: const Text('Edit IPv4 settings'),
+                    onPressed: () {
+                      Navigator.of(sheet).pop();
+                      _editHost(file, device);
+                    },
+                  ),
                 if (deviceIssues.isNotEmpty) ...[
                   const SizedBox(height: AppTheme.s12),
                   for (final issue in deviceIssues)
@@ -253,7 +1067,11 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                   ),
                   const SizedBox(height: 4),
                   for (final link in links)
-                    _DecodedLinkTile(deviceName: name, link: link),
+                    _DecodedLinkTile(
+                      deviceName: name,
+                      link: link,
+                      onPeer: (peer) => Navigator.of(sheet).pop(peer),
+                    ),
                 ],
                 if (configIfaces.isNotEmpty || extraPorts.isNotEmpty) ...[
                   const SizedBox(height: AppTheme.s12),
@@ -263,7 +1081,20 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                   ),
                   const SizedBox(height: 4),
                   for (final iface in configIfaces)
-                    _DecodedInterfaceRow(iface: iface),
+                    _DecodedInterfaceRow(
+                      iface: iface,
+                      onEdit:
+                          canEdit &&
+                              device.isSwitch &&
+                              ethernet.containsKey(
+                                canonicalInterface(iface.name),
+                              )
+                          ? () {
+                              Navigator.of(sheet).pop();
+                              _editSwitchport(file, device, iface);
+                            }
+                          : null,
+                    ),
                   for (final port in extraPorts) _DecodedPortRow(port: port),
                 ],
                 if (vlans.isNotEmpty) ...[
@@ -334,7 +1165,172 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
     if (mounted && _selectedNode == name) {
       setState(() => _selectedNode = null);
     }
+    if (mounted && peer != null) {
+      await _showDecodedDevice(
+        peer,
+        file,
+        _nodeIssuesFor(file)[peer] ?? const [],
+      );
+    }
   }
+
+  Widget _workspaceTools(
+    LabFileInspection file,
+    NetworkIntent intent,
+    Map<String, List<String>> nodeIssues,
+  ) => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          children: [
+            ActionChip(
+              avatar: const Icon(Icons.search, size: 17),
+              label: const Text('Devices'),
+              onPressed: () async {
+                final revision = _read;
+                final selected = await _findDevice(
+                  file,
+                  title: 'Find a device',
+                );
+                if (!mounted || _read != revision || selected == null) return;
+                await _showDecodedDevice(
+                  selected.device,
+                  file,
+                  nodeIssues[selected.device] ?? const [],
+                );
+              },
+            ),
+            FilterChip(
+              label: const Text('Edit layout'),
+              tooltip: 'Drag a device or tap several to move them together',
+              avatar: const Icon(Icons.open_with, size: 17),
+              selected: _tool == _ViewerTool.layout,
+              onSelected: intent.layout.isEmpty
+                  ? null
+                  : (on) => _switchTool(
+                      on ? _ViewerTool.layout : _ViewerTool.inspect,
+                    ),
+            ),
+            FilterChip(
+              label: const Text('Check ping'),
+              avatar: const Icon(Icons.alt_route, size: 17),
+              selected: _tool == _ViewerTool.ping,
+              onSelected: (on) =>
+                  _switchTool(on ? _ViewerTool.ping : _ViewerTool.inspect),
+            ),
+            FilterChip(
+              label: const Text('Connect'),
+              avatar: const Icon(Icons.cable, size: 17),
+              selected: _tool == _ViewerTool.connect,
+              onSelected:
+                  _busy ||
+                      !PktWorkspaceEditor.supportsTopologyEdits(file.evidence)
+                  ? null
+                  : (on) => _switchTool(
+                      on ? _ViewerTool.connect : _ViewerTool.inspect,
+                    ),
+            ),
+          ],
+        ),
+        if (_tool == _ViewerTool.connect || _tool == _ViewerTool.place)
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _tool == _ViewerTool.place
+                      ? 'Tap the diagram to place the $_placingRole.'
+                      : _cableFrom != null
+                      ? '${_cableFrom!.device} ${_cableFrom!.port} selected. Tap the other device.'
+                      : _replacement != null
+                      ? 'Tap a device to choose the first port for the replacement cable.'
+                      : 'Tap a device to choose a port, or tap a cable to inspect it.',
+                ),
+              ),
+              CloseButton(onPressed: () => _switchTool(_ViewerTool.inspect)),
+            ],
+          ),
+        if (_tool == _ViewerTool.layout ||
+            _undo.isNotEmpty ||
+            _redo.isNotEmpty ||
+            _hasChanges)
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 4,
+            children: [
+              IconButton(
+                tooltip: _tool == _ViewerTool.layout
+                    ? 'Undo move'
+                    : 'Undo edit',
+                onPressed: _undo.isEmpty || _busy ? null : _undoEdit,
+                icon: const Icon(Icons.undo),
+              ),
+              IconButton(
+                tooltip: _tool == _ViewerTool.layout
+                    ? 'Redo move'
+                    : 'Redo edit',
+                onPressed: _redo.isEmpty || _busy ? null : _redoEdit,
+                icon: const Icon(Icons.redo),
+              ),
+              if (_tool == _ViewerTool.layout)
+                IconButton(
+                  tooltip: 'Reset to saved layout',
+                  onPressed: _moves.isEmpty || _busy
+                      ? null
+                      : () =>
+                            _acceptRevision((edited: _edited, moves: const {})),
+                  icon: const Icon(Icons.restart_alt),
+                ),
+              if (_layoutSelection.isNotEmpty)
+                IconButton(
+                  tooltip: 'Clear device selection',
+                  onPressed: () => setState(_layoutSelection.clear),
+                  icon: const Icon(Icons.deselect),
+                ),
+              TextButton.icon(
+                onPressed: !_hasChanges || _busy
+                    ? null
+                    : () => _saveLayout(file),
+                icon: const Icon(Icons.save_alt),
+                label: const Text('Save a copy'),
+              ),
+            ],
+          ),
+        if (_tool == _ViewerTool.ping)
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 4,
+            children: [
+              TextButton(
+                onPressed: () => _selectPingEndpoint(file, source: true),
+                child: Text(
+                  _source == null ? 'Choose source' : 'From ${_source!.device}',
+                ),
+              ),
+              if (_source != null)
+                TextButton(
+                  onPressed: () => _selectPingEndpoint(file),
+                  child: Text(
+                    _destination == null
+                        ? 'Choose destination'
+                        : 'To ${_destination!.device}',
+                  ),
+                ),
+              if (_ping case final reply?)
+                ActionChip(
+                  onPressed: () => _showPingResult(reply),
+                  avatar: const Icon(Icons.info_outline, size: 16),
+                  label: Text(_pingLabel(reply)),
+                ),
+            ],
+          ),
+        if (_tool == _ViewerTool.ping && _traceStep >= 0) _traceControls(file),
+        if (_busy) const LinearProgressIndicator(),
+      ],
+    ),
+  );
 
   List<(String, String)> _quickActionsForDevice({
     required String name,
@@ -374,12 +1370,14 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
   }) async {
     final draft =
         initialDraft ?? 'What is in this file and are there any issues?';
-    if (initialDraft != null && widget.onQuickActionInChat != null) {
+    if (_edited == null &&
+        initialDraft != null &&
+        widget.onQuickActionInChat != null) {
       widget.onQuickActionInChat!(file, widget.filePath, draft);
       return;
     }
     final override = widget.onOpenInChat;
-    if (initialDraft == null && override != null) {
+    if (_edited == null && initialDraft == null && override != null) {
       override(file, widget.filePath);
       return;
     }
@@ -388,7 +1386,10 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
       final archived = await LabFileArchive.keep(file);
       resolvedPath = archived.path;
     } catch (_) {
-      // Keep the current readable file path if archiving into support dir fails.
+      if (_edited != null) {
+        if (mounted) _notice('Could not archive the edited lab for Chat.');
+        return;
+      }
     }
     if (!mounted) return;
     final analysis = LabFileTools.context(file, path: resolvedPath);
@@ -408,28 +1409,252 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
     );
   }
 
+  void _onDeviceTap(
+    LabFileInspection file,
+    String name,
+    List<String> issues, {
+    required bool dock,
+  }) {
+    switch (_tool) {
+      case _ViewerTool.layout:
+        _selectForLayout(name);
+      case _ViewerTool.ping:
+        _selectPingEndpoint(file, source: _source == null, device: name);
+      case _ViewerTool.connect:
+        _chooseCablePort(file, name);
+      case _ViewerTool.place:
+        return;
+      case _ViewerTool.inspect:
+        if (dock) {
+          setState(() => _selectedNode = name);
+        } else {
+          _showDecodedDevice(name, file, issues);
+        }
+    }
+  }
+
+  Widget _desktopInspector(
+    LabFileInspection file,
+    LabDevice device,
+    List<String> issues,
+  ) => SizedBox(
+    width: 305,
+    child: Material(
+      color: Theme.of(context).colorScheme.surfaceContainerLow,
+      child: Column(
+        children: [
+          ListTile(
+            leading: Icon(_deviceIcon(device.type)),
+            title: Text(device.name),
+            subtitle: Text(device.model),
+            trailing: CloseButton(
+              onPressed: () => setState(() => _selectedNode = null),
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.all(12),
+              children: [
+                for (final issue in issues)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: AppBanner(tone: AppTone.warning, message: issue),
+                  ),
+                for (final iface in device.parsed.interfaces.values)
+                  _DecodedInterfaceRow(iface: iface),
+                for (final link in file.evidence.links)
+                  if (link.a == device.name || link.b == device.name)
+                    _DecodedLinkTile(
+                      deviceName: device.name,
+                      link: link,
+                      onPeer: (peer) => setState(() => _selectedNode = peer),
+                    ),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: () => _showDecodedDevice(device.name, file, issues),
+            child: const Text('Device details and settings'),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  List<Widget> _fileActions(
+    _OpenedLab? result,
+    PktCompatibilityReport? report,
+  ) => [
+    if (result != null)
+      IconButton(
+        tooltip: 'Inspect & fix in chat',
+        onPressed: () => _openInChat(result.file),
+        icon: const Icon(Icons.chat_outlined),
+      ),
+    if (report != null)
+      IconButton(
+        tooltip: 'File compatibility',
+        onPressed: () => _showReport(report),
+        icon: const Icon(Icons.fact_check_outlined),
+      ),
+    if (result?.drawing != null)
+      PopupMenuButton<String>(
+        tooltip: 'Lab actions',
+        onSelected: (action) {
+          final file = result!.file;
+          switch (action) {
+            case 'cables':
+              _showCables(file);
+            case 'device':
+              _showDevicePalette(file);
+            case 'compare':
+              _showComparison(file);
+            case 'packetTracer':
+              _openInPacketTracer(file);
+          }
+        },
+        itemBuilder: (_) => [
+          PopupMenuItem(
+            value: 'cables',
+            enabled: result!.file.evidence.links.isNotEmpty,
+            child: const Text('Cables'),
+          ),
+          PopupMenuItem(
+            value: 'device',
+            enabled:
+                !_busy &&
+                PktWorkspaceEditor.supportsTopologyEdits(result.file.evidence),
+            child: const Text('Add a device'),
+          ),
+          const PopupMenuItem(
+            value: 'compare',
+            child: Text('Compare with original'),
+          ),
+          if (Platform.isWindows)
+            PopupMenuItem(
+              value: 'packetTracer',
+              enabled: !_busy,
+              child: const Text('Open copy in Packet Tracer'),
+            ),
+        ],
+      ),
+  ];
+
+  Widget _diagram(
+    NetworkIntent? intent,
+    _OpenedLab? result,
+    Map<String, List<String>> issues,
+    bool dock,
+  ) {
+    if (intent == null || intent.nodes.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(AppTheme.s16),
+          child: Text(
+            result?.drawingError != null
+                ? 'The topology could not be drawn. Open File compatibility for saved inventory and details.'
+                : 'Open a readable .pkt to view its topology.',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+    final editable = result?.drawing != null;
+    final path = _tool == _ViewerTool.ping
+        ? _ping?.pingPath ?? const <String>[]
+        : const <String>[];
+    final diagram = Padding(
+      padding: const EdgeInsets.all(AppTheme.s8),
+      child: TopologyCanvas(
+        key: ValueKey(widget.filePath),
+        intent: intent,
+        layout: result == null
+            ? widget.positions
+            : _moves.isEmpty
+            ? intent.layout
+            : {...intent.layout, ..._moves},
+        allowNodeDrag: editable && _tool == _ViewerTool.layout && !_busy,
+        draggableNodes: intent.layout.keys.toSet(),
+        workspaceMargin: editable ? 280 : 0,
+        onNodesMoved: (positions) => _move(positions, intent.layout),
+        onWorkspaceTap: !editable
+            ? null
+            : (link, position) => _tapCanvas(result!.file, link, position),
+        highlightedLinks: {
+          if (_traceStep >= 0 && path.length > _traceStep + 1)
+            (path[_traceStep], path[_traceStep + 1])
+          else
+            for (var i = 1; i < path.length; i++) (path[i - 1], path[i]),
+        },
+        selectedNodes: {
+          if (_tool == _ViewerTool.layout) ..._layoutSelection,
+          if (_tool == _ViewerTool.connect && _cableFrom != null)
+            _cableFrom!.device,
+          ...path,
+          if (_tool == _ViewerTool.ping && _source != null) _source!.device,
+          if (_tool == _ViewerTool.ping && _destination != null)
+            _destination!.device,
+        },
+        nodeIssues: result == null ? null : issues,
+        selectedNode: _selectedNode,
+        onNodeTap: result == null
+            ? null
+            : (name) => _onDeviceTap(
+                result.file,
+                name,
+                issues[name] ?? const [],
+                dock: dock,
+              ),
+      ),
+    );
+    final selected = _selectedNode;
+    if (!dock ||
+        result == null ||
+        selected == null ||
+        _tool != _ViewerTool.inspect) {
+      return diagram;
+    }
+    final record = result.file.evidence.device(selected);
+    if (record == null) return diagram;
+    return Row(
+      children: [
+        Expanded(child: diagram),
+        _desktopInspector(result.file, record, issues[selected] ?? const []),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) => FutureBuilder(
     future: _read,
     builder: (context, snapshot) {
+      final title = _fileName.isEmpty ? 'Network viewer' : _fileName;
       if (snapshot.connectionState != ConnectionState.done) {
         return Scaffold(
           appBar: AppBar(
-            title: Text(_fileName.isEmpty ? 'Network viewer' : _fileName),
+            title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
           ),
-          body: const Center(child: CircularProgressIndicator()),
+          body: const Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircularProgressIndicator(),
+                SizedBox(height: 12),
+                Text('Reading lab on this device…'),
+              ],
+            ),
+          ),
         );
       }
-      final result = snapshot.data;
+      _original = snapshot.data;
+      final result = _edited ?? _original;
       final failure = snapshot.error;
       final report = result != null
           ? PktCompatibilityReport.fromInspection(
               result.file,
               extraLimitations: [
                 if (result.drawingError != null)
-                  'The saved file decoded, but the built-in viewer could not '
-                      'draw its topology: ${result.drawingError}. The version '
-                      'and inventory above still describe the decoded bytes.',
+                  'The saved file decoded but its topology could not be drawn: ${result.drawingError}',
               ],
             )
           : failure is LabSubmitError
@@ -441,7 +1666,7 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
           : null;
       final intent = result?.drawing?.intent ?? widget.intent;
       final evidence = result?.file.evidence;
-      final nodeIssues = result == null
+      final issues = result == null
           ? const <String, List<String>>{}
           : _nodeIssuesFor(result.file);
       final devices = evidence?.devices.length ?? intent?.nodes.length;
@@ -449,123 +1674,151 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
       final warnings = {
         ...widget.buildWarnings,
         if (evidence != null && !evidence.inventoryComplete)
-          'Some saved records could not be decoded. Counts include the records the reader could identify.',
+          'Some saved records could not be decoded.',
         if (evidence != null &&
             (intent?.nodes.length != devices || intent?.links.length != links))
           'Some decoded devices or links are omitted from the diagram.',
-        if (result?.drawingError case final error?)
-          'The file decoded, but its topology could not be drawn: $error. The compatibility report still describes the decoded bytes.',
+        ?result?.drawingError,
         if (result != null)
           for (final entry
-              in (result.file.audit['findings'] as List? ?? const []).take(10))
+              in (result.file.audit['findings'] as List? ?? const []))
             entry.toString(),
-      };
-      return Scaffold(
-        appBar: AppBar(
-          title: Text(_fileName.isEmpty ? 'Network viewer' : _fileName),
-          actions: [
-            if (result != null)
-              IconButton(
-                tooltip: 'Inspect & fix in chat',
-                onPressed: () => _openInChat(result.file),
-                icon: const Icon(Icons.chat_outlined),
-              ),
-            if (report != null)
-              IconButton(
-                tooltip: 'File compatibility',
-                onPressed: () => _showReport(report),
-                icon: const Icon(Icons.fact_check_outlined),
-              ),
-          ],
-        ),
-        body: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(AppTheme.s12),
-              child: Wrap(
-                spacing: AppTheme.s8,
-                runSpacing: AppTheme.s8,
-                children: [
-                  AppTag(
-                    label: evidence != null ? 'Decoded file' : 'Plan preview',
-                    tone: evidence != null ? AppTone.accent : AppTone.warning,
-                  ),
-                  if (report != null)
-                    AppTag(
-                      label: 'Packet Tracer ${report.displayVersion}',
-                      tone: report.hasVersion ? AppTone.info : AppTone.warning,
-                      icon: Icons.tag,
-                      mono: true,
-                    ),
-                  if (report?.isPartial == true)
-                    const AppTag(
-                      label: 'Partly readable',
-                      tone: AppTone.warning,
-                      icon: Icons.report_outlined,
-                    ),
-                  if (devices != null) AppTag(label: '$devices devices'),
-                  if (links != null) AppTag(label: '$links cables'),
-                ],
-              ),
-            ),
-            if (evidence == null)
-              AppBanner(
-                tone: AppTone.warning,
-                message:
-                    report?.problem ??
-                    'The saved file could not be read. Counts and the diagram come from the available plan.',
-              ),
-            if (warnings.isNotEmpty)
-              ExpansionTile(
-                title: Text('File and build findings (${warnings.length})'),
-                children: [
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 180),
-                    child: ListView(
-                      shrinkWrap: true,
-                      children: [
-                        for (final warning in warnings)
-                          ListTile(title: Text(warning)),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            Expanded(
-              child: intent == null || intent.nodes.isEmpty
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(AppTheme.s16),
-                        child: Text(
-                          result?.drawingError != null
-                              ? 'The file decoded, but its topology could not be drawn. Open File compatibility for the version, inventory and limitations that were read.'
-                              : 'Open a readable .pkt to view its topology.',
-                          textAlign: TextAlign.center,
+      }.toList();
+      return PopScope(
+        canPop: !_unsaved,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && _unsaved && !_busy) _discardChanges();
+        },
+        child: Scaffold(
+          appBar: AppBar(
+            title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+            actions: _fileActions(result, report),
+          ),
+          body: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.keyZ, control: true):
+                  _undoEdit,
+              const SingleActivator(LogicalKeyboardKey.keyY, control: true):
+                  _redoEdit,
+              const SingleActivator(
+                LogicalKeyboardKey.keyZ,
+                control: true,
+                shift: true,
+              ): _redoEdit,
+              const SingleActivator(
+                LogicalKeyboardKey.keyS,
+                control: true,
+              ): () {
+                if (result != null && _hasChanges) _saveLayout(result.file);
+              },
+            },
+            child: Focus(
+              autofocus: true,
+              child: SafeArea(
+                top: false,
+                child: LayoutBuilder(
+                  builder: (context, constraints) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: constraints.maxHeight * 0.49,
+                        ),
+                        child: SingleChildScrollView(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.all(AppTheme.s12),
+                                child: Wrap(
+                                  spacing: AppTheme.s8,
+                                  runSpacing: AppTheme.s8,
+                                  children: [
+                                    if (_hasChanges)
+                                      const AppTag(
+                                        label: 'Edited lab',
+                                        tone: AppTone.accent,
+                                      ),
+                                    AppTag(
+                                      label: evidence != null
+                                          ? 'Decoded file'
+                                          : 'Plan preview',
+                                      tone: evidence != null
+                                          ? AppTone.accent
+                                          : AppTone.warning,
+                                    ),
+                                    if (report != null)
+                                      AppTag(
+                                        label:
+                                            'Packet Tracer ${report.displayVersion}',
+                                        tone: report.hasVersion
+                                            ? AppTone.info
+                                            : AppTone.warning,
+                                        icon: Icons.tag,
+                                        mono: true,
+                                      ),
+                                    if (report?.isPartial == true)
+                                      const AppTag(
+                                        label: 'Partly readable',
+                                        tone: AppTone.warning,
+                                      ),
+                                    if (devices != null)
+                                      AppTag(label: '$devices devices'),
+                                    if (links != null)
+                                      AppTag(label: '$links cables'),
+                                  ],
+                                ),
+                              ),
+                              if (result?.drawing != null &&
+                                  intent != null &&
+                                  intent.nodes.isNotEmpty)
+                                _workspaceTools(result!.file, intent, issues),
+                              if (evidence == null)
+                                AppBanner(
+                                  tone: AppTone.warning,
+                                  message:
+                                      report?.problem ??
+                                      'The saved file could not be read. The available plan is shown.',
+                                ),
+                              if (warnings.isNotEmpty)
+                                ListTile(
+                                  dense: true,
+                                  leading: const Icon(
+                                    Icons.fact_check_outlined,
+                                  ),
+                                  title: Text(
+                                    'File and build findings (${warnings.length})',
+                                  ),
+                                  trailing: const Icon(Icons.chevron_right),
+                                  onTap: () => _showFilePanel(
+                                    'File and build findings',
+                                    ListView.builder(
+                                      itemCount: warnings.length,
+                                      itemBuilder: (_, index) => ListTile(
+                                        title: Text(warnings[index]),
+                                      ),
+                                    ),
+                                    scrollContent: false,
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
-                    )
-                  : Padding(
-                      padding: const EdgeInsets.all(AppTheme.s8),
-                      child: TopologyCanvas(
-                        intent: intent,
-                        layout: evidence == null
-                            ? widget.positions
-                            : intent.layout,
-                        allowNodeDrag: false,
-                        nodeIssues: evidence == null ? null : nodeIssues,
-                        selectedNode: evidence == null ? null : _selectedNode,
-                        onNodeTap: result == null
-                            ? null
-                            : (name) => _showDecodedDevice(
-                                name,
-                                result.file,
-                                nodeIssues[name] ?? const [],
-                              ),
+                      Expanded(
+                        child: _diagram(
+                          intent,
+                          result,
+                          issues,
+                          Platform.isWindows && constraints.maxWidth >= 1060,
+                        ),
                       ),
-                    ),
+                    ],
+                  ),
+                ),
+              ),
             ),
-          ],
+          ),
         ),
       );
     },
@@ -585,8 +1838,13 @@ IconData _deviceIcon(String type) => switch (type.trim().toLowerCase()) {
 class _DecodedLinkTile extends StatelessWidget {
   final String deviceName;
   final LabLink link;
+  final ValueChanged<String> onPeer;
 
-  const _DecodedLinkTile({required this.deviceName, required this.link});
+  const _DecodedLinkTile({
+    required this.deviceName,
+    required this.link,
+    required this.onPeer,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -597,17 +1855,21 @@ class _DecodedLinkTile extends StatelessWidget {
     final left = localPort.isEmpty ? 'port' : localPort;
     final right = peerPort.isEmpty ? peer : '$peer ($peerPort)';
     final suffix = link.cable.isEmpty ? '' : ' · ${link.cable}';
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Text('$left <-> $right$suffix'),
+    return ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      title: Text('$left ↔ $right$suffix'),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => onPeer(peer),
     );
   }
 }
 
 class _DecodedInterfaceRow extends StatelessWidget {
   final LabInterface iface;
+  final VoidCallback? onEdit;
 
-  const _DecodedInterfaceRow({required this.iface});
+  const _DecodedInterfaceRow({required this.iface, this.onEdit});
 
   @override
   Widget build(BuildContext context) {
@@ -619,6 +1881,18 @@ class _DecodedInterfaceRow extends StatelessWidget {
       if (iface.isShutdown) 'shutdown',
     ];
     final detail = parts.isEmpty ? 'configured' : parts.join(' · ');
+    if (onEdit != null) {
+      return ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        title: Text(parts.join(' · ')),
+        trailing: IconButton(
+          tooltip: 'Edit ${iface.name}',
+          onPressed: onEdit,
+          icon: const Icon(Icons.edit_outlined),
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Text('${iface.name}: $detail'),

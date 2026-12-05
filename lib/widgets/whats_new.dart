@@ -8,6 +8,17 @@ import '../services/settings_service.dart';
 const List<({String version, String date, List<String> changes})>
 kChangelogEntries = [
   (
+    version: '1.2.1',
+    date: 'December 2026',
+    changes: [
+      'Offline networking chat handles more English typos, shorthand, and '
+          'follow-up questions for VLAN, DHCP, gateway, and OSPF troubleshooting',
+      'Open .pkt files in the topology viewer, inspect and move devices, '
+          'and check likely ping paths from the saved configuration',
+      'Chat and file analysis fit better on smaller screens',
+    ],
+  ),
+  (
     version: '1.2.0',
     date: 'November 2026',
     changes: [

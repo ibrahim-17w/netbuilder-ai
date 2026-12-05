@@ -83,6 +83,7 @@ class RequestRouteSelector {
     required String text,
     required bool isEditing,
     required bool hasPendingAttachments,
+    bool continuesTroubleshooting = false,
   }) {
     if (isEditing) {
       return const EarlyRequestSelection(
@@ -91,7 +92,9 @@ class RequestRouteSelector {
       );
     }
 
-    if (!hasPendingAttachments && ScopeGate.isSmallTalk(text)) {
+    if (!hasPendingAttachments &&
+        !continuesTroubleshooting &&
+        ScopeGate.isSmallTalk(text)) {
       return const EarlyRequestSelection(
         answerSmallTalkImmediately: true,
         handlers: [],

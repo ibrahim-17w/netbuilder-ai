@@ -1482,6 +1482,7 @@ class OnDevicePktFixer {
     final connectToRaw = '${op['connectTo'] ?? ''}'.trim();
     final peerPort = '${op['peerPort'] ?? ''}'.trim();
     final dhcp = op['dhcp'] == true;
+    final blankConfig = op['blankConfig'] == true;
 
     final parsedDevices = _parsedDevices(xmlDoc);
     final donorInfo = parsedDevices.cast<SeedDevice?>().firstWhere(
@@ -1587,7 +1588,44 @@ class OnDevicePktFixer {
         },
       );
 
-      if (role == 'pc' || role == 'laptop' || role == 'server') {
+      if (blankConfig) {
+        clone = _clearClonedHostIps(clone, setDhcp: false);
+        clone = clone.replaceAll(
+          RegExp(
+            r'<PORT_DHCP_ENABLE>true</PORT_DHCP_ENABLE>',
+            caseSensitive: false,
+          ),
+          '<PORT_DHCP_ENABLE>false</PORT_DHCP_ENABLE>',
+        );
+        if (role == 'switch' || role == 'router') {
+          for (final tag in ['RUNNINGCONFIG', 'STARTUPCONFIG']) {
+            final config = RegExp(
+              '<$tag(?:\\s[^>]*)?>[\\s\\S]*?</$tag>',
+            ).firstMatch(clone);
+            final interfaces = <String>{
+              for (final line in _linesOf(config?[0] ?? ''))
+                if (_ifaceRe.firstMatch(line) case final match?)
+                  if (!match[1]!.contains('.') &&
+                      _portFamily(normalizePortName(match[1]!)).isNotEmpty)
+                    line,
+            };
+            clone = _replaceConfigTag(clone, tag, [
+              'hostname $newName',
+              for (final iface in interfaces) ...[iface, 'exit'],
+              'end',
+            ]);
+          }
+          if (role == 'switch') {
+            clone = clone.replaceAllMapped(
+              RegExp(r'<VLAN(?:\s[^>]*)?>\s*<ID>(\d+)</ID>[\s\S]*?</VLAN>'),
+              (match) =>
+                  const {'1', '1002', '1003', '1004', '1005'}.contains(match[1])
+                  ? match[0]!
+                  : '',
+            );
+          }
+        }
+      } else if (role == 'pc' || role == 'laptop' || role == 'server') {
         clone = _clearClonedHostIps(clone, setDhcp: dhcp);
       } else {
         clone = _sanitizeClonedIosConfig(

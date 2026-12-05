@@ -74,10 +74,10 @@ void main() {
   });
 
   group('an uncovered question is answered as a question, not as a build', () {
-    test('the gap is said out loud instead of a plan dump', () {
+    test('the reply asks for the goal instead of dumping a plan', () {
       final r = ask('2 routers and 4 switches, where do I start?', plan: lab);
       expect(r.intent, isNot('build'));
-      expect(r.text.toLowerCase(), contains('offline material'));
+      expect(r.questions.single, contains('what are you trying'));
       expect(r.text, isNot(contains("Here's the lab")));
     });
 

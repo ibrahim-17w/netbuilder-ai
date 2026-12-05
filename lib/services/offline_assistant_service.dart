@@ -11,6 +11,7 @@ import 'clarification_service.dart';
 import 'concept_knowledge.dart';
 import 'conversation_memory.dart';
 import 'domain_vocabulary.dart';
+import 'english_networking_help.dart';
 import 'human_language.dart';
 import 'learned_answers_service.dart';
 import 'networking_help_reader.dart';
@@ -405,6 +406,28 @@ class OfflineAssistantService {
     // A thank-you or an "ok" is a real turn in a conversation. Answering it
     // with a plan dump reads like a form; answering it like a person, with the
     // plan still in reach, is what makes the offline chat feel continuous.
+    final originalText = rawText.trim().isEmpty ? normalized : rawText;
+    if (!arabic &&
+        EnglishNetworkingHelp.applies(originalText) &&
+        (activeFlow == null || activeFlow.isEmpty) &&
+        clarifyingQuestions.isEmpty) {
+      final ping = _englishPingReply(originalText, plan, target, history);
+      if (ping != null) return ping;
+      if (EnglishNetworkingHelp.isRetry(originalText)) {
+        final previous = EnglishNetworkingHelp.previousRequest(
+          originalText,
+          history.reversed
+              .where((message) => message.isUser)
+              .map((m) => m.text),
+        );
+        final check = previous == null
+            ? null
+            : EnglishNetworkingHelp.followupCheck(previous);
+        if (check != null) {
+          return AssistantReply(check, questions: [check], intent: 'clarify');
+        }
+      }
+    }
     if (_isAck(t)) {
       return AssistantReply(
         _join(
@@ -417,7 +440,9 @@ class OfflineAssistantService {
         intent: 'ack',
       );
     }
-    if (_isYes(t) || _isYesAr(t)) {
+    final englishFlowActive =
+        !arabic && activeFlow != null && activeFlow.isNotEmpty;
+    if (!englishFlowActive && (_isYes(t) || _isYesAr(t))) {
       final blocked = plan == null
           ? const <ValidationIssue>[]
           : _blocking(plan, target);
@@ -432,7 +457,7 @@ class OfflineAssistantService {
         intent: 'confirm',
       );
     }
-    if (_isNo(t) || _isNoAr(t)) {
+    if (!englishFlowActive && (_isNo(t) || _isNoAr(t))) {
       return AssistantReply(
         _join(
           opening,
@@ -585,7 +610,10 @@ class OfflineAssistantService {
     // guard inside matchStart (a specific "cannot ping the gateway" gets
     // the corpus ladder, which answers it directly). Runs before the
     // knowledge table: the ladder IS the deeper version of that answer.
-    final flowId = TroubleshootFlows.matchStart(t);
+    final cliDiag = CliOutputDiagnostics.analyze(rawText);
+    final flowId = !arabic && cliDiag != null
+        ? null
+        : TroubleshootFlows.matchStart(t);
     if (flowId != null) {
       final turn = TroubleshootFlows.open(flowId)!;
       return AssistantReply(
@@ -613,7 +641,6 @@ class OfflineAssistantService {
     // advisor because "what is" and "how do I" are not purchase decisions,
     // and before the concept table because that table answers a short list of
     // topics only. Its own gates keep build briefs and buying questions out.
-    final cliDiag = CliOutputDiagnostics.analyze(rawText);
     if (cliDiag != null) {
       return AssistantReply(
         _join(opening, cliDiag.text),
@@ -621,6 +648,10 @@ class OfflineAssistantService {
         intent: 'howto',
       );
     }
+    final firstCheck = arabic
+        ? null
+        : EnglishNetworkingHelp.firstCheck(originalText);
+    if (firstCheck != null) return AssistantReply(firstCheck, intent: 'howto');
     final intellect = NetworkingIntellect.answer(t);
     if (intellect != null) {
       return AssistantReply(
@@ -3524,6 +3555,20 @@ class OfflineAssistantService {
     NetworkIntent? plan,
     int seed = 0,
   }) {
+    if (!arabic &&
+        (EnglishNetworkingHelp.hasNetworkingContext(t) ||
+            (plan != null &&
+                plan.nodes.isNotEmpty &&
+                NetworkingHelpReader.isFollowup(t)))) {
+      final question = NetworkingHelpReader.isFollowup(t)
+          ? 'Which part of this lab should the example focus on?'
+          : EnglishNetworkingHelp.clarification(t);
+      return AssistantReply(
+        _join(opening, question),
+        questions: [question],
+        intent: 'missing',
+      );
+    }
     final near = _nearTopics(t);
     if (near.isEmpty) {
       final contextualCues =
@@ -3565,6 +3610,72 @@ class OfflineAssistantService {
         'Not what I meant?',
       ],
       intent: 'missing',
+    );
+  }
+
+  static AssistantReply? _englishPingReply(
+    String text,
+    NetworkIntent? plan,
+    String target,
+    List<ChatMessage> history,
+  ) {
+    final names = plan?.nodes.map((node) => node.name) ?? const <String>[];
+    final userTurns = history.reversed
+        .where((message) => message.isUser)
+        .map((m) => m.text);
+    final recent = EnglishNetworkingHelp.previousRequest(text, userTurns);
+    final retry = EnglishNetworkingHelp.isRetry(text);
+    final open = EnglishNetworkingHelp.isVaguePing(text);
+    final askingForEndpoints =
+        history.reversed
+            .where((message) => !message.isUser && !message.isError)
+            .firstOrNull
+            ?.text
+            .contains(EnglishNetworkingHelp.pingQuestion) ==
+        true;
+    final recentWasPing =
+        recent != null && EnglishNetworkingHelp.mentionsPing(recent);
+    final previousPair = recent == null
+        ? null
+        : EnglishNetworkingHelp.previousPingPair(recent, names, userTurns);
+    final explicit = EnglishNetworkingHelp.namedPing(
+      text,
+      names,
+      answeringPingQuestion: askingForEndpoints,
+    );
+    if (explicit == null &&
+        !open &&
+        !(retry && (recentWasPing || previousPair != null))) {
+      return null;
+    }
+
+    var pair = explicit ?? previousPair;
+    if (pair == null && plan != null && recentWasPing) {
+      final previous = ReachabilityQuestion.parse(recent, plan);
+      pair = previous == null
+          ? EnglishNetworkingHelp.namedPing(recent, names)
+          : (source: previous.from, destination: previous.to);
+    }
+    if (plan == null || pair == null) {
+      return AssistantReply(
+        EnglishNetworkingHelp.askForPingEndpoints(names),
+        questions: [EnglishNetworkingHelp.pingQuestion],
+        intent: 'clarify',
+      );
+    }
+    final verdict = TopologyReasoner.explain(
+      plan: plan,
+      from: pair.source,
+      to: pair.destination,
+      target: target,
+    );
+    const followUp =
+        'Does the ping time out, or does it say “Destination host unreachable”?';
+    return AssistantReply(
+      retry ? '${verdict.toText()}\n\n$followUp' : verdict.toText(),
+      questions: retry ? const [followUp] : const [],
+      quickReplies: verdict.quickReplies,
+      intent: 'reachability',
     );
   }
 

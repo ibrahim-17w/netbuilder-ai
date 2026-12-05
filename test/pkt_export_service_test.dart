@@ -60,6 +60,21 @@ void main() {
       File('${tmp.path}${Platform.pathSeparator}$name')
         ..writeAsStringSync(body);
 
+  test('saving a layout copy cannot overwrite its source', () async {
+    final source = write('original.pkt', 'original');
+    final copy = write('layout.pkt', 'edited layout');
+    FilePicker.platform = _DesktopSavePicker(source.path);
+
+    final result = await PktExportService.saveToChosenFolder(
+      copy,
+      protectedPath: source.path,
+    );
+
+    expect(result.failed, isTrue);
+    expect(result.message, contains('different name'));
+    expect(await source.readAsString(), 'original');
+  });
+
   test('no folder chosen is reported as exactly that', () async {
     final folder = await PktExportService.resolveFolder('   ');
     expect(folder.dir, isNull);

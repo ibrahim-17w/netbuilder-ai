@@ -2948,6 +2948,58 @@ void main() {
       );
     }
 
+    testWidgets('rough English and a one-word retry stay with the open file', (
+      tester,
+    ) async {
+      _wide(tester);
+      final state = SessionState().withCaptureAnalysis(
+        path: '/labs/rough.pkt',
+        name: 'rough.pkt',
+        analysisJson: jsonEncode({
+          ...analysis(),
+          'name': 'rough.pkt',
+          'path': '/labs/rough.pkt',
+          'findings': const [],
+          'devices': [
+            {'name': 'PC1', 'type': 'pc'},
+            {'name': 'PC2', 'type': 'pc'},
+            {'name': 'PC3', 'type': 'pc'},
+          ],
+          'interfaces': [
+            {'device': 'PC1', 'name': 'FastEthernet0', 'ip': '192.168.10.10'},
+            {'device': 'PC2', 'name': 'FastEthernet0', 'ip': '192.168.10.20'},
+          ],
+        }),
+      );
+      final store = _FakeStore(
+        transcripts: {
+          'default': [_turn('model', 'Offline review of rough.pkt')],
+        },
+        stateJson: state.encode(),
+      );
+      await tester.pumpWidget(_chat(store));
+      await tester.pumpAndSettle();
+
+      Future<void> send(String text) async {
+        await tester.enterText(_composer(), text);
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+        await tester.pumpAndSettle();
+      }
+
+      await send('trnik ded');
+      expect(find.textContaining('show interfaces trunk'), findsOneWidget);
+      await send('why cant it ping');
+      expect(find.textContaining('Which two devices'), findsOneWidget);
+      await send('pc1 to pc2');
+      expect(
+        find.textContaining('no cable path between PC1 and PC2'),
+        findsOneWidget,
+      );
+      await send('nope');
+      expect(find.textContaining('Does the ping time out'), findsOneWidget);
+      expect(find.text('Create fixed copy'), findsNothing);
+    });
+
     testWidgets('why questions explain the scan without a repair card', (
       tester,
     ) async {

@@ -1392,10 +1392,10 @@ const List<DiagnosticPlaybook> diagnosticPlaybooks = [
       'dhcp failing',
     ],
     meaning:
-        'A 169.254.x.x address is Windows saying DHCP never answered - not '
-        'that the address is bad. The client reached layer 2, so '
-        'the fault is in the DHCP path: the request never left, the server '
-        'never answered, or the answer was dropped on the way back.',
+        'When a DHCP client self-assigns a 169.254.x.x address, it has no '
+        'usable IPv4 lease. The request might never have left the client, '
+        'the server might not have answered, or the reply might have been '
+        'dropped on the way back.',
     causes: [
       'The client is in the wrong VLAN, or its port is down or in the wrong '
           'access VLAN, so the broadcast never reaches the relay.',
@@ -1436,13 +1436,13 @@ const List<DiagnosticPlaybook> diagnosticPlaybooks = [
       ),
     ],
     fix:
-        'Fix the layer 2 path first, then the relay, then the scope, then '
-        'snooping trust. A DHCP fault is almost never fixed on the server - '
-        'the request is usually dying before it gets there.',
+        'Check the link and access VLAN first. If the server is on another '
+        'subnet, check the relay. Then confirm the scope has free leases '
+        'and whether DHCP snooping allows the reply.',
     rule:
-        'A 169.254 address proves the cable and the NIC work and the DHCP '
-        'exchange did not. Do not static-configure the client to "test" it '
-        'unless you keep the static config out of the final answer.',
+        'A 169.254 address is evidence of a missing lease on a DHCP client. '
+        'Check the link separately before treating the DHCP server as the '
+        'cause.',
     variants: [
       PlaybookVariant(
         'NX-OS',

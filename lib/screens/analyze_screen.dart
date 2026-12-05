@@ -34,6 +34,8 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
   List<ValidationIssue> _planIssues = const [];
   bool _busy = false;
   bool _analyzing = false;
+  bool _stoppingAnalysis = false;
+  int _analysisRun = 0;
   String _message =
       'Read-only mode: analysis opens devices and runs checks. '
       'Nothing changes until you approve selected fixes.';
@@ -113,6 +115,7 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
       setState(() => _message = 'Enter the Packet Tracer project name first.');
       return;
     }
+    final run = ++_analysisRun;
     setState(() {
       _busy = true;
       _analyzing = true;
@@ -127,21 +130,23 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
     try {
       final svc = AutopilotService.of(context);
       if (!await svc.healthy) {
-        if (!mounted) return;
+        if (!mounted || run != _analysisRun) return;
         setState(() {
           _message = svc.hint;
           _analyzing = false;
         });
         return;
       }
+      if (!mounted || run != _analysisRun) return;
       await svc.auditStart(project);
       for (var i = 0; i < 300; i++) {
         await Future.delayed(const Duration(seconds: 2));
-        if (!mounted) return;
+        if (!mounted || run != _analysisRun) return;
         final response = await svc.auditReport();
+        if (!mounted || run != _analysisRun) return;
         if (response['running'] == false) {
           final report = response['report'] as Map?;
-          if (!mounted) return;
+          if (!mounted || run != _analysisRun) return;
           setState(() {
             _report = report == null
                 ? <String, dynamic>{
@@ -152,7 +157,7 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
             _analyzing = false;
           });
           _prepareSelection();
-          if (!mounted) return;
+          if (!mounted || run != _analysisRun) return;
           setState(
             () => _message =
                 'Analysis finished. Review the findings below. '
@@ -161,20 +166,42 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
           return;
         }
       }
-      if (!mounted) return;
+      if (!mounted || run != _analysisRun) return;
       setState(() {
         _analyzing = false;
         _message = 'Analysis timed out. Check Packet Tracer and try again.';
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || run != _analysisRun) return;
       setState(() {
         _analyzing = false;
         _message =
             'Analysis failed: ${e.toString().replaceFirst('Exception: ', '')}';
       });
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && run == _analysisRun) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _stopAnalysis() async {
+    if (_stoppingAnalysis || !_analyzing) return;
+    final run = _analysisRun;
+    setState(() => _stoppingAnalysis = true);
+    try {
+      await AutopilotService.of(context).stop();
+      if (!mounted || run != _analysisRun) return;
+      setState(() {
+        _analysisRun++;
+        _analyzing = false;
+        _busy = false;
+        _message = 'Stop requested.';
+      });
+    } catch (error) {
+      if (mounted && run == _analysisRun) {
+        setState(() => _message = 'Could not stop analysis. $error');
+      }
+    } finally {
+      if (mounted) setState(() => _stoppingAnalysis = false);
     }
   }
 
@@ -396,6 +423,12 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
             ),
           ),
           actions: [
+            if (_analyzing)
+              OutlinedButton.icon(
+                onPressed: _stoppingAnalysis ? null : _stopAnalysis,
+                icon: const Icon(Icons.stop_circle_outlined),
+                label: const Text('Stop analysis'),
+              ),
             FilledButton.icon(
               onPressed: _busy ? null : _analyze,
               icon: Icon(

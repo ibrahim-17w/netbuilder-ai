@@ -57,6 +57,50 @@ class PacketTracerLocator {
     return _cached!;
   }
 
+  /// Hands the exact archived lab to Packet Tracer or the Windows association.
+  /// A successful process launch does not prove Packet Tracer opened the lab.
+  Future<bool> openWindowsFile(String path) async {
+    if (!Platform.isWindows || !await File(path).exists()) return false;
+    for (final root in const [r'C:\Program Files', r'C:\Program Files (x86)']) {
+      final directory = Directory(root);
+      if (!await directory.exists()) continue;
+      try {
+        await for (final entry in directory.list()) {
+          if (entry is! Directory ||
+              !entry.path
+                  .split(Platform.pathSeparator)
+                  .last
+                  .toLowerCase()
+                  .startsWith('cisco packet tracer')) {
+            continue;
+          }
+          final executable = File('${entry.path}\\bin\\PacketTracer.exe');
+          if (!await executable.exists()) continue;
+          await Process.start(
+            executable.path,
+            [path],
+            workingDirectory: executable.parent.path,
+            mode: ProcessStartMode.detached,
+          );
+          return true;
+        }
+      } on FileSystemException {
+        continue;
+      } on ProcessException {
+        continue;
+      }
+    }
+    if (!await isInstalled()) return false;
+    try {
+      await Process.start('explorer.exe', [
+        path,
+      ], mode: ProcessStartMode.detached);
+      return true;
+    } on ProcessException {
+      return false;
+    }
+  }
+
   /// Forget the cached answer and detect again. Used by the readiness panel's
   /// Recheck button after the user installs Packet Tracer while the app is
   /// open; the normal path still computes the answer once.

@@ -227,7 +227,11 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
       return;
     }
     unawaited(AppDiagnostics.instance.record('incoming_pkt', file.name));
-    nav.popUntil((route) => route.settings.name != _incomingPktRouteName);
+    nav.popUntil(
+      (route) =>
+          route.settings.name != _incomingPktRouteName ||
+          route.popDisposition == RoutePopDisposition.doNotPop,
+    );
     nav.push(
       MaterialPageRoute<void>(
         settings: const RouteSettings(name: _incomingPktRouteName),

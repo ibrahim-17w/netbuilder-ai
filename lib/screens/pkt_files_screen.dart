@@ -5,6 +5,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
+import 'pkt_viewer_screen.dart';
+
 import '../models/network_intent.dart';
 import '../services/autopilot_service.dart';
 import '../services/human_language.dart';
@@ -44,6 +46,9 @@ class _PktFilesScreenState extends State<PktFilesScreen> {
   /// Last saved artifact plus its planned-vs-recorded comparison.
   Map<String, dynamic>? _artifact;
   bool _busy = false;
+  bool _stopping = false;
+  int _auditRun = 0;
+  bool _auditingFile = false;
   String _message =
       'Choose a .pkt file. Read checks the file and companion data; '
       'Open + analyze loads it in Packet Tracer and runs a read-only audit.';
@@ -134,6 +139,17 @@ class _PktFilesScreenState extends State<PktFilesScreen> {
     }
   }
 
+  Future<void> _openViewer() async {
+    if (_path.text.trim().isEmpty) await _pickPkt();
+    if (!mounted || _path.text.trim().isEmpty) return;
+    final path = _path.text.trim();
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PktViewerScreen(filePath: path, intent: null),
+      ),
+    );
+  }
+
   Future<void> _open() async {
     final engine = AutopilotService.of(context);
     final path = _path.text.trim();
@@ -177,7 +193,9 @@ class _PktFilesScreenState extends State<PktFilesScreen> {
       setState(() => _message = 'Choose a .pkt file first.');
       return;
     }
+    final run = ++_auditRun;
     setState(() {
+      _auditingFile = true;
       _busy = true;
       _analysis = null;
       _message =
@@ -185,9 +203,11 @@ class _PktFilesScreenState extends State<PktFilesScreen> {
     });
     try {
       final report = await svc.pktRead(path, project: project);
-      if (mounted) setState(() => _report = report);
+      if (!mounted || run != _auditRun) return;
+      setState(() => _report = report);
       await svc.pktOpen(path);
       final opened = await _waitForPktOperation();
+      if (!mounted || run != _auditRun) return;
       if (opened['ok'] != true) {
         if (mounted) {
           setState(
@@ -200,8 +220,9 @@ class _PktFilesScreenState extends State<PktFilesScreen> {
       await svc.auditStart(project);
       for (var i = 0; i < 300; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 800));
-        if (!mounted) return;
+        if (!mounted || run != _auditRun) return;
         final response = await svc.auditReport();
+        if (!mounted || run != _auditRun) return;
         if (response['running'] == false) {
           final audit = response['report'] as Map?;
           setState(() {
@@ -222,9 +243,16 @@ class _PktFilesScreenState extends State<PktFilesScreen> {
         );
       }
     } catch (e) {
-      if (mounted) setState(() => _message = _cleanError(e));
+      if (mounted && run == _auditRun) {
+        setState(() => _message = _cleanError(e));
+      }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && run == _auditRun) {
+        setState(() {
+          _busy = false;
+          _auditingFile = false;
+        });
+      }
     }
   }
 
@@ -386,11 +414,23 @@ class _PktFilesScreenState extends State<PktFilesScreen> {
   }
 
   Future<void> _stop() async {
+    if (_stopping) return;
+    setState(() => _stopping = true);
     try {
       await AutopilotService.of(context).stop();
-      if (mounted) setState(() => _message = 'Stop requested.');
-    } catch (e) {
-      if (mounted) setState(() => _message = _cleanError(e));
+      if (!mounted) return;
+      setState(() {
+        if (_auditingFile) {
+          _auditRun++;
+          _busy = false;
+          _auditingFile = false;
+        }
+        _message = 'Stop requested.';
+      });
+    } catch (error) {
+      if (mounted) setState(() => _message = _cleanError(error));
+    } finally {
+      if (mounted) setState(() => _stopping = false);
     }
   }
 
@@ -578,6 +618,11 @@ class _PktFilesScreenState extends State<PktFilesScreen> {
             'back up, and save verified .pkt files. For offline inspection, '
             'diffing, or grading without Packet Tracer, use Open & inspect .pkt.',
         actions: [
+          FilledButton.icon(
+            onPressed: _openViewer,
+            icon: const Icon(Icons.account_tree_outlined),
+            label: const Text('Open in viewer'),
+          ),
           OutlinedButton.icon(
             onPressed: _busy ? null : _pickPkt,
             icon: const Icon(Icons.folder_open, size: 18),
@@ -696,6 +741,12 @@ class _PktFilesScreenState extends State<PktFilesScreen> {
         ),
         if (_artifact != null) _artifactCard(),
         if (_busy) const LinearProgressIndicator(),
+        if (_auditingFile)
+          TextButton.icon(
+            onPressed: _stopping ? null : _stop,
+            icon: const Icon(Icons.stop_circle_outlined),
+            label: const Text('Stop analysis'),
+          ),
         AppLiveText(
           text: _message,
           style: Theme.of(context).textTheme.bodySmall,
@@ -725,7 +776,7 @@ class _PktFilesScreenState extends State<PktFilesScreen> {
               runSpacing: 8,
               children: [
                 OutlinedButton.icon(
-                  onPressed: _busy ? null : _stop,
+                  onPressed: _stopping ? null : _stop,
                   icon: const Icon(Icons.stop_circle, size: 18),
                   label: const Text('Stop Packet Tracer file activity'),
                 ),

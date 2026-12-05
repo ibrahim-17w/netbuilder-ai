@@ -5,6 +5,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
+import 'pkt_viewer_screen.dart';
+
 import '../models/build_record.dart';
 import '../models/network_intent.dart';
 import '../services/autopilot_service.dart';
@@ -51,6 +53,42 @@ class _ImportScreenState extends State<ImportScreen> {
   PktPlanImportTask? _importTask;
   String _parseStage = '';
   double _parseProgress = 0;
+
+  Future<void> _openViewer() async {
+    try {
+      final chosen = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['pkt'],
+        dialogTitle: 'Open Packet Tracer lab',
+      );
+      if (!mounted || chosen == null) return;
+      final file = chosen.files.single;
+      final path = file.path;
+      if (path == null || path.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Files did not provide a readable copy.'),
+          ),
+        );
+        return;
+      }
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => PktViewerScreen(
+            filePath: path,
+            displayName: file.name,
+            intent: null,
+          ),
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open the lab. $error')),
+        );
+      }
+    }
+  }
 
   Future<String?> _pick() async {
     final result = await FilePicker.platform.pickFiles(
@@ -380,6 +418,13 @@ class _ImportScreenState extends State<ImportScreen> {
               hideHeadingInAppBar: true,
               eyebrow: 'Offline (No Packet Tracer Needed)',
               title: 'Open & inspect .pkt',
+              actions: [
+                FilledButton.icon(
+                  onPressed: _openViewer,
+                  icon: const Icon(Icons.account_tree_outlined),
+                  label: const Text('Open .pkt in viewer'),
+                ),
+              ],
               description: mobile
                   ? 'Runs 100% offline on this device to inspect a .pkt save and open its recognized topology as an editable plan.'
                   : 'Runs 100% offline on desktop or phone to audit, diff, grade, or import any .pkt save without opening Packet Tracer. For live Packet Tracer window actions, use Packet Tracer files or Analyze and fix.',
