@@ -285,7 +285,11 @@ class ArabicNetworkingBridge {
   /// number converts only before an indefinite countable noun - fractions
   /// (ثلاثة أرباع), partitives (عشر العناوين) and frequencies (ثلاث مرات)
   /// are not counts of anything. Lexical lookalikes (الاثنين Monday,
-  /// الست the lady, وست West) are excepted on the original token.
+  /// الست the lady, وست West) are excepted on the original token. Definite
+  /// duals (بين الراوترين) convert too: in a brief they are inventory, and
+  /// fault reports reach their playbooks before any device-count gate, so
+  /// the QA impact is limited to definition-style questions (accepted,
+  /// pinned by the golden fault case).
   static String _expandArabicCounts(String text) {
     if (!hasArabic(text)) return text;
     // Tokenize keeping the separators: Dart's split drops capture groups,
