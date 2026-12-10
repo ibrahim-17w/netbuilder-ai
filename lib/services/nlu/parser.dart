@@ -715,6 +715,11 @@ const List<List<String>> _phraseBridge = [
   ['بالفرع الثاني', 'at the second branch'],
   ['الفرع الاول', 'the first branch'],
   ['الفرع الثالث', 'the third branch'],
+  // A dual whose mechanism is named is that mechanism, not a generic PC:
+  // the bare dual below defaults جهازين to pcs, so the mechanism compounds
+  // must win by length (mirrors the canonical bridge).
+  ['جهازين توجيه', '2 routers'],
+  ['جهازين لاسلكي', '2 wireless routers'],
   ['اجهزه التوجيه', 'routers'],
   ['جهاز التوجيه', 'router'],
   ['الموجه الرئيسي', 'core router'],
@@ -796,6 +801,11 @@ const List<List<String>> _phraseBridge = [
   ['اجهزه الموظفين', 'pcs'],
   ['الاجهزه', 'pcs'],
   ['اجهزه', 'pcs'],
+  // Accusative singular with tanwin alif: the counted noun after 11-99
+  // ("خمسة عشر جهازاً" is 15 devices). The fold strips the diacritic, so
+  // the spelling the bridge sees is جهازا, and the bare جهاز entry below
+  // cannot match it whole-word.
+  ['جهازا', 'pc'],
   ['جهاز', 'pc'],
   ['حاسوب محمول', 'laptop'],
   ['لابتوب', 'laptop'],
@@ -986,6 +996,7 @@ const Map<String, int> _arabicOnes = {
   'اثني': 2,
   'اثنا': 2,
   'ثلاثه': 3,
+  'اربعه': 4,
   'اربع': 4,
   'خمس': 5,
   'خمسه': 5,
@@ -1002,13 +1013,21 @@ const Map<String, int> _arabicOnes = {
 
 const Map<String, int> _arabicTens = {
   'عشرين': 20,
+  'عشرون': 20,
   'ثلاثين': 30,
+  'ثلاثون': 30,
   'اربعين': 40,
+  'اربعون': 40,
   'خمسين': 50,
+  'خمسون': 50,
   'ستين': 60,
+  'ستون': 60,
   'سبعين': 70,
+  'سبعون': 70,
   'ثمانين': 80,
+  'ثمانون': 80,
   'تسعين': 90,
+  'تسعون': 90,
   'عشر': 10,
   'عشره': 10,
 };

@@ -30,6 +30,12 @@ void main() {
       'switch': 2,
       'pc': 10,
     },
+    // Compound spelled numbers + the accusative counted noun (جهازاً after
+    // 11-99): the summed digit and the device kind must both survive.
+    'ابن شبكة فيها خمسة عشر جهازا': {'pc': 15},
+    'ابن شبكة فيها خمسة وعشرين جهازا': {'pc': 25},
+    'عندي أحد عشر جهازا': {'pc': 11},
+    'جهازين توجيه': {'router': 2},
   };
 
   cases.forEach((brief, expected) {
@@ -84,28 +90,24 @@ void main() {
     );
   });
 
-  test('compound numbers fold to one digit in the canonical view', () {
-    // The raw planner does not compound these yet (its lexicon gap, pinned
-    // at bridgeBrief level elsewhere); the canonical view must at least
-    // carry the summed digit instead of splitting 15 into 5 and 10.
-    expect(
-      TextNormalizationPipeline.run('ابن شبكة فيها خمسة عشر جهازا').canonical,
-      contains('15'),
-    );
-    expect(
-      TextNormalizationPipeline.run(
-        'ابن شبكة فيها خمسة وعشرين جهازا',
-      ).canonical,
-      contains('25'),
-    );
-    expect(
-      TextNormalizationPipeline.run('عندي أحد عشر جهازا').canonical,
-      contains('11'),
-    );
-  });
-
   test('a dual with its mechanism named keeps the mechanism kind', () {
-    final turn = TextNormalizationPipeline.run('جهازين توجيه لربط الفرعين');
+    // جهازين توجيه is two routers in every view, not two PCs: the
+    // mechanism compound must beat the generic جهازين -> pcs default.
+    const brief = 'جهازين توجيه لربط الفرعين';
+    final turn = TextNormalizationPipeline.run(brief);
     expect(turn.canonical, contains('2 routers'));
+    expect(countsOf(NetworkIntent.parseSimple('chat', brief)), {
+      'router': 2,
+    }, reason: 'raw: $brief');
+    expect(
+      countsOf(NetworkIntent.parseSimple('chat', turn.canonical)),
+      {'router': 2},
+      reason: 'canonical: ${turn.canonical} (from $brief)',
+    );
+    expect(
+      countsOf(NetworkIntent.parseSimple('chat', turn.understood)),
+      {'router': 2},
+      reason: 'understood: ${turn.understood} (from $brief)',
+    );
   });
 }
