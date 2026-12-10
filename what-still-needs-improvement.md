@@ -160,3 +160,19 @@ Still open:
 Two read-only audits (fuzzy false positives across the corpora; Arabic count-expansion edges) produced verified fixes:
 - `FuzzyMatch._realWords` gained 41 corpus-verified collisions: `table`->`tablet` (n=215 in catalog/playbooks), `filter`->`fiber`, `target`->`tablet`, `sender`->`server`, `spoofing`->`spanning`, `survey`->`server`, `status`->`statics`, `modern`/`modes`->`modem(s)`, `scanning`->`spanning`, skeleton-only `dense`/`denies`->`dns`, `medium`->`modem`, `cold`/`collide`->`cloud`, plus honestly/honest (filler breakage), subject/subset->subnet, stacking, servfail, pointer, wireline, closed, station, states, serves, severe, truck(s), asap.
 - `_expandArabicCounts` rewritten: exact-match before conjunction stripping (bare واحد was a dead key), hamza/ة/diacritic folding, compound pass (خمسة عشر=15, أحد عشر=11, خمسة وعشرين=25) before single tokens, countable-noun gating for spelled numbers (fractions/partitives/frequencies untouched), lexical exceptions (الاثنين Monday, الست, وست West), whitespace-safe tokenization (tabs/CRLF lists), wider dual coverage (جهازان, كمبيوترين, سيرفرين...), and جهازين+توجيه/لاسلكي mechanism compounds. Pinned in `test/arabic_brief_parse_test.dart`. Remaining known gap: the raw planner lexicon still does not compound spelled numbers end-to-end (canonical view carries the summed digit; planner polish is separate work).
+
+### 2026-12-09: round three (checkpoint + subagent workstreams)
+
+- Checkpoint committed before new work (code+tests, then docs).
+- Parser Arabic compounds fixed at the root: accusative `جهازا` in `_phraseBridge`, `جهازين توجيه/لاسلكي` mechanism compounds, nominative tens + `اربعه` in the compound tables. Raw == canonical == understood counts pinned absolutely (15/25/11 PCs, 2 routers).
+- Networking depth: six new playbooks (BGP dampening, EtherChannel PAgP/LACP mismatch, IP SLA track not triggering, serial keepalive failure, storm-control drops, PVLAN promiscuous misconfig) + registry contracts; neighbours that already covered candidates (NAT exhaustion, PoE budget, BPDU guard, DHCP snooping trust, interface errors, STP root, OSPF DR, VTP, HSRP/VRRP mismatches via `fhrp-failover`) were verified and left alone.
+- `tool/fuzzy_hit_report.py`: aggregates `fuzzy-token` diagnostics lines into ranked `_typos` candidates (>80% consistency bar, ambiguous pairs held for review) with a paste-ready Dart snippet option. 12 tests.
+- `test/arabic_convertibility_test.dart`: lookalikes (مستشفى, السبت, الاثنين, الست, وست), non-count spelled uses, and definite-dual acceptance pinned; no discrepancies found.
+- Interface tidy (spacing only): Memory diagnostics panel gaps aligned; Settings sync-error text gets the standard s8 gap. No strings/logic touched.
+- Definite-dual conversion documented as accepted behavior in the bridge.
+
+Still open:
+- P0 pilot/T15 (unchanged, deliberately not this round).
+- l10n next surfaces (Memory backup panel proposed).
+- Next monolith seam: Python diagnostics/journal cluster.
+- Run `tool/fuzzy_hit_report.py` on a real diagnostics export once one exists.
