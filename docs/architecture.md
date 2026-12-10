@@ -99,6 +99,17 @@ provenance.
 - `AppDiagnostics` writes a rotating local log under the app support directory
   and installs `FlutterError.onError` plus `PlatformDispatcher.onError`.
   Diagnostics exports include that log and are redacted again by the sidecar.
+- Crash-report sharing is opt-in and off by default
+  (`SettingsService.shareDiagnostics`). When on, crashes are also copied -
+  redacted - into the `FeedbackService` queue in the support directory.
+  Nothing is uploaded (there is no NetBuilder server); the queue exists so
+  the user can review the count in Settings and share or clear the file
+  themselves. Turning the switch off stops queueing immediately.
+- The store (schema v16) runs WAL with `synchronous = NORMAL`, an 8 MiB
+  page cache, `PRAGMA optimize` on open, and guarded hot-query indexes
+  (chat by conversation, builds by project, attempts by project and by
+  build, clarifications by question) created idempotently in both the
+  fresh-create and upgrade paths.
 - Release Android builds keep cleartext traffic disabled. The debug manifest
   may allow local HTTP for development only.
 
@@ -122,6 +133,12 @@ answer offline later. Two tiers, both local:
    as missing, never invented. Contradicting answers become `conflict` rows
    for the user to resolve in Memory > Q&A; stored knowledge is never
    silently overwritten.
+
+When tokens miss entirely (or only weakly overlap) and the on-device
+semantic encoder is installed, dense hits from the vector index may rescue
+or rerank the concept answer - always at medium confidence, never
+overriding an alias-anchored tier (`ConceptKnowledge.semanticRerank`,
+wired in `MemoryService.retrieveConcepts`).
 
 Rules both tiers share: stored answers are TEXT replayed into the chat -
 nothing parses or executes them, and nothing feeds them to the planner;
@@ -170,33 +187,120 @@ layer. `test/senior_networking_battery_test.dart` is the depth contract,
 `test/networking_english_test.dart` the phrasing contract and
 `test/networking_triage_test.dart` the triage contract.
 
+## The normalization contract
+
+One message crosses several stages, and each owns a different rewrite:
+
+| Stage | Owns | Never does |
+| --- | --- | --- |
+| `CasualEnglish` | filler words, contractions, the typo and shorthand tables, then the one guarded fuzzy fallback (`FuzzyMatch.correct`: real-word stoplist, first-letter rule, length budgets - a duplicate pass here once rewrote `model` into `modem`, which is why there is exactly one implementation) | touching addresses, CIDRs or interface names |
+| `SemanticIntentNormalizer` | network-vocabulary typos, bounded fuzzy correction (len >= 7, unique neighbour, stoplist/real-word guarded; hits surface on `NormalizedTurn.fuzzyCorrections` and in the local log), symptom folding ("no ping" becomes "cannot ping") | rewriting a data token |
+| `TextNormalizationPipeline` | Arabic bridging (replace-in-place; shadow-measured at parity with append in `test/arabic_bridge_shadow_test.dart`; spelled/dual counts expanded to digits so brief counts agree across raw/canonical/understood), knowledge typo correction, the `canonical` and `understood` views | discarding the original text |
+| `NetworkingLanguage.understand` | symptom expansion, British spellings, tone frames | changing a command |
+
+The raw text is kept beside the normalized one: social turns ("thanks")
+normalize to nothing on purpose, so the assistant's social branches read the
+lightly cleaned original instead. `test/normalization_contract_test.dart` pins
+the stages end to end, including that IPv6 `::` compression survives. The
+200-prompt golden benchmark gates overall >= 96% AND every category at
+>= 90%, so a single skill cannot rot behind a passing total.
+
+## UI strings and the offline corpus
+
+App chrome is migrating to gen-l10n (`l10n.yaml`, ARB files in `lib/l10n/`,
+generated output committed beside them), one surface at a time - the
+custom-lab rubric labels (`LabCustomLabels`) are the first. Call sites pick
+the locale explicitly with `lookupAppLocalizations`, matching the screens'
+existing `arabic` flag, so no `MaterialApp` delegate change is needed.
+The offline assistant's corpus (the networking catalog, playbooks and the
+Arabic answer twins in `lib/services/`) stays hand-written data - it is
+content, not chrome, and the parity tests there guard it. New screens
+should put chrome in the ARB files from day one.
+
+## Learning loop
+
+Everything the app learns from a user is local, deterministic and reviewable:
+
+- **Misparse ledger** (`lib/services/misparse_ledger.dart`): a correction is
+  stored as wording -> understood -> corrected. The same wording needing the
+  same fix three times becomes `proposed`; only a review in the Memory screen
+  teaches it into `PhrasingMemoryService`.
+- **Learned answers and concepts**: keyed-model answers replayed offline, with
+  provenance and confidence tiers (see above).
+- **Layout preferences** (`lib/services/layout_preference_service.dart`): a
+  saved manual arrangement is remembered per project and merged into later
+  plans and build payloads; explicit positions always win.
+- **Export**: `ChatExportService` (format v2) lifts the ledger out of `prefs`,
+  adds convergence stats and a `findings` worklist (misparses, unanswered
+  questions, failed builds with corrections) so an external agent can act on
+  the same evidence the app kept. `tool/findings_to_fixtures.py` mines those
+  findings into `test/fixtures/misparse_findings.json`, gated by
+  `test/misparse_findings_regression_test.dart`: every mined wording must
+  keep misparsing (a stale case means the app learned it - promote it to a
+  permanent test and regenerate).
+
 ## Code map
 
 | Area | Where |
 | --- | --- |
 | App shell, routing, startup | `lib/main.dart`, `lib/services/startup_service.dart` |
-| Plans and validation | `lib/models/network_intent.dart`, `lib/services/validator_service.dart` |
-| Chat and context | `lib/screens/chat_screen.dart`, `lib/widgets/chat_action_card.dart`, `lib/widgets/chat_context_report.dart`, `lib/services/chat_service.dart`, `lib/services/context_budget.dart` |
+| Plans and validation | `lib/models/network_intent.dart` (+ `lib/models/network_intent_nodes/kinds/security/advice.dart` parts), `lib/services/validator_service.dart` |
+| Chat and context | `lib/screens/chat_screen.dart` (+ `lib/screens/chat/` parts), `lib/widgets/chat_action_card.dart`, `lib/widgets/chat_context_report.dart`, `lib/services/chat_service.dart`, `lib/services/context_budget.dart` |
+| Request understanding | `lib/services/request_understanding/` (coordinator, normalizer, merger, coverage, artifact evidence, model proposals), `lib/models/request_*.dart` |
+| Offline assistant | `lib/services/offline_assistant_service.dart` + `lib/services/offline_assistant/` parts, `lib/services/offline_topic_registry.dart` |
+| Topology preview and layout | `lib/screens/topology_preview_screen.dart`, `lib/widgets/topology_canvas.dart`, `lib/services/layout_engine.dart`, `layout_intent.dart`, `layout_preference_service.dart` |
 | Provider transport | `lib/services/ai_provider.dart`, `lib/services/provider_chat_service.dart` |
 | Engine model calls | `sidecar/model_gateway.py` (in-process Respan Gateway), `sidecar/pt_autopilot.py` (`_llm_request`) |
 | Offline networking expertise | `lib/services/networking_intellect.dart` + `networking_language`, `networking_catalog`, `networking_facts`, `diagnostic_playbooks`, `networking_triage`, `networking_consultant`, `phrase_match` |
 | Local memory | `lib/services/memory_service.dart` |
 | Training export | `lib/services/chat_export_service.dart` |
 | On-device `.pkt` | `lib/services/pkt/` (codec, template library, builder, `pkt_capture_analysis`), `sidecar/pkt_template_build.py` |
-| Python engine | `sidecar/pt_autopilot.py` (HTTP routes, planner, executor, automation), `sidecar/pkt_network_audit.py` (offline `.pkt` audit) |
+| Python engine | `sidecar/pt_autopilot.py` (HTTP routes, planner, executor, automation), `sidecar/pkt_network_audit.py` (offline `.pkt` audit), `sidecar/pkt_files.py` + `sidecar/shots_evidence.py` (extracted file/evidence leaves) |
 | Packaging and CI | `packaging/`, `.github/workflows/ci.yml` |
 
 `chat_screen.dart` and `pt_autopilot.py` are still large. The decomposition
-direction is leaf-first: chat has already moved its composer, typing bubble,
-jump-to-latest pill, action card, and context report into `lib/widgets/`, and
-the sidecar has extracted offline `.pkt` network auditing into
-`sidecar/pkt_network_audit.py`. The remaining sidecar split covers `routes/`,
-`planner/`, `executor/`, `catalog/`, `llm/` and `pkt/`, one extraction at a
-time, without changing the CLI or process behavior.
+direction is leaf-first, one seam at a time behind the existing suites:
+the chat screen's parts now live in `lib/screens/chat/`, the offline
+assistant's in `lib/services/offline_assistant/`, and the intent model's
+sub-models (nodes/links, device kinds, security intent, advice reader) are
+part files beside `network_intent.dart` - the `NetworkIntent` class body
+itself (~6k lines) stays whole because a class cannot be split across
+parts. The sidecar has extracted `pkt_network_audit.py`, `pkt_files.py`
+and `shots_evidence.py` as leaves with thin `_pkt_*`/`shot_*` wrappers, so
+call sites and tests keep their names. The remaining sidecar split covers
+`routes/`, `planner/`, `executor/`, `catalog/`, `llm/` and `pkt/`, one
+extraction at a time, without changing the CLI or process behavior.
+
+## The two .pkt builders: the canonical side
+
+Generated `.pkt` files are built twice over - in Dart
+(`lib/services/pkt/`) and in Python (`sidecar/pkt_builder.py`) - kept
+honest by the cross-compiler parity suites
+(`test/pkt_cross_compiler_parity_test.dart`,
+`test/pkt_engine_parity_test.dart`). The decision, recorded now so the 2x
+cost is a choice rather than an accident:
+
+- **Dart is canonical for generating `.pkt` files.** It ships on every
+  platform including Android, where no engine exists, and it is the
+  builder the on-device export, lab starters and preview all use.
+- **Python stays for engine-side work**: `pkt_generate` on the desktop
+  engine, codec/decrypt verification in audits, and template harvesting
+  (`pkt_template_build.py` reads real Packet Tracer saves). The templates
+  those tools produce remain the single source in
+  `sidecar/pkt_templates/`, consumed by the Dart builder.
+- New device/catalog features land in Dart first and are ported to Python
+  only when an engine workflow needs them; the parity suites fail the
+  build when the two drift on a covered scenario.
 
 ## Tests
 
-- `flutter test` - app unit, widget and golden tests. `test/chat_export_service_test.dart` pins the local training-export format and its size limits.
+- `flutter test` - app unit, widget and golden tests. The understanding contracts
+  are pinned by `test/offline_topic_routing_matrix_test.dart`, 
+  `test/normalization_contract_test.dart`, `test/understanding_robustness_probe_test.dart`
+  and `test/offline_robustness_regression_test.dart`; evidence and attachment
+  boundaries by `test/request_understanding/`; performance canaries by
+  `test/dart_perf_gates_test.dart` and `test/performance_budget_test.dart`; and
+  the local training-export format by `test/chat_export_service_test.dart`.
 - `flutter analyze --fatal-infos` - analyzer gate.
 - `dart format --output=none --set-exit-if-changed .` - formatting gate.
 - `cd sidecar && python -m pytest -q` - engine tests.

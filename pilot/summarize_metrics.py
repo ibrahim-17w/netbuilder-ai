@@ -44,6 +44,39 @@ def _parse_seconds(value: str, row_number: int) -> float | None:
     return seconds
 
 
+def _parse_optional_seconds(value: str, field: str, row_number: int) -> float | None:
+    text = (value or "").strip()
+    if not text:
+        return None
+    try:
+        seconds = float(text)
+    except ValueError as error:
+        raise ValueError(f"row {row_number}: {field} must be numeric") from error
+    if seconds < 0:
+        raise ValueError(f"row {row_number}: {field} is negative")
+    return seconds
+
+
+def _parse_optional_int(value: str, field: str, row_number: int) -> int | None:
+    text = (value or "").strip()
+    if not text:
+        return None
+    try:
+        number = int(text)
+    except ValueError as error:
+        raise ValueError(f"row {row_number}: {field} must be an integer") from error
+    if number < 0:
+        raise ValueError(f"row {row_number}: {field} is negative")
+    return number
+
+
+def _parse_optional_bool(value: str, field: str, row_number: int) -> bool | None:
+    normalized = (value or "").strip().lower()
+    if not normalized:
+        return None
+    return _parse_bool(normalized, field, row_number)
+
+
 def summarize(path: Path) -> dict:
     with path.open(newline="", encoding="utf-8-sig") as handle:
         reader = csv.DictReader(handle)
@@ -69,6 +102,12 @@ def summarize(path: Path) -> dict:
     completed: list[int] = []
     blockers: list[dict[str, str]] = []
     participants: set[str] = set()
+    first_plan_correct: list[bool] = []
+    corrections: list[int] = []
+    reasks: list[int] = []
+    offline_fallbacks: list[bool] = []
+    build_seconds: list[float] = []
+    unanswered: list[int] = []
 
     for offset, row in enumerate(rows, start=2):
         participant = (row.get("participant_id") or "").strip()
@@ -104,8 +143,48 @@ def summarize(path: Path) -> dict:
         if issue and issue.lower() not in {"none", "no", "n/a"}:
             blockers.append({"participant_id": participant, "issue": issue})
 
+        # Understanding columns are optional so older sheets stay valid.
+        correct = _parse_optional_bool(
+            row.get("first_plan_correct", ""), "first_plan_correct", offset
+        )
+        if correct is not None:
+            first_plan_correct.append(correct)
+        for value, field, bucket in (
+            (row.get("corrections", ""), "corrections", corrections),
+            (
+                row.get("clarification_reasks", ""),
+                "clarification_reasks",
+                reasks,
+            ),
+            (
+                row.get("unanswered_questions", ""),
+                "unanswered_questions",
+                unanswered,
+            ),
+        ):
+            number = _parse_optional_int(value, field, offset)
+            if number is not None:
+                bucket.append(number)
+        fallback = _parse_optional_bool(
+            row.get("offline_fallback", ""), "offline_fallback", offset
+        )
+        if fallback is not None:
+            offline_fallbacks.append(fallback)
+        build = _parse_optional_seconds(
+            row.get("first_build_seconds", ""), "first_build_seconds", offset
+        )
+        if build is not None:
+            build_seconds.append(build)
+
     def rate(values: list[bool]) -> float | None:
         return sum(values) / len(values) if values else None
+
+    def numbers(values: list[int]) -> dict:
+        return {
+            "count": len(values),
+            "total": sum(values),
+            "mean": statistics.mean(values) if values else None,
+        }
 
     return {
         "participants": len(participants),
@@ -122,6 +201,18 @@ def summarize(path: Path) -> dict:
         "mean_tasks_completed": (
             statistics.mean(completed) if completed else None
         ),
+        "first_plan_correct_rate": rate(first_plan_correct),
+        "corrections": numbers(corrections),
+        "clarification_reasks": numbers(reasks),
+        "offline_fallback_rate": rate(offline_fallbacks),
+        "first_build_seconds": {
+            "count": len(build_seconds),
+            "mean": statistics.mean(build_seconds) if build_seconds else None,
+            "median": (
+                statistics.median(build_seconds) if build_seconds else None
+            ),
+        },
+        "unanswered_questions": numbers(unanswered),
         "blocking_issues": blockers,
     }
 
@@ -153,6 +244,33 @@ def _print_text(summary: dict) -> None:
         print(f"{label}: {'no data' if value is None else f'{value * 100:.0f}%'}")
     if summary["mean_tasks_completed"] is not None:
         print(f"Mean tasks completed: {summary['mean_tasks_completed']:.1f}")
+    if summary["first_plan_correct_rate"] is not None:
+        print(
+            "First plan needed no correction: "
+            f"{summary['first_plan_correct_rate'] * 100:.0f}%"
+        )
+    for label, key in (
+        ("Corrections per session", "corrections"),
+        ("Clarification re-asks", "clarification_reasks"),
+        ("Unanswered questions", "unanswered_questions"),
+    ):
+        values = summary[key]
+        if values["count"]:
+            print(
+                f"{label}: mean {values['mean']:.1f}, total {values['total']} "
+                f"({values['count']} sessions)"
+            )
+    if summary["offline_fallback_rate"] is not None:
+        print(
+            f"Offline fallback: {summary['offline_fallback_rate'] * 100:.0f}%"
+        )
+    build = summary["first_build_seconds"]
+    if build["count"]:
+        print(
+            "Time to first build: "
+            f"mean {build['mean']:.0f}s, median {build['median']:.0f}s "
+            f"({build['count']} sessions)"
+        )
     if summary["blocking_issues"]:
         print("Blocking issues:")
         for blocker in summary["blocking_issues"]:

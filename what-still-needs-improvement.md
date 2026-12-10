@@ -1,0 +1,162 @@
+subject: NetBuilder still needs improvements (2026-12-07)
+
+This stands on the earlier recommendation round plus the 2026-12-07 training export (app 1.2.1+5, Android, 6 conversations / 36 messages / 2 files, local-only, no uploads). The export confirms the earlier findings and adds two message-level regressions to close first.
+
+Already raised, still open, and still the highest-leverage items:
+1. Misleading null-safety copy in the app’s own words.
+2. Dangling NetworkLogger test with no real implementation.
+3. Roadmap language that reads like Phase 5 revisits a finished Visual Network Builder.
+4. OpenClaw sidecar listed but not wired into config/skills.json or config.toml.
+
+A few gaps map directly to what the app actually supports today, so I would reword them rather than treat them as missing features:
+- The product does have a topology preview / topology viewer and canvas work, so the roadmap should point there instead of implying a “Visual Network Builder” is still ahead.
+- Guided labs live under Practice Labs, so that wording should be the visible name, not a different “visual builder” concept.
+
+New issues from the training export that should be fixed before the next release:
+5. AAA / AA server copy is inconsistent. The brief language and the guidance around server roles need one consistent spelling and one clear capability note, because the export repeatedly shows the user writing “aaa server” / “aa server” and the app having to interpret it.
+6. Two real regressions in the current answer path, both already captured in `test/export_regression_2026_12_04_test.dart`:
+   - “Split into VLANs” still reads as a layout request in places; segmentation wording needs a cleaner split from layout wording.
+   - When the plan blocks nothing, `explainPlanRepair` still reaches for open clarification questions instead of a clean “nothing blocks the build / just build it with defaults” answer. The test expects that clean fallback.
+
+Lower priority, still worth doing soon:
+- Publish the rest of the request-understanding acceptance checklist that is still unchecked (T09–T15). The docs are explicit that these are future behaviors, so the next implementation pass should close them in order.
+- Tighten the roadmap docs so they do not imply phases that are already effectively done.
+
+What I would not touch yet:
+- Anything that would change behavior around secrets, engine loopback, or the fail-closed autopilot without a specific defect in front of me.
+
+If you want this turned into a short task list, the order is: fix the two answer regressions and AAA server wording first, then fix the roadmap / capability wording, then close the NetworkLogger gap and the sidecar config wiring.
+
+## Status after the 2026-12-08 pass
+
+Resolved in this working tree:
+- The two answer regressions (VLAN-split wording, explainPlanRepair with nothing blocking) and the AAA account wording are covered by test/export_regression_2026_12_07_test.dart, which passes.
+- The roadmap no longer claims a pending "Visual Network Builder", and no dangling NetworkLogger test or unwired OpenClaw sidecar entry remains in the tree.
+- T09/T10/T11 code is present and wired; focused tests now cover coverage checking and artifact evidence.
+- T13's proposal validator and T14's attachment-intent reader have focused tests.
+- The misparse ledger reports convergence (repeats after a lesson), and the Memory screen shows it.
+- The pilot scorecard accepts optional understanding metrics and the summarizer reports them.
+- The topology preview has Packet Tracer-style direct manipulation: marquee select, align/distribute/snap, snap-to-grid, cable inspection/editing, right-click device menu, searchable device list, label/grid toggles, zoom percentage and keyboard shortcuts.
+- The limits answer now says what the assistant does instead of confessing a coverage gap.
+
+Still open:
+- T15: the full release acceptance and the manual Packet Tracer/Android checks; the automated suite passing is not those checks.
+- A live provider smoke test; model assistance is still verified with deterministic fakes.
+- A real pilot with people, to fill the scorecard rather than define it.
+
+### 2026-12-08: messy-input pass
+
+- The 131-input probe (test/understanding_robustness_probe_test.dart) found and the fixes closed: noise turning into a lab description, fault reports getting a plan dump, a stale plan contradicting an explicit brief without warning, bare thank-you/greeting handling, model-name identity questions, help requests getting the scope decline, and cable questions answered as device comparisons.
+- "no ping" now folds onto "cannot ping", so the existing troubleshooting ladder opens instead of an ICMP lecture.
+- Mixed Arabic fault phrases ("??????? ?? ???? IP") now reach the existing DHCP answer.
+- The scratch probe tests were renamed from *_test.dart to *_probe.dart so they no longer run in the suite (content kept).
+- The two remaining skipped tests are environment-conditional (sample-lab folder / Python or launcher availability), not failures.
+
+### 2026-12-08: polish wave
+
+- The remaining probe fragments now reach their own topics: OSPF areas ("area 0"), one-CIDR subnet facts ("what is ip 192.168.1.1/24"), a down interface opens the troubleshooting ladder, and "router keeps rebooting" is answered by the device-reload playbook instead of the PoE one.
+- The runtime-window notice has a direct Settings action; long-press opens the device menu where a right-click is unavailable.
+- An RTL + 1.6x text-scale widget test found a real RenderFlex overflow in the topology toolbar; the leading tag row now wraps.
+- Added a parser fuzz test, a 300-device canvas smoke test, and a RequestOutcomeCard test for the new Assumed section.
+- Docs: docs/memory-and-verification.md explains memory layers, context windows and verification levels; CONTRIBUTING documents the environment-conditional skips.
+- The six formatter exceptions from the roadmap note are already clean in this tree (dart format reports 0 changed).
+
+### 2026-12-08 follow-up (recommendations pass)
+
+Done:
+- Topic routing matrix (30 topics) is now a test. It caught a full corporate brief being answered as a subnet question; `_subnetFacts` now requires one CIDR, a short message, no build verbs and no second CIDR.
+- Normalization contract test is pinned end to end. It found a real defect: `CasualEnglish` collapsed `::`, so `2001:db8::1/64` became `2001:db8 1/64`. Colon runs are no longer treated as repeated punctuation.
+- Topology preview mode booleans are one `_PreviewMode` state machine (`view/edit/connect/remove/group`) with mode-exclusivity, phone-width and RTL+1.6x text-scale tests. The RTL test found and fixed a toolbar overflow.
+- `RequestOutcomeCard` now shows an explicit Assumed section.
+
+Still open, deliberately not forced:
+- Arabic bridge replace-in-place: a risky refactor of mixed-language normalization; phrase coverage was improved instead (router/IP fault, no-ping forms).
+- Monolith extraction: needs one dedicated PR per seam, not a mixed change.
+- `parseSimple` profiling: measured at roughly 0.2s on adversarial input, worth a benchmark before optimizing.
+- Packaging clean-VM/upgrade checks: need a built installer and a clean machine.
+
+### 2026-12-08: learning and layout wave
+
+- Coverage: `attachment_grounding` and `network_block_service` now have focused tests (both were at 0%). The tests found and fixed two real bugs: deleting a saved block was case-sensitive while saving replaced case-insensitively, and a `system:` line inside OCR text was not treated as an embedded directive because of a misplaced word boundary.
+- Layout: added `site-blocks` and `rack` styles with their labels, blurbs, phrases and reader entries. The existing "no two drawings are the same picture" test now covers all 20 styles.
+- Learning from users: the topology preview remembers a project's saved arrangement and merges it into later plans for devices that still exist (explicit plan positions always win).
+- The training export is version 2: it now lifts the misparse ledger out of `prefs` (which is otherwise excluded), adds convergence stats, and builds a `findings` worklist (misparses, unanswered questions, failed builds with corrections) for an external agent.
+- Not done: actual on-device model training. The app learns deterministically (phrasing memory, learned answers, preferences, repair history); it has no trainable model, and the export is the honest bridge to one.
+
+### 2026-12-09: improvements pass
+
+Done:
+- Near-miss answers: serial link/clocking, gateway-not-pingable, inter-VLAN ping, hub/switch/router, bare `ping <ip>`, `ip confg`. Pinned in the routing matrix.
+- Arabic bridge now appends a canonical phrase as a unit, so "pc ?? ?? ping" bridges to a contiguous "cannot ping" and reaches the Arabic ping ladder. Full replace-in-place is still open.
+- Toolkit action runners (e.g. Subnet calculator, ACL helper) are executed in a widget test with a fake push, so the registry's buttons are no longer metadata-only.
+- The activity receipt in the transcript can be dismissed.
+- The chat screen passes a 1.6x text-scale test; the topology preview already passes phone width and RTL.
+- Performance budgets added with measured numbers: parseSimple 46ms, 500-device layout 11ms, 400-turn context plan 90ms.
+- A remembered arrangement now reaches the build payload (PacketTracerAdapter.autopilotPlan), not just the editor; a chosen style or explicit position still wins.
+
+Still open:
+- Full Arabic bridge replace-in-place.
+- Runner coverage for the remaining chat actions and the large screens (integration-level).
+- Accessibility sweep of the remaining screens.
+- Topic registry and monolith extraction (one dedicated change each).
+
+### 2026-12-09: second improvements pass
+
+- The topic routing matrix is now data: `lib/services/offline_topic_registry.dart` owns the 36 topic contracts, and the test iterates the registry (intent + a phrase from the right answer), so a new matcher cannot steal a topic unnoticed.
+- `docs/architecture.md` was refreshed with the normalization contract, the learning loop and the current code map.
+- Accessibility: the Settings and Memory screens pass 1.6x text-scaling smoke tests; the chat and topology preview were already covered (phone width, RTL, text scale).
+- The Dart performance gates now measure best-of-N after a warm-up instead of a median, so a loaded full-suite run cannot flake a canary while a real regression still fails it.
+- Still open: the full Arabic replace-in-place rewrite, extracting `chat_screen_actions`, and the big-screen integration workflows.
+
+### 2026-12-09: P1/P2 continuation (review follow-up)
+
+Done this pass (working tree, uncommitted - see P0 checkpoint):
+- P1 (win32 6 coordinated upgrade) was already in the tree: `file_picker` 13, `share_plus` 13, `package_info_plus` 10, `flutter_secure_storage` 11, plus `cryptography` for the backup work. Verified by a clean `flutter analyze`.
+- P1 (monoliths): `network_intent.dart` sub-models extracted into part files (`network_intent_nodes/kinds/security/advice.dart`, verbatim move, same library). The `NetworkIntent` class body itself (~6k lines) cannot be part-split. Python: `_pkt_*` file helpers extracted to `sidecar/pkt_files.py` behind thin wrappers, following the `shots_evidence.py` pattern; new `test_pkt_files.py`. `pt_autopilot.py` routes/planner/executor/llm clusters remain future seams.
+- P1 (canonical builder): decision recorded in `docs/architecture.md` - Dart builder is canonical for `.pkt` generation; Python builder stays for engine-side generation/verification and template harvesting; parity suites enforce it.
+- P2 (accessibility): canvas semantics + tests were already in the tree. Audit confirmed every icon-only button (incl. named constructors, popup menus, FABs) already carries a `tooltip:`; `test/accessibility_audit_test.dart` now locks that in.
+- P2 (opt-in feedback): new off-by-default `shareDiagnostics` setting + `FeedbackService` redacted local queue, wired through `AppDiagnostics.crashReporter`; Settings panel with queue count, share (system sheet) and clear. Nothing auto-sends. `test/feedback_service_test.dart` pins off-by-default, redaction, immediate opt-out, cap and clear.
+- P2 (encrypted exports): `EncryptedBackupService` + dialog were in the tree but the export button was never wired (analyze failed on the dead method). Button added beside plain export in Memory > Tools; this also restored a clean analyze.
+- P2 (l10n): gen-l10n scaffolded (`l10n.yaml`, ARB in `lib/l10n/`, generated output committed, `flutter_localizations` + `intl` added). First migrated surface: custom-lab rubric labels (`LabCustomLabels`, byte-identical EN/AR wording). Full chrome migration and the Arabic corpus hand-twinning remain future work.
+
+Still open:
+- P0: checkpoint/commit the working tree (now larger), fill the pilot scorecard with people, add the 1.2.1 CHANGELOG entry.
+- Remaining monolith seams: `NetworkIntent` class body, `pt_autopilot.py` clusters.
+- l10n: migrate remaining screens' chrome surface by surface.
+
+### 2026-12-09: user-understanding pass (all five recommendations)
+
+Done this pass (working tree):
+- Misparse -> test factory: `tool/findings_to_fixtures.py` mines training-export findings into `test/fixtures/misparse_findings.json` (deduped, repeat offenders first, unanswered questions summarized as corpus gaps); `test/misparse_findings_regression_test.dart` gates that every mined wording still misparses and every corrected brief still parses (stale = learned = promote). Factory has its own pytest.
+- Golden benchmark gating: per-category 90% floor added (overall >=96% and scope-gate 100% retained), report written to `build/golden-benchmark.txt`. The probe already gates invariants in-suite.
+- Fuzzy reporting on the EXISTING guarded layers: an first attempt put a new fuzzy pass in `CasualEnglish.normalizeToken`, which broke real contracts (`model`->`modem` invented devices in inventory briefs: 48->51 nodes; `print`->`point`; `thank`->`thanks` broke filler stripping). Reverted: `CasualEnglish` stays tables-only, and hits from the two real stages (`SemanticIntentNormalizer._fuzzyCorrect`, `KnowledgeIndex._correct` - real-word stoplists, first-letter and budget guards) now surface on `NormalizedTurn.fuzzyCorrections` and in the local diagnostics log when installed. Lesson: check for an existing layer before adding one.
+- Arabic bridge finished: `bridgeReplace` (replace-in-place, shared phrase map) shadow-measured against append over golden AR categories (20/20 tie), fault matrix (8/8 tie), zero divergences; pipeline now uses replace-in-place, `bridge()` append retained for follow-up aspect handling. `test/arabic_bridge_shadow_test.dart` pins parity + idempotency.
+- Semantic rerank: `ConceptKnowledge.semanticRerank` (pure) + wiring in `MemoryService.retrieveConcepts` (encoder-installed only, never overrides alias tiers, medium confidence). Pinned by `test/concept_semantic_rerank_test.dart`.
+- Bonus fix from the golden gate: "can ping ip address but cannot open websites" (and 'ping works but the browser does not') now reach the DNS ladder - broadened `_pingButNoBrowse` with a ping-clearly-fails guard, and the flow opener no longer claims that named state. Golden benchmark: **200/200**.
+
+Still open:
+- P0 checkpoint + pilot (real scorecard data should pick the next fixes).
+- Mine a real export into fixtures once a pilot export exists (factory ready).
+- Fuzzy-hit promotion into the typo tables from diagnostics logs (hits are collected; promotion is manual for now).
+
+### 2026-12-09: understanding round two (all five + humor + DB)
+
+Done this pass (working tree):
+- `FuzzyMatch.correct` wired as the `CasualEnglish.normalizeToken` fallback (the one guarded implementation; real-word stoplist gained `route/routes`, `print` family, `could/would/should/shall`, `firmware`, `vxlan`, `dscp`, `models` after each produced a live false positive - `firmware`->`firewall` rerouted a change-correlation, `could`->`cloud` via skeleton match). Planner-stage hits report through the same pipeline sink.
+- Symptom folding: tried additive fault folds in `CasualEnglish.canonical` (keep original words + append trigger), then REVERTED after the full suite showed the cost: retrieval precision dropped (broadcast-storm routed to the generic loop entry instead of RSTP, exact-trigger contracts broke) and idempotency broke on overlapping keys. The browse-token loss is instead covered by the widened `_pingButNoBrowse` patterns accepting canonical tokens. `clock rate` still joined `matchStart`'s named-target guard (that part was needed under both semantics).
+- Arabic briefs: spelled numbers (واحد..عشرة + dialectal) and duals (راوترين→2 routers, سويتشين, جهازين...) expand to digits in both bridge paths; أجهزة كمبيوتر/كمبيوتر/طابعة/هاتف mapped. `test/arabic_brief_parse_test.dart` pins raw==canonical==understood counts. Also fixed: `_uncovered` clarification branches now add the Arabic lead for Arabic turns (dual expansion had routed a fault report into the English clarification).
+- Trigram middle rung in concept overlap (`_overlapBest`): character-trigram recall at 0.85 discount beside exact tokens, same medium ceiling, cached per row. No model download needed for morphological paraphrases.
+- Vocabulary consolidation: `SemanticIntentNormalizer` vocabulary now unions `FuzzyMatch.terms`; `KnowledgeIndex._allCorrectable` seeds from the same source through its existing filters. License: `test/fuzzy_vocabulary_consolidation_test.dart`.
+- Witty declines: `ScopeGate.declineFor` now opens with a category-matched line (math/code/writing/roleplay/general, deterministic by text) over the same helpful body; Arabic opener added. Banned-phrase sweep pinned by `test/off_topic_humor_test.dart`.
+- DB (schema v16): `synchronous=NORMAL` + 8MiB cache + temp_store=MEMORY under WAL, `PRAGMA optimize` on open, hot indexes for attempts(buildId) and clarification_answer(question_id,id) via the guarded `_createHotIndexes` in both create and upgrade paths. `test/memory_hot_indexes_test.dart` pins fresh/upgrade/legacy behavior.
+
+Still open:
+- P0 checkpoint + pilot (unchanged).
+- Promote fuzzy hits from diagnostics logs into tables (manual for now).
+- l10n surface-by-surface migration (unchanged).
+
+### 2026-12-09: subagent audit fixes
+
+Two read-only audits (fuzzy false positives across the corpora; Arabic count-expansion edges) produced verified fixes:
+- `FuzzyMatch._realWords` gained 41 corpus-verified collisions: `table`->`tablet` (n=215 in catalog/playbooks), `filter`->`fiber`, `target`->`tablet`, `sender`->`server`, `spoofing`->`spanning`, `survey`->`server`, `status`->`statics`, `modern`/`modes`->`modem(s)`, `scanning`->`spanning`, skeleton-only `dense`/`denies`->`dns`, `medium`->`modem`, `cold`/`collide`->`cloud`, plus honestly/honest (filler breakage), subject/subset->subnet, stacking, servfail, pointer, wireline, closed, station, states, serves, severe, truck(s), asap.
+- `_expandArabicCounts` rewritten: exact-match before conjunction stripping (bare واحد was a dead key), hamza/ة/diacritic folding, compound pass (خمسة عشر=15, أحد عشر=11, خمسة وعشرين=25) before single tokens, countable-noun gating for spelled numbers (fractions/partitives/frequencies untouched), lexical exceptions (الاثنين Monday, الست, وست West), whitespace-safe tokenization (tabs/CRLF lists), wider dual coverage (جهازان, كمبيوترين, سيرفرين...), and جهازين+توجيه/لاسلكي mechanism compounds. Pinned in `test/arabic_brief_parse_test.dart`. Remaining known gap: the raw planner lexicon still does not compound spelled numbers end-to-end (canonical view carries the summed digit; planner polish is separate work).

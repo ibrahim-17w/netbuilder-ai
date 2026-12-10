@@ -1,0 +1,11 @@
+# UI strings live in ARB files under lib/l10n (gen-l10n, output committed
+# beside the templates so builds never depend on generation having run).
+# The offline assistant's corpus stays hand-written data in lib/services -
+# only app chrome migrates here, one surface at a time. Call sites pick the
+# locale explicitly (lookupAppLocalizations) rather than via MaterialApp
+# delegates, matching the screens' existing `arabic` flag.
+arb-dir: lib/l10n
+template-arb-file: app_en.arb
+output-localization-file: app_localizations.dart
+output-dir: lib/l10n
+output-class: AppLocalizations

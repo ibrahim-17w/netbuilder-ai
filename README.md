@@ -100,6 +100,9 @@ live provider request; a real keyed run is the normal
   together, and where the security boundaries are.
 - [Troubleshooting](docs/troubleshooting.md) - engine, startup, database and
   autopilot failures, plus where the local logs are.
+- [Memory, context and verification](docs/memory-and-verification.md) - what
+  the app remembers, how the runtime window limits a model, and what each
+  level of "verified" means.
 - [Supported configurations](docs/supported-configurations.md) - platforms,
   providers and what is deliberately unsupported.
 - [Packaging and clean-VM check](packaging/README.md) - signed installer,

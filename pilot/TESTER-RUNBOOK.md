@@ -57,6 +57,23 @@ Ask for a follow-up in your own words, for example:
 
 The existing devices and addresses should survive. Then build again.
 
+### Optional: tidy the drawing by hand
+
+Open the topology preview from the plan and choose **Edit**:
+
+- Drag a device to move it. Tap devices to select them, or drag a box on the
+  empty canvas to lasso a group.
+- With two or more devices selected, the align, distribute and snap tools
+  appear at the bottom of the canvas.
+- Right-click (or long-press) a device for **Edit**, **Connect from here**,
+  **Start a path here** and **Remove**.
+- Tap a cable to inspect its ports and type, edit it, or remove it.
+- The **More** menu has the device list, **Snap to grid**, **Device labels**
+  and **Dot grid**.
+
+Nothing here changes addresses or cabling unless you choose it. Note anything
+that was hard to discover or that moved the wrong device.
+
 ## 5. Reopen what you built
 
 1. Close the app completely.

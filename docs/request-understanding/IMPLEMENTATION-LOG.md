@@ -648,3 +648,17 @@ Provider behavior is verified through a deterministic injected facade; no
 live external model transport was exercised. No manual Packet Tracer or
 Android end-to-end session was run as part of these T06–T08 gates. These are
 separate live/platform checks, not claims established by the automated suite.
+
+## Additional focused verification (2026-12-07)
+
+The working tree already contains the T09/T10/T11 implementation (CoverageChecker, ArtifactEvidenceService, ResponsePresentation), but this pass added the focused evidence those cards were missing rather than re-implementing them:
+
+- test/request_understanding/coverage_checker_test.dart - 10 checks: counts, routing, services, VLANs, user load, preservation against a bound base, unsupported policy, unknown property, superseded history, and artifact-phase delivery staying pending.
+- test/request_understanding/artifact_evidence_test.dart - 6 checks: a bound saved-byte audit verifies a match; a differing saved count is a mismatch; a generator-style claim without the decoder binding is unverified; an incomplete inventory verifies nothing; a live requirement stays unverified after an offline read; refresh downgrades evidence when saved bytes change.
+- Golden understanding benchmark: 200 / 200 prompts passed (EN, AR, mixed, CLI, config audit, scope gate, break-fix), which is evidence for T12's language coverage, not a claim that T15 manual acceptance has run.
+
+The PLAN.md checklist is intentionally unchanged: these are focused checks, and the full-suite/manual gates for T09-T15 have not all been recorded here.
+- test/request_understanding/model_proposal_validation_test.dart - 6 checks for T13's validator: a grounded rename becomes one typed operation; an unwritten value, a stale base revision, a partial citation, a negated clause and an attempt to replace an established explicit constraint are all rejected.
+- test/request_understanding/attachment_intent_test.dart - 7 checks for T14's reader: presence alone is not permission; review wording beats build wording; an explicit no-change instruction and quoted text cannot authorize a mutation; ambiguous mutations ask; Arabic review/import/exclusion wording is understood.
+- lib/services/scope_gate.dart - the limits decline now says what the assistant does instead of confessing a coverage gap, which test/answer_first_fallback_test.dart requires. The full suite's one failure was this wording; it now passes.
+- The topology preview gained direct-manipulation controls: marquee selection, align/distribute/snap for a selected group, snap-to-grid, cable inspection and editing, a right-click device menu, a searchable device list, label/grid switches, zoom percentage, and Delete / Ctrl+A / Ctrl+D / Escape shortcuts. test/topology_layout_tools_test.dart, test/topology_canvas_test.dart and test/topology_trace_visual_test.dart pin them.

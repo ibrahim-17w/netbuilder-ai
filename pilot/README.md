@@ -123,6 +123,26 @@ Definitions are fixed before the first session so results are comparable.
   app process exit, and no engine crash requiring a restart. A rejected model
   response, a wrong plan, or a recoverable validation error is not a crash.
 
+Optional understanding columns, for the question "did it understand me?":
+
+- **First plan correct:** `yes` when the first plan needed no correction at
+  all. This is stricter than "no manual repair": a re-asked question or a wrong
+  service role is a correction even when no device had to be edited by hand.
+- **Corrections:** how many times the tester had to correct or re-ask before
+  accepting the plan. `0` is the ideal.
+- **Clarification re-asks:** how many questions the app asked that the tester
+  had already answered.
+- **Offline fallback:** `yes` when at least one reply came from the offline
+  assistant because no model key was configured or the provider failed.
+- **Time to first build (seconds):** from submitting the build request to the
+  generated file being shown.
+- **Unanswered questions:** questions the offline material could not answer,
+  copied from the chat's own note. These are the corpus gaps, ranked.
+
+Leave an optional column empty when it was not observed; the summarizer
+reports only the metrics that have data. An invalid value (for example
+`corrections=abc`) is rejected rather than silently ignored.
+
 Enter one row per tester in `scorecard.csv`. Use `yes`/`no` (or `1`/`0`) for
 the two repair/crash columns; an empty value is rejected rather than counted as
 a success. `tasks_completed` is 0-7 for T0-T6. Leave `first_topology_seconds`

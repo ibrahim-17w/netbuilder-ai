@@ -81,6 +81,12 @@ Without them a tagged release fails on purpose; a release must not silently
 ship with the debug key. Local builds without `android/key.properties` still
 use the debug signing config.
 
+A few tests skip themselves when their environment is absent rather than
+failing: `pkt_viewer_test.dart` on non-Windows, `build_from_real_lab_test.dart`
+without the sample-lab folder, and the sidecar/launcher checks without Python
+or a launcher on `PATH`. A skip is not a pass - rerun those where the fixture
+exists before claiming the workflow works.
+
 ## Reporting security issues
 
 Do not open a public issue with a key, password or a reproducible credential

@@ -55,6 +55,38 @@ class PilotSummaryTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "duplicate participant"):
                 pilot.summarize(path)
 
+    def test_understanding_metrics_are_optional_and_summarized(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "scorecard.csv"
+            path.write_text(
+                "participant_id,first_topology_seconds,plan_manual_repair,"
+                "crash_free,first_plan_correct,corrections,"
+                "clarification_reasks,offline_fallback,first_build_seconds,"
+                "unanswered_questions\n"
+                "p1,120,no,yes,yes,0,0,no,30,0\n"
+                "p2,180,yes,no,no,3,2,yes,90,4\n",
+                encoding="utf-8",
+            )
+            summary = pilot.summarize(path)
+        self.assertEqual(summary["first_plan_correct_rate"], 0.5)
+        self.assertEqual(summary["corrections"]["total"], 3)
+        self.assertEqual(summary["clarification_reasks"]["total"], 2)
+        self.assertEqual(summary["offline_fallback_rate"], 0.5)
+        self.assertEqual(summary["first_build_seconds"]["median"], 60)
+        self.assertEqual(summary["unanswered_questions"]["total"], 4)
+
+    def test_a_bad_optional_value_is_named(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "scorecard.csv"
+            path.write_text(
+                "participant_id,first_topology_seconds,plan_manual_repair,"
+                "crash_free,corrections\n"
+                "p1,100,no,yes,abc\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "corrections must be an integer"):
+                pilot.summarize(path)
+
 
 if __name__ == "__main__":
     unittest.main()
