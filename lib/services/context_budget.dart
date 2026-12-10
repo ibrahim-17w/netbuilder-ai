@@ -336,29 +336,67 @@ class ContextBudget {
     var stateBlock = '';
     var memoriesBlock = '';
 
-    void take(String label, String text, void Function(String) assign) {
+    void take(
+      String label,
+      String text,
+      void Function(String) assign, {
+      int? cap,
+      bool trim = false,
+    }) {
       if (text.trim().isEmpty) return;
-      final cost = estimateTokens(text) + perTurnOverheadTokens;
-      if (sectionUsed + cost > sectionCap) {
-        if (optionalRoom > 0 && cost > 0) {
+      final ceiling = (cap ?? sectionCap) - sectionUsed;
+      if (ceiling <= perTurnOverheadTokens) {
+        if (optionalRoom > 0) {
           notes.add(
-            '$label did not fit: it needs ~$cost tokens and only '
-            '${sectionCap - sectionUsed} were left after the system prompt',
+            '$label did not fit: only ${ceiling < 0 ? 0 : ceiling} tokens '
+            'were left after the system prompt',
           );
         }
         return;
       }
+      var value = text;
+      var cost = estimateTokens(value) + perTurnOverheadTokens;
+      if (cost > ceiling) {
+        if (!trim) {
+          notes.add(
+            '$label did not fit: it needs ~$cost tokens and only $ceiling '
+            'were left after the system prompt',
+          );
+          return;
+        }
+        value = _trimToTokens(value, ceiling - perTurnOverheadTokens);
+        cost = estimateTokens(value) + perTurnOverheadTokens;
+        if (value.trim().isEmpty) return;
+        notes.add(
+          '$label was trimmed to ~$cost tokens to keep what matters inside '
+          'the ${_thousands(window)}-token window',
+        );
+      }
       sectionUsed += cost;
-      assign(text);
+      assign(value);
     }
 
     if (optionalRoom > 0) {
-      take('the network context', networkContext, (v) => networkBlock = v);
-      take('the session state', sessionState, (v) => stateBlock = v);
-      // Retrieved memory used to be passed in and silently never budgeted, so
-      // it was never sent: the app recalled a fact, then dropped it on the
-      // floor before the request went out. It is budgeted like any other
-      // optional block now, and reported whether or not it fitted.
+      // Hold a slice for the structured state before the (usually larger)
+      // network picture can take the whole section: "what we are working on"
+      // is what a follow-up needs, and it used to be dropped whole when the
+      // picture alone exceeded the cap. A trimmed block beats a missing one.
+      final stateReserve = sessionState.trim().isEmpty
+          ? 0
+          : (sectionCap * 0.3).round();
+      take(
+        'the network context',
+        networkContext,
+        (v) => networkBlock = v,
+        cap: sectionCap - stateReserve,
+        trim: true,
+      );
+      take(
+        'the session state',
+        sessionState,
+        (v) => stateBlock = v,
+        trim: true,
+      );
       take('the retrieved memory', memories, (v) => memoriesBlock = v);
     }
 

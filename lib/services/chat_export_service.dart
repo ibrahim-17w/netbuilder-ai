@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'app_diagnostics.dart';
 import 'app_version.dart';
 import 'memory_service.dart';
+import 'misparse_ledger.dart';
 import 'pkt_build_job_service.dart';
 import 'stored_privacy.dart';
 
@@ -42,7 +43,7 @@ class ChatExportService {
   ChatExportService._();
 
   static const format = 'netbuilder-training-export';
-  static const version = 1;
+  static const version = 2;
 
   /// A single attachment larger than this is listed as omitted instead of
   /// making the whole export fail. Chat images and generated .pkt saves are
@@ -255,7 +256,16 @@ class ChatExportService {
       return value;
     }
 
-    final rewrittenMemory = Map<String, dynamic>.from(rewrite(memory) as Map)
+    final rewrittenAll = Map<String, dynamic>.from(rewrite(memory) as Map);
+    // The misparse ledger lives in `prefs`, and prefs as a whole stay on the
+    // device (they can carry a home-directory path). The ledger is the most
+    // valuable training signal the app has - the user's own corrections - so
+    // it is lifted out before prefs are dropped, under its own section.
+    final rawPrefs = rewrittenAll['prefs'];
+    final prefsMap = rawPrefs is Map
+        ? Map<String, dynamic>.from(rawPrefs)
+        : const <String, dynamic>{};
+    final rewrittenMemory = Map<String, dynamic>.from(rewrittenAll)
       // Local preferences (theme, output folder, last selection) are not part
       // of what the app was asked to do, and they can carry a home-directory
       // path. They stay on the device; the rest of the record travels.
@@ -266,6 +276,73 @@ class ChatExportService {
         // same redaction pass rather than being trusted because it is local.
         Map<String, dynamic>.from(StoredPrivacy.redact(rewrite(job)) as Map),
     ];
+
+    // --- the learning record -------------------------------------------------
+    // The misparse ledger: wording, what the app made of it, what the user
+    // meant. Parsed from its pref blob (a string) or an already-decoded map.
+    final misparseEntries = <Map<String, dynamic>>[];
+    var misparseTurns = 0;
+    final rawLedger = prefsMap['misparse_ledger'];
+    Object? ledger = rawLedger;
+    if (rawLedger is String && rawLedger.trim().isNotEmpty) {
+      try {
+        ledger = jsonDecode(rawLedger);
+      } catch (_) {
+        ledger = null;
+      }
+    }
+    if (ledger is Map) {
+      misparseTurns = (ledger['turns'] as num?)?.toInt() ?? 0;
+      for (final item in ledger['entries'] as List? ?? const []) {
+        if (item is Map) {
+          misparseEntries.add(Map<String, dynamic>.from(item));
+        }
+      }
+    }
+    final misparseStats = MisparseLedger.stats([
+      for (final entry in misparseEntries) MisparseEntry.fromMap(entry),
+    ]);
+
+    // One agent-facing worklist. Everything here is something the app got
+    // wrong and the user had to work around; the transcripts below are the
+    // evidence for each row.
+    final findings = <Map<String, dynamic>>[];
+    for (final entry in misparseEntries) {
+      final status = '${entry['status'] ?? ''}';
+      if (status != 'proposed' && status != 'taught') continue;
+      findings.add({
+        'kind': 'misparse',
+        'priority': status == 'proposed' ? 'review' : 'learned',
+        'wording': entry['original'],
+        'understoodAs': entry['understood'],
+        'userMeant': entry['corrected'],
+        'slot': entry['slot'],
+        'count': entry['count'],
+      });
+    }
+    for (final question in openQuestions) {
+      findings.add({
+        'kind': 'unanswered-question',
+        'priority': 'corpus-gap',
+        'question': question['question'],
+        'hits': question['hits'],
+      });
+    }
+    for (final attempt in _rows(rewrittenMemory['attempts'])) {
+      final failure = '${attempt['failureKind'] ?? ''}'.trim();
+      if (failure.isEmpty) continue;
+      findings.add({
+        'kind': 'build-failure',
+        'priority': 'fix',
+        'project': attempt['projectName'],
+        'instruction': attempt['instruction'],
+        'failureKind': failure,
+        if ('${attempt['failureDetail'] ?? ''}'.trim().isNotEmpty)
+          'failureDetail': attempt['failureDetail'],
+        if ('${attempt['correction'] ?? ''}'.trim().isNotEmpty)
+          'correction': attempt['correction'],
+      });
+    }
 
     final conversations = _rows(rewrittenMemory['conversations']);
     final conversationById = {
@@ -290,6 +367,88 @@ class ChatExportService {
           'executed': row['executed'],
       });
     }
+
+    // The flat `training` rows are one turn per entry: right for fine-tuning,
+    // hard to read. `transcripts` groups the same turns by conversation and
+    // `transcriptText` renders them as one readable document, which is what
+    // someone opening the export is actually looking for.
+    final byConversation = <String, List<Map<String, dynamic>>>{};
+    for (final row in training) {
+      byConversation
+          .putIfAbsent('${row['conversation'] ?? ''}', () => [])
+          .add(row);
+    }
+    final transcripts = <Map<String, dynamic>>[];
+    final readable = StringBuffer()
+      ..writeln('NetBuilder training export')
+      ..writeln('Exported: ${exportedAt.toUtc().toIso8601String()}')
+      ..writeln();
+    for (final conversation in conversations) {
+      final id = '${conversation['id'] ?? ''}';
+      final title = '${conversation['title'] ?? ''}'.trim().isEmpty
+          ? '(untitled)'
+          : '${conversation['title']}';
+      final messages = <Map<String, dynamic>>[
+        for (final row in byConversation[id] ?? const <Map<String, dynamic>>[])
+          {
+            'role': '${row['role'] ?? ''}',
+            'text': '${row['text'] ?? ''}',
+            'createdAt': '${row['createdAt'] ?? ''}',
+            if ('${row['source'] ?? ''}'.trim().isNotEmpty)
+              'source': '${row['source']}',
+            if (_rows(row['images']).isNotEmpty) 'images': row['images'],
+            if (_rows(row['actions']).isNotEmpty) 'actions': row['actions'],
+          },
+      ];
+      transcripts.add({
+        'id': id,
+        'title': title,
+        'project': '${conversation['project'] ?? ''}',
+        'createdAt': '${conversation['createdAt'] ?? ''}',
+        'updatedAt': '${conversation['updatedAt'] ?? ''}',
+        'messageCount': messages.length,
+        'messages': messages,
+      });
+      readable
+        ..writeln('## $title${id.isEmpty ? '' : ' ($id)'}')
+        ..writeln('${messages.length} messages')
+        ..writeln();
+      for (final message in messages) {
+        final who = message['role'] == 'user' ? 'You' : 'NetBuilder';
+        readable
+          ..writeln('$who: ${message['text']}')
+          ..writeln();
+      }
+    }
+    // The readable copy is a convenience, not the record: cap it so a very
+    // long history cannot dominate the file, and say where the rest is.
+    final readableText = readable.toString();
+    final transcriptText = readableText.length <= 200000
+        ? readableText
+        : '${readableText.substring(0, 200000)}\n\n... (truncated; the '
+              'complete turns are in transcripts)';
+
+    final summary = {
+      'conversations': [
+        for (final transcript in transcripts)
+          {
+            'id': transcript['id'],
+            'title': transcript['title'],
+            'project': transcript['project'],
+            'messages': transcript['messageCount'],
+            'firstUserMessage': _firstUserMessage(transcript),
+            'lastMessageAt': _lastMessageAt(transcript),
+          },
+      ],
+      'builds': _rows(rewrittenMemory['builds']).length,
+      'rules': _rows(rewrittenMemory['rules']).length,
+      'learnedAnswers': _rows(rewrittenMemory['learnedAnswers']).length,
+      'concepts': _rows(rewrittenMemory['concepts']).length,
+      'files': files.length,
+      'omitted': omitted.length,
+      'misparseEntries': misparseEntries.length,
+      'findings': findings.length,
+    };
 
     final fileEntries = [
       for (final file in files)
@@ -329,16 +488,93 @@ class ChatExportService {
         'omitted': omitted.length,
       },
       'readme':
-          'This is a NetBuilder training export. "memory" is the app record '
-          '(conversations, turns, builds, attempts, changes, rules, learned '
-          'answers, concepts, clarification answers and environment profile). '
-          '"training" is one flat turn per entry for fine-tuning. '
-          '"openQuestions" are questions waiting in the learning queue and '
-          'not yet taught. "buildJobs" records generated files and their '
-          'status. '
-          '"files" embeds attachments and generated files as base64, with '
-          'SHA-256 checksums; "omitted" lists anything the size limits left '
-          'out. Nothing here was uploaded by the app.',
+          'Start with "findings": one row per issue the app got wrong and the '
+          'user worked around (misparses, unanswered questions, failed '
+          'builds), each with the wording that caused it. Then '
+          '"transcriptText": every conversation as readable "You:" / '
+          '"NetBuilder:" lines. "transcripts" is the same turns grouped per '
+          'conversation, and "summary" is the one-line index. "training" is '
+          'one flat turn per entry for fine-tuning. "misparse" is the '
+          'user-labelled correction ledger with its convergence stats. '
+          '"memory" is the raw app record (conversations, builds, rules, '
+          'learned answers, concepts, environment profile). "openQuestions" '
+          'are questions waiting in the learning queue. "buildJobs" records '
+          'generated files and their status. "files" embeds attachments and '
+          'generated files as base64 with SHA-256 checksums; "omitted" lists '
+          'anything the size limits left out. "schema" names every field. '
+          'Nothing here was uploaded.',
+      'schema': {
+        'startHere':
+            'findings, then transcriptText, then transcripts. The rest is raw data.',
+        'fields': const [
+          {
+            'key': 'findings',
+            'what':
+                'One row per issue: misparse (wording, what was understood, '
+                'what the user meant), unanswered-question (a corpus gap) and '
+                'build-failure (with the correction when one was recorded).',
+          },
+          {
+            'key': 'misparse',
+            'what':
+                'The correction ledger: turns parsed, convergence stats and '
+                'every entry the user labelled by fixing a parse.',
+          },
+          {
+            'key': 'transcriptText',
+            'what':
+                'All conversations as one readable document with You: and '
+                'NetBuilder: lines.',
+          },
+          {
+            'key': 'transcripts',
+            'what':
+                'One entry per conversation: title, project, dates and its '
+                'messages in order.',
+          },
+          {
+            'key': 'summary',
+            'what':
+                'Conversation index (message counts, first ask, last message) '
+                'plus how many builds, rules and learned answers are stored.',
+          },
+          {
+            'key': 'training',
+            'what':
+                'Flat turns for fine-tuning: conversation, title, role, text, '
+                'time and source.',
+          },
+          {
+            'key': 'memory',
+            'what':
+                'The app\'s own record: conversations, builds, attempts, '
+                'changes, rules, phrasing, learned answers, concepts, '
+                'clarification answers and environment profile.',
+          },
+          {
+            'key': 'folders',
+            'what':
+                'Where the work happened: memory.chat holds the turns, '
+                'openQuestions the learning queue, buildJobs the generated '
+                'files, and files the embedded attachments.',
+          },
+          {
+            'key': 'files',
+            'what':
+                'Attachments and generated files as base64 with SHA-256 '
+                'checksums; omitted lists what the size limits left out.',
+          },
+        ],
+      },
+      'summary': summary,
+      'findings': findings,
+      'misparse': {
+        'turns': misparseTurns,
+        'stats': misparseStats.toMap(),
+        'entries': misparseEntries,
+      },
+      'transcriptText': transcriptText,
+      'transcripts': transcripts,
       'memory': rewrittenMemory,
       'training': training,
       'openQuestions': openQuestions,
@@ -348,7 +584,12 @@ class ChatExportService {
       if (appLog.trim().isNotEmpty) 'appLog': appLog,
     };
 
-    final bytes = Uint8List.fromList(utf8.encode(jsonEncode(document)));
+    // Pretty-printed, because the file is read by a person before it is read
+    // by a trainer: one giant line of JSON is what made the export hard to
+    // understand even when every field was present.
+    final bytes = Uint8List.fromList(
+      utf8.encode(const JsonEncoder.withIndent('  ').convert(document)),
+    );
     return ChatExportResult(
       bytes: bytes,
       fileName: suggestedName(exportedAt),
@@ -370,6 +611,22 @@ class ChatExportService {
     for (final row in value is List ? value : const [])
       if (row is Map) Map<String, dynamic>.from(row),
   ];
+
+  static String _firstUserMessage(Map<String, dynamic> transcript) {
+    for (final row in _rows(transcript['messages'])) {
+      if ('${row['role'] ?? ''}' == 'user') return '${row['text'] ?? ''}';
+    }
+    return '';
+  }
+
+  static String _lastMessageAt(Map<String, dynamic> transcript) {
+    var last = '';
+    for (final row in _rows(transcript['messages'])) {
+      final at = '${row['createdAt'] ?? ''}';
+      if (at.compareTo(last) > 0) last = at;
+    }
+    return last;
+  }
 
   static String _uniqueName({
     required String kind,

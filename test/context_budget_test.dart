@@ -150,5 +150,42 @@ void main() {
         ConversationMemory.summarize(msgs),
       );
     });
+
+    test('keeps what the assistant last established', () {
+      final summary = ConversationMemory.summarize([
+        const ChatMessage(role: 'user', text: 'why is OSPF flapping on R1?'),
+        const ChatMessage(
+          role: 'model',
+          text: 'R1 and R2 disagree on the MTU; lower R1 g0/0 to 1500.',
+        ),
+      ]);
+      expect(summary, contains('assistant last said'));
+      expect(summary, contains('MTU'));
+    });
+
+    test('an answer-only stretch is still worth remembering', () {
+      final summary = ConversationMemory.summarize([
+        const ChatMessage(
+          role: 'model',
+          text: 'VLAN 20 is not allowed on trunk f0/24.',
+        ),
+      ]);
+      expect(summary, isNotEmpty);
+      expect(summary, contains('VLAN 20'));
+    });
+
+    test('merging keeps the last answer when the new turns have none', () {
+      final previous = ConversationMemory.summarize([
+        const ChatMessage(
+          role: 'model',
+          text: 'The gateway for VLAN 20 is 192.168.20.1.',
+        ),
+      ]);
+      final merged = ConversationMemory.mergeSummary(previous, [
+        const ChatMessage(role: 'user', text: 'add a printer to the office'),
+      ]);
+      expect(merged, contains('192.168.20.1'));
+      expect(merged, contains('add a printer'));
+    });
   });
 }

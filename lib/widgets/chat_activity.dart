@@ -44,6 +44,7 @@ class ActivityPanel extends StatelessWidget {
   final VoidCallback onToggle;
   final bool working;
   final int? problemCount;
+  final VoidCallback? onDismiss;
 
   const ActivityPanel({
     super.key,
@@ -52,6 +53,7 @@ class ActivityPanel extends StatelessWidget {
     required this.onToggle,
     this.working = false,
     this.problemCount,
+    this.onDismiss,
   });
 
   @override
@@ -120,6 +122,23 @@ class ActivityPanel extends StatelessWidget {
                       size: 18,
                       color: scheme.onSurfaceVariant,
                     ),
+                    if (onDismiss != null)
+                      SizedBox(
+                        width: 30,
+                        height: 30,
+                        child: IconButton(
+                          tooltip: 'Hide this list',
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          iconSize: 14,
+                          icon: Icon(
+                            Icons.close,
+                            size: 14,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                          onPressed: onDismiss,
+                        ),
+                      ),
                   ],
                 ),
               ),

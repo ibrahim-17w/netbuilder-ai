@@ -1,0 +1,513 @@
+import 'multi_vendor_reader.dart';
+import 'pkt/cli_output_diagnostics.dart';
+import 'show_output_reader.dart';
+
+/// Unified report returned by [UnifiedCliAnalyzer.analyze] across Cisco IOS,
+/// Packet Tracer/Windows OS diagnostics, and multi-vendor outputs.
+class UnifiedCliReport {
+  final String command;
+  final String vendor;
+  final List<String> findings;
+  final List<String> nextCommands;
+  final Set<String> factTags;
+  final List<Map<String, dynamic>> fixes;
+  final String summary;
+  final String renderedText;
+
+  const UnifiedCliReport({
+    required this.command,
+    required this.vendor,
+    required this.findings,
+    required this.nextCommands,
+    this.factTags = const {},
+    this.fixes = const [],
+    this.summary = '',
+    this.renderedText = '',
+  });
+
+  /// Renders the report as chat Markdown.
+  ///
+  /// [arabic] keeps every finding and every CLI command intact while framing
+  /// the answer in Arabic - device commands really are English, so they stay
+  /// in backticks and code blocks untouched.
+  String toText({int priorChecks = 0, bool arabic = false}) {
+    if (renderedText.isNotEmpty && !arabic) return renderedText;
+    final b = StringBuffer();
+    if (arabic) {
+      b
+        ..writeln('### نتائج تحليل مخرجات الأمر')
+        ..writeln()
+        ..writeln(
+          vendor == 'Cisco IOS'
+              ? '**الأمر:** `$command`'
+              : '**الجهاز:** $vendor — **الأمر:** `$command`',
+        )
+        ..writeln();
+      if (renderedText.isNotEmpty) {
+        b.writeln(renderedText);
+      } else {
+        for (final f in findings) {
+          b.writeln('- $f');
+        }
+      }
+      if (priorChecks > 0) {
+        b
+          ..writeln()
+          ..writeln(
+            'هذا هو الفحص رقم ${priorChecks + 1} في هذه الحالة، وأبقيت '
+            'الفحوص السابقة في السياق.',
+          );
+      }
+      if (nextCommands.isNotEmpty) {
+        b
+          ..writeln()
+          ..writeln('**الخطوات التالية المقترحة:**');
+        for (final c in nextCommands) {
+          b.writeln('- `$c`');
+        }
+      }
+      return b.toString().trim();
+    }
+    b
+      ..writeln(
+        vendor == 'Cisco IOS' ? '**$command**' : '**$vendor — $command**',
+      )
+      ..writeln();
+    for (final f in findings) {
+      b.writeln('- $f');
+    }
+    if (priorChecks > 0) {
+      b
+        ..writeln()
+        ..writeln(
+          'This is check ${priorChecks + 1} in this case; I kept the earlier '
+          'ones in context.',
+        );
+    }
+    if (nextCommands.isNotEmpty) {
+      b
+        ..writeln()
+        ..writeln('Next checks:');
+      for (final c in nextCommands) {
+        b.writeln('- `$c`');
+      }
+    }
+    return b.toString().trim();
+  }
+}
+
+class UnifiedCliAnalyzer {
+  const UnifiedCliAnalyzer._();
+
+  static UnifiedCliReport? analyze(
+    String rawText, {
+    Map<String, dynamic>? analysis,
+  }) {
+    final text = rawText.trim();
+    if (text.isEmpty) return null;
+
+    // 1. Explicit non-Cisco multi-vendor outputs (FortiGate, MikroTik, Junos)
+    //    must run before generic Cisco show readers so "C ... directly connected"
+    //    under "get router info routing-table" isn't mislabeled Cisco IOS.
+    final low = text.toLowerCase();
+    if (low.contains('get router info ') ||
+        low.contains('diagnose sys ') ||
+        low.contains('config firewall policy') ||
+        low.contains('/ip route') ||
+        low.contains('/ip address') ||
+        low.contains('/ip firewall') ||
+        low.contains('flags: x - disabled') ||
+        low.contains('set system ') ||
+        low.contains('show interfaces terse')) {
+      final explicitMv = MultiVendorReader.analyze(text);
+      if (explicitMv != null) {
+        return UnifiedCliReport(
+          command: explicitMv.command,
+          vendor: explicitMv.vendor,
+          findings: explicitMv.findings,
+          nextCommands: explicitMv.nextCommands,
+          factTags: explicitMv.factTags,
+        );
+      }
+    }
+
+    // 2. New specialized Cisco IOS show-output readers (NAT, BGP, EtherChannel,
+    //    Port-Security, DHCP binding/pool) that older readers did not decode.
+    final extraCisco = _analyzeExtendedCisco(text);
+    if (extraCisco != null) return extraCisco;
+
+    // 2. Existing structured ShowOutputReader (when multi-line Cisco show headers match).
+    final showReport = ShowOutputReader.analyze(text);
+    if (showReport != null) {
+      // The older OSPF diagnosis names the MTU hypothesis for EXSTART /
+      // EXCHANGE; keep that insight when the structured reader summarizes the
+      // same neighbours ("adjacency has not completed" alone is not a fix).
+      final findings = List<String>.from(showReport.findings);
+      if (RegExp(
+            r'\b(?:EXSTART|EXCHANGE)\b',
+            caseSensitive: false,
+          ).hasMatch(text) &&
+          !findings.any((f) => f.toLowerCase().contains('mtu'))) {
+        findings.add(
+          'EXSTART/EXCHANGE almost always means an IP MTU mismatch - compare '
+          '`show interface` / `ip mtu` on both ends, and check for a duplicate '
+          'Router ID.',
+        );
+      }
+      // If active `.pkt` analysis exists and CliOutputDiagnostics can generate
+      // surgical `.pkt` fixes for the same output, attach those fixes!
+      final pktDiag = analysis != null
+          ? CliOutputDiagnostics.analyze(text, analysis: analysis)
+          : null;
+      return UnifiedCliReport(
+        command: showReport.command,
+        vendor: 'Cisco IOS',
+        findings: findings,
+        nextCommands: showReport.nextCommands,
+        factTags: _extractFactTags(showReport.command, findings, text),
+        fixes: pktDiag?.fixes ?? const [],
+        summary: pktDiag?.summary ?? '',
+      );
+    }
+
+    // 3. Existing CliOutputDiagnostics (ipconfig, ping, tracert, trunk, lone lines).
+    final cliDiag = CliOutputDiagnostics.analyze(text, analysis: analysis);
+    if (cliDiag != null) {
+      final cmd = _inferCliCommand(text);
+      final lines = cliDiag.text
+          .split('\n')
+          .map((l) => l.trim())
+          .where((l) => l.startsWith('- '))
+          .map((l) => l.substring(2).trim())
+          .toList();
+      final findings = lines.isEmpty ? <String>[cliDiag.text] : lines;
+      return UnifiedCliReport(
+        command: cmd,
+        vendor: cmd == 'ipconfig' || cmd == 'ping' || cmd == 'tracert'
+            ? 'OS / Host'
+            : 'Cisco IOS',
+        findings: findings,
+        nextCommands: _suggestedNextForCommand(cmd),
+        factTags: _extractFactTags(cmd, findings, text),
+        fixes: cliDiag.fixes,
+        summary: cliDiag.summary,
+        renderedText: cliDiag.text,
+      );
+    }
+
+    // 4. Multi-vendor outputs (MikroTik, Junos, FortiGate, Linux).
+    final mv = MultiVendorReader.analyze(text);
+    if (mv != null) {
+      return UnifiedCliReport(
+        command: mv.command,
+        vendor: mv.vendor,
+        findings: mv.findings,
+        nextCommands: mv.nextCommands,
+        factTags: mv.factTags,
+      );
+    }
+
+    return null;
+  }
+
+  static UnifiedCliReport? _analyzeExtendedCisco(String text) {
+    final lower = text.toLowerCase();
+
+    // show ip nat translations / statistics
+    if (lower.contains('pro inside global') ||
+        lower.contains('total active translations') ||
+        (lower.contains('inside global') && lower.contains('outside local'))) {
+      final findings = <String>[];
+      final facts = <String>{};
+      final activeM = RegExp(
+        r'total\s+active\s+translations:\s*(\d+)',
+        caseSensitive: false,
+      ).firstMatch(text);
+      final count = activeM != null ? int.tryParse(activeM.group(1)!) : null;
+      final rowCount = RegExp(
+        r'^(?:tcp|udp|icmp|---)\s+\d{1,3}(?:\.\d{1,3}){3}',
+        multiLine: true,
+        caseSensitive: false,
+      ).allMatches(text).length;
+      if ((count != null && count == 0) ||
+          (count == null &&
+              rowCount == 0 &&
+              lower.contains('pro inside global'))) {
+        facts.add('nat_no_translations');
+        findings.add(
+          'NAT table has 0 active translations — check `ip nat inside` / '
+          '`ip nat outside` interface roles, NAT ACL source match, and routing.',
+        );
+      } else {
+        findings.add(
+          'NAT translation table shows ${count ?? rowCount} active entry/entries.',
+        );
+      }
+      if (lower.contains('misses:')) {
+        final misses = RegExp(
+          r'misses:\s*(\d+)',
+          caseSensitive: false,
+        ).firstMatch(text);
+        if (misses != null && (int.tryParse(misses.group(1)!) ?? 0) > 0) {
+          findings.add(
+            'NAT pool/translation misses recorded (${misses.group(1)}).',
+          );
+        }
+      }
+      return UnifiedCliReport(
+        command: 'show ip nat translations',
+        vendor: 'Cisco IOS',
+        findings: findings,
+        nextCommands: const [
+          'show ip nat statistics',
+          'show running-config | include ip nat|access-list',
+          'show ip route',
+        ],
+        factTags: facts,
+      );
+    }
+
+    // show ip bgp summary
+    if (lower.contains('bgp router identifier') ||
+        (lower.contains('neighbor') &&
+            lower.contains('msgrecvd') &&
+            lower.contains('state/pfxrcd'))) {
+      final findings = <String>[];
+      final facts = <String>{};
+      final lines = text.split('\n');
+      var peers = 0;
+      for (final line in lines) {
+        final m = RegExp(
+          r'^\s*(\d{1,3}(?:\.\d{1,3}){3})\s+4\s+(\d+)\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+\S+\s+(\S+)\s*$',
+        ).firstMatch(line);
+        if (m == null) continue;
+        peers++;
+        final peer = m.group(1)!;
+        final asn = m.group(2)!;
+        final state = m.group(3)!;
+        if (RegExp(r'^\d+$').hasMatch(state)) {
+          findings.add(
+            'BGP peer $peer (AS $asn) is Established ($state prefixes).',
+          );
+        } else {
+          facts.add('bgp_stuck_active');
+          findings.add(
+            'BGP peer $peer (AS $asn) is NOT Established (state: $state) — '
+            'check TCP 179 reachability, ASN, update-source, or ebgp-multihop.',
+          );
+        }
+      }
+      if (peers == 0) {
+        findings.add('BGP summary header detected; no peer rows parsed.');
+      }
+      return UnifiedCliReport(
+        command: 'show ip bgp summary',
+        vendor: 'Cisco IOS',
+        findings: findings,
+        nextCommands: const [
+          'show ip bgp neighbors <peer>',
+          'show ip route <peer>',
+        ],
+        factTags: facts,
+      );
+    }
+
+    // show etherchannel summary
+    if (lower.contains('group  port-channel') ||
+        lower.contains('number of channel-groups in use') ||
+        RegExp(
+          r'^\d+\s+po\d+\(',
+          multiLine: true,
+          caseSensitive: false,
+        ).hasMatch(text)) {
+      final findings = <String>[];
+      final facts = <String>{};
+      final suspended = RegExp(r'\([A-Za-z]*[IsD][A-Za-z]*\)').allMatches(text);
+      if (suspended.isNotEmpty ||
+          lower.contains('(sd)') ||
+          lower.contains('(d)')) {
+        facts.add('etherchannel_suspended');
+        findings.add(
+          'EtherChannel has down or suspended member ports (`D`/`I`/`s`) — '
+          'verify matching speed/duplex, trunk allowed VLANs, and LACP mode.',
+        );
+      } else {
+        findings.add('EtherChannel bundle members appear active (`SU` / `P`).');
+      }
+      return UnifiedCliReport(
+        command: 'show etherchannel summary',
+        vendor: 'Cisco IOS',
+        findings: findings,
+        nextCommands: const [
+          'show etherchannel detail',
+          'show interfaces trunk',
+        ],
+        factTags: facts,
+      );
+    }
+
+    // show port-security
+    if (lower.contains('secure port') ||
+        lower.contains('secureport') ||
+        (lower.contains('maxsecureaddr') &&
+            (lower.contains('securityaction') ||
+                lower.contains('security action'))) ||
+        lower.contains('port security              :') ||
+        lower.contains('psecure_violation')) {
+      final findings = <String>[];
+      final facts = <String>{};
+      final tableViolation = RegExp(
+        r'^\s*\S+\s+\d+\s+\d+\s+([1-9]\d*)\s+(shutdown|restrict|protect)',
+        multiLine: true,
+        caseSensitive: false,
+      ).hasMatch(text);
+      if (lower.contains('secure-shutdown') ||
+          lower.contains('psecure_violation') ||
+          tableViolation ||
+          RegExp(
+            r'security\s+violation\s+count\s*:\s*[1-9]',
+            caseSensitive: false,
+          ).hasMatch(text)) {
+        facts.add('port_security_violation');
+        findings.add(
+          'Switchport port-security violation recorded — check MAC limit, '
+          'authorized MACs, and reset `err-disabled` ports with `shutdown` / `no shutdown`.',
+        );
+      } else {
+        findings.add(
+          'Port-security table detected with zero active violations.',
+        );
+      }
+      return UnifiedCliReport(
+        command: 'show port-security',
+        vendor: 'Cisco IOS',
+        findings: findings,
+        nextCommands: const [
+          'show port-security address',
+          'show interfaces status err-disabled',
+        ],
+        factTags: facts,
+      );
+    }
+
+    // show ip dhcp binding / pool
+    if ((lower.contains('bindings from all pools') ||
+            (lower.contains('ip address') && lower.contains('client-id'))) ||
+        (lower.contains('pool ') &&
+            lower.contains('leased addresses') &&
+            lower.contains('utilization mark'))) {
+      final findings = <String>[];
+      final facts = <String>{};
+      final leasedMatch = RegExp(
+        r'leased\s+addresses\s*[:\s]+(\d+)',
+        caseSensitive: false,
+      ).firstMatch(text);
+      final totalMatch = RegExp(
+        r'total\s+addresses\s*[:\s]+(\d+)',
+        caseSensitive: false,
+      ).firstMatch(text);
+      final leasedCount = leasedMatch != null
+          ? int.tryParse(leasedMatch.group(1)!)
+          : null;
+      final totalCount = totalMatch != null
+          ? int.tryParse(totalMatch.group(1)!)
+          : null;
+      if (leasedCount == 0) {
+        findings.add(
+          'DHCP pool shows 0 leased addresses — verify router/VLAN interface '
+          'IP matches pool subnet and `ip helper-address` on remote VLANs.',
+        );
+      } else if (leasedCount != null &&
+          totalCount != null &&
+          totalCount > 0 &&
+          leasedCount >= totalCount) {
+        findings.add(
+          'DHCP pool is exhausted ($leasedCount / $totalCount addresses leased) — expand mask or shorten lease time.',
+        );
+      } else {
+        findings.add('DHCP pool/binding output read.');
+      }
+      return UnifiedCliReport(
+        command: lower.contains('pool ')
+            ? 'show ip dhcp pool'
+            : 'show ip dhcp binding',
+        vendor: 'Cisco IOS',
+        findings: findings,
+        nextCommands: const [
+          'show ip dhcp conflict',
+          'show running-config | section ip dhcp',
+        ],
+        factTags: facts,
+      );
+    }
+
+    return null;
+  }
+
+  static String _inferCliCommand(String text) {
+    final low = text.toLowerCase();
+    if (low.contains('windows ip configuration') ||
+        low.contains('ipv4 address')) {
+      return 'ipconfig';
+    }
+    if (low.contains('tracing route')) return 'tracert';
+    if (low.contains('pinging ') || low.contains('packets: sent')) {
+      return 'ping';
+    }
+    if (low.contains('vlans allowed on trunk')) return 'show interfaces trunk';
+    if (low.contains('neighbor id')) return 'show ip ospf neighbor';
+    if (low.contains('gateway of last resort')) return 'show ip route';
+    if (low.contains('ip-address')) return 'show ip interface brief';
+    return 'CLI output';
+  }
+
+  static List<String> _suggestedNextForCommand(String cmd) => switch (cmd) {
+    'ipconfig' => const ['ping <default-gateway>', 'show ip dhcp binding'],
+    'ping' => const ['tracert <destination>', 'show ip route'],
+    'tracert' => const ['show ip route', 'show ip interface brief'],
+    'show interfaces trunk' => const ['show vlan brief', 'show spanning-tree'],
+    _ => const ['show ip interface brief', 'show ip route'],
+  };
+
+  static Set<String> _extractFactTags(
+    String command,
+    List<String> findings,
+    String rawText,
+  ) {
+    final joined = '${findings.join(' ')}\n$rawText'.toLowerCase();
+    final tags = <String>{};
+    if (joined.contains('169.254.')) tags.add('apipa_169');
+    if (joined.contains('administratively down') ||
+        joined.contains('shut in the config')) {
+      tags.add('iface_admin_down');
+    }
+    if (joined.contains('err-disable')) tags.add('err_disabled');
+    if (joined.contains('missing') && joined.contains('trunk') ||
+        joined.contains('not allowed') && joined.contains('vlan')) {
+      tags.add('trunk_missing_vlan');
+    }
+    if (joined.contains('trunk') && joined.contains('mismatch')) {
+      tags.add('trunk_mismatch');
+    }
+    if (joined.contains('no default route') ||
+        joined.contains('gateway of last resort is not set')) {
+      tags.add('no_default_route');
+    }
+    if (joined.contains('timed out') || joined.contains('100% loss')) {
+      tags.add('ping_timeout');
+    }
+    if (joined.contains('deny') &&
+        (joined.contains('match') || joined.contains('dropping traffic'))) {
+      tags.add('acl_deny_hits');
+    }
+    if (joined.contains('exstart')) tags.add('ospf_stuck_exstart');
+    if (joined.contains('mtu')) tags.add('mtu_mismatch');
+    if (joined.contains('port-security') && joined.contains('violation')) {
+      tags.add('port_security_violation');
+    }
+    if (joined.contains('active') && command.contains('bgp')) {
+      tags.add('bgp_stuck_active');
+    }
+    return tags;
+  }
+}

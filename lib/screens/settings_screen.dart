@@ -1,8 +1,9 @@
 import 'dart:async';
 
-import 'package:file_picker/file_picker.dart';
+import '../services/file_dialogs.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../services/adapters/gns3_adapter.dart';
 import '../services/app_version.dart';
@@ -13,6 +14,10 @@ import '../services/gemini_model_catalog.dart';
 import '../services/gemini_service.dart';
 import '../services/human_language.dart';
 import '../services/engine_configuration_sync.dart';
+import '../services/feedback_service.dart';
+import '../services/layout_engine.dart' show layoutStyleBlurb, layoutStyleLabel;
+import '../services/layout_intent.dart' show LayoutRequest;
+import '../services/layout_preference_service.dart';
 import '../services/memory_service.dart';
 import '../services/provider_chat_service.dart';
 import '../services/pkt/pkt_export_service.dart';
@@ -23,6 +28,7 @@ import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
 import '../widgets/gemini_model_picker.dart';
 import '../widgets/local_model_section.dart';
+import '../widgets/semantic_encoder_section.dart';
 import '../widgets/whats_new.dart';
 
 /// Everything that configures the app, in one place, grouped by the question
@@ -136,6 +142,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
   }
 
+  /// Hand the queued crash reports to the system share sheet. This is the
+  /// only way a queued report can leave the device, and the user drives it:
+  /// there is no upload endpoint to fall back to or mistake.
+  Future<void> _shareCrashReports() async {
+    try {
+      final file = await FeedbackService.instance.queueFile();
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path)],
+          fileNameOverrides: const ['netbuilder_crash_reports.jsonl'],
+          title: 'NetBuilder crash reports',
+          text:
+              'Redacted NetBuilder crash reports queued on this device '
+              'with crash-report sharing turned on.',
+        ),
+      );
+    } catch (e) {
+      _say('Could not share crash reports: $e', tone: AppTone.danger);
+    }
+  }
+
   /// Detect what this key can use, then recommend the latest stable model.
   /// Runs on save, on opening the picker, and (debounced) while typing a key.
   Future<void> _detect({bool announce = true}) async {
@@ -231,6 +258,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _outputDir.text = s.outputDir;
     _pktVersion.text = s.packetTracerVersion;
     await _loadVoicePrefs();
+    // The saved drawing lives in the shared preferences store, not in the
+    // memory database; read it here so the row shows what is really in force
+    // even when Settings opens before the startup preload finishes.
+    await LayoutPreferenceService.preload();
     if (mounted) setState(() {});
   }
 
@@ -485,6 +516,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _modelPanel(s),
         _assistantStylePanel(),
         _targetsPanel(s),
+        _drawingStylePanel(),
         _automationPanel(s),
         _appearancePanel(s),
         _aboutPanel(s),
@@ -575,6 +607,94 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  // --- drawing style -------------------------------------------------------
+
+  /// The drawing every new network starts with, made visible instead of
+  /// hidden in the preferences store.
+  ///
+  /// The style is a default, never an override: a plan that already carries a
+  /// `layout:` note keeps it, and picking one here only changes what a network
+  /// with no drawing of its own gets. "grouped" is offered nowhere, because it
+  /// parks named devices to one side and depends on the plan that asked for
+  /// it.
+  Widget _drawingStylePanel() {
+    final saved = LayoutPreferenceService.preferredStyle;
+    final hasSaved = saved.isNotEmpty;
+    return AppSection(
+      title: 'Drawing style',
+      subtitle:
+          'How new networks are drawn. This is a default: a plan that already '
+          'has a drawing keeps it.',
+      children: [
+        AppPanel(
+          icon: Icons.hub_outlined,
+          title: 'Saved drawing style',
+          subtitle: hasSaved
+              ? 'New networks use ${layoutStyleLabel(saved)} unless they '
+                    'state another drawing.'
+              : 'No saved style. New networks use site trees until you pick '
+                    'one.',
+          children: [
+            DropdownButtonFormField<String>(
+              // The field owns its value after the first build, so a change
+              // made outside it (or the Clear button) needs a new key to show.
+              key: ValueKey<String>('drawing-style-$saved'),
+              initialValue: hasSaved ? saved : '',
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Default drawing',
+                isDense: true,
+              ),
+              items: <DropdownMenuItem<String>>[
+                const DropdownMenuItem(
+                  value: '',
+                  child: Text('No saved style (site trees)'),
+                ),
+                for (final style in LayoutRequest.allStyles)
+                  if (style != 'grouped')
+                    DropdownMenuItem(
+                      value: style,
+                      child: Text(layoutStyleLabel(style)),
+                    ),
+              ],
+              onChanged: (value) => _setDrawingStyle(value ?? ''),
+            ),
+            if (hasSaved)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  layoutStyleBlurb(saved),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: TextButton.icon(
+                onPressed: hasSaved ? () => _setDrawingStyle('') : null,
+                icon: const Icon(Icons.clear, size: 18),
+                label: const Text('Clear saved style'),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// Save or clear the drawing style and show the result in the row itself.
+  Future<void> _setDrawingStyle(String style) async {
+    await LayoutPreferenceService.rememberStyle(style);
+    if (!mounted) return;
+    setState(() {});
+    _say(
+      style.isEmpty
+          ? 'Saved drawing style cleared. New networks use site trees.'
+          : 'Saved drawing style: ${layoutStyleLabel(style)}. New networks '
+                'use it.',
+      tone: AppTone.success,
+    );
+  }
+
   // --- model access --------------------------------------------------------
 
   Widget _modelPanel(SettingsService s) {
@@ -615,12 +735,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
           trailing: AppTag(
             label: !hasKey
                 ? 'offline'
+                : s.privacyMode == PrivacyMode.localOnly
+                ? 'key saved (local AI)'
                 : s.privateMode
                 ? 'key saved (paused)'
                 : 'key set',
             tone: !hasKey
                 ? AppTone.neutral
-                : s.privateMode
+                : !s.allowsCloud
                 ? AppTone.warning
                 : AppTone.success,
           ),
@@ -804,7 +926,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             AppField(
               label: 'Runtime context window',
               help:
-                  'Detect automatically unless you need to set the model runtime window yourself.',
+                  'The real limit on how much chat the model can hold. It is '
+                  'detected automatically when the runtime reports it. If '
+                  'Ollama runs with its default 4k window, raise it with '
+                  'OLLAMA_CONTEXT_LENGTH (or a Modelfile num_ctx) and the app '
+                  'picks it up; set it here when your runtime cannot be '
+                  'probed.',
               child: DropdownButtonFormField<int>(
                 initialValue: s.runtimeWindow,
                 isExpanded: true,
@@ -1227,7 +1354,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _chooseOutputFolder(SettingsService settings) async {
     String? selected;
     try {
-      selected = await FilePicker.platform.getDirectoryPath(
+      selected = await FileDialogs.instance.pickDirectoryPath(
         dialogTitle: 'Choose a folder for Packet Tracer files',
       );
     } catch (error) {
@@ -1262,18 +1389,115 @@ class _SettingsScreenState extends State<SettingsScreen> {
       children: [
         AppPanel(
           icon: Icons.lock_outline,
-          title: 'Private / Offline Mode',
-          subtitle:
-              'Disables model requests and web search. Local planning only.',
-          trailing: Switch(
-            value: s.privateMode,
-            onChanged: (v) => s.setPrivateMode(v),
-          ),
+          title: 'Privacy mode',
+          subtitle: switch (s.privacyMode) {
+            PrivacyMode.cloudAllowed =>
+              'Cloud: cloud models, local servers, and scoped networking lookup allowed.',
+            PrivacyMode.localOnly =>
+              'Local AI: localhost models (Ollama / LM Studio) allowed; zero cloud calls or web lookups.',
+            PrivacyMode.offlineOnly =>
+              'Offline: rule-based offline engine only; zero model or network calls.',
+          },
           children: [
+            SegmentedButton<PrivacyMode>(
+              segments: const [
+                ButtonSegment(
+                  value: PrivacyMode.cloudAllowed,
+                  label: Text('Cloud'),
+                  icon: Icon(Icons.cloud_outlined, size: 16),
+                ),
+                ButtonSegment(
+                  value: PrivacyMode.localOnly,
+                  label: Text('Local AI'),
+                  icon: Icon(Icons.computer_outlined, size: 16),
+                ),
+                ButtonSegment(
+                  value: PrivacyMode.offlineOnly,
+                  label: Text('Offline'),
+                  icon: Icon(Icons.lock_outline, size: 16),
+                ),
+              ],
+              selected: {s.privacyMode},
+              onSelectionChanged: (selection) {
+                if (selection.isNotEmpty) s.setPrivacyMode(selection.first);
+              },
+            ),
+            const AppDivider(),
+            _SwitchRow(
+              title: 'Seamless networking lookup when online',
+              subtitle:
+                  'Automatically query public networking sources (redacted; Network Engineering SE, IETF RFC, DuckDuckGo, Wikipedia) on unanswered questions when Cloud mode is active.',
+              value: s.allowsCloud && s.autoOnlineLookup,
+              onChanged: s.allowsCloud ? (v) => s.setAutoOnlineLookup(v) : null,
+            ),
             if (context.watch<EngineConfigurationSync?>()?.error.isNotEmpty ??
                 false)
               Text(context.watch<EngineConfigurationSync?>()!.error),
           ],
+        ),
+        AppPanel(
+          icon: Icons.feedback_outlined,
+          title: 'Crash reports (opt-in)',
+          subtitle:
+              'Off by default. When on, a redacted copy of each crash is '
+              'kept on this device so you can share it yourself. Nothing is '
+              'sent automatically - NetBuilder has no server to send to, '
+              'and the always-local app log is unchanged either way.',
+          children: [
+            _SwitchRow(
+              title: 'Keep shareable crash reports on this device',
+              subtitle:
+                  'Redacted through the same credential filter as the app '
+                  'log. Review the queued count below, share the file from '
+                  'here, or clear it unread.',
+              value: s.shareDiagnostics,
+              onChanged: (v) => s.setShareDiagnostics(v),
+            ),
+            const AppDivider(),
+            FutureBuilder<int>(
+              key: ValueKey(s.shareDiagnostics),
+              future: FeedbackService.instance.pendingCount(),
+              builder: (context, snapshot) {
+                final queued = snapshot.data ?? 0;
+                return Wrap(
+                  spacing: AppTheme.s8,
+                  runSpacing: AppTheme.s8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      queued == 0
+                          ? 'No crash reports queued.'
+                          : '$queued crash report${queued == 1 ? '' : 's'} queued on this device.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: queued == 0 ? null : _shareCrashReports,
+                      icon: const Icon(Icons.share_outlined, size: 18),
+                      label: const Text('Share queued reports'),
+                    ),
+                    TextButton.icon(
+                      onPressed: queued == 0
+                          ? null
+                          : () async {
+                              await FeedbackService.instance.clear();
+                              if (mounted) setState(() {});
+                              _say(
+                                'Queued crash reports cleared.',
+                                tone: AppTone.success,
+                              );
+                            },
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      label: const Text('Clear queue'),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
+        SemanticEncoderSection(
+          settings: s,
+          onNote: (msg) => _say(msg, tone: AppTone.info),
         ),
         if (!SettingsService.isMobile)
           AppPanel(

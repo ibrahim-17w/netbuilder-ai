@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/chat_message.dart';
 import '../models/network_intent.dart';
 import '../services/human_language.dart';
+import '../services/pkt/pkt_config_diff.dart';
 import '../services/validator_service.dart';
 import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
@@ -144,6 +145,8 @@ class ChatActionCard extends StatelessWidget {
               ),
             ),
           if (!chooseDesignFirst) _actionPayload(context),
+          if (!chooseDesignFirst && action.kind == 'pkt_fix')
+            _pktDiffPreview(context),
           if (action.kind == 'pkt_generate' &&
               blockReason != null &&
               !chooseDesignFirst)
@@ -510,6 +513,91 @@ class ChatActionCard extends StatelessWidget {
             fontFamily: 'monospace',
             fontSize: 12,
             color: scheme.onSurface,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _pktDiffPreview(BuildContext context) {
+    final rawFixes = (action.payload['fixes'] as List?)
+        ?.whereType<Map>()
+        .map((m) => Map<String, dynamic>.from(m))
+        .toList();
+    if (rawFixes == null || rawFixes.isEmpty) return const SizedBox.shrink();
+    final diffs = PktConfigDiff.preview(rawFixes);
+    if (diffs.isEmpty) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6, left: 26),
+      child: Material(
+        color: Colors.transparent,
+        child: Theme(
+          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+          child: ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: const EdgeInsets.only(bottom: 4),
+            dense: true,
+            visualDensity: VisualDensity.compact,
+            title: Text(
+              'Preview CLI diff (${diffs.length} ${diffs.length == 1 ? 'device' : 'devices'})',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: scheme.primary,
+              ),
+            ),
+            children: [
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final d in diffs) ...[
+                      Text(
+                        d.device,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      for (final rem in d.removals)
+                        Text(
+                          '- $rem',
+                          style: TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 11.5,
+                            color: AppPalette.danger(scheme),
+                          ),
+                        ),
+                      for (final add in d.additions)
+                        Text(
+                          '+ $add',
+                          style: TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 11.5,
+                            color: AppPalette.success(scheme),
+                          ),
+                        ),
+                      for (final note in d.notes)
+                        Text(
+                          '  $note',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      const SizedBox(height: 4),
+                    ],
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ),

@@ -1,0 +1,11 @@
+{
+  "@@locale": "en",
+  "customLabVlan": "VLAN",
+  "customLabMinimum": "Required count",
+  "customLabVlans": "VLANs",
+  "customLabArea": "Area",
+  "customLabSubnet": "Subnet",
+  "customLabGateway": "Gateway",
+  "customLabAddress": "Address",
+  "customLabType": "Device type"
+}

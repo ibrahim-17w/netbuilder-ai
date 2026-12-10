@@ -265,4 +265,16 @@ void main() {
     expect(find.textContaining('Reviewed (1)'), findsOneWidget);
     await unmount(tester);
   });
+
+  testWidgets('the memory screen survives 1.6x text scaling', (tester) async {
+    tall(tester);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final memory = await freshMemory(tester);
+    await tester.runAsync(() => seedProposed(memory));
+    await tester.pumpWidget(screen(memory));
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+    await unmount(tester);
+  });
 }

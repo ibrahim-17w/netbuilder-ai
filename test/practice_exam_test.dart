@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'dart:typed_data';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +14,7 @@ import 'package:net_builder/services/labs/lab_file_tools.dart';
 import 'package:net_builder/services/labs/lab_show_output.dart';
 import 'package:net_builder/services/labs/practice_exam.dart';
 import 'package:net_builder/services/labs/study_pack.dart';
+import 'package:net_builder/services/file_dialogs.dart';
 import 'package:net_builder/services/memory_service.dart';
 import 'package:provider/provider.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -19,61 +22,88 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 const _broken = 'assets/labs/starter-trunk-repair.pkt';
 final _start = DateTime.utc(2026, 11, 29, 10);
 
-class _TestPicker extends FilePicker {
+void _useDialogs(FileDialogs dialogs) {
+  FileDialogs.instance = dialogs;
+  addTearDown(() => FileDialogs.instance = const PluginFileDialogs());
+}
+
+class _TestDialogs implements FileDialogs {
   @override
-  Future<FilePickerResult?> pickFiles({
+  Future<PickedFile?> pickFile({
     String? dialogTitle,
-    String? initialDirectory,
     FileType type = FileType.any,
     List<String>? allowedExtensions,
-    Function(FilePickerStatus)? onFileLoading,
-    bool allowCompression = true,
-    int compressionQuality = 30,
-    bool allowMultiple = false,
-    bool withData = false,
-    bool withReadStream = false,
-    bool lockParentWindow = false,
-    bool readSequential = false,
-  }) async => FilePickerResult([
-    PlatformFile(
-      name: 'starter-trunk-repair.pkt',
-      path: _broken,
-      size: File(_broken).lengthSync(),
-    ),
-  ]);
+  }) async => PickedFile.memory(
+    name: 'starter-trunk-repair.pkt',
+    path: _broken,
+    length: File(_broken).lengthSync(),
+  );
+
+  @override
+  Future<List<PickedFile>> pickFiles({
+    String? dialogTitle,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+  }) async {
+    final picked = await pickFile(dialogTitle: dialogTitle, type: type);
+    return picked == null ? const [] : [picked];
+  }
+
+  @override
+  Future<Uri?> saveFile({
+    required String fileName,
+    required Uint8List bytes,
+    String? dialogTitle,
+    String? mimeType,
+  }) => throw UnimplementedError('pick-only fake');
+
+  @override
+  Future<String?> pickDirectoryPath({String? dialogTitle}) =>
+      throw UnimplementedError('pick-only fake');
 }
 
 /// Returns one queued pick per call, so a replacement can be tested after an
 /// accepted submission.
-class _QueuePicker extends FilePicker {
+class _QueueDialogs implements FileDialogs {
   final List<({String path, String name})> files;
-  _QueuePicker(this.files);
+  _QueueDialogs(this.files);
 
   @override
-  Future<FilePickerResult?> pickFiles({
+  Future<PickedFile?> pickFile({
     String? dialogTitle,
-    String? initialDirectory,
     FileType type = FileType.any,
     List<String>? allowedExtensions,
-    Function(FilePickerStatus)? onFileLoading,
-    bool allowCompression = true,
-    int compressionQuality = 30,
-    bool allowMultiple = false,
-    bool withData = false,
-    bool withReadStream = false,
-    bool lockParentWindow = false,
-    bool readSequential = false,
   }) async {
     if (files.isEmpty) return null;
     final next = files.removeAt(0);
-    return FilePickerResult([
-      PlatformFile(
-        name: next.name,
-        path: next.path,
-        size: File(next.path).lengthSync(),
-      ),
-    ]);
+    return PickedFile.memory(
+      name: next.name,
+      path: next.path,
+      length: File(next.path).lengthSync(),
+    );
   }
+
+  @override
+  Future<List<PickedFile>> pickFiles({
+    String? dialogTitle,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+  }) async {
+    final picked = await pickFile(dialogTitle: dialogTitle, type: type);
+    return picked == null ? const [] : [picked];
+  }
+
+  @override
+  Future<Uri?> saveFile({
+    required String fileName,
+    required Uint8List bytes,
+    String? dialogTitle,
+    String? mimeType,
+  }) => throw UnimplementedError('pick-only fake');
+
+  @override
+  Future<String?> pickDirectoryPath({String? dialogTitle}) =>
+      throw UnimplementedError('pick-only fake');
 }
 
 Future<void> _pumpExam(WidgetTester tester, MemoryService memory) async {
@@ -503,10 +533,12 @@ void main() {
       addTearDown(() => dir.deleteSync(recursive: true));
       final notes = File('${dir.path}/notes.txt')
         ..writeAsStringSync('not a packet tracer save');
-      FilePicker.platform = _QueuePicker([
-        (path: _broken, name: 'starter-trunk-repair.pkt'),
-        (path: notes.path, name: 'notes.txt'),
-      ]);
+      _useDialogs(
+        _QueueDialogs([
+          (path: _broken, name: 'starter-trunk-repair.pkt'),
+          (path: notes.path, name: 'notes.txt'),
+        ]),
+      );
       final lab = PracticeExam.labs.last;
       final attempt = PracticeExamAttempt.start(DateTime.now());
       await tester.runAsync(() => store.save(attempt));
@@ -557,7 +589,7 @@ void main() {
   testWidgets(
     'an exam file is gradeable but the screen hides the score until finish',
     (tester) async {
-      FilePicker.platform = _TestPicker();
+      _useDialogs(_TestDialogs());
       final attempt = PracticeExamAttempt.start(DateTime.now());
       await tester.runAsync(() => store.save(attempt));
       String? review;

@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:file_picker/file_picker.dart';
+
+import '../services/file_dialogs.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -112,11 +114,10 @@ class _LabChallengeScreenState extends State<LabChallengeScreen> {
 
   Future<void> _pickAndGrade() async {
     if (_busy) return;
-    FilePickerResult? picked;
+    PickedFile? picked;
     try {
-      picked = await FilePicker.platform.pickFiles(
+      picked = await FileDialogs.instance.pickFile(
         type: FileType.any,
-        allowMultiple: false,
         dialogTitle: _t(
           'Choose the saved Packet Tracer file',
           'اختر ملف Packet Tracer المحفوظ',
@@ -132,8 +133,8 @@ class _LabChallengeScreenState extends State<LabChallengeScreen> {
       );
       return;
     }
-    if (picked == null || picked.files.isEmpty) return;
-    final file = picked.files.single;
+    if (picked == null) return;
+    final file = picked;
     final path = file.path;
     if (path == null || path.trim().isEmpty) {
       setState(

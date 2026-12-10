@@ -11,11 +11,14 @@ import 'package:net_builder/models/network_intent.dart';
 import 'package:net_builder/models/request_interpretation.dart';
 import 'package:net_builder/screens/chat_screen.dart';
 import 'package:net_builder/services/ai_provider.dart';
+import 'package:net_builder/services/layout_intent.dart';
+import 'package:net_builder/services/layout_preference_service.dart';
 import 'package:net_builder/services/memory_service.dart';
 import 'package:net_builder/services/provider_chat_service.dart';
 import 'package:net_builder/services/session_state.dart';
 import 'package:net_builder/services/settings_service.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 class _PersistenceSettings extends SettingsService {
@@ -77,6 +80,20 @@ void main() {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
   });
+
+  // The saved drawing is a user preference, so every test here starts from a
+  // known store: a style left behind by one test would decide another test's
+  // drawing.
+  setUp(() async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    await LayoutPreferenceService.rememberStyle('');
+  });
+
+  List<String> drawingStyles(NetworkIntent plan) => <String>[
+    for (final note in plan.notes)
+      if (LayoutRequest.styleFromNote(note).isNotEmpty)
+        LayoutRequest.styleFromNote(note),
+  ];
 
   /// main() is what installs the providers, and a widget test does not call
   /// it - so the providers are installed here, with the store the test owns.
@@ -201,13 +218,51 @@ void main() {
     return out;
   }
 
-  Future<void> send(WidgetTester tester, String text) async {
+  /// The stream's `onDone` saves the transcript, the profile and then renames
+  /// the conversation, and none of that is awaited by the send gesture. A
+  /// test that ends while `renameConversation` is still queued leaves
+  /// sqflite's 10-second lock-watchdog timer pending, and the binding fails
+  /// the test for it. The rename is the last write of the turn and the only
+  /// one with an observable result here, so waiting for the title means the
+  /// turn's persistence has finished rather than racing the test teardown.
+  Future<void> waitForAutoTitle(
+    WidgetTester tester,
+    MemoryService memory,
+  ) async {
+    for (var i = 0; i < 400; i++) {
+      String? title;
+      await tester.runAsync(() async {
+        title = (await memory.conversationMeta(
+          'default',
+        ))?['title']?.toString();
+      });
+      if ((title ?? '').trim().isNotEmpty) {
+        // One more real turn for the refresh that follows the rename.
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        return;
+      }
+      await tester.pump(const Duration(milliseconds: 25));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+    }
+  }
+
+  Future<void> send(
+    WidgetTester tester,
+    String text,
+    MemoryService memory,
+  ) async {
     final composer = find.byWidgetPredicate(
       (w) => w is TextField && w.decoration?.labelText == 'Message',
     );
     await tester.enterText(composer, text);
     await tester.testTextInput.receiveAction(TextInputAction.send);
     await settle(tester);
+    await waitForAutoTitle(tester, memory);
   }
 
   testWidgets('the offline answer shows and records the same plan', (
@@ -224,7 +279,7 @@ void main() {
     await tester.pumpWidget(app(memory));
     await settle(tester);
 
-    await send(tester, '2 routers and 4 switches');
+    await send(tester, '2 routers and 4 switches', memory);
 
     // The reply names the routing it planned: the taught rule applied to
     // the plan the user is looking at.
@@ -280,7 +335,7 @@ void main() {
     await tester.pumpWidget(app(memory));
     await settle(tester);
 
-    await send(tester, '2 routers and 4 switches');
+    await send(tester, '2 routers and 4 switches', memory);
 
     final recorded = await recordedPlan(tester, memory);
     expect(recorded, isNotNull);
@@ -305,14 +360,14 @@ void main() {
     await tester.pumpWidget(chatApp(memory, providerEnabled: false));
     await settle(tester);
 
-    await send(tester, '2 routers and 4 switches');
+    await send(tester, '2 routers and 4 switches', memory);
     final beforeAnswer = await recordedState(tester, memory);
     expect(beforeAnswer, isNotNull);
     expect(beforeAnswer!.pendingQuestionIds, contains('routing'));
     expect(beforeAnswer.pendingQuestionIds, contains('scale'));
     final originalPlan = await recordedPlan(tester, memory);
     expect(originalPlan, isNotNull);
-    await send(tester, 'OSPF');
+    await send(tester, 'OSPF', memory);
     final afterAnswer = await recordedState(tester, memory);
     expect(afterAnswer, isNotNull);
     expect(afterAnswer!.pendingQuestionIds, contains('scale'));
@@ -365,6 +420,104 @@ void main() {
     );
   });
 
+  testWidgets('the saved drawing style reaches a new chat', (tester) async {
+    tester.view.physicalSize = const Size(1500, 950);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final memory = await freshMemory(tester);
+    await tester.runAsync(
+      () => LayoutPreferenceService.rememberStyle('campus'),
+    );
+    await tester.pumpWidget(app(memory));
+    await settle(tester);
+
+    // The real send gesture, the real parser, the real store.
+    await send(tester, '2 routers and 4 switches', memory);
+
+    final recorded = await recordedPlan(tester, memory);
+    expect(recorded, isNotNull, reason: 'a planned turn leaves a plan behind');
+    expect(
+      drawingStyles(recorded!),
+      <String>['campus'],
+      reason: 'the saved style must be on the plan the chat committed',
+    );
+    final outcome = await recordedOutcome(tester, memory);
+    expect(
+      outcome?.candidatePlan?.revision,
+      recorded.revision,
+      reason: 'the committed plan and the outcome describe the same drawing',
+    );
+  });
+
+  testWidgets('a follow-up edit keeps exactly one drawing note', (
+    tester,
+  ) async {
+    final memory = await freshMemory(tester);
+    await tester.runAsync(
+      () => LayoutPreferenceService.rememberStyle('campus'),
+    );
+    await tester.pumpWidget(app(memory));
+    await settle(tester);
+
+    await send(tester, '2 routers and 4 switches', memory);
+    await send(tester, 'change routing to ospf', memory);
+
+    final recorded = await recordedPlan(tester, memory);
+    expect(recorded, isNotNull);
+    expect(recorded!.routing, 'ospf', reason: 'the edit committed');
+    expect(
+      drawingStyles(recorded),
+      <String>['campus'],
+      reason: 'the default is stamped once, not once per turn',
+    );
+  });
+
+  testWidgets('a second, separate chat also gets the saved style', (
+    tester,
+  ) async {
+    await tester.runAsync(
+      () => LayoutPreferenceService.rememberStyle('campus'),
+    );
+
+    final first = await freshMemory(tester);
+    await tester.pumpWidget(app(first));
+    await settle(tester);
+    await send(tester, '2 routers and 4 switches', first);
+    expect(drawingStyles((await recordedPlan(tester, first))!), <String>[
+      'campus',
+    ]);
+
+    // A new conversation with its own store: the "next time" case.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    final second = await freshMemory(tester);
+    await tester.pumpWidget(app(second));
+    await settle(tester);
+    await send(tester, '3 switches and 6 pcs', second);
+
+    final recorded = await recordedPlan(tester, second);
+    expect(recorded, isNotNull);
+    expect(drawingStyles(recorded!), <String>['campus']);
+  });
+
+  testWidgets('a cleared style is not applied to a new chat', (tester) async {
+    await tester.runAsync(() => LayoutPreferenceService.rememberStyle(''));
+    final memory = await freshMemory(tester);
+    await tester.pumpWidget(app(memory));
+    await settle(tester);
+
+    await send(tester, '2 routers and 4 switches', memory);
+
+    final recorded = await recordedPlan(tester, memory);
+    expect(recorded, isNotNull);
+    expect(
+      drawingStyles(recorded!),
+      isEmpty,
+      reason: 'the control: with no saved style the plan states no drawing',
+    );
+  });
+
   testWidgets(
     'T08 offline, provider, and fallback snapshots persist and reopen identically',
     (tester) async {
@@ -387,7 +540,7 @@ void main() {
           ),
         );
         await settle(tester);
-        await send(tester, '2 routers and 4 switches');
+        await send(tester, '2 routers and 4 switches', memory);
 
         if (mode == 'offline') {
           expect(provider, isNull);
@@ -442,4 +595,44 @@ void main() {
       expect(snapshots.toSet(), hasLength(1));
     },
   );
+
+  testWidgets('a misspelled Arabic greeting does not create a plan', (
+    tester,
+  ) async {
+    final memory = await freshMemory(tester);
+    await tester.pumpWidget(chatApp(memory, providerEnabled: false));
+    await settle(tester);
+
+    await send(tester, 'مرجبا', memory);
+
+    final recorded = await recordedPlan(tester, memory);
+    expect(recorded, isNull);
+    expect(find.textContaining('1 router'), findsNothing);
+  });
+
+  testWidgets('short noise never creates a plan', (tester) async {
+    final memory = await freshMemory(tester);
+    await tester.pumpWidget(chatApp(memory, providerEnabled: false));
+    await settle(tester);
+
+    for (final message in [
+      'مرجبا',
+      'مرحبااا',
+      'asdf qwer',
+      'خربطة',
+      'مرحبا يا شباب',
+      'helo',
+      'and',
+    ]) {
+      await send(tester, message, memory);
+      final recorded = await recordedPlan(tester, memory);
+      expect(recorded, isNull, reason: message);
+      // The answer is in the language of the message. Check it while it is
+      // the newest bubble: older ones can be unbuilt in the lazy list.
+      if (message == 'خربطة') {
+        expect(find.textContaining('لم أفهم'), findsOneWidget);
+      }
+    }
+    expect(find.textContaining('did not understand'), findsWidgets);
+  });
 }

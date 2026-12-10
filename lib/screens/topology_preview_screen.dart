@@ -1,12 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 
 import '../models/network_intent.dart';
+import '../services/engineering_doc_export_service.dart';
+import '../services/topology_reasoner.dart';
 import '../services/human_language.dart';
 import '../services/network_block_service.dart';
+import '../services/layout_preference_service.dart';
 import '../services/topology_edit_service.dart';
 import '../services/packet_tracer/catalog.dart';
 import '../services/packet_tracer/hardware_check.dart';
+import '../widgets/engineering_docs_dialog.dart';
 import '../widgets/packet_tracer_catalog.dart';
 import '../widgets/packet_tracer_connection_editor.dart';
 import '../theme/app_kit.dart';
@@ -26,17 +32,25 @@ class TopologyPreviewScreen extends StatefulWidget {
   final NetworkIntent intent;
   final ValueChanged<Map<String, Offset?>>? onLayoutChanged;
   final Future<void> Function(NetworkIntent intent)? onIntentSaved;
+  final ReachabilityVerdict? initialTrace;
 
   const TopologyPreviewScreen({
     super.key,
     required this.intent,
     this.onLayoutChanged,
     this.onIntentSaved,
+    this.initialTrace,
   });
 
   @override
   State<TopologyPreviewScreen> createState() => _TopologyPreviewScreenState();
 }
+
+/// What the topology editor is doing right now.
+///
+/// One value instead of independent booleans: "connecting AND removing" was
+/// representable before, and only convention kept it from happening.
+enum _PreviewMode { view, edit, connect, remove, group }
 
 class _TopologyEditSnapshot {
   final NetworkIntent intent;
@@ -47,28 +61,111 @@ class _TopologyEditSnapshot {
 class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   late NetworkIntent _intent;
   Map<String, Offset?>? _layout;
-  bool _editing = false;
-  bool _connecting = false;
-  bool _removing = false;
+  _PreviewMode _mode = _PreviewMode.view;
+  bool get _editing => _mode != _PreviewMode.view;
+  bool get _connecting => _mode == _PreviewMode.connect;
+  bool get _removing => _mode == _PreviewMode.remove;
+  bool get _selectingGroup => _mode == _PreviewMode.group;
   bool _dirty = false;
   bool _saving = false;
   String? _connectFrom;
   final List<_TopologyEditSnapshot> _undo = [];
   final List<_TopologyEditSnapshot> _redo = [];
   final Set<String> _selectedGroup = {};
-  bool _selectingGroup = false;
+  int _traceIndex = 0;
+  Timer? _traceTimer;
+  ReachabilityVerdict? _activeTrace;
+  bool _simOpen = false;
+  String? _traceFrom;
+  String? _traceTo;
+  bool _snapToGrid = false;
+  bool _showLabels = true;
+  bool _showGrid = true;
 
   @override
   void initState() {
     super.initState();
     _intent = widget.intent;
+    _activeTrace = widget.initialTrace;
+    _simOpen = widget.initialTrace != null;
+    _traceIndex = 0;
+    _restoreRememberedLayout();
+  }
+
+  /// A plan with no drawing of its own inherits the arrangement saved for this
+  /// project the last time the user tidied it. Explicit plan positions win.
+  Future<void> _restoreRememberedLayout() async {
+    if (_intent.layout.isNotEmpty) return;
+    try {
+      final merged = await LayoutPreferenceService.mergeFor(_intent);
+      if (!mounted || merged.isEmpty) return;
+      setState(() => _layout = merged);
+    } catch (_) {
+      // A preferences failure must never stop the editor from opening.
+    }
+  }
+
+  @override
+  void dispose() {
+    _traceTimer?.cancel();
+    super.dispose();
+  }
+
+  void _toggleTracePlayback(int count) {
+    if (_traceTimer != null) {
+      _traceTimer?.cancel();
+      setState(() => _traceTimer = null);
+      return;
+    }
+    if (count < 2) return;
+    if (_traceIndex >= count - 1) setState(() => _traceIndex = 0);
+    _traceTimer = Timer.periodic(const Duration(milliseconds: 900), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      if (_traceIndex + 1 < count) {
+        setState(() => _traceIndex++);
+      } else {
+        t.cancel();
+        setState(() => _traceTimer = null);
+      }
+    });
+    setState(() {});
   }
 
   void _change(NetworkIntent next) {
     _recordUndo();
+    final from = _traceFrom;
+    final to = _traceTo;
+    final stillThere =
+        from != null &&
+        to != null &&
+        next.nodes.any((n) => n.name == from) &&
+        next.nodes.any((n) => n.name == to);
+    if (!stillThere) {
+      // An edit removed an endpoint of the simulated path: drop the trace
+      // instead of drawing hops for devices that no longer exist.
+      _traceTimer?.cancel();
+      _activeTrace = null;
+      _traceFrom = null;
+      _traceTo = null;
+      _traceIndex = 0;
+    }
     setState(() {
       _intent = next;
       _dirty = true;
+      if (stillThere) {
+        _traceTimer?.cancel();
+        _traceTimer = null;
+        _activeTrace = TopologyReasoner.explain(
+          plan: next,
+          from: from,
+          to: to,
+          target: 'can $from ping $to',
+        );
+        _traceIndex = 0;
+      }
     });
   }
 
@@ -111,12 +208,23 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
         ? null
         : Map<String, Offset?>.of(snapshot.layout!);
     _dirty = true;
-    _connecting = false;
-    _removing = false;
-    _selectingGroup = false;
+    _mode = _PreviewMode.edit;
     _selectedGroup.clear();
     _connectFrom = null;
   });
+
+  /// Several VLANs are defined, but nothing in the plan routes between them:
+  /// no router-on-a-stick subinterface and no inter-VLAN routing flag. Each
+  /// switch's clients then share one broadcast domain, which is the gap the
+  /// 2026-12-07 export exposed only after the build.
+  bool get _vlanPlanUnrouted =>
+      _intent.vlans.length > 1 &&
+      !_intent.security.interVlanRouting &&
+      !_intent.addressing.any(
+        (address) =>
+            address.iface.contains('.') ||
+            address.iface.toLowerCase().startsWith('vlan'),
+      );
 
   NetworkIntent get _intentWithCurrentLayout => _intent.copyWith(
     layout: _layout == null
@@ -131,7 +239,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   }
 
   void _finishGroupSelection() => setState(() {
-    _selectingGroup = false;
+    _mode = _PreviewMode.edit;
     _selectedGroup.clear();
   });
 
@@ -412,6 +520,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     try {
       await widget.onIntentSaved?.call(next);
       widget.onLayoutChanged?.call(next.layout);
+      await LayoutPreferenceService.remember(next.projectName, next.layout);
       if (!mounted) return;
       Navigator.of(context).pop();
     } catch (e) {
@@ -742,7 +851,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       final from = _connectFrom!;
       setState(() {
         _connectFrom = null;
-        _connecting = false;
+        _mode = _PreviewMode.edit;
       });
       if (from != name) _connectDevices(from, name);
       return;
@@ -767,12 +876,22 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   };
 
   Future<void> _removeDevice(String name) async {
+    await _removeDevices({name});
+    if (mounted) setState(() => _mode = _PreviewMode.edit);
+  }
+
+  Future<void> _removeDevices(Set<String> names) async {
+    if (names.isEmpty) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text('Remove $name?'),
+        title: Text(
+          names.length == 1
+              ? 'Remove ${names.single}?'
+              : 'Remove ${names.length} devices?',
+        ),
         content: const Text(
-          'Its cables, addresses, and saved position will also be removed.',
+          'Their cables, addresses, and saved positions will also be removed.',
         ),
         actions: [
           TextButton(
@@ -787,22 +906,176 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       ),
     );
     if (ok != true || !mounted) return;
-    setState(() => _removing = false);
     final layout = Map<String, Offset?>.from(_intentWithCurrentLayout.layout)
-      ..remove(name);
+      ..removeWhere((key, _) => names.contains(key));
     final securityJson = _intent.security.toJson();
     for (final field in ['aaaServer', 'aaaRouter', 'vpnPeerA', 'vpnPeerB']) {
-      if (securityJson[field] == name) securityJson.remove(field);
+      if (names.contains(securityJson[field])) securityJson.remove(field);
     }
     final next = _intentWithCurrentLayout.copyWith(
-      nodes: _intent.nodes.where((n) => n.name != name).toList(),
-      links: _intent.links.where((l) => l.a != name && l.b != name).toList(),
-      addressing: _intent.addressing.where((a) => a.node != name).toList(),
+      nodes: _intent.nodes.where((n) => !names.contains(n.name)).toList(),
+      links: _intent.links
+          .where((l) => !names.contains(l.a) && !names.contains(l.b))
+          .toList(),
+      addressing: _intent.addressing
+          .where((a) => !names.contains(a.node))
+          .toList(),
       layout: layout,
       security: SecurityIntent.fromJson(securityJson),
     );
     _change(next);
     _layout = layout;
+    setState(() => _selectedGroup.removeAll(names));
+  }
+
+  void _selectAllDevices() {
+    if (!_editing) return;
+    setState(() {
+      _mode = _PreviewMode.group;
+      _selectedGroup
+        ..clear()
+        ..addAll(_intent.nodes.map((n) => n.name));
+      _connectFrom = null;
+    });
+  }
+
+  void _escapeMode() {
+    if (!_editing) return;
+    setState(() {
+      _mode = _PreviewMode.edit;
+      _selectedGroup.clear();
+      _connectFrom = null;
+    });
+  }
+
+  Future<void> _deleteSelection() async {
+    if (!_editing || _selectedGroup.isEmpty) return;
+    await _removeDevices(Set<String>.of(_selectedGroup));
+  }
+
+  /// Tap on empty workspace: a cable near the tap opens its own sheet, so a
+  /// wrong cable can be inspected and removed without hunting through a list.
+  Future<void> _tapWorkspace(NetLink? link, Offset position) async {
+    if (link == null || !mounted) return;
+    final cable = PacketTracerCatalog.instance.cable(link.cable);
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.cable),
+              title: Text('${link.a} ${link.aIf} → ${link.b} ${link.bIf}'),
+              subtitle: Text(
+                cable?.label ?? 'Cable: ${link.cable ?? 'unknown'}',
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('Edit ports or cable type'),
+              onTap: () => Navigator.pop(sheetContext, 'edit'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.link_off),
+              title: const Text('Remove this connection'),
+              onTap: () => Navigator.pop(sheetContext, 'remove'),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'edit') {
+      await _connectDevices(link.a, link.b, existing: link);
+    } else if (action == 'remove') {
+      _change(
+        _intent.copyWith(
+          links: _intent.links.where((l) => !identical(l, link)).toList(),
+        ),
+      );
+    }
+  }
+
+  Future<void> _showNodeMenu(String name, Offset globalPosition) async {
+    final overlay = Overlay.of(context).context.findRenderObject();
+    if (overlay is! RenderBox) return;
+    final action = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        globalPosition & const Size(1, 1),
+        Offset.zero & overlay.size,
+      ),
+      items: const [
+        PopupMenuItem(
+          value: 'edit',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.edit_outlined),
+            title: Text('Edit device'),
+          ),
+        ),
+        PopupMenuItem(
+          value: 'connect',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.cable_outlined),
+            title: Text('Connect from here'),
+          ),
+        ),
+        PopupMenuItem(
+          value: 'trace',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.route_outlined),
+            title: Text('Start a path here'),
+          ),
+        ),
+        PopupMenuDivider(),
+        PopupMenuItem(
+          value: 'remove',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.delete_outline),
+            title: Text('Remove device'),
+          ),
+        ),
+      ],
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'edit':
+        await _editDevice(name);
+      case 'connect':
+        setState(() {
+          _mode = _PreviewMode.connect;
+          _selectedGroup.clear();
+          _connectFrom = name;
+        });
+      case 'trace':
+        setState(() {
+          _simOpen = true;
+          _traceFrom = name;
+        });
+      case 'remove':
+        await _removeDevice(name);
+    }
+  }
+
+  Future<void> _openDeviceList() async {
+    final chosen = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => _DeviceListSheet(intent: _intent),
+    );
+    if (chosen != null && mounted) await _editDevice(chosen);
   }
 
   @override
@@ -818,6 +1091,15 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
           control: true,
           shift: true,
         ): _redoEdit,
+        const SingleActivator(LogicalKeyboardKey.delete): () =>
+            unawaited(_deleteSelection()),
+        const SingleActivator(LogicalKeyboardKey.backspace): () =>
+            unawaited(_deleteSelection()),
+        const SingleActivator(LogicalKeyboardKey.keyA, control: true):
+            _selectAllDevices,
+        const SingleActivator(LogicalKeyboardKey.keyD, control: true):
+            _duplicateSelectedGroup,
+        const SingleActivator(LogicalKeyboardKey.escape): _escapeMode,
       },
       child: Focus(
         autofocus: true,
@@ -844,10 +1126,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
               if (_editing)
                 TextButton(
                   onPressed: () => setState(() {
-                    _editing = false;
-                    _connecting = false;
-                    _removing = false;
-                    _selectingGroup = false;
+                    _mode = _PreviewMode.view;
                     _selectedGroup.clear();
                     _connectFrom = null;
                   }),
@@ -855,7 +1134,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                 )
               else
                 TextButton.icon(
-                  onPressed: () => setState(() => _editing = true),
+                  onPressed: () => setState(() => _mode = _PreviewMode.edit),
                   icon: const Icon(Icons.edit_outlined),
                   label: const Text('Edit'),
                 ),
@@ -871,14 +1150,29 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       : const Icon(Icons.save_outlined),
                   label: Text(_saving ? 'Saving' : 'Save'),
                 ),
+              IconButton(
+                tooltip: 'Simulate packet path',
+                onPressed: () => setState(() => _simOpen = !_simOpen),
+                icon: const Icon(Icons.route_outlined),
+              ),
+              IconButton(
+                tooltip: 'Export engineering docs',
+                onPressed: () => showEngineeringDocsDialog(
+                  context,
+                  EngineeringDocExportService.fromPlan(_intent),
+                ),
+                icon: const Icon(Icons.description_outlined),
+              ),
               const SizedBox(width: AppTheme.s8),
             ],
           ),
           body: Column(
             children: [
               AppToolbar(
-                leading: Row(
-                  mainAxisSize: MainAxisSize.min,
+                leading: Wrap(
+                  spacing: AppTheme.s6,
+                  runSpacing: AppTheme.s4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     AppTag(
                       label: '${_intent.nodes.length} devices',
@@ -890,12 +1184,24 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       tone: AppTone.info,
                       icon: Icons.cable_outlined,
                     ),
-                    const SizedBox(width: AppTheme.s8),
-                    Flexible(
+                    if (_intent.routing.trim().isNotEmpty)
+                      AppTag(
+                        label: _intent.routing.toUpperCase(),
+                        tone: AppTone.info,
+                        icon: Icons.alt_route_outlined,
+                      ),
+                    if (_intent.vlans.isNotEmpty)
+                      AppTag(
+                        label: '${_intent.vlans.length} VLANs',
+                        tone: AppTone.accent,
+                        icon: Icons.lan_outlined,
+                      ),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 280),
                       child: Text(
                         _editing
                             ? (_selectingGroup
-                                  ? 'Tap devices to select; drag one to move the group'
+                                  ? 'Tap or lasso devices; align tools tidy the group'
                                   : _removing
                                   ? 'Select a device to remove'
                                   : _connecting
@@ -904,7 +1210,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                                         : 'Select the second device')
                                   : 'Select a device to edit')
                             : 'Pinch to zoom, drag canvas, tap for details',
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
@@ -912,6 +1218,35 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   ],
                 ),
               ),
+              if (_vlanPlanUnrouted)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppTheme.s12,
+                    vertical: 4,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.info_outline,
+                        size: 18,
+                        color: Theme.of(context).colorScheme.tertiary,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'VLANs ${_intent.vlans.join(', ')} are defined, but '
+                          'this plan has no inter-VLAN routing: each switch '
+                          'keeps its clients in one broadcast domain. Add '
+                          'router-on-a-stick if the VLANs must talk to each '
+                          'other.',
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               if (_editing)
                 Padding(
                   padding: const EdgeInsets.symmetric(
@@ -958,8 +1293,9 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                             ),
                             OutlinedButton.icon(
                               onPressed: () => setState(() {
-                                _connecting = !_connecting;
-                                _removing = false;
+                                _mode = _connecting
+                                    ? _PreviewMode.edit
+                                    : _PreviewMode.connect;
                                 _connectFrom = null;
                               }),
                               icon: const Icon(Icons.cable_outlined),
@@ -977,18 +1313,20 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                                   case 'catalog':
                                     PacketTracerCatalogSheet.show(context);
                                     break;
+                                  case 'devices':
+                                    _openDeviceList();
+                                    break;
                                   case 'select':
                                     setState(() {
-                                      _selectingGroup = true;
+                                      _mode = _PreviewMode.group;
                                       _selectedGroup.clear();
-                                      _connecting = false;
-                                      _removing = false;
                                     });
                                     break;
                                   case 'remove':
                                     setState(() {
-                                      _removing = !_removing;
-                                      _connecting = false;
+                                      _mode = _removing
+                                          ? _PreviewMode.edit
+                                          : _PreviewMode.remove;
                                       _connectFrom = null;
                                     });
                                     break;
@@ -998,32 +1336,61 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                                   case 'blocks':
                                     _openReusableBlocks();
                                     break;
+                                  case 'snap':
+                                    setState(() => _snapToGrid = !_snapToGrid);
+                                    break;
+                                  case 'labels':
+                                    setState(() => _showLabels = !_showLabels);
+                                    break;
+                                  case 'grid':
+                                    setState(() => _showGrid = !_showGrid);
+                                    break;
                                 }
                               },
-                              itemBuilder: (context) => const [
-                                PopupMenuItem(
+                              itemBuilder: (context) => [
+                                const PopupMenuItem(
                                   value: 'connections',
                                   child: Text('Manage connections'),
                                 ),
-                                PopupMenuItem(
+                                const PopupMenuItem(
                                   value: 'catalog',
                                   child: Text('Device and cable catalog'),
                                 ),
-                                PopupMenuItem(
+                                const PopupMenuItem(
+                                  value: 'devices',
+                                  child: Text('Device list'),
+                                ),
+                                const PopupMenuItem(
                                   value: 'select',
                                   child: Text('Select a device group'),
                                 ),
-                                PopupMenuItem(
+                                const PopupMenuItem(
                                   value: 'remove',
                                   child: Text('Remove a device'),
                                 ),
-                                PopupMenuItem(
+                                const PopupMenuItem(
                                   value: 'path',
                                   child: Text('Explore a network path'),
                                 ),
-                                PopupMenuItem(
+                                const PopupMenuItem(
                                   value: 'blocks',
                                   child: Text('Reusable network blocks'),
+                                ),
+                                const PopupMenuDivider(),
+                                CheckedPopupMenuItem(
+                                  value: 'snap',
+                                  checked: _snapToGrid,
+                                  child: const Text('Snap to grid'),
+                                ),
+                                CheckedPopupMenuItem(
+                                  value: 'labels',
+                                  checked: _showLabels,
+                                  child: const Text('Device labels'),
+                                ),
+                                CheckedPopupMenuItem(
+                                  value: 'grid',
+                                  checked: _showGrid,
+                                  child: const Text('Dot grid'),
                                 ),
                               ],
                               child: const Padding(
@@ -1071,6 +1438,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                     ],
                   ),
                 ),
+              if (_simOpen) _buildSimulatorBar(context),
               Expanded(
                 child: Padding(
                   padding: const EdgeInsets.all(8),
@@ -1080,7 +1448,25 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                     allowNodeDrag: _editing && !_connecting && !_removing,
                     layout: _layout?.cast<String, Offset?>(),
                     onNodeTap: _editing ? _tapDevice : null,
+                    onNodeSecondaryTap: _showNodeMenu,
+                    onWorkspaceTap: _tapWorkspace,
+                    snapToGrid: _snapToGrid,
+                    marqueeSelection: _selectingGroup,
+                    onMarqueeSelected: (names) =>
+                        setState(() => _selectedGroup.addAll(names)),
+                    showLayoutTools: _selectingGroup,
+                    showLabels: _showLabels,
+                    showGrid: _showGrid,
                     selectedNodes: Set<String>.unmodifiable(_selectedGroup),
+                    traceNodes: _activeTrace?.hopNodes ?? const [],
+                    activeTraceIndex: (_activeTrace?.hopNodes.length ?? 0) >= 2
+                        ? _traceIndex
+                        : null,
+                    traceFailedAtActive:
+                        _activeTrace != null &&
+                        _activeTrace!.reachable == false &&
+                        _activeTrace!.hopNodes.isNotEmpty &&
+                        _traceIndex == _activeTrace!.hopNodes.length - 1,
                     onLayoutChanged: (positions) {
                       _recordUndo();
                       setState(() {
@@ -1093,10 +1479,310 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   ),
                 ),
               ),
+              if (_activeTrace != null && _activeTrace!.hopNodes.length >= 2)
+                _buildTraceBar(context, _activeTrace!),
             ],
           ),
         ),
       ),
     );
   }
+
+  /// The compact packet-path simulator: pick two devices, run the same
+  /// reasoner the chat uses, and walk the resulting ladder on the canvas.
+  Widget _buildSimulatorBar(BuildContext context) {
+    final names = [for (final node in _intent.nodes) node.name];
+    final from = names.contains(_traceFrom) ? _traceFrom : null;
+    final to = names.contains(_traceTo) ? _traceTo : null;
+    final canTrace = from != null && to != null && from != to;
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppTheme.s12,
+        vertical: 4,
+      ),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh,
+        border: Border(bottom: BorderSide(color: scheme.outlineVariant)),
+      ),
+      child: Wrap(
+        spacing: AppTheme.s8,
+        runSpacing: AppTheme.s6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          const Text('Simulate ping:'),
+          DropdownButton<String>(
+            value: from,
+            hint: const Text('Source'),
+            items: [
+              for (final name in names)
+                DropdownMenuItem(value: name, child: Text(name)),
+            ],
+            onChanged: (value) => setState(() => _traceFrom = value),
+          ),
+          const Icon(Icons.arrow_forward, size: 16),
+          DropdownButton<String>(
+            value: to,
+            hint: const Text('Target'),
+            items: [
+              for (final name in names)
+                DropdownMenuItem(value: name, child: Text(name)),
+            ],
+            onChanged: (value) => setState(() => _traceTo = value),
+          ),
+          FilledButton.tonal(
+            onPressed: !canTrace
+                ? null
+                : () {
+                    final verdict = TopologyReasoner.explain(
+                      plan: _intent,
+                      from: from,
+                      to: to,
+                      target: 'can $from ping $to',
+                    );
+                    _traceTimer?.cancel();
+                    setState(() {
+                      _traceTimer = null;
+                      _traceFrom = from;
+                      _traceTo = to;
+                      _activeTrace = verdict;
+                      _traceIndex = 0;
+                    });
+                  },
+            child: const Text('Trace'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _clearTrace() {
+    _traceTimer?.cancel();
+    setState(() {
+      _traceTimer = null;
+      _activeTrace = null;
+      _traceIndex = 0;
+    });
+  }
+
+  Widget _buildTraceBar(BuildContext context, ReachabilityVerdict trace) {
+    final nodes = trace.hopNodes;
+    final currentHop = nodes[_traceIndex.clamp(0, nodes.length - 1)];
+    final isBlockedEnd =
+        trace.reachable == false && _traceIndex == nodes.length - 1;
+    final blockedStep = trace.ladder.where((s) => s.blocked).firstOrNull;
+    final activeStep = trace.ladder.isEmpty
+        ? null
+        : trace.ladder[_traceIndex.clamp(0, trace.ladder.length - 1)];
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        border: Border(
+          top: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              IconButton(
+                tooltip: 'Previous hop',
+                onPressed: _traceIndex <= 0
+                    ? null
+                    : () {
+                        _traceTimer?.cancel();
+                        setState(() {
+                          _traceTimer = null;
+                          _traceIndex--;
+                        });
+                      },
+                icon: const Icon(Icons.chevron_left),
+              ),
+              IconButton(
+                tooltip: _traceTimer != null ? 'Pause trace' : 'Play trace',
+                onPressed: () => _toggleTracePlayback(nodes.length),
+                icon: Icon(
+                  _traceTimer != null ? Icons.pause_circle : Icons.play_circle,
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  'Step ${_traceIndex + 1} of ${nodes.length} · $currentHop',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: isBlockedEnd
+                        ? Theme.of(context).colorScheme.error
+                        : null,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Next hop',
+                onPressed: _traceIndex + 1 >= nodes.length
+                    ? null
+                    : () {
+                        _traceTimer?.cancel();
+                        setState(() {
+                          _traceTimer = null;
+                          _traceIndex++;
+                        });
+                      },
+                icon: const Icon(Icons.chevron_right),
+              ),
+              IconButton(
+                tooltip: 'Clear trace',
+                onPressed: _clearTrace,
+                icon: const Icon(Icons.close),
+              ),
+            ],
+          ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AppTag(
+                label: trace.reachable == true ? 'reachable' : 'blocked',
+                tone: trace.reachable == true
+                    ? AppTone.success
+                    : AppTone.danger,
+              ),
+              const SizedBox(width: AppTheme.s8),
+              Expanded(
+                child: Text(
+                  activeStep == null
+                      ? 'No check applies to this plan.'
+                      : '${activeStep.check}: ${activeStep.detail}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: isBlockedEnd
+                        ? Theme.of(context).colorScheme.error
+                        : null,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (isBlockedEnd && blockedStep != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 12, bottom: 2),
+              child: Text(
+                'Blocked at: ${blockedStep.check}',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
+
+/// The device roster: every device with its cables and addresses, searchable,
+/// and one tap away from its editor. It owns its search controller so the
+/// controller lives exactly as long as the sheet does - disposing it when the
+/// route future completes would race the sheet's closing animation.
+class _DeviceListSheet extends StatefulWidget {
+  final NetworkIntent intent;
+
+  const _DeviceListSheet({required this.intent});
+
+  @override
+  State<_DeviceListSheet> createState() => _DeviceListSheetState();
+}
+
+class _DeviceListSheetState extends State<_DeviceListSheet> {
+  final _search = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final query = _query;
+    final nodes = widget.intent.nodes
+        .where(
+          (n) =>
+              query.isEmpty ||
+              n.name.toLowerCase().contains(query) ||
+              n.type.toLowerCase().contains(query) ||
+              (n.model ?? '').toLowerCase().contains(query),
+        )
+        .toList();
+    return SafeArea(
+      child: SizedBox(
+        height: MediaQuery.sizeOf(context).height * 0.6,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppTheme.s16),
+              child: TextField(
+                controller: _search,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'Find a device',
+                  prefixIcon: Icon(Icons.search),
+                ),
+                onChanged: (value) =>
+                    setState(() => _query = value.trim().toLowerCase()),
+              ),
+            ),
+            Expanded(
+              child: nodes.isEmpty
+                  ? const Center(child: Text('No device matches.'))
+                  : ListView.builder(
+                      itemCount: nodes.length,
+                      itemBuilder: (context, index) {
+                        final node = nodes[index];
+                        final cables = widget.intent.links
+                            .where((l) => l.a == node.name || l.b == node.name)
+                            .length;
+                        final addresses = widget.intent.addressing
+                            .where((a) => a.node == node.name)
+                            .map((a) => a.ipCidr)
+                            .join(', ');
+                        return ListTile(
+                          leading: Icon(
+                            _deviceIcon(node.type),
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                          title: Text(node.name),
+                          subtitle: Text(
+                            '${node.type}'
+                            '${node.model == null ? '' : ' · ${node.model}'}'
+                            ' · $cables cable${cables == 1 ? '' : 's'}'
+                            '${addresses.isEmpty ? '' : ' · $addresses'}',
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => Navigator.pop(context, node.name),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+IconData _deviceIcon(String type) => switch (type.toLowerCase()) {
+  'router' => Icons.router,
+  'switch' => Icons.settings_ethernet,
+  'firewall' => Icons.security,
+  'server' => Icons.dns_outlined,
+  'cloud' => Icons.cloud_outlined,
+  'pc' => Icons.computer,
+  'laptop' => Icons.laptop_mac,
+  'printer' => Icons.print_outlined,
+  'phone' => Icons.phone_iphone,
+  'wireless' || 'accesspoint' => Icons.wifi,
+  _ => Icons.circle_outlined,
+};

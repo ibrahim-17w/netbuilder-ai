@@ -432,7 +432,9 @@ class DesignBriefService {
     DesignBrief.scale => 'Scale',
     DesignBrief.routing => 'Routing',
     DesignBrief.wireless => 'Wireless',
-    DesignBrief.segmentation => 'VLANs',
+    // 'VLANs' here read as "VLANs: VLANs" in the answer that applied a VLAN
+    // choice; the slot is the decision, not the technology.
+    DesignBrief.segmentation => 'Segmentation',
     DesignBrief.security => 'Security',
     DesignBrief.venue => 'Venue',
     _ => id,

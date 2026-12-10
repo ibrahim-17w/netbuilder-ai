@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+
+import '../services/file_dialogs.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -14,9 +16,12 @@ import '../services/autopilot_service.dart';
 import '../services/concept_knowledge.dart';
 import '../services/coverage_report.dart';
 import '../services/engine_status.dart';
+import '../services/encrypted_backup_service.dart';
 import '../services/human_language.dart';
+import '../services/knowledge_pack_service.dart';
 import '../services/memory_service.dart';
 import '../services/misparse_ledger.dart';
+import '../services/networking_lookup_service.dart';
 import '../services/settings_service.dart';
 import '../theme/app_kit.dart';
 import '../theme/app_palette.dart';
@@ -111,6 +116,8 @@ class _MemoryScreenState extends State<MemoryScreen> {
   String? _correctionsNote;
   bool _learnLoading = false;
   bool _learningRefreshing = false;
+  bool _queueBusy = false;
+  bool _packBusy = false;
   String? _learnError;
   int _autoSaved = 0;
   Timer? _learningTimer;
@@ -743,14 +750,14 @@ class _MemoryScreenState extends State<MemoryScreen> {
     setState(() => _backupBusy = true);
     try {
       final contents = await context.read<MemoryService>().exportJson();
-      final path = await FilePicker.platform.saveFile(
+      final uri = await FileDialogs.instance.saveFile(
         dialogTitle: 'Save NetBuilder memory backup',
         fileName: 'netbuilder_memory_backup.json',
-        type: FileType.custom,
-        allowedExtensions: const ['json'],
+        bytes: Uint8List.fromList(utf8.encode(contents)),
+        mimeType: 'application/json',
       );
+      final path = fileDialogPath(uri);
       if (path == null) return;
-      await File(path).writeAsString(contents, flush: true);
       if (!mounted) return;
       ScaffoldMessenger.of(
         context,
@@ -765,29 +772,160 @@ class _MemoryScreenState extends State<MemoryScreen> {
     }
   }
 
+  /// The same backup, encrypted under a password the user chooses here.
+  /// For a backup that will leave the device - a cloud drive, a chat, a USB
+  /// stick - where plain JSON would hand chats and saved configs to whoever
+  /// finds the file. There is no way back without the password.
+  Future<void> _exportEncryptedMemoryBackup() async {
+    if (_backupBusy) return;
+    final password = await _promptBackupPassword(forExport: true);
+    if (password == null || !mounted) return;
+    setState(() => _backupBusy = true);
+    try {
+      final contents = await context.read<MemoryService>().exportJson();
+      final envelope = await EncryptedBackupService.encrypt(contents, password);
+      final uri = await FileDialogs.instance.saveFile(
+        dialogTitle: 'Save encrypted NetBuilder memory backup',
+        fileName: 'netbuilder_memory_backup.enc.json',
+        bytes: Uint8List.fromList(utf8.encode(envelope)),
+        mimeType: 'application/json',
+      );
+      final path = fileDialogPath(uri);
+      if (path == null || !mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Encrypted backup saved to $path. Keep the password somewhere '
+            'safe - it cannot be recovered.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Encrypted export failed: $e')));
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
+    }
+  }
+
+  /// Ask for a backup password. [forExport] asks twice (type it, confirm
+  /// it) and enforces the minimum length; restore asks once.
+  Future<String?> _promptBackupPassword({bool forExport = false}) async {
+    final first = TextEditingController();
+    final second = TextEditingController();
+    try {
+      return await showDialog<String>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (dialogContext, refreshDialog) {
+            final entered = first.text;
+            final tooShort =
+                forExport &&
+                entered.length < EncryptedBackupService.minPasswordLength;
+            final mismatch = forExport && second.text != entered;
+            return AlertDialog(
+              title: Text(
+                forExport
+                    ? 'Password for the encrypted backup'
+                    : 'Password for this encrypted backup',
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextField(
+                    controller: first,
+                    obscureText: true,
+                    autofocus: true,
+                    decoration: InputDecoration(
+                      labelText: forExport ? 'Password' : 'Backup password',
+                    ),
+                    onChanged: (_) => refreshDialog(() {}),
+                  ),
+                  if (forExport) ...[
+                    const SizedBox(height: AppTheme.s10),
+                    TextField(
+                      controller: second,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Type it again',
+                      ),
+                      onChanged: (_) => refreshDialog(() {}),
+                    ),
+                  ],
+                  const SizedBox(height: AppTheme.s10),
+                  Text(
+                    forExport
+                        ? 'At least ${EncryptedBackupService.minPasswordLength} '
+                              'characters. Anyone with this file and the '
+                              'password can read the whole backup; without '
+                              'the password, nobody can - including you.'
+                        : 'This backup was encrypted. Nothing is restored '
+                              'until the password checks out.',
+                    style: Theme.of(dialogContext).textTheme.bodySmall,
+                  ),
+                  if (tooShort)
+                    Text(
+                      'Too short - ${EncryptedBackupService.minPasswordLength} '
+                      'characters minimum.',
+                      style: TextStyle(
+                        color: Theme.of(dialogContext).colorScheme.error,
+                      ),
+                    ),
+                  if (!tooShort && mismatch)
+                    Text(
+                      'The two entries do not match.',
+                      style: TextStyle(
+                        color: Theme.of(dialogContext).colorScheme.error,
+                      ),
+                    ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: (tooShort || mismatch || entered.isEmpty)
+                      ? null
+                      : () => Navigator.pop(dialogContext, entered),
+                  child: Text(forExport ? 'Encrypt and save' : 'Unlock'),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+    } finally {
+      first.dispose();
+      second.dispose();
+    }
+  }
+
   Future<void> _restoreMemoryBackup() async {
     if (_backupBusy) return;
     final memory = context.read<MemoryService>();
     final messenger = ScaffoldMessenger.maybeOf(context);
-    final selection = await FilePicker.platform.pickFiles(
+    final file = await FileDialogs.instance.pickFile(
       dialogTitle: 'Choose a NetBuilder memory backup',
       type: FileType.custom,
       allowedExtensions: const ['json'],
-      withData: true,
     );
-    if (selection == null || selection.files.isEmpty || !mounted) return;
-    final file = selection.files.single;
+    if (file == null || !mounted) return;
     try {
-      if (file.size > 50 * 1024 * 1024) {
+      if ((await file.length()) case final size? when size > 50 * 1024 * 1024) {
         throw const FormatException('This backup is larger than 50 MB.');
       }
-      final bytes =
-          file.bytes ??
-          (file.path == null ? null : await File(file.path!).readAsBytes());
-      if (bytes == null) {
-        throw const FormatException('The selected file could not be read.');
+      final bytes = await file.readBytes();
+      var contents = utf8.decode(bytes);
+      if (EncryptedBackupService.isEncrypted(contents)) {
+        final password = await _promptBackupPassword();
+        if (password == null || !mounted) return;
+        contents = await EncryptedBackupService.decrypt(contents, password);
       }
-      final contents = utf8.decode(bytes);
       final preview = jsonDecode(contents);
       if (preview is! Map) {
         throw const FormatException('This is not a NetBuilder backup.');
@@ -1448,6 +1586,21 @@ class _MemoryScreenState extends State<MemoryScreen> {
           'took you to fix it. Teach replays your fix on the next parse; '
           'dismiss keeps it out of the parser for good.',
       children: [
+        if (_misparse.isNotEmpty)
+          Builder(
+            builder: (_) {
+              final stats = MisparseLedger.stats(_misparse);
+              final repeats = stats.recurrencesAfterProposal;
+              return Text(
+                '${stats.sightings} correction${stats.sightings == 1 ? '' : 's'} '
+                'across ${stats.entries} wording${stats.entries == 1 ? '' : 's'}'
+                '${repeats == 0 ? '' : ' · $repeats repeat${repeats == 1 ? '' : 's'} after a lesson'}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: repeats == 0 ? scheme.onSurfaceVariant : scheme.error,
+                ),
+              );
+            },
+          ),
         if (proposed.isEmpty)
           Text(
             'No corrections yet. When the same words needed the same fix '
@@ -1625,6 +1778,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
       children: [
         _coveragePanel(theme),
         _openQuestionsPanel(theme),
+        _knowledgePacksPanel(theme),
         _conceptsPanel(theme),
         AppPanel(
           icon: Icons.lightbulb_outline,
@@ -1962,6 +2116,10 @@ class _MemoryScreenState extends State<MemoryScreen> {
   /// offline knowledge for the exact question and for paraphrases of it.
   /// Nothing here ever leaves the device.
   Widget _openQuestionsPanel(ThemeData theme) {
+    final allowsCloud = context.watch<SettingsService?>()?.allowsCloud ?? false;
+    final hasLookups = _openQuestions.any(
+      (q) => NetworkingLookupService.canLookUp(q.question),
+    );
     return AppPanel(
       icon: Icons.school_outlined,
       title: 'Learning queue',
@@ -1980,6 +2138,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
             ),
           )
         else ...[
+          if (_queueBusy)
+            const Padding(
+              padding: EdgeInsets.only(bottom: AppTheme.s8),
+              child: LinearProgressIndicator(minHeight: 2),
+            ),
           for (final q in _openQuestions)
             Padding(
               padding: const EdgeInsets.only(bottom: AppTheme.s8),
@@ -2019,15 +2182,28 @@ class _MemoryScreenState extends State<MemoryScreen> {
                     Row(
                       children: [
                         TextButton.icon(
-                          onPressed: () => _teachOpenQuestion(q.question),
+                          onPressed: _queueBusy
+                              ? null
+                              : () => _teachOpenQuestion(q.question),
                           icon: const Icon(Icons.edit_outlined, size: 16),
                           label: const Text('Answer this'),
                         ),
+                        if (allowsCloud &&
+                            NetworkingLookupService.canLookUp(q.question))
+                          TextButton.icon(
+                            onPressed: _queueBusy
+                                ? null
+                                : () => _lookupSingleOpenQuestion(q.question),
+                            icon: const Icon(Icons.travel_explore, size: 16),
+                            label: const Text('Look up'),
+                          ),
                         const Spacer(),
                         IconButton(
                           tooltip: 'Dismiss this question',
                           icon: const Icon(Icons.close, size: 18),
-                          onPressed: () => _dismissOpenQuestion(q.question),
+                          onPressed: _queueBusy
+                              ? null
+                              : () => _dismissOpenQuestion(q.question),
                         ),
                       ],
                     ),
@@ -2036,21 +2212,201 @@ class _MemoryScreenState extends State<MemoryScreen> {
               ),
             ),
           const SizedBox(height: AppTheme.s6),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              onPressed: () async {
-                final mem = context.read<MemoryService>();
-                await mem.clearOpenQuestions();
-                await _refresh();
-              },
-              icon: const Icon(Icons.clear_all, size: 18),
-              label: const Text('Clear the queue'),
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              if (allowsCloud && hasLookups) ...[
+                FilledButton.tonalIcon(
+                  onPressed: _queueBusy ? null : _resolveOpenQuestionQueue,
+                  icon: const Icon(Icons.auto_fix_high, size: 18),
+                  label: const Text('Resolve queue'),
+                ),
+                const SizedBox(width: AppTheme.s8),
+              ],
+              TextButton.icon(
+                onPressed: _queueBusy
+                    ? null
+                    : () async {
+                        final mem = context.read<MemoryService>();
+                        await mem.clearOpenQuestions();
+                        await _refresh();
+                      },
+                icon: const Icon(Icons.clear_all, size: 18),
+                label: const Text('Clear the queue'),
+              ),
+            ],
           ),
         ],
       ],
     );
+  }
+
+  Widget _knowledgePacksPanel(ThemeData theme) {
+    return AppPanel(
+      icon: Icons.inventory_2_outlined,
+      title: 'Knowledge packs',
+      subtitle:
+          'Share or back up learned answers, concepts, and phrasings as a '
+          'redacted, checksummed `.nbpack.json` file. Confirmed local entries '
+          'are never overwritten on import.',
+      children: [
+        Wrap(
+          spacing: AppTheme.s8,
+          runSpacing: AppTheme.s8,
+          children: [
+            OutlinedButton.icon(
+              onPressed: _packBusy ? null : _exportKnowledgePack,
+              icon: const Icon(Icons.upload_file_outlined, size: 18),
+              label: const Text('Export pack'),
+            ),
+            FilledButton.tonalIcon(
+              onPressed: _packBusy ? null : _importKnowledgePack,
+              icon: const Icon(Icons.download_for_offline_outlined, size: 18),
+              label: const Text('Import pack'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Future<void> _lookupSingleOpenQuestion(String question) async {
+    if (_queueBusy) return;
+    final mem = context.read<MemoryService>();
+    final settings = context.read<SettingsService?>();
+    if (!(settings?.allowsCloud ?? false)) return;
+    setState(() => _queueBusy = true);
+    try {
+      final res = await NetworkingLookupService.lookup(question: question);
+      if (!mounted) return;
+      if (res == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'No usable networking reference found for that item.',
+            ),
+          ),
+        );
+      } else {
+        await mem.saveLookupAnswer(
+          question: question,
+          topic: res.title,
+          answer: res.text,
+          source: res.sourceLabel,
+          sourceUrl: res.sourceUrl,
+        );
+        await _refresh();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Saved from ${res.sourceLabel}.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _queueBusy = false);
+    }
+  }
+
+  Future<void> _resolveOpenQuestionQueue() async {
+    if (_queueBusy) return;
+    final mem = context.read<MemoryService>();
+    final settings = context.read<SettingsService?>();
+    if (!(settings?.allowsCloud ?? false)) return;
+    final targets = _openQuestions
+        .map((q) => q.question)
+        .where(NetworkingLookupService.canLookUp)
+        .take(10)
+        .toList();
+    if (targets.isEmpty) return;
+    setState(() => _queueBusy = true);
+    var resolved = 0;
+    try {
+      for (final q in targets) {
+        if (!mounted) break;
+        try {
+          final res = await NetworkingLookupService.lookup(question: q);
+          if (res != null) {
+            await mem.saveLookupAnswer(
+              question: q,
+              topic: res.title,
+              answer: res.text,
+              source: res.sourceLabel,
+              sourceUrl: res.sourceUrl,
+            );
+            resolved++;
+          }
+        } catch (_) {}
+      }
+      await _refresh();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Resolved $resolved of ${targets.length} questions.'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _queueBusy = false);
+    }
+  }
+
+  Future<void> _exportKnowledgePack() async {
+    if (_packBusy) return;
+    final mem = context.read<MemoryService>();
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    setState(() => _packBusy = true);
+    try {
+      final contents = await KnowledgePackService.exportPack(mem);
+      final uri = await FileDialogs.instance.saveFile(
+        dialogTitle: 'Export NetBuilder knowledge pack',
+        fileName: 'netbuilder_knowledge.nbpack.json',
+        bytes: Uint8List.fromList(utf8.encode(contents)),
+        mimeType: 'application/json',
+      );
+      final path = fileDialogPath(uri);
+      if (path == null) return;
+      messenger?.showSnackBar(
+        SnackBar(content: Text('Knowledge pack exported to $path')),
+      );
+    } catch (e) {
+      messenger?.showSnackBar(
+        SnackBar(content: Text('Knowledge pack export failed: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _packBusy = false);
+    }
+  }
+
+  Future<void> _importKnowledgePack() async {
+    if (_packBusy) return;
+    final mem = context.read<MemoryService>();
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final picked = await FileDialogs.instance.pickFile(
+      dialogTitle: 'Import NetBuilder knowledge pack',
+      type: FileType.custom,
+      allowedExtensions: const ['json'],
+    );
+    if (picked == null) return;
+    setState(() => _packBusy = true);
+    try {
+      final raw = utf8.decode(await picked.readBytes());
+      final summary = await KnowledgePackService.importPack(mem, raw);
+      await _refresh();
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Imported ${summary.importedConcepts} concepts, '
+            '${summary.importedAnswers} answers, '
+            '${summary.importedPhrasings} phrasings '
+            '(${summary.skippedConflicts} kept/skipped).',
+          ),
+        ),
+      );
+    } catch (e) {
+      messenger?.showSnackBar(
+        SnackBar(content: Text('Knowledge pack import failed: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _packBusy = false);
+    }
   }
 
   /// The default topic for a queued question: the question with its own
@@ -2581,6 +2937,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
                   onPressed: _backupBusy ? null : _exportMemoryBackup,
                   icon: const Icon(Icons.download_outlined, size: 18),
                   label: Text(_backupBusy ? 'Working...' : 'Export backup'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _backupBusy ? null : _exportEncryptedMemoryBackup,
+                  icon: const Icon(Icons.lock_outline, size: 18),
+                  label: const Text('Export encrypted backup'),
                 ),
                 OutlinedButton.icon(
                   onPressed: _backupBusy ? null : _restoreMemoryBackup,

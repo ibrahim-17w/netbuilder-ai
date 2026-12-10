@@ -12,6 +12,7 @@ import 'networking_fact_book.dart';
 import 'networking_playbooks.dart';
 import 'phrase_match.dart';
 import 'networking_triage.dart';
+import 'text_normalization_pipeline.dart';
 
 /// One answer from [NetworkingIntellect], with enough provenance for the chat
 /// to route quick replies and for tests to name what was claimed.
@@ -54,24 +55,11 @@ class NetworkingIntellect {
   // --- entry point ---------------------------------------------------------
 
   static IntellectAnswer? answer(String rawText) {
-    final raw = rawText.trim().toLowerCase();
-    final canon = CasualEnglish.canonical(raw);
-    // The third form is how a person speaks, not how a ticket title reads:
-    // "our bgp keeps bouncing" gains "flapping", "neighbours" becomes
-    // "neighbors", "keep alive" becomes "keepalive". Every corpus below is
-    // indexed by the technical phrasing, so this is what makes the corpus
-    // reachable from ordinary English - and it is a deterministic table, not
-    // a model guess.
-    // A misspelled protocol ("cdir", "osfp") is put right before any reader
-    // sees it. The correction is deliberately narrow: see KnowledgeIndex.
-    final t = KnowledgeIndex.correctTypos(NetworkingLanguage.understand(canon));
+    final stage = TextNormalizationPipeline.run(rawText);
+    final raw = stage.raw.toLowerCase();
+    final t = stage.understood;
     if (t.isEmpty) return null;
-    // Fault and reference matching reads all three forms. Canonicalisation
-    // helpfully rewrites phrases like "link down" and "broadcast storm" into
-    // concept triggers, which is right for the concept layer and wrong for a
-    // diagnosis: the symptom word is the evidence. The understood form adds
-    // the canonical symptom without removing the words the user typed.
-    final evidence = raw == t && canon == t ? t : '$raw\n$canon\n$t';
+    final evidence = stage.evidence;
 
     // Calculations first: a subnet question is not advice, and the number is
     // the whole answer.
@@ -413,7 +401,7 @@ class NetworkingIntellect {
   static final RegExp _teachAsk = RegExp(
     r'\b(?:what|why|how|explain|describe|tell\s+me|difference|compare|'
     r'versus|vs|when\s+to|syntax|commands?|configure|configuration|'
-    r'troubleshoot|debug|diagnose|work|works)\b',
+    r'troubleshoot|debug|diagnose|work|works|rfc\s*1918|private\s+ipv4)\b',
   );
 
   static bool _questionShaped(String t) =>
@@ -434,7 +422,9 @@ class NetworkingIntellect {
         _wildcard(t) ??
         _prefixForHosts(t) ??
         _hostsInPrefix(t) ??
+        _prefixFollowUp(t) ??
         _maskForPrefix(t) ??
+        _subnetFacts(t) ??
         _bandwidthDelay(t) ??
         _mss(t) ??
         _scope(t) ??
@@ -880,6 +870,48 @@ class NetworkingIntellect {
     );
   }
 
+  /// "what is ip 192.168.1.1/24" - the actual math for one address/prefix:
+  /// network, mask, range, broadcast and usable count.
+  static IntellectAnswer? _subnetFacts(String t) {
+    final cidrs = _cidrs(t);
+    if (cidrs.length != 1) return null;
+    // A whole brief that happens to contain a subnet is a plan, not a subnet
+    // question: "Build a corporate network ... use 192.168.10.0/24 at HQ"
+    // must never be answered as if it were "what is 192.168.10.0/24".
+    if (RegExp(
+      r'\b(?:build|create|design|plan|set\s+up|configure|add|remove)\b',
+    ).hasMatch(t)) {
+      return null;
+    }
+    if (t.split(RegExp(r'\s+')).length > 16) return null;
+    final cidr = cidrs.single;
+    if (!RegExp(
+      r'\b(?:what|explain|describe|tell|meaning|means|is)\b',
+    ).hasMatch(t)) {
+      return null;
+    }
+    if (RegExp(
+      r'\b(?:how\s+many|mask|wildcard|split|vlsm|summari[sz]e|route)\b',
+    ).hasMatch(t)) {
+      return null;
+    }
+    final info = NetworkTools.subnet(cidr);
+    if (info == null) return null;
+    final host = cidr.split('/').first;
+    return IntellectAnswer(
+      '$cidr sits in ${info.network}/${info.prefix}.\n\n'
+      '- Mask ${info.mask} (wildcard '
+      '${NetworkMath.wildcardFromPrefix(info.prefix)}).\n'
+      '- Usable range ${info.firstHost} - ${info.lastHost}, '
+      'broadcast ${info.broadcast}.\n'
+      '- ${info.usableHosts} usable host addresses '
+      '(${info.totalAddresses} total).\n'
+      '- $host is one host in that block: the first address is the network, '
+      'the last is the broadcast.',
+      topic: 'subnet-facts',
+    );
+  }
+
   /// "How many hosts does a /28 hold" - the count, the mask and the range.
   static IntellectAnswer? _hostsInPrefix(String t) {
     if (!RegExp(r'\bhow\s+many\b').hasMatch(t)) return null;
@@ -891,13 +923,44 @@ class NetworkingIntellect {
         ? NetworkTools.parseCidr(cidr)?.$2
         : _firstPrefix(t);
     if (prefix == null) return null;
+    return _hostsForPrefix(prefix, cidr: cidr);
+  }
+
+  /// A bare prefix as a follow-up: "/32", "what about /31?".
+  ///
+  /// The export caught this losing the thread: after "/28 has 14 usable host
+  /// addresses", the user asked "what about /32" and got the generic "tell me
+  /// the devices and routing you want" prompt. A prefix on its own is a
+  /// complete subnet question, and answering it needs no context beyond the
+  /// prefix itself.
+  static IntellectAnswer? _prefixFollowUp(String t) {
+    final m = RegExp(
+      r'^(?:(?:and|so|ok|okay)\s+)?'
+      r'(?:(?:what\s+(?:about|of|is)|how\s+about|and)\s*)?'
+      r'(/?\d{1,2})\s*\??$',
+    ).firstMatch(t.trim());
+    if (m == null) return null;
+    final prefix = int.tryParse(m.group(1)!.replaceAll('/', ''));
+    if (prefix == null || prefix < 0 || prefix > 32) return null;
+    return _hostsForPrefix(prefix, label: '/$prefix');
+  }
+
+  /// The host-count answer for one prefix, shared by the "how many hosts"
+  /// reader and the bare-prefix follow-up so the two can never disagree.
+  static IntellectAnswer? _hostsForPrefix(
+    int prefix, {
+    String? cidr,
+    String? label,
+  }) {
     final info = NetworkTools.subnet('0.0.0.0/$prefix');
     if (info == null) return null;
     final bits = 32 - prefix;
     final pointToPoint = prefix == 31;
     final usable = pointToPoint ? 2 : info.usableHosts;
     final b = StringBuffer();
-    b.writeln('${cidr ?? '/$prefix'} has $usable usable host addresses.');
+    b.writeln(
+      '${cidr ?? label ?? '/$prefix'} has $usable usable host addresses.',
+    );
     b.writeln();
     b.writeln(
       '- Mask ${info.mask}, ${info.totalAddresses} addresses in total '

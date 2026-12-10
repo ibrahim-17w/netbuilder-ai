@@ -219,6 +219,9 @@ class LayoutRequest {
       'mesh' =>
         'mesh - the meshed core at the centre, switches around it, endpoints '
             'outside',
+      'site-blocks' =>
+        'site blocks - each site its own block, devices ranked inside',
+      'rack' => 'rack - one vertical stack, core first',
       _ => 'site trees - every device under the one it connects to',
     };
   }
@@ -253,6 +256,8 @@ class LayoutRequest {
     'mesh' =>
       'mesh - the meshed core at the centre, switches around it, endpoints '
           'outside',
+    'site-blocks' => 'site blocks - each site its own block',
+    'rack' => 'rack - one vertical stack, core first',
     _ => 'site trees - every device under the one it connects to',
   };
 
@@ -275,6 +280,8 @@ class LayoutRequest {
     'hub-spoke' => 'Draw it as a WAN hub with branches',
     'zones' => 'Draw it as security zones',
     'mesh' => 'Draw it as a meshed core',
+    'site-blocks' => 'Draw one block per site',
+    'rack' => 'Draw it as a rack elevation',
     _ => 'Draw it as site trees',
   };
 
@@ -407,6 +414,16 @@ class LayoutRequest {
   static final RegExp _namedMesh = RegExp(
     r'\b(full\s+mesh|meshed\s+core|mesh\s+(?:topology|core|layout|drawing)|'
     r'meshed\s+(?:core|network))\b',
+    caseSensitive: false,
+  );
+  static final RegExp _namedSiteBlocks = RegExp(
+    r'\b(one\s+block\s+per\s+site|site\s+blocks?|block\s+per\s+site|'
+    r'per-?site\s+(?:block|layout|drawing)|site\s+columns?)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _namedRack = RegExp(
+    r'\b(rack\s+(?:elevation|layout|drawing|view)|elevation\s+(?:view|layout)|'
+    r'vertical\s+stack)\b',
     caseSensitive: false,
   );
   static final RegExp _namedStar = RegExp(
@@ -624,6 +641,10 @@ class LayoutRequest {
       named = 'zones';
     } else if (_namedMesh.hasMatch(t)) {
       named = 'mesh';
+    } else if (_namedSiteBlocks.hasMatch(t)) {
+      named = 'site-blocks';
+    } else if (_namedRack.hasMatch(t)) {
+      named = 'rack';
     } else if (_namedStar.hasMatch(t)) {
       named = 'star';
     } else if (_namedRing.hasMatch(t)) {

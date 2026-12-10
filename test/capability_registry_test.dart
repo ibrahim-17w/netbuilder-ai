@@ -1,5 +1,7 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/app/destinations.dart';
+import 'package:net_builder/screens/network_toolkit_screen.dart';
 import 'package:net_builder/services/capability_registry.dart';
 
 void main() {
@@ -150,5 +152,54 @@ void main() {
         reason: '$id was a feature with no way in before this registry',
       );
     }
+  });
+
+  group('toolkit actions open the section they name', () {
+    Future<void> run(
+      WidgetTester tester,
+      String id,
+      void Function(Widget screen) push,
+    ) async {
+      late BuildContext context;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (ctx) {
+              context = ctx;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      final action = all.firstWhere((a) => a.id == id);
+      await action.run(
+        ActionContext(
+          context: context,
+          current: AppDestination.chat,
+          go: (_) {},
+          push: push,
+          openChat: ({required String project, String prefill = ''}) {},
+        ),
+      );
+    }
+
+    testWidgets('subnet calculator', (tester) async {
+      Widget? opened;
+      await run(tester, 'tools.subnet', (screen) => opened = screen);
+      expect(opened, isA<NetworkToolkitScreen>());
+      expect(
+        (opened as NetworkToolkitScreen).initialSection,
+        ToolkitSection.subnet,
+      );
+    });
+
+    testWidgets('VLAN and ACL helpers open their own sections', (tester) async {
+      final opened = <Widget>[];
+      await run(tester, 'tools.acl', opened.add);
+      expect(
+        (opened.single as NetworkToolkitScreen).initialSection,
+        ToolkitSection.acl,
+      );
+    });
   });
 }

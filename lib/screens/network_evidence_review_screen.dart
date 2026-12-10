@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+
+import '../services/file_dialogs.dart';
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -52,11 +54,11 @@ class _NetworkEvidenceReviewScreenState
       _error = null;
     });
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final picked = await FileDialogs.instance.pickFile(
         type: FileType.custom,
         allowedExtensions: const ['txt', 'cfg', 'conf', 'log'],
       );
-      final path = result?.files.single.path;
+      final path = picked?.path;
       if (path == null || !mounted) return;
       final file = File(path);
       if (await file.length() > _maxLength) {
@@ -83,11 +85,10 @@ class _NetworkEvidenceReviewScreenState
       _error = null;
     });
     try {
-      final selection = await FilePicker.platform.pickFiles(
+      final picked = await FileDialogs.instance.pickFile(
         type: FileType.custom,
         allowedExtensions: const ['pkt'],
       );
-      final picked = selection?.files.single;
       if (picked == null) return;
       final path = picked.path;
       if (path == null) {

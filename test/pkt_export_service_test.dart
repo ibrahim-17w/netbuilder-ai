@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:net_builder/services/file_dialogs.dart';
 import 'package:net_builder/models/network_intent.dart';
 import 'package:net_builder/services/adapters/packet_tracer_adapter.dart';
 import 'package:net_builder/services/labs/graded_lab_catalog.dart';
@@ -11,21 +12,46 @@ import 'package:net_builder/services/labs/lab_starter_export.dart';
 import 'package:net_builder/services/pkt/on_device_pkt_builder.dart';
 import 'package:net_builder/services/pkt/pkt_export_service.dart';
 
-class _DesktopSavePicker extends FilePicker {
-  _DesktopSavePicker(this.path);
+/// Mimics the file_picker 13 save dialog: writes the bytes where the user
+/// pointed it, then reports that destination as a file URI.
+class _DesktopSaveDialogs implements FileDialogs {
+  _DesktopSaveDialogs(this.path);
 
   final String path;
 
   @override
-  Future<String?> saveFile({
+  Future<Uri?> saveFile({
+    required String fileName,
+    required Uint8List bytes,
     String? dialogTitle,
-    String? fileName,
-    String? initialDirectory,
+    String? mimeType,
+  }) async {
+    await File(path).writeAsBytes(bytes, flush: true);
+    return Uri.file(path);
+  }
+
+  @override
+  Future<List<PickedFile>> pickFiles({
+    String? dialogTitle,
     FileType type = FileType.any,
     List<String>? allowedExtensions,
-    Uint8List? bytes,
-    bool lockParentWindow = false,
-  }) async => path;
+  }) => throw UnimplementedError('save-only fake');
+
+  @override
+  Future<PickedFile?> pickFile({
+    String? dialogTitle,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+  }) => throw UnimplementedError('save-only fake');
+
+  @override
+  Future<String?> pickDirectoryPath({String? dialogTitle}) =>
+      throw UnimplementedError('save-only fake');
+}
+
+void _useDesktopSaveDialogs(String path) {
+  FileDialogs.instance = _DesktopSaveDialogs(path);
+  addTearDown(() => FileDialogs.instance = const PluginFileDialogs());
 }
 
 /// Where a built .pkt actually lands on a phone.
@@ -63,7 +89,7 @@ void main() {
   test('saving a layout copy cannot overwrite its source', () async {
     final source = write('original.pkt', 'original');
     final copy = write('layout.pkt', 'edited layout');
-    FilePicker.platform = _DesktopSavePicker(source.path);
+    _useDesktopSaveDialogs(source.path);
 
     final result = await PktExportService.saveToChosenFolder(
       copy,
@@ -175,7 +201,7 @@ void main() {
   test('a desktop picker only selects the starter destination', () async {
     final lab = GradedLabCatalog.byId('labs-trunk-repair')!;
     final destination = File('${tmp.path}${Platform.pathSeparator}repair.pkt');
-    FilePicker.platform = _DesktopSavePicker(destination.path);
+    _useDesktopSaveDialogs(destination.path);
 
     final export = await saveLabStarter(lab);
 
@@ -191,7 +217,7 @@ void main() {
     'a desktop path that cannot be written is never reported as saved',
     () async {
       final file = write('repair.pkt', 'pkt bytes');
-      FilePicker.platform = _DesktopSavePicker(tmp.path);
+      _useDesktopSaveDialogs(tmp.path);
 
       final export = await PktExportService.saveToChosenFolder(file);
 

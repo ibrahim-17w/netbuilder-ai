@@ -29,6 +29,8 @@ const List<String> kLayoutStyles = <String>[
   'hub-spoke',
   'zones',
   'mesh',
+  'site-blocks',
+  'rack',
 ];
 
 /// The drawings that place every device from the plan's own shape - its
@@ -58,6 +60,8 @@ const List<String> kFlatLayoutStyles = <String>[
   'hub-spoke',
   'zones',
   'mesh',
+  'site-blocks',
+  'rack',
 ];
 
 /// One group of devices parked at one edge, as the engine reads it.
@@ -94,6 +98,8 @@ const Map<String, LayoutShape> kLayoutStyleShapes = <String, LayoutShape>{
   'hub-spoke': LayoutShape(1.0, 4),
   'zones': LayoutShape(1.0, 4),
   'mesh': LayoutShape(1.0, 4),
+  'site-blocks': LayoutShape(1.0, 4),
+  'rack': LayoutShape(0.9, 2),
 };
 
 /// Geometry constants copied from `pkt_builder.py`.
@@ -152,6 +158,8 @@ String layoutStyleLabel(String style) => switch (style) {
   'hub-spoke' => 'WAN hub and branches',
   'zones' => 'Security zones',
   'mesh' => 'Meshed core',
+  'site-blocks' => 'One block per site',
+  'rack' => 'Rack elevation',
   _ => 'Site trees',
 };
 
@@ -181,6 +189,12 @@ String layoutStyleBlurb(String style) => switch (style) {
   'mesh' =>
     'The meshed core at the centre, switches in a ring around it, '
         'endpoints outside',
+  'site-blocks' =>
+    'Each site its own block, devices ranked inside - the picture that '
+        'answers "what is at each office"',
+  'rack' =>
+    'One vertical stack, core at the top like a rack elevation - best for '
+        'reading a long inventory in order',
   _ => 'Each site a tree, hosts under the switch they use',
 };
 
@@ -492,6 +506,16 @@ LayoutSnapshot computeLayoutSnapshot(
         gridColumns,
       ),
       'mesh' => _meshPositions(entries, tier, pitch),
+      'site-blocks' => _siteBlockPositions(
+        entries,
+        tier,
+        intent,
+        pitch,
+        gap,
+        rowStep,
+        gridColumns,
+      ),
+      'rack' => _rackPositions(entries, tier, pitch, rowStep),
       _ => _flatPositions(style, entries, tier, pitch, gap, rowStep),
     };
   } else if (style == 'layered') {
@@ -1837,4 +1861,89 @@ List<String> resolveSideNames(
     }
   }
   return out;
+}
+
+/// The `site-blocks` drawing: each site its own block, read left to right.
+///
+/// Multi-site plans are the one shape the other drawings blur - a tree happily
+/// interleaves two offices. Here every device stays with its own site, the
+/// devices inside a block are ranked (core first), and a block is separated
+/// from the next by a real gap, so "what is at the branch" is one glance.
+Map<String, List<double>> _siteBlockPositions(
+  List<List<String>> entries,
+  Map<String, int> tier,
+  NetworkIntent intent,
+  double pitch,
+  double gap,
+  double rowStep,
+  int gridColumns,
+) {
+  final siteOf = <String, String>{
+    for (final node in intent.nodes) node.name: (node.siteId ?? '').trim(),
+  };
+  final groups = <String, List<String>>{};
+  for (final entry in entries) {
+    final site = siteOf[entry[0]] ?? '';
+    groups
+        .putIfAbsent(site.isEmpty ? 'network' : site, () => <String>[])
+        .add(entry[0]);
+  }
+  final order = <String, int>{
+    for (var i = 0; i < entries.length; i++) entries[i][0]: i,
+  };
+  final sites = groups.keys.toList()..sort();
+  final spots = <String, List<double>>{};
+  var cursor = kXStart;
+  for (final site in sites) {
+    final names = groups[site]!
+      ..sort((a, b) {
+        final byTier = (tier[a] ?? kTierHosts).compareTo(tier[b] ?? kTierHosts);
+        return byTier != 0 ? byTier : order[a]!.compareTo(order[b]!);
+      });
+    final columns = math.max(1, math.min(names.length, gridColumns));
+    for (var index = 0; index < names.length; index++) {
+      final row = index ~/ columns;
+      final column = index % columns;
+      final inRow = math.min(columns, names.length - row * columns);
+      final rowLeft = cursor + (columns - inRow) * pitch / 2;
+      spots[names[index]] = [
+        rowLeft + column * pitch + pitch / 2,
+        kRowTop + row * rowStep,
+      ];
+    }
+    cursor += columns * pitch + gap;
+  }
+  return spots;
+}
+
+/// The `rack` drawing: one vertical stack, core at the top, with a little air
+/// between tiers. It is the elevation view - the drawing to read a long
+/// inventory in order rather than to admire a shape.
+Map<String, List<double>> _rackPositions(
+  List<List<String>> entries,
+  Map<String, int> tier,
+  double pitch,
+  double rowStep,
+) {
+  final order = <String, int>{
+    for (var i = 0; i < entries.length; i++) entries[i][0]: i,
+  };
+  final names = [for (final entry in entries) entry[0]]
+    ..sort((a, b) {
+      final byTier = (tier[a] ?? kTierHosts).compareTo(tier[b] ?? kTierHosts);
+      return byTier != 0 ? byTier : order[a]!.compareTo(order[b]!);
+    });
+  final spots = <String, List<double>>{};
+  var y = kRowTop;
+  int? previousTier;
+  for (final name in names) {
+    final current = tier[name] ?? kTierHosts;
+    if (previousTier != null && current != previousTier) {
+      y += rowStep * 0.5;
+    }
+    previousTier = current;
+    spots[name] = [kXStart + pitch, y];
+    y += rowStep;
+  }
+  return spots;
 }

@@ -1,8 +1,13 @@
+import 'fuzzy_match.dart';
+
 /// Conservative conversational spelling aliases shared by local readers.
 ///
-/// Only a curated domain-word table is corrected. Unrecognized words, Arabic
-/// text and exact technical values are never passed through fuzzy rewriting.
-/// In particular, a modal such as "could" must not become the device "cloud".
+/// Corrections run curated-tables-first (typos, shorthand, plural typos),
+/// then delegate to the ONE guarded fuzzy implementation, `FuzzyMatch`
+/// (real-word stoplist, first-letter rule, length budgets). A duplicate
+/// fuzzy pass here once rewrote `model` into `modem` and invented devices
+/// in inventory briefs - never reintroduce one. Arabic text and exact
+/// technical values are never rewritten.
 class CasualEnglish {
   const CasualEnglish._();
 
@@ -259,12 +264,28 @@ class CasualEnglish {
     caseSensitive: false,
   );
 
+  static const Set<String> _protectedUnits = {
+    'gbps',
+    'mbps',
+    'kbps',
+    'tbps',
+    'bps',
+    'pps',
+    'fps',
+  };
+
   /// A known conversational token, for the source-mapped bridge as well as
   /// the legacy assistant path. Callers must protect literal-value ranges.
   static String normalizeToken(String token) {
     if (_dataToken.hasMatch(token) || _mixed.hasMatch(token)) return token;
     final lower = token.toLowerCase();
-    return _typos[lower] ?? _shorthand[lower] ?? _pluralTypo(lower) ?? token;
+    if (_protectedUnits.contains(lower)) return token;
+    final mapped = _typos[lower] ?? _shorthand[lower] ?? _pluralTypo(lower);
+    if (mapped != null) return mapped;
+    // An exact-term hit means the token was already correct: keep the
+    // user's own casing ('OSPF' must not come back as 'ospf').
+    final fuzzy = FuzzyMatch.correct(lower);
+    return (fuzzy != null && fuzzy != lower) ? fuzzy : token;
   }
 
   /// ".1" and ".11" are a shorthand host part - "with .1 as each gateway",
@@ -342,7 +363,9 @@ class CasualEnglish {
     if (trimmed.isEmpty) return '';
     final s = trimmed
         .replaceAll(RegExp(r'[\u200e\u200f\u202a-\u202e]'), ' ')
-        .replaceAll(RegExp(r'[!?.,;:]{2,}'), ' ')
+        // Never collapse colons: `::` is IPv6 compression (2001:db8::1),
+        // not repeated punctuation. Runs of ! ? . , ; still collapse.
+        .replaceAll(RegExp(r'[!?.,;]{2,}'), ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
 
@@ -526,10 +549,15 @@ class CasualEnglish {
 
   /// The canonical form of [text]: full protocol names become the short
   /// token the knowledge table triggers on, and casual fault complaints
-  /// become the phrase its entry matches. Pure and idempotent - no output
-  /// contains a key, so running it twice changes nothing - and case is
-  /// preserved: the caller lowercases first, and a mixed-case token is data
-  /// by the same rule [normalize] applies.
+  /// become the phrase its entry matches. Replacing (not appending) is
+  /// load-bearing: retrieval keys on the canonical trigger, and keeping
+  /// the original words let the original-phrase entry outrank it
+  /// (broadcast-storm routing). The discriminating-token loss this causes
+  /// ("cannot browse" -> "no connectivity") is compensated downstream:
+  /// the triage scenarios accept the canonical tokens directly. Pure and
+  /// idempotent - no output contains a key, so running it twice changes
+  /// nothing - and case is preserved: the caller lowercases first, and a
+  /// mixed-case token is data by the same rule [normalize] applies.
   static String canonical(String text) => _outsideLiterals(text, (prose) {
     var result = prose;
     for (final (pattern, to) in _canonicalRules) {

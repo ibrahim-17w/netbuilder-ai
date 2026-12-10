@@ -26,6 +26,40 @@ import 'package:flutter/foundation.dart' show compute;
 /// `NetworkIntent.parseSimple` still exists and still delegates here, so no
 /// call site in the app moved when this file was created.
 
+/// English spelled numbers that combine into one value.
+///
+/// The single-word pass below turns "twenty five" into "20 5" - two counts
+/// where the user said one - and a hyphenated "twenty-five" is one token, so
+/// it was never read at all. These two passes run first.
+final RegExp _englishTensOnes = RegExp(
+  r'(?<![A-Za-z0-9_])(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)'
+  r'[\s-]+(one|two|three|four|five|six|seven|eight|nine)'
+  r'(?![A-Za-z0-9_])',
+  caseSensitive: false,
+);
+final RegExp _englishHundreds = RegExp(
+  r'(?<![A-Za-z0-9_])(three|four|five|six|seven|eight|nine)\s+hundred'
+  r'(?![A-Za-z0-9_])',
+  caseSensitive: false,
+);
+
+/// Plural device words typed with an apostrophe: "5 pc's", "2 router's".
+/// Only forms whose plural is the word plus "s" are listed, so "switch's"
+/// (which would become "switchs") stays as written.
+final RegExp _apostrophePlural = RegExp(
+  r"(\d{1,4})\s+([A-Za-z]{2,14})['’]s(?![A-Za-z])",
+);
+const Map<String, String> _apostrophePlurals = <String, String>{
+  'pc': 'pcs',
+  'ap': 'aps',
+  'router': 'routers',
+  'server': 'servers',
+  'laptop': 'laptops',
+  'printer': 'printers',
+  'firewall': 'firewalls',
+  'phone': 'phones',
+};
+
 final RegExp _bidiControls = RegExp(r'[‎‏\u202a-\u202e؜]');
 final RegExp _arabicDiacritics = RegExp(r'[\u064b-\u065f\u0670\u0640]');
 final RegExp _hamzaForms = RegExp(r'[آأإٱ]');
@@ -172,6 +206,16 @@ const List<List<String>> _phraseBridge = [
   ['ما هي', 'what is'],
   ['شو هو', 'what is'],
   ['شو هي', 'what is'],
+  // Hamza forms are folded to bare alef before this table runs, so the keys
+  // are spelled the way the fold leaves them.
+  ['ما رايك', 'what do you think'],
+  ['وش رايك', 'what do you think'],
+  ['شو رايك', 'what do you think'],
+  ['ايش رايك', 'what do you think'],
+  ['ما الذي', 'what'],
+  ['ما الافضل', 'what is better'],
+  ['ما الخطوات', 'what are the steps'],
+  ['ما الاوامر', 'what are the commands'],
   ['علي الاقل', 'at least'],
   ['علي الاكثر', 'at most'],
   ['بالضبط', 'exactly'],
@@ -1192,11 +1236,11 @@ String bridgeBrief(String raw) => bridgeBriefWithMapping(raw).normalizedText;
 /// masks, digit rules and number vocabulary.
 NormalizedMessage bridgeBriefWithMapping(String raw) {
   final tracked = _TrackedText(raw);
-  tracked.replaceAll(_bidiControls, (_) => ' ');
-  tracked.replaceAll(_arabicDiacritics, (_) => '');
-  tracked.replaceAll(_hamzaForms, (_) => 'ا');
-  tracked.replaceAll(RegExp('ى'), (_) => 'ي');
-  tracked.replaceAll(RegExp('ة'), (_) => 'ه');
+  tracked.replaceAll(_bidiControls, (_) => ' ', protectOpaque: true);
+  tracked.replaceAll(_arabicDiacritics, (_) => '', protectOpaque: true);
+  tracked.replaceAll(_hamzaForms, (_) => 'ا', protectOpaque: true);
+  tracked.replaceAll(RegExp('ى'), (_) => 'ي', protectOpaque: true);
+  tracked.replaceAll(RegExp('ة'), (_) => 'ه', protectOpaque: true);
   tracked.replaceAll(RegExp('،'), (_) => ',');
   tracked.replaceAll(RegExp('؛'), (_) => ';');
   tracked.replaceAll(RegExp('؟'), (_) => '?');
@@ -1216,6 +1260,23 @@ NormalizedMessage bridgeBriefWithMapping(String raw) {
     return '$value';
   });
   tracked.replaceAll(_arabicConjunction, (_) => 'and ');
+  // One value for a spelled number, before the single-word pass below can
+  // split it into two counts.
+  tracked.replaceAll(_englishTensOnes, (match) {
+    final tens = numberWords[match.group(1)!.toLowerCase()] ?? 0;
+    final ones = numberWords[match.group(2)!.toLowerCase()] ?? 0;
+    return '${tens + ones}';
+  });
+  tracked.replaceAll(_englishHundreds, (match) {
+    final n = numberWords[match.group(1)!.toLowerCase()] ?? 1;
+    return '${n * 100}';
+  });
+  // "5 pc's" is five PCs, not one possessive. A digit is required, so "the
+  // router's port" is untouched.
+  tracked.replaceAll(_apostrophePlural, (match) {
+    final plural = _apostrophePlurals[match.group(2)!.toLowerCase()];
+    return plural == null ? match.group(0)! : '${match.group(1)} $plural';
+  });
   tracked.replaceAll(
     RegExp(
       r'(?<![A-Za-z0-9_\u0621-\u064a])ب(?=(?:OSPF|EIGRP|BGP|static)\b)',
@@ -1275,6 +1336,7 @@ class _TrackedText {
     RegExp pattern,
     String Function(RegExpMatch) replacement, {
     bool allowAddressPair = false,
+    bool protectOpaque = false,
   }) {
     final matches = pattern.allMatches(text).toList(growable: false);
     if (matches.isEmpty) return;
@@ -1304,6 +1366,7 @@ class _TrackedText {
         match.start,
         match.end,
         allowAddressPair: allowAddressPair,
+        protectOpaque: protectOpaque,
       )) {
         skipped.add(match);
         copyRange(match.start, match.end);
@@ -1384,14 +1447,19 @@ class _TrackedText {
     _deletions = deletions;
   }
 
-  bool _isProtected(int start, int end, {bool allowAddressPair = false}) {
+  bool _isProtected(
+    int start,
+    int end, {
+    bool allowAddressPair = false,
+    bool protectOpaque = false,
+  }) {
     var sourceStart = _original.length;
     var sourceEnd = 0;
     for (var i = start; i < end; i++) {
       if (_starts[i] < sourceStart) sourceStart = _starts[i];
       if (_ends[i] > sourceEnd) sourceEnd = _ends[i];
     }
-    return _protected.any((range) {
+    final inLiteral = _protected.any((range) {
       if (range.$1 >= sourceEnd || range.$2 <= sourceStart) return false;
       // Address+mask -> CIDR is an existing, semantic address-reader rule,
       // not a fuzzy literal rewrite. Permit only two complete bare IPv4
@@ -1409,6 +1477,15 @@ class _TrackedText {
       }
       return true;
     });
+    if (inLiteral) return true;
+    if (!protectOpaque) return false;
+    // An opaque value - an SSID, a credential - is data the brief states. The
+    // letter folds must leave it byte-for-byte, or an account the user wrote
+    // in Arabic comes back spelled differently. Vocabulary translation still
+    // runs, so a phrase the parser keys on is never lost.
+    return _opaque.any(
+      (range) => !(range.$1 >= sourceEnd || range.$2 <= sourceStart),
+    );
   }
 
   static List<(int, int)> _literalRanges(String text) {
@@ -1482,6 +1559,18 @@ class _TrackedText {
       ),
       RegExp(
         r'(?:\b(?:password|passphrase|secret|psk|pre-shared\s+key)|كلم[ةه]\s+(?:المرور|السر))\s*(?::|=|\bis\b)?\s*[`"\x27]?([^\s,;`"\x27]+)',
+        caseSensitive: false,
+      ),
+      // A login name is user data too: folding أ/إ/آ to ا is for matching the
+      // vocabulary, and it must not rewrite the account the brief asked for.
+      // Only the unambiguous labels are listed here; a bare "user" or "name"
+      // appears in ordinary prose and would protect words the bridge needs.
+      RegExp(
+        r'(?:\b(?:username|user\s*[-_]?\s*name|user\s*[-_]?\s*id|'
+        r'login\s*[-_]?\s*name|account\s*[-_]?\s*name|client\s*[-_]?\s*name|'
+        r'acct\s*[-_]?\s*name|with\s+(?:the\s+)?name|server\s+(?:named|called))\b'
+        r'|اسم\s*(?:المستخدم|الحساب|العميل)|باسم|الاسم|اسمه)'
+        r'\s*(?::|=|\bis\b)?\s*[`"\x27]?([^\s,;`"\x27]+)',
         caseSensitive: false,
       ),
     ];

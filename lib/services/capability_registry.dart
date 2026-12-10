@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io' show File;
 
 import 'package:file_picker/file_picker.dart';
+
+import 'file_dialogs.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:path_provider/path_provider.dart';
@@ -378,11 +380,11 @@ class CapabilityRegistry {
 
   /// Pick one file, remembering the last folder the user was in.
   static Future<String?> _pickPkt() async {
-    final picked = await FilePicker.platform.pickFiles(
+    final picked = await FileDialogs.instance.pickFile(
       dialogTitle: 'Choose a .pkt file',
       type: FileType.any,
     );
-    final path = picked?.files.single.path;
+    final path = picked?.path;
     return path == null || path.trim().isEmpty ? null : path;
   }
 
@@ -1348,13 +1350,12 @@ class CapabilityRegistry {
       phoneAvailable: false,
       keywords: ['templates', 'library', 'build', 'models', 'import pkt'],
       run: (context) async {
-        final picked = await FilePicker.platform.pickFiles(
+        final picked = await FileDialogs.instance.pickFiles(
           dialogTitle: 'Choose the .pkt files to learn from',
-          allowMultiple: true,
           type: FileType.any,
         );
         final paths = <String>[
-          for (final file in picked?.files ?? const <PlatformFile>[])
+          for (final file in picked)
             if ((file.path ?? '').trim().isNotEmpty) file.path!,
         ];
         if (paths.isEmpty || !context.context.mounted) return;

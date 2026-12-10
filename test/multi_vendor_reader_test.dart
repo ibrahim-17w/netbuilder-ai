@@ -1,0 +1,98 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:net_builder/services/multi_vendor_reader.dart';
+
+void main() {
+  test('reads MikroTik RouterOS routes and NAT', () {
+    final route = MultiVendorReader.analyze('''
+/ip route print
+Flags: X - disabled, A - active, D - dynamic, C - connect, S - static, r - rip, b - bgp, o - ospf
+ #      DST-ADDRESS        PREF-SRC        GATEWAY            DISTANCE
+ 0 ADC  192.168.88.0/24    192.168.88.1    bridge                    0
+ 1  IS  10.10.0.0/16                       192.168.88.254            1
+''');
+    expect(route, isNotNull);
+    expect(route!.vendor, 'MikroTik RouterOS');
+    expect(route.factTags, contains('no_default_route'));
+    expect(route.findings.join(' '), contains('inactive'));
+
+    final nat = MultiVendorReader.analyze('''
+/ip firewall nat add chain=srcnat out-interface-list=WAN action=masquerade
+''');
+    expect(nat, isNotNull);
+    expect(nat!.vendor, 'MikroTik RouterOS');
+    expect(nat.findings.join(' '), contains('masquerade'));
+  });
+
+  test('reads Juniper Junos operational outputs', () {
+    final ospf = MultiVendorReader.analyze('''
+user@router> show ospf neighbor
+Address          Interface              State     ID               Pri  Dead
+10.0.0.2         ge-0/0/0.0             ExStart   2.2.2.2          128    34
+''');
+    expect(ospf, isNotNull);
+    expect(ospf!.vendor, 'Juniper Junos');
+    expect(ospf.factTags, contains('ospf_stuck_exstart'));
+
+    final ifaces = MultiVendorReader.analyze('''
+user@router> show interfaces terse
+Interface               Admin Link Proto    Local                 Remote
+ge-0/0/0                up    up
+ge-0/0/1                down  down
+''');
+    expect(ifaces, isNotNull);
+    expect(ifaces!.vendor, 'Juniper Junos');
+    expect(ifaces.factTags, contains('iface_link_down'));
+  });
+
+  test('reads Fortinet FortiGate routing table and firewall policy', () {
+    final route = MultiVendorReader.analyze('''
+get router info routing-table all
+C       10.0.1.0/24 is directly connected, port1
+''');
+    expect(route, isNotNull);
+    expect(route!.vendor, 'Fortinet FortiGate');
+    expect(route.factTags, contains('no_default_route'));
+
+    final policy = MultiVendorReader.analyze('''
+config firewall policy
+    edit 1
+        set srcintf "lan"
+        set dstintf "wan1"
+        set action accept
+        set nat enable
+    next
+end
+''');
+    expect(policy, isNotNull);
+    expect(policy!.vendor, 'Fortinet FortiGate');
+    expect(policy.findings.join(' '), contains('NAT enabled'));
+  });
+
+  test('reads Linux ip addr, ip route, ss, and firewall/netplan outputs', () {
+    final ipAddr = MultiVendorReader.analyze('''
+2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state DOWN group default
+    link/ether 52:54:00:12:34:56 brd ff:ff:ff:ff:ff:ff
+    inet 169.254.42.10/16 scope link eth0
+''');
+    expect(ipAddr, isNotNull);
+    expect(ipAddr!.vendor, 'Linux');
+    expect(ipAddr.factTags, containsAll(['iface_link_down', 'apipa_169']));
+
+    final ipRoute = MultiVendorReader.analyze('''
+192.168.10.0/24 dev eth0 proto kernel scope link src 192.168.10.5
+''');
+    expect(ipRoute, isNotNull);
+    expect(ipRoute!.vendor, 'Linux');
+    expect(ipRoute.factTags, contains('no_default_route'));
+
+    final netplan = MultiVendorReader.analyze('''
+network:
+  version: 2
+  ethernets:
+    eth0:
+      dhcp4: true
+''');
+    expect(netplan, isNotNull);
+    expect(netplan!.vendor, 'Linux');
+  });
+}

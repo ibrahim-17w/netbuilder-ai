@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show mapEquals;
@@ -5,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/network_intent.dart';
+import '../services/config_auditor_service.dart';
+import '../services/engineering_doc_export_service.dart';
 import '../services/labs/lab_compatibility.dart';
 import '../services/labs/lab_evidence.dart';
 import '../services/labs/lab_file_tools.dart';
@@ -20,6 +23,8 @@ import '../services/pkt_scan_diff.dart';
 import '../theme/app_kit.dart';
 import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
+import '../widgets/config_audit_dialog.dart';
+import '../widgets/engineering_docs_dialog.dart';
 import '../widgets/pkt_compatibility_panel.dart';
 import '../widgets/topology_canvas.dart';
 import 'chat_screen.dart';
@@ -100,6 +105,7 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
   String? _placingRole;
   bool _editing = false;
   int _traceStep = -1;
+  Timer? _traceTimer;
   final _layoutSelection = <String>{};
   _PingEndpoint? _source;
   _PingEndpoint? _destination;
@@ -121,6 +127,50 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
   }
 
   @override
+  void dispose() {
+    _traceTimer?.cancel();
+    super.dispose();
+  }
+
+  void _toggleTracePlayback(int edgeCount) {
+    if (_traceTimer != null) {
+      _traceTimer?.cancel();
+      setState(() => _traceTimer = null);
+      return;
+    }
+    if (edgeCount <= 0) return;
+    if (_traceStep < 0 || _traceStep >= edgeCount) {
+      setState(() => _traceStep = 0);
+    }
+    _traceTimer = Timer.periodic(const Duration(milliseconds: 900), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      if (_traceStep + 1 < edgeCount) {
+        setState(() => _traceStep++);
+      } else {
+        t.cancel();
+        setState(() => _traceTimer = null);
+      }
+    });
+    setState(() {});
+  }
+
+  void _startTraceFrom(LabFileInspection file, String deviceName) {
+    _traceTimer?.cancel();
+    setState(() {
+      _traceTimer = null;
+      _tool = _ViewerTool.ping;
+      _source = (device: deviceName, ip: null);
+      _destination = null;
+      _ping = null;
+      _traceStep = -1;
+    });
+    _selectPingEndpoint(file);
+  }
+
+  @override
   void didUpdateWidget(covariant PktViewerScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.filePath != widget.filePath ||
@@ -134,6 +184,8 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
       _replacement = null;
       _placingRole = null;
       _editing = false;
+      _traceTimer?.cancel();
+      _traceTimer = null;
       _traceStep = -1;
       _undo.clear();
       _redo.clear();
@@ -746,26 +798,96 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
 
       label = '${details(from, first)} → ${details(to, second)}';
     }
-    return Row(
+    final isFailedHop =
+        _ping != null &&
+        _ping!.pingStatus == PktPingStatus.blocked &&
+        _traceStep + 2 == path.length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        IconButton(
-          tooltip: 'Previous hop',
-          onPressed: _traceStep == 0
-              ? null
-              : () => setState(() => _traceStep--),
-          icon: const Icon(Icons.chevron_left),
+        Row(
+          children: [
+            IconButton(
+              tooltip: 'Previous hop',
+              onPressed: _traceStep == 0
+                  ? null
+                  : () {
+                      _traceTimer?.cancel();
+                      setState(() {
+                        _traceTimer = null;
+                        _traceStep--;
+                      });
+                    },
+              icon: const Icon(Icons.chevron_left),
+            ),
+            IconButton(
+              tooltip: _traceTimer != null ? 'Pause trace' : 'Play trace',
+              onPressed: () => _toggleTracePlayback(path.length - 1),
+              icon: Icon(
+                _traceTimer != null ? Icons.pause_circle : Icons.play_circle,
+              ),
+            ),
+            Expanded(
+              child: Text(
+                'Hop ${_traceStep + 1} of ${path.length - 1} · $label',
+                style: TextStyle(
+                  fontWeight: isFailedHop ? FontWeight.w600 : FontWeight.normal,
+                  color: isFailedHop
+                      ? Theme.of(context).colorScheme.error
+                      : null,
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Next hop',
+              onPressed: _traceStep + 2 == path.length
+                  ? null
+                  : () {
+                      _traceTimer?.cancel();
+                      setState(() {
+                        _traceTimer = null;
+                        _traceStep++;
+                      });
+                    },
+              icon: const Icon(Icons.chevron_right),
+            ),
+            CloseButton(
+              onPressed: () {
+                _traceTimer?.cancel();
+                setState(() {
+                  _traceTimer = null;
+                  _traceStep = -1;
+                });
+              },
+            ),
+          ],
         ),
-        Expanded(
-          child: Text('Hop ${_traceStep + 1} of ${path.length - 1} · $label'),
-        ),
-        IconButton(
-          tooltip: 'Next hop',
-          onPressed: _traceStep + 2 == path.length
-              ? null
-              : () => setState(() => _traceStep++),
-          icon: const Icon(Icons.chevron_right),
-        ),
-        CloseButton(onPressed: () => setState(() => _traceStep = -1)),
+        if (isFailedHop)
+          Padding(
+            padding: const EdgeInsets.only(left: 12, bottom: 4),
+            child: Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  'Packet blocked at $to',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: () => _openInChat(
+                    file,
+                    initialDraft:
+                        'Fix why ping fails at $to ($from -> $to): ${_ping!.text}',
+                  ),
+                  icon: const Icon(Icons.auto_fix_high, size: 16),
+                  label: const Text('Ask Chat to fix this hop'),
+                ),
+              ],
+            ),
+          ),
       ],
     );
   }
@@ -1122,6 +1244,14 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                   spacing: 8,
                   runSpacing: 6,
                   children: [
+                    ActionChip(
+                      avatar: const Icon(Icons.route_outlined, size: 16),
+                      label: const Text('Trace path from here'),
+                      onPressed: () {
+                        Navigator.of(sheet).pop();
+                        _startTraceFrom(file, name);
+                      },
+                    ),
                     for (final qa in _quickActionsForDevice(
                       name: name,
                       type: device.type,
@@ -1507,8 +1637,19 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
               _showCables(file);
             case 'device':
               _showDevicePalette(file);
+            case 'auditSecurity':
+              showConfigAuditDialog(
+                context,
+                ConfigAuditorService.auditPktInspection(file),
+                title: file.name,
+              );
             case 'compare':
               _showComparison(file);
+            case 'exportDocs':
+              showEngineeringDocsDialog(
+                context,
+                EngineeringDocExportService.fromPktInspection(file),
+              );
             case 'packetTracer':
               _openInPacketTracer(file);
           }
@@ -1527,8 +1668,16 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
             child: const Text('Add a device'),
           ),
           const PopupMenuItem(
+            value: 'auditSecurity',
+            child: Text('Security & mismatch audit'),
+          ),
+          const PopupMenuItem(
             value: 'compare',
             child: Text('Compare with original'),
+          ),
+          const PopupMenuItem(
+            value: 'exportDocs',
+            child: Text('Export engineering docs'),
           ),
           if (Platform.isWindows)
             PopupMenuItem(
@@ -1597,6 +1746,14 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
         },
         nodeIssues: result == null ? null : issues,
         selectedNode: _selectedNode,
+        traceNodes: path,
+        activeTraceIndex: _traceStep >= 0
+            ? (_traceStep + 1).clamp(0, path.isEmpty ? 0 : path.length - 1)
+            : null,
+        traceFailedAtActive:
+            _ping != null &&
+            _ping!.pingStatus == PktPingStatus.blocked &&
+            _traceStep + 2 == path.length,
         onNodeTap: result == null
             ? null
             : (name) => _onDeviceTap(
@@ -1671,6 +1828,19 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
           : _nodeIssuesFor(result.file);
       final devices = evidence?.devices.length ?? intent?.nodes.length;
       final links = evidence?.links.length ?? intent?.links.length;
+      // Design checks are separate from findings: they are not faults, but
+      // they are the difference between a readable save and the lab the user
+      // asked for (VLANs defined but unused, a trunk into a router with no
+      // dot1Q subinterface). The viewer shows them before the diagram.
+      final designChecks = result == null
+          ? const <String>[]
+          : PktAnalysisChat.designChecks(
+              PktAnalysisChat.snapshot(
+                result.file.audit,
+                path: '',
+                name: _fileName,
+              ),
+            );
       final warnings = {
         ...widget.buildWarnings,
         if (evidence != null && !evidence.inventoryComplete)
@@ -1796,6 +1966,30 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                                       itemCount: warnings.length,
                                       itemBuilder: (_, index) => ListTile(
                                         title: Text(warnings[index]),
+                                      ),
+                                    ),
+                                    scrollContent: false,
+                                  ),
+                                ),
+                              if (designChecks.isNotEmpty)
+                                ListTile(
+                                  dense: true,
+                                  leading: const Icon(Icons.rule_outlined),
+                                  title: Text(
+                                    'Design checks (${designChecks.length})',
+                                  ),
+                                  subtitle: Text(
+                                    designChecks.first,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  trailing: const Icon(Icons.chevron_right),
+                                  onTap: () => _showFilePanel(
+                                    'Design checks',
+                                    ListView.builder(
+                                      itemCount: designChecks.length,
+                                      itemBuilder: (_, index) => ListTile(
+                                        title: Text(designChecks[index]),
                                       ),
                                     ),
                                     scrollContent: false,

@@ -137,4 +137,184 @@ void main() {
     expect(withAttachment.answerSmallTalkImmediately, isFalse);
     expect(withAttachment.handlers, isNotEmpty);
   });
+
+  test('a misspelled Arabic greeting takes the small-talk path', () {
+    final selection = RequestRouteSelector.selectEarly(
+      text: 'مرجبا',
+      isEditing: false,
+      hasPendingAttachments: false,
+    );
+
+    expect(selection.answerSmallTalkImmediately, isTrue);
+    expect(selection.answerUnclearImmediately, isFalse);
+  });
+
+  test('a word with nothing to plan from is answered as unclear', () {
+    final selection = RequestRouteSelector.selectEarly(
+      text: 'asdf',
+      isEditing: false,
+      hasPendingAttachments: false,
+    );
+
+    expect(selection.answerSmallTalkImmediately, isFalse);
+    expect(selection.answerUnclearImmediately, isTrue);
+    expect(selection.handlers, isEmpty);
+  });
+
+  test('misspelled greetings and short nonsense never plan', () {
+    const messages = <String>[
+      'مرجبا',
+      'مرحبه',
+      'مرخبا',
+      'مرهبا',
+      'مرحب',
+      'مرحبًا',
+      'مرحبـا',
+      'مرحباا',
+      'مرحبااا',
+      'أهلاً',
+      'اهلن',
+      'اهلين',
+      'هلاا',
+      'هلين',
+      'السلام عليك',
+      'السلام عليكم ورحمة الله',
+      'صباح الخيرر',
+      'مساء الخيرر',
+      'هاي',
+      'هالو',
+      'شكرن',
+      'شكرًا',
+      'asdf',
+      'qwer',
+      'zxcv',
+      'blah',
+      'hmm',
+      'ugh',
+      'xyzzy',
+      'foo bar',
+      'lorem ipsum',
+      'asdf qwer',
+      'ok asdf',
+      '123',
+      '???',
+      '...',
+      'خربطة',
+      'بلبلبل',
+      'سسسس',
+      // Arabic social phrases with an address form, a filler or a held key.
+      'مرحبا يا شباب',
+      'مرحبًا جميعًا',
+      'السلام عليكم جميعا',
+      'السلام عليكم يا شباب',
+      'صباح الخير يا مدير',
+      'مساء الخير جميعا',
+      'اهلا وسهلا',
+      'أهلا بك',
+      'هلا بيك',
+      'هلا والله',
+      'يا هلا',
+      'تحياتي',
+      'مرحبا,,,',
+      'مرحباااا',
+      'مرحبآ',
+      'مرحبى',
+      // Arabic thanks with a softer tail.
+      'شكرا جزيلا',
+      'مشكور يا خوي',
+      'تسلم يا غالي',
+      'الله يعافيك',
+      'تمام التمام',
+      // English greeting and thanks typos.
+      'helo',
+      'hii',
+      'helloo',
+      'heyy',
+      'hiiya',
+      'thnaks',
+      'thanx',
+      'thnx',
+      'tyvm',
+      'gday',
+      'moning',
+      'gm',
+      'morning',
+      'yo yo',
+      // Filler that used to count as a known word.
+      'and',
+      'so',
+      'then',
+      '1',
+      '12',
+      'lol',
+      'idk',
+      'meh',
+      'um',
+      'uh',
+      'huh',
+      'abc',
+    ];
+    for (final message in messages) {
+      final selection = RequestRouteSelector.selectEarly(
+        text: message,
+        isEditing: false,
+        hasPendingAttachments: false,
+      );
+      expect(
+        selection.answerSmallTalkImmediately ||
+            selection.answerUnclearImmediately,
+        isTrue,
+        reason: message,
+      );
+      expect(selection.handlers, isEmpty, reason: message);
+    }
+  });
+
+  test('a head count with no device still plans', () {
+    for (final message in ['5 users', '10 employees', '3 students']) {
+      final selection = RequestRouteSelector.selectEarly(
+        text: message,
+        isEditing: false,
+        hasPendingAttachments: false,
+      );
+      expect(selection.answerUnclearImmediately, isFalse, reason: message);
+      expect(selection.handlers, isNotEmpty, reason: message);
+    }
+  });
+
+  test('a rough follow-up stays with an open analysis', () {
+    for (final message in ['trnik ded', 'ded port', 'show interfa']) {
+      final selection = RequestRouteSelector.selectEarly(
+        text: message,
+        isEditing: false,
+        hasPendingAttachments: false,
+        hasOpenAnalysis: true,
+      );
+      expect(selection.answerUnclearImmediately, isFalse, reason: message);
+      expect(selection.handlers, isNotEmpty, reason: message);
+    }
+  });
+
+  test('a number that answers a pending question still plans', () {
+    final selection = RequestRouteSelector.selectEarly(
+      text: '50',
+      isEditing: false,
+      hasPendingAttachments: false,
+      hasPendingQuestions: true,
+    );
+
+    expect(selection.answerSmallTalkImmediately, isFalse);
+    expect(selection.answerUnclearImmediately, isFalse);
+  });
+
+  test('a short real brief still plans', () {
+    final selection = RequestRouteSelector.selectEarly(
+      text: '2 routers',
+      isEditing: false,
+      hasPendingAttachments: false,
+    );
+
+    expect(selection.answerUnclearImmediately, isFalse);
+    expect(selection.handlers, isNotEmpty);
+  });
 }

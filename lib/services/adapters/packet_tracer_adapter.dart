@@ -2,6 +2,7 @@ import 'dart:convert';
 import '../../models/network_intent.dart';
 import '../layout_engine.dart';
 import '../layout_intent.dart';
+import '../layout_preference_service.dart';
 import '../network_tools.dart';
 import 'cisco_adapter.dart';
 
@@ -452,6 +453,11 @@ class PacketTracerAdapter {
     final effective = (layout != null && layout.isNotEmpty)
         ? layout
         : intentLayoutFromNotes(intent);
+    // A plan with no drawing of its own inherits the arrangement the user
+    // saved for this project. A chosen style or explicit positions win.
+    final drawn = intent.layout.isEmpty && effective.isEmpty
+        ? intent.copyWith(layout: LayoutPreferenceService.mergeCached(intent))
+        : intent;
     return {
       'project': intent.projectName,
       // A plan converted from a saved .pkt carries the SOURCE machine's port
@@ -460,8 +466,8 @@ class PacketTracerAdapter {
       // instead of refusing to rebuild the lab at all. A plan the user typed
       // stays strict: there, a wrong port is a request to honour or report.
       'imported': intent.planningSource == 'packet-tracer-import',
-      if (effective.isNotEmpty || intent.layout.isNotEmpty)
-        'layout': resolveLayoutForEngine(intent, effective),
+      if (effective.isNotEmpty || drawn.layout.isNotEmpty)
+        'layout': resolveLayoutForEngine(drawn, effective),
       'requirement': 'PT window open, maximized, focused, uninterrupted',
       'steps': [
         {

@@ -10,6 +10,7 @@ import 'pkt_viewer_screen.dart';
 import '../models/build_record.dart';
 import '../models/network_intent.dart';
 import '../services/autopilot_service.dart';
+import '../services/file_dialogs.dart';
 import '../services/build_artifact_service.dart';
 import '../services/pkt_plan_import_service.dart';
 import '../services/settings_service.dart';
@@ -46,7 +47,7 @@ class _ImportScreenState extends State<ImportScreen> {
   String? _lastPath;
   List<int>? _lastBytes;
   ImportedPktPlan? _lastImportedPlan;
-  PlatformFile? _pickedFile;
+  PickedFile? _pickedFile;
   Map<String, dynamic>? _auditReport;
   Map<String, dynamic>? _diffReport;
   Map<String, dynamic>? _gradeReport;
@@ -56,13 +57,12 @@ class _ImportScreenState extends State<ImportScreen> {
 
   Future<void> _openViewer() async {
     try {
-      final chosen = await FilePicker.platform.pickFiles(
+      final file = await FileDialogs.instance.pickFile(
         type: FileType.custom,
         allowedExtensions: const ['pkt'],
         dialogTitle: 'Open Packet Tracer lab',
       );
-      if (!mounted || chosen == null) return;
-      final file = chosen.files.single;
+      if (!mounted || file == null) return;
       final path = file.path;
       if (path == null || path.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -91,13 +91,11 @@ class _ImportScreenState extends State<ImportScreen> {
   }
 
   Future<String?> _pick() async {
-    final result = await FilePicker.platform.pickFiles(
+    _pickedFile = await FileDialogs.instance.pickFile(
       type: FileType.custom,
       allowedExtensions: const ['pkt'],
-      withData: SettingsService.isMobile,
       dialogTitle: 'Pick a Packet Tracer save',
     );
-    _pickedFile = result?.files.single;
     return _pickedFile?.path;
   }
 
@@ -108,11 +106,12 @@ class _ImportScreenState extends State<ImportScreen> {
     if (SettingsService.isMobile) {
       setState(() => _busy = true);
       try {
-        final bytes =
-            _pickedFile?.bytes ??
-            (path == null || path.isEmpty
-                ? null
-                : await File(path).readAsBytes());
+        final picked = _pickedFile;
+        final bytes = picked == null
+            ? (path == null || path.isEmpty
+                  ? null
+                  : await File(path).readAsBytes())
+            : await picked.readBytes();
         if (bytes == null) {
           throw StateError(
             'The selected .pkt file could not be read on this device.',

@@ -11,6 +11,10 @@ import 'ai_provider.dart';
 import 'context_budget.dart';
 import 'runtime_window.dart';
 
+/// Controls whether NetBuilder may send data to cloud APIs, localhost models
+/// (Ollama / LM Studio / llama.cpp), or stay 100% rule-based offline.
+enum PrivacyMode { cloudAllowed, localOnly, offlineOnly }
+
 /// App settings. Gemini API key lives ONLY in secure storage, never in prefs/db/logs.
 class SettingsService extends ChangeNotifier {
   static const _kKey = 'gemini_api_key';
@@ -22,6 +26,9 @@ class SettingsService extends ChangeNotifier {
   static const _kOpenAiHeaders = 'openai_headers';
   static const _kOpenAiOrg = 'openai_organization';
   static const _kPrivate = 'private_mode';
+  static const _kPrivacyMode = 'privacy_mode';
+  static const _kAutoOnlineLookup = 'auto_online_lookup';
+  static const _kSemanticEncoderEnabled = 'semantic_encoder_enabled';
   static const _kGns3 = 'gns3_endpoint';
   static const _kAutoLearn = 'auto_learn_enabled';
   static const _kAutoSuggest = 'auto_learn_suggest_after_run';
@@ -43,6 +50,7 @@ class SettingsService extends ChangeNotifier {
   static const _kTourDone = 'first_run_tour_done';
   static const _kReadinessDismissed = 'first_run_readiness_dismissed';
   static const _kSeenChangelog = 'seen_changelog_version';
+  static const _kShareDiagnostics = 'share_diagnostics_opt_in';
 
   final FlutterSecureStorage _secure;
   SharedPreferences? _prefs;
@@ -56,7 +64,9 @@ class SettingsService extends ChangeNotifier {
   String _openAiModel = 'llama-3.3-70b-versatile';
   String _openAiHeaders = '';
   String _openAiOrg = '';
-  bool _privateMode = false;
+  PrivacyMode _privacyMode = PrivacyMode.cloudAllowed;
+  bool _autoOnlineLookup = false;
+  bool _semanticEncoderEnabled = false;
   bool _llmFix = true;
 
   /// Auto-learning: with these on, the engine proposes, verifies and settles
@@ -109,6 +119,12 @@ class SettingsService extends ChangeNotifier {
   bool _tourDone = false;
   bool _readinessDismissed = false;
   String _seenChangelog = '';
+
+  /// Opt-in crash-report queue. Off by default: when false, nothing beyond
+  /// the always-local redacted app log is kept for sharing. When true, each
+  /// crash is also copied (redacted) into the feedback queue the user can
+  /// review and share themselves from Settings - still nothing auto-sends.
+  bool _shareDiagnostics = false;
   // Where the offline .pkt engine lives. On a desktop that is the local
   // sidecar. A phone never connects to one: it builds with the bundled
   // templates and keeps this at loopback so no probe leaves the device.
@@ -359,6 +375,13 @@ class SettingsService extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool get shareDiagnostics => _shareDiagnostics;
+  Future<void> setShareDiagnostics(bool value) async {
+    _shareDiagnostics = value;
+    await _prefs?.setBool(_kShareDiagnostics, value);
+    notifyListeners();
+  }
+
   bool get preferOnDevicePkt => _preferOnDevicePkt;
   Future<void> setPreferOnDevicePkt(bool value) async {
     // The phone has no supported engine path, so this is not a preference
@@ -408,7 +431,31 @@ class SettingsService extends ChangeNotifier {
     return out;
   }
 
-  bool get privateMode => _privateMode;
+  PrivacyMode get privacyMode => _privacyMode;
+  bool get privateMode => _privacyMode == PrivacyMode.offlineOnly;
+  bool get allowsCloud => _privacyMode == PrivacyMode.cloudAllowed;
+  bool get allowsLocalModel => _privacyMode != PrivacyMode.offlineOnly;
+  bool get autoOnlineLookup => _autoOnlineLookup;
+  bool get semanticEncoderEnabled => _semanticEncoderEnabled;
+
+  /// Whether the active privacy mode allows calling [baseUrl]. In
+  /// [PrivacyMode.localOnly], only OpenAI-compatible localhost URLs are allowed.
+  bool canUseProviderUrl(String baseUrl, {required bool isOpenAiCompat}) {
+    if (_privacyMode == PrivacyMode.offlineOnly) return false;
+    if (_privacyMode == PrivacyMode.cloudAllowed) return true;
+    return isOpenAiCompat && LocalModelProber.isLocal(baseUrl);
+  }
+
+  /// True when the active provider is permitted by [privacyMode] and has a
+  /// key or points at an unauthenticated local runtime (Ollama / LM Studio).
+  bool get canUseCurrentModel {
+    if (!canUseProviderUrl(_openAiBase, isOpenAiCompat: usesOpenAi)) {
+      return false;
+    }
+    if (usesOpenAi && LocalModelProber.isLocal(_openAiBase)) return true;
+    return aiKeyPresent;
+  }
+
   bool get llmFix => _llmFix;
   bool get autoLearn => _autoLearn;
   bool get autoSuggest => _autoSuggest;
@@ -499,12 +546,23 @@ class SettingsService extends ChangeNotifier {
       await _prefs!.remove(_kOpenAiHeaders);
     }
     _openAiOrg = _prefs!.getString(_kOpenAiOrg) ?? _openAiOrg;
-    _privateMode = _prefs!.getBool(_kPrivate) ?? false;
+    final legacyPrivate = _prefs!.getBool(_kPrivate) ?? false;
+    final rawPrivacy = _prefs!.getString(_kPrivacyMode);
+    _privacyMode = switch (rawPrivacy) {
+      'cloudAllowed' => PrivacyMode.cloudAllowed,
+      'localOnly' => PrivacyMode.localOnly,
+      'offlineOnly' => PrivacyMode.offlineOnly,
+      _ => legacyPrivate ? PrivacyMode.offlineOnly : PrivacyMode.cloudAllowed,
+    };
+    _autoOnlineLookup = _prefs!.getBool(_kAutoOnlineLookup) ?? false;
+    _semanticEncoderEnabled =
+        _prefs!.getBool(_kSemanticEncoderEnabled) ?? false;
     _llmFix = _prefs!.getBool(_kLlmFix) ?? true;
     _autoLearn = _prefs!.getBool(_kAutoLearn) ?? true;
     _autoSuggest = _prefs!.getBool(_kAutoSuggest) ?? true;
     _autoTeach = _prefs!.getBool(_kAutoTeach) ?? true;
     _liveContext = _prefs!.getBool(_kLiveContext) ?? true;
+    _shareDiagnostics = _prefs!.getBool(_kShareDiagnostics) ?? false;
     _preferOnDevicePkt = SettingsService.isMobile
         ? true
         : (_prefs!.getBool(_kPreferOnDevicePkt) ?? false);
@@ -688,10 +746,26 @@ class SettingsService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setPrivateMode(bool v) async {
-    _privateMode = v;
+  Future<void> setPrivacyMode(PrivacyMode mode) async {
+    _privacyMode = mode;
     notifyListeners();
-    await _prefs?.setBool(_kPrivate, v);
+    await _prefs?.setString(_kPrivacyMode, mode.name);
+    await _prefs?.setBool(_kPrivate, mode == PrivacyMode.offlineOnly);
+  }
+
+  Future<void> setPrivateMode(bool v) =>
+      setPrivacyMode(v ? PrivacyMode.offlineOnly : PrivacyMode.cloudAllowed);
+
+  Future<void> setAutoOnlineLookup(bool v) async {
+    _autoOnlineLookup = v;
+    notifyListeners();
+    await _prefs?.setBool(_kAutoOnlineLookup, v);
+  }
+
+  Future<void> setSemanticEncoderEnabled(bool v) async {
+    _semanticEncoderEnabled = v;
+    notifyListeners();
+    await _prefs?.setBool(_kSemanticEncoderEnabled, v);
   }
 
   Future<void> setLlmFix(bool v) async {

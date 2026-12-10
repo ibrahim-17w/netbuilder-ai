@@ -31,6 +31,22 @@ Map<String, dynamic> _geminiCall(String name, Map<String, dynamic> args) => {
   ],
 };
 
+Map<String, dynamic> _geminiCalls(List<(String, Map<String, dynamic>)> calls) =>
+    {
+      'candidates': [
+        {
+          'content': {
+            'parts': [
+              for (final (name, args) in calls)
+                {
+                  'functionCall': {'name': name, 'args': args},
+                },
+            ],
+          },
+        },
+      ],
+    };
+
 Map<String, dynamic> _geminiText(String text) => {
   'candidates': [
     {
@@ -177,4 +193,128 @@ void main() {
       expect(events.single.text, contains('Rate limited'));
     },
   );
+
+  test('read-only calls in one turn run together', () async {
+    final scripted = _Scripted([
+      _geminiCalls([
+        ('get_devices', <String, dynamic>{}),
+        ('get_vlans', <String, dynamic>{}),
+        ('get_links', <String, dynamic>{}),
+      ]),
+      _geminiText('done'),
+    ]);
+    var active = 0;
+    var maxActive = 0;
+    final loop = ToolLoop(
+      send: scripted.send,
+      execute: (call) async {
+        active++;
+        if (active > maxActive) maxActive = active;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        active--;
+        return {'tool': call.name};
+      },
+      extractText: _text,
+      isReadOnly: (_) => true,
+    );
+    final events = await loop.run(const [
+      {'role': 'user', 'content': 'inspect the lab'},
+    ]).toList();
+    expect(maxActive, 3, reason: 'all three reads were in flight together');
+    final results = events
+        .where((event) => event.kind == 'result')
+        .map((event) => event.call!.name)
+        .toList();
+    expect(results, [
+      'get_devices',
+      'get_vlans',
+      'get_links',
+    ], reason: 'results are reported in call order even when run together');
+    expect(events.last.kind, 'final');
+  });
+
+  test('a state-changing call still runs alone', () async {
+    final scripted = _Scripted([
+      _geminiCalls([
+        ('set_interface', <String, dynamic>{'device': 'R1'}),
+        ('set_vlan', <String, dynamic>{'device': 'SW1'}),
+      ]),
+      _geminiText('done'),
+    ]);
+    var active = 0;
+    var maxActive = 0;
+    final loop = ToolLoop(
+      send: scripted.send,
+      execute: (call) async {
+        active++;
+        if (active > maxActive) maxActive = active;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        active--;
+        return {'ok': true};
+      },
+      extractText: _text,
+      isReadOnly: (_) => false,
+    );
+    await loop.run(const [
+      {'role': 'user', 'content': 'change it'},
+    ]).toList();
+    expect(maxActive, 1, reason: 'modifications are never overlapped');
+  });
+
+  test('an identical read is answered from the run, not re-executed', () async {
+    final scripted = _Scripted([
+      _geminiCalls([
+        ('get_devices', <String, dynamic>{}),
+        ('get_vlans', <String, dynamic>{}),
+      ]),
+      _geminiCalls([
+        ('get_devices', <String, dynamic>{}),
+        ('get_links', <String, dynamic>{}),
+      ]),
+      _geminiText('done'),
+    ]);
+    final executed = <String>[];
+    final loop = ToolLoop(
+      send: scripted.send,
+      execute: (call) async {
+        executed.add(call.name);
+        return {'tool': call.name};
+      },
+      extractText: _text,
+      isReadOnly: (_) => true,
+    );
+    final events = await loop.run(const [
+      {'role': 'user', 'content': 'inspect'},
+    ]).toList();
+    expect(executed, ['get_devices', 'get_vlans', 'get_links']);
+    final reused = events.where((event) => event.text.contains('(reused)'));
+    expect(reused, hasLength(1));
+    expect(reused.single.call!.name, 'get_devices');
+    expect(events.last.kind, 'final');
+  });
+
+  test('a round of nothing but repeats stops instead of looping', () async {
+    final scripted = _Scripted([
+      _geminiCall('get_devices', {}),
+      _geminiCall('get_devices', {}),
+      _geminiText('never sent'),
+    ]);
+    var executed = 0;
+    final loop = ToolLoop(
+      send: scripted.send,
+      execute: (_) async {
+        executed++;
+        return {'ok': true};
+      },
+      extractText: _text,
+      isReadOnly: (_) => true,
+    );
+    final events = await loop.run(const [
+      {'role': 'user', 'content': 'check'},
+    ]).toList();
+    expect(executed, 1);
+    expect(scripted.sends, 2, reason: 'the repeat round was not sent again');
+    expect(events.last.kind, 'limit');
+    expect(events.last.text, contains('same checks repeated'));
+  });
 }

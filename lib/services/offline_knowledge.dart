@@ -25,6 +25,62 @@ import 'networking_intellect.dart';
 class OfflineKnowledge {
   const OfflineKnowledge._();
 
+  /// Representative entries from this table for unified FTS5/BM25 search.
+  static const List<({String id, String title, String aliases, String body})>
+  corpusDocs = [
+    (
+      id: 'okb-ping-troubleshoot',
+      title: 'Ping & Connectivity Troubleshooting Ladder',
+      aliases:
+          'cannot ping unreachable request timed out destination host unreachable',
+      body:
+          'Work up the stack: L1 link/VLAN, L2 ARP/cable, L3 IP/mask/default gateway and return routes, L4 ACL filtering, and WAN NAT.',
+    ),
+    (
+      id: 'okb-traceroute',
+      title: 'Traceroute & Tracert Path Interpretation',
+      aliases: 'traceroute tracert trace route stars hop timeout',
+      body:
+          'Reads hop-by-hop RTTs to locate where forwarding or return routing breaks; * * * alone can mean control-plane ICMP suppression.',
+    ),
+    (
+      id: 'okb-arp',
+      title: 'ARP Resolution & Cache Verification',
+      aliases: 'arp show arp clear arp-cache mac mapping',
+      body:
+          'ARP resolves IPv4 to MAC addresses on a local broadcast domain; failures indicate VLAN mismatch, link down, or duplicate IPs.',
+    ),
+    (
+      id: 'okb-mac-ip-basics',
+      title: 'MAC Address vs IP Address Basics',
+      aliases: 'mac address hardware address ip address logical address',
+      body:
+          'A MAC address is a 48-bit Layer 2 hardware identifier local to a broadcast domain; an IP address is a 32-bit Layer 3 logical address routed across subnets.',
+    ),
+    (
+      id: 'okb-routing-choice',
+      title: 'Choosing Static, OSPF, EIGRP, or BGP Routing',
+      aliases: 'static vs ospf eigrp bgp routing protocol choice',
+      body:
+          'Use static routes for small stable stubs, OSPF for open multi-router interiors, EIGRP for Cisco-only campuses, and BGP across autonomous systems.',
+    ),
+  ];
+
+  /// The cabling cheat sheet, in one place.
+  ///
+  /// Exposed because a question can name two device kinds ("what cable
+  /// between router and switch"): the device comparison would otherwise claim
+  /// it before the cabling topic is reached, and the answer would be about
+  /// routers instead of the cable that was asked for.
+  static String cableCheatSheet() =>
+      'Cable cheat sheet: **straight-through** between unlike '
+      'devices (PC/switch, switch/router). **Crossover** between like '
+      'devices (switch-switch, PC-PC, router-router). **Console '
+      '(rollover)** from a PC to the console port for out-of-band CLI. '
+      'Automatic MDI/MDIX on modern switches hides a wrong choice, but '
+      'Packet Tracer will show the link red if you pick badly - use '
+      'crossover between switches.';
+
   /// The answer for a question, or null when this table does not know it.
   static String? answerFor(String text) {
     // Canonicalized before anything reads the text: the triggers below are
@@ -447,6 +503,24 @@ class OfflineKnowledge {
           'DCE-to-DCE. In this app, say "serial WAN" in the request and the '
           'plan fits the module and sets the clocking end itself.',
     ),
+    // OSPF areas.
+    (
+      match: (t) =>
+          _has(t, 'area 0') ||
+          _has(t, 'area zero') ||
+          _has(t, 'stub area') ||
+          _has(t, 'backbone area') ||
+          (_w(t, 'ospf') && _w(t, 'area')),
+      answer: (t) =>
+          'OSPF areas group routers so a topology change floods inside one '
+          'area instead of the whole domain. Area 0 is the backbone: it must '
+          'exist, and every other area connects to it directly, through an '
+          'ABR, or by a virtual link. Routers in one area share a link-state '
+          'database; an ABR keeps one per area and summarizes between them. '
+          'For a Packet Tracer lab a single area 0 is the right choice - '
+          'multi-area is for scale and for keeping an unstable branch from '
+          'flapping the core.',
+    ),
     // Cabling.
     (
       match: (t) => _any(t, const [
@@ -460,14 +534,7 @@ class OfflineKnowledge {
         'console cable',
         'cable type',
       ]),
-      answer: (t) =>
-          'Cable cheat sheet: **straight-through** between unlike '
-          'devices (PC/switch, switch/router). **Crossover** between like '
-          'devices (switch-switch, PC-PC, router-router). **Console '
-          '(rollover)** from a PC to the console port for out-of-band CLI. '
-          'Automatic MDI/MDIX on modern switches hides a wrong choice, but '
-          'Packet Tracer will show the link red if you pick badly - use '
-          'crossover between switches.',
+      answer: (t) => cableCheatSheet(),
     ),
     // SSH.
     (
@@ -532,6 +599,33 @@ class OfflineKnowledge {
           '255.255.255.0 10.0.0.2`. The default route is `ip route 0.0.0.0 '
           '0.0.0.0 <next-hop>`. Verify with `show ip route` (S = static, '
           '* = candidate default); ping the far network to prove it works.',
+    ),
+    // Gateway reachability faults come before the definition: someone who
+    // says the gateway does not answer wants the ladder, not what a gateway is.
+    (
+      match: (t) =>
+          (_w(t, 'gateway') &&
+              RegExp(
+                r"\b(?:cannot|can'?t|not|no)\b[^.]{0,24}\bping",
+              ).hasMatch(t)) ||
+          _has(t, 'gateway not pingable') ||
+          _has(t, 'gateway unreachable') ||
+          _has(t, 'no ping to gateway'),
+      answer: (t) =>
+          'A gateway that does not answer is usually one of five things, '
+          'cheapest first:\n'
+          '1. The PC is in the wrong subnet or mask for that gateway - '
+          '`ipconfig /all`, and compare with the router interface address.\n'
+          '2. The PC has no link or the wrong VLAN - `show ip interface '
+          'brief` on the switch, and the access VLAN on that port.\n'
+          '3. The router interface is shut or unaddressed - `show ip '
+          'interface brief` on the router, then `no shutdown`.\n'
+          '4. ARP is not resolving - `arp -a` on the PC; a wrong or duplicate '
+          'MAC points at an address conflict.\n'
+          '5. An ACL or firewall is dropping it - `show ip access-lists` and '
+          'the interface ACLs.\n'
+          'Ping the gateway from the router itself first: if that works, the '
+          'problem is on the path or the host, not the gateway.',
     ),
     // Gateway basics.
     (
@@ -908,10 +1002,26 @@ class OfflineKnowledge {
           'appears in the AP\'s association list is out of range or using '
           'the wrong security mode.',
     ),
+    // A bare ping command: what the tool proves and how to read it.
+    (
+      match: (t) =>
+          RegExp(r'^ping\s+[a-z0-9.:_-]+$').hasMatch(t.trim()) &&
+          !_w(t, 'from'),
+      answer: (t) =>
+          '`ping` sends an ICMP echo request and waits for the echo reply. '
+          'It proves the destination is reachable and that the return path '
+          'works - nothing more. Read it in order: did the name resolve to an '
+          'IP (a DNS failure reads differently from a timeout), did the first '
+          'replies come back, and is the loss steady or in bursts. On a Cisco '
+          'device the same test is `ping <ip>` (`!!!!!` is success, `.` is a '
+          'timeout); on a PC, `ping -t` keeps it running and `ping -n 10` sends '
+          'ten.',
+    ),
     // ipconfig / finding a PC's IP.
     (
       match: (t) => _any(t, const [
         'ipconfig',
+        'ip config',
         'check my ip',
         'what is my ip',
         'find my ip',
@@ -926,6 +1036,46 @@ class OfflineKnowledge {
           'values are editable under Desktop > IP Configuration - static '
           'address + mask + gateway, or switch it to DHCP and let the pool '
           'answer. A 169.254.x.x address means DHCP never answered.',
+    ),
+    // nslookup / dig - testing name resolution from the client.
+    (
+      match: (t) => _any(t, const [
+        'nslookup',
+        'dig ',
+        'dns lookup',
+        'lookup google',
+        'resolve google',
+      ]),
+      answer: (t) =>
+          'To test name resolution from a client: on a PC use '
+          '`nslookup <name>` (or `nslookup <name> <dns-server>` to force one '
+          'server); on IOS enable `ip domain lookup` and set '
+          '`ip name-server <dns-ip>`, then `ping <name>`. A timeout means the '
+          'client cannot reach the DNS server; a "server failed" answer means '
+          'the server answered but has no record; a wrong address means the A '
+          'record is wrong. Check the PC\'s DNS server in `ipconfig /all` '
+          'first.',
+    ),
+    // Reading a device's running configuration.
+    (
+      match: (t) => _any(t, const [
+        'display current-configuration',
+        'show running-config',
+        'show running config',
+        'show run',
+        'running config',
+        'current configuration',
+      ]),
+      answer: (t) =>
+          '`show running-config` (Cisco) / `display current-configuration` '
+          '(Huawei/H3C) prints what the device is using right now, not what '
+          'is saved. Read it top-down: hostname, interfaces (IP, '
+          'shutdown/no shutdown, switchport mode/access/trunk, allowed '
+          'VLANs), routing, then services. Useful filters: '
+          '`show run | section interface` (Cisco) or '
+          '`display current-configuration | include vlan` (Huawei). '
+          '`show startup-config` is what survives a reload; '
+          '`copy run start` saves the current one.',
     ),
     // Loopback.
     (

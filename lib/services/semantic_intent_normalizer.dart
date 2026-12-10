@@ -1,4 +1,6 @@
 import 'casual_english.dart';
+import 'fuzzy_match.dart';
+import 'knowledge_index.dart';
 
 /// Unified offline spelling, shorthand, and interface-token normalizer shared
 /// across `.pkt` analysis/editing, plan capabilities, and the offline assistant.
@@ -131,7 +133,20 @@ class SemanticIntentNormalizer {
       final mapped = _extraTokens[low] ?? _fuzzyCorrect(low);
       out.add(mapped ?? token);
     }
-    final joined = out.join(' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    final joined = out
+        .join(' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim()
+        // Fold the common ways people report a failed ping onto the phrasing
+        // the troubleshooting readers already understand. Whole phrases only:
+        // addresses and interface tokens were preserved above, so a command
+        // like `ping 8.8.8.8` is never rewritten.
+        .replaceAll(RegExp(r'\bno\s+ping\b'), 'cannot ping')
+        .replaceAll(
+          RegExp(r'\bping\s+(?:no|not)\s+(?:answer|reply|responding)\b'),
+          'cannot ping',
+        )
+        .replaceAll(RegExp(r'\bnot\s+ping(?:ing)?\b'), 'cannot ping');
     if (keepQuestionMark && hadQuestion && !joined.endsWith('?')) {
       return '$joined?';
     }
@@ -242,9 +257,27 @@ class SemanticIntentNormalizer {
     'never',
     'using',
     'being',
+    'spoofing',
+    'roaming',
+    'scanning',
+    'broadband',
+    'connector',
+    'severity',
+    'formatting',
+    'neighbour',
+    'neighbours',
+    'megabytes',
+    'megabits',
+    'gigabytes',
+    'gigabits',
+    'kilobytes',
+    'kilobits',
   };
 
-  static const List<String> _fuzzyVocabulary = [
+  /// This stage's own additions; the working vocabulary below unions them
+  /// with `FuzzyMatch.terms` so the stage lists cannot drift apart - a term
+  /// the shared guard knows must be correctable-or-guarded here too.
+  static const List<String> _sniExtraFuzzyWords = [
     'address',
     'addresses',
     'authentication',
@@ -311,7 +344,18 @@ class SemanticIntentNormalizer {
     'workstations',
   ];
 
+  static final List<String> _fuzzyVocabulary = [
+    ...FuzzyMatch.terms.keys,
+    for (final word in _sniExtraFuzzyWords)
+      if (!FuzzyMatch.terms.containsKey(word)) word,
+  ];
+
   static final Set<String> _vocabularySet = Set<String>.from(_fuzzyVocabulary);
+
+  /// Per-run collector for fuzzy corrections applied by [_fuzzyCorrect],
+  /// set only by `TextNormalizationPipeline` around one synchronous run and
+  /// cleared in its finally block.
+  static List<(String, String)>? fuzzyCorrectionSink;
 
   /// Conservative Damerau-Levenshtein typo correction over core networking and
   /// editing words only. Requires len >= 7, avoids collision words and exact
@@ -322,6 +366,9 @@ class SemanticIntentNormalizer {
     if (low.length < 7) return null;
     if (!RegExp(r'^[a-z]+$').hasMatch(low)) return null;
     if (_vocabularySet.contains(low) || _collisionStoplist.contains(low)) {
+      return null;
+    }
+    if (KnowledgeIndex.vocabulary.contains(low) || FuzzyMatch.isRealWord(low)) {
       return null;
     }
     final maxDist = low.length >= 8 ? 2 : 1;
@@ -353,7 +400,11 @@ class SemanticIntentNormalizer {
         tied = true;
       }
     }
-    return (!tied && best != null) ? best : null;
+    final result = (!tied && best != null) ? best : null;
+    if (result != null) {
+      fuzzyCorrectionSink?.add((low, result));
+    }
+    return result;
   }
 
   static int _damerauLevenshtein(String a, String b, int maxDist) {

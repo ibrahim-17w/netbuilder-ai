@@ -1,3 +1,4 @@
+import 'arabic_networking_bridge.dart';
 import 'casual_english.dart';
 import 'english_networking_help.dart';
 import 'networking_help_reader.dart';
@@ -131,6 +132,7 @@ class FaultReport {
   static bool isReport(String text) {
     final raw = text.trim().toLowerCase();
     if (raw.isEmpty || raw.length > 600) return false;
+    if (ArabicNetworkingBridge.isArabicFaultReport(text)) return true;
     final t = CasualEnglish.canonical(raw);
     if (_imperative.hasMatch(t)) return false;
     final evidence = '$raw\n$t';

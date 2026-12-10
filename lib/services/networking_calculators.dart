@@ -746,7 +746,7 @@ class NetworkingCalculators {
   /// "Split 10.0.0.0/22 into four equal subnets" - the arithmetic and the
   /// resulting list, because the count and the block size are the design.
   static CalcAnswer? _subnetSplit(String t) {
-    if (!RegExp(r'\b(?:split|divide|carve)\b').hasMatch(t)) return null;
+    if (!RegExp(r'\b(?:split|divide|carve|subnet)\b').hasMatch(t)) return null;
     final cidrs = _cidrs(t);
     if (cidrs.isEmpty) return null;
     final parsed = NetworkTools.parseCidr(cidrs.first);

@@ -29,6 +29,56 @@ import 'human_language.dart';
 class AdvisorService {
   const AdvisorService._();
 
+  /// Summary descriptors of the advisor's design tracks for unified local search.
+  static const List<({String id, String title, String aliases, String body})>
+  corpusDocs = [
+    (
+      id: 'advisor-router-selection',
+      title: 'Router Selection & Sizing Advice',
+      aliases: 'router selection sizing home office branch wan throughput',
+      body:
+          'Guidance on choosing between home all-in-one, prosumer/SOHO, and enterprise branch routers based on WAN speed, VPN throughput, and segmentation needs.',
+    ),
+    (
+      id: 'advisor-firewall-selection',
+      title: 'Firewall & Security Appliance Advice',
+      aliases:
+          'firewall utm fortigate pfsense opnsense sonicwall guest isolation',
+      body:
+          'Recommendations for dedicated firewalls, stateful inspection, IPS/UTM sizing, and isolating guest or IoT VLANs from internal networks.',
+    ),
+    (
+      id: 'advisor-switch-selection',
+      title: 'Switch & PoE Selection Advice',
+      aliases: 'switch managed unmanaged poe poe+ l2 l3 2960 3560',
+      body:
+          'Choosing managed L2 vs L3 switches, port counts, SFP uplinks, and PoE/PoE+ power budgets for APs, IP phones, and cameras.',
+    ),
+    (
+      id: 'advisor-wifi-aps',
+      title: 'Wi-Fi & Access Point Sizing Advice',
+      aliases:
+          'wifi wireless access point ap count wifi6 wifi7 coverage capacity',
+      body:
+          'Access point placement, client density limits (30-50 clients per AP), Wi-Fi 6 vs Wi-Fi 7 trade-offs, and wired PoE backhaul.',
+    ),
+    (
+      id: 'advisor-isp-wan',
+      title: 'ISP Handoff, Backup WAN & VPN Advice',
+      aliases:
+          'isp pppoe cgnat double nat backup wan failover vpn site-to-site',
+      body:
+          'Handling PPPoE/CGNAT/bridge mode on ISP gateways, dual-ISP failover, and site-to-site IPsec/WireGuard vs port forwarding.',
+    ),
+    (
+      id: 'advisor-cabling-rack',
+      title: 'Structured Cabling, Rack & Power Advice',
+      aliases: 'fiber copper cat6 cat6a rack ups patch panel cabinet',
+      body:
+          'Fiber vs copper distance rules (100m copper limit), Cat6 vs Cat6a, patch panels, rack layout, and UPS backup sizing.',
+    ),
+  ];
+
   /// The advisory answer for [text], or null when the message is not an
   /// advisory turn. Callers keep their existing routing when this returns
   /// null: a how-to question is still answered by the concept/knowledge

@@ -39,9 +39,11 @@ typedef LookupFetcher = Future<String?> Function(Uri uri);
 /// * Only a short, redacted query leaves the device. [PrivacySearchService]
 ///   removes credentials, hostnames and host bits, and the chat shows the
 ///   exact query for approval before this class is called.
-/// * Two no-key sources are tried: DuckDuckGo's instant-answer API, then
-///   Wikipedia's search + summary. A result is returned with its source URL;
-///   nothing is invented locally.
+/// * Authoritative no-key sources are tried in smart order based on query shape:
+///   DuckDuckGo instant-answer API, Wikipedia summary API, Network Engineering
+///   Stack Exchange (for operational/troubleshooting/CLI questions), and IETF
+///   RFC Datatracker (for RFC/protocol specification questions). A result is
+///   returned with its source URL; nothing is invented locally.
 /// * The caller stores the result as unverified knowledge with its source, so
 ///   the same question answers offline next time and can be corrected in
 ///   Memory.
@@ -53,6 +55,19 @@ class NetworkingLookupService {
   static const String chip = 'Look this up';
 
   static const Duration _timeout = Duration(seconds: 12);
+
+  static final RegExp _rfcNumberRe = RegExp(
+    r'\brfc\s*-?\s*(\d{3,5})\b',
+    caseSensitive: false,
+  );
+  static final RegExp _standardsRe = RegExp(
+    r'\b(rfc|ietf|ieee\s*802|header format|state machine|wire format|protocol spec)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _opsOrConfigRe = RegExp(
+    r'\b(how to|how do|why |fix|troubleshoot|not working|error|mismatch|flapping|dropping|configure|config|command|show |debug|tcpdump|wireshark|mikrotik|juniper|fortigate|cisco|ios|junos|routeros|iptables|nftables|netplan|cni|bgp|ospf|eigrp|vlan|trunk|nat|acl|vpn|ipsec|wireguard)\b',
+    caseSensitive: false,
+  );
 
   static bool canLookUp(String question) {
     final q = question.trim();
@@ -78,7 +93,7 @@ class NetworkingLookupService {
       PrivacySearchService.previewPayload(queryFor(question));
 
   /// Look one question up. [fetch] is injectable so tests never reach the
-  /// network. Returns null when the question is out of scope or both sources
+  /// network. Returns null when the question is out of scope or all sources
   /// have nothing usable.
   static Future<LookupResult?> lookup({
     required String question,
@@ -88,9 +103,38 @@ class NetworkingLookupService {
     final query = queryFor(question);
     if (query.isEmpty) return null;
     final get = fetch ?? _httpBody;
-    final instant = await _fromDuckDuckGo(query, get);
-    if (instant != null) return instant;
-    return _fromWikipedia(query, get);
+    final providers = _providersFor(query);
+    for (final provider in providers) {
+      final result = await provider(query, get);
+      if (result != null) return result;
+    }
+    return null;
+  }
+
+  static List<Future<LookupResult?> Function(String, LookupFetcher)>
+  _providersFor(String query) {
+    if (_rfcNumberRe.hasMatch(query) || _standardsRe.hasMatch(query)) {
+      return const [
+        _fromIetfDatatracker,
+        _fromStackExchangeNetworkEng,
+        _fromDuckDuckGo,
+        _fromWikipedia,
+      ];
+    }
+    if (_opsOrConfigRe.hasMatch(query)) {
+      return const [
+        _fromStackExchangeNetworkEng,
+        _fromDuckDuckGo,
+        _fromWikipedia,
+        _fromIetfDatatracker,
+      ];
+    }
+    return const [
+      _fromDuckDuckGo,
+      _fromWikipedia,
+      _fromStackExchangeNetworkEng,
+      _fromIetfDatatracker,
+    ];
   }
 
   static Future<String?> _httpBody(Uri uri) async {
@@ -222,5 +266,215 @@ class NetworkingLookupService {
     } catch (_) {
       return null;
     }
+  }
+
+  static Future<LookupResult?> _fromStackExchangeNetworkEng(
+    String query,
+    LookupFetcher get,
+  ) async {
+    try {
+      final searchUri =
+          Uri.https('api.stackexchange.com', '/2.3/search/advanced', {
+            'order': 'desc',
+            'sort': 'relevance',
+            'site': 'networkengineering',
+            'q': query,
+            'pagesize': '3',
+          });
+      final searchBody = await get(searchUri);
+      if (searchBody == null || searchBody.trim().isEmpty) return null;
+      final searchJson = jsonDecode(searchBody);
+      if (searchJson is! Map) return null;
+      final items = searchJson['items'];
+      if (items is! List || items.isEmpty) return null;
+
+      Map? chosen;
+      for (final item in items) {
+        if (item is Map && item['accepted_answer_id'] != null) {
+          chosen = item;
+          break;
+        }
+      }
+      chosen ??=
+          items.firstWhere(
+                (item) =>
+                    item is Map &&
+                    ((item['answer_count'] as num?)?.toInt() ?? 0) > 0,
+                orElse: () => null,
+              )
+              as Map?;
+      if (chosen == null) return null;
+
+      final title = _decodeHtmlEntities('${chosen['title'] ?? ''}').trim();
+      final questionLink = '${chosen['link'] ?? ''}'.trim();
+      final acceptedId = chosen['accepted_answer_id'];
+      final questionId = chosen['question_id'];
+
+      final Uri answerUri;
+      if (acceptedId != null) {
+        answerUri =
+            Uri.https('api.stackexchange.com', '/2.3/answers/$acceptedId', {
+              'order': 'desc',
+              'sort': 'activity',
+              'site': 'networkengineering',
+              'filter': 'withbody',
+            });
+      } else if (questionId != null) {
+        answerUri = Uri.https(
+          'api.stackexchange.com',
+          '/2.3/questions/$questionId/answers',
+          {
+            'order': 'desc',
+            'sort': 'votes',
+            'site': 'networkengineering',
+            'filter': 'withbody',
+            'pagesize': '1',
+          },
+        );
+      } else {
+        return null;
+      }
+
+      final ansBody = await get(answerUri);
+      if (ansBody == null || ansBody.trim().isEmpty) return null;
+      final ansJson = jsonDecode(ansBody);
+      if (ansJson is! Map) return null;
+      final ansItems = ansJson['items'];
+      if (ansItems is! List || ansItems.isEmpty || ansItems.first is! Map) {
+        return null;
+      }
+      final rawHtml = '${(ansItems.first as Map)['body'] ?? ''}';
+      final clean = _stripHtml(rawHtml);
+      if (clean.length < 60) return null;
+
+      return LookupResult(
+        title: title.isEmpty ? query : title,
+        text: _truncateClean(clean, 900),
+        sourceLabel: 'Network Engineering SE',
+        sourceUrl: questionLink,
+        query: query,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<LookupResult?> _fromIetfDatatracker(
+    String query,
+    LookupFetcher get,
+  ) async {
+    try {
+      final numMatch = _rfcNumberRe.firstMatch(query);
+      if (numMatch != null) {
+        final rfcName = 'rfc${numMatch.group(1)}';
+        final docUri = Uri.https(
+          'datatracker.ietf.org',
+          '/api/v1/doc/document/$rfcName/',
+          const {'format': 'json'},
+        );
+        final body = await get(docUri);
+        if (body != null && body.trim().isNotEmpty) {
+          final parsed = jsonDecode(body);
+          if (parsed is Map) {
+            final res = _rfcResultFromMap(parsed, query);
+            if (res != null) return res;
+          }
+        }
+      }
+
+      final keyword = query
+          .replaceAll(_rfcNumberRe, ' ')
+          .replaceAll(_standardsRe, ' ')
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      final searchTerm = keyword.length >= 3 ? keyword : query;
+      final searchUri = Uri.https(
+        'datatracker.ietf.org',
+        '/api/v1/doc/document/',
+        {
+          'format': 'json',
+          'type': 'rfc',
+          'title__icontains': searchTerm,
+          'limit': '2',
+        },
+      );
+      final body = await get(searchUri);
+      if (body == null || body.trim().isEmpty) return null;
+      final decoded = jsonDecode(body);
+      if (decoded is! Map) return null;
+      final objects = decoded['objects'];
+      if (objects is! List) return null;
+      for (final obj in objects) {
+        if (obj is Map) {
+          final res = _rfcResultFromMap(obj, query);
+          if (res != null) return res;
+        }
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static LookupResult? _rfcResultFromMap(Map doc, String query) {
+    final name = '${doc['name'] ?? ''}'.trim();
+    final title = '${doc['title'] ?? ''}'.trim();
+    final abstract = '${doc['abstract'] ?? ''}'
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (abstract.length < 40) return null;
+    final label = name.isNotEmpty
+        ? '${name.toUpperCase()}${title.isEmpty ? '' : ': $title'}'
+        : title;
+    final url = name.isNotEmpty
+        ? 'https://datatracker.ietf.org/doc/$name/'
+        : '';
+    return LookupResult(
+      title: label.isEmpty ? query : label,
+      text: _truncateClean(abstract, 900),
+      sourceLabel: 'IETF Datatracker',
+      sourceUrl: url,
+      query: query,
+    );
+  }
+
+  static String _stripHtml(String html) {
+    var out = html
+        .replaceAll(RegExp(r'<pre[^>]*>', caseSensitive: false), '\n```\n')
+        .replaceAll(RegExp(r'</pre>', caseSensitive: false), '\n```\n')
+        .replaceAll(RegExp(r'<code[^>]*>', caseSensitive: false), '`')
+        .replaceAll(RegExp(r'</code>', caseSensitive: false), '`')
+        .replaceAll(
+          RegExp(r'</(p|div|li|h\d|br)\b[^>]*>', caseSensitive: false),
+          '\n',
+        )
+        .replaceAll(RegExp(r'<li[^>]*>', caseSensitive: false), '- ')
+        .replaceAll(RegExp(r'<[^>]+>'), ' ');
+    out = _decodeHtmlEntities(out);
+    out = out
+        .replaceAll(RegExp(r'[ \t]+'), ' ')
+        .replaceAll(RegExp(r' *\n *'), '\n')
+        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+        .trim();
+    return out;
+  }
+
+  static String _decodeHtmlEntities(String input) => input
+      .replaceAll('&amp;', '&')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&#39;', "'")
+      .replaceAll('&apos;', "'")
+      .replaceAll('&nbsp;', ' ');
+
+  static String _truncateClean(String text, int maxLen) {
+    if (text.length <= maxLen) return text;
+    final slice = text.substring(0, maxLen);
+    final lastPeriod = slice.lastIndexOf('. ');
+    if (lastPeriod > maxLen ~/ 2) {
+      return slice.substring(0, lastPeriod + 1);
+    }
+    return '${slice.trimRight()}...';
   }
 }

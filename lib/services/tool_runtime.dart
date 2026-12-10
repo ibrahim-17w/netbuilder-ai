@@ -314,6 +314,16 @@ class ToolRuntime {
         execute: (call) =>
             execute(call, abortTrigger: abortTrigger, abortProbe: abortProbe),
         extractText: extractText,
+        // Reads have no side effects and can run together; a modify call
+        // stays sequential. An unknown tool is treated as state-changing.
+        isReadOnly: (call) {
+          for (final tool in _tools) {
+            if ('${tool['name']}' == call.name) {
+              return '${tool['kind'] ?? 'read'}'.toLowerCase() != 'modify';
+            }
+          }
+          return false;
+        },
       );
 
   /// The sidecar address as of right now, without a trailing slash.

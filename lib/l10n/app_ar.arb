@@ -1,0 +1,11 @@
+{
+  "@@locale": "ar",
+  "customLabVlan": "VLAN",
+  "customLabMinimum": "العدد المطلوب",
+  "customLabVlans": "VLANs",
+  "customLabArea": "المنطقة",
+  "customLabSubnet": "الشبكة",
+  "customLabGateway": "البوابة",
+  "customLabAddress": "العنوان",
+  "customLabType": "نوع الجهاز"
+}

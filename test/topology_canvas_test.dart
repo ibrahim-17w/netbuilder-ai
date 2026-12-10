@@ -94,4 +94,171 @@ void main() {
     expect(find.textContaining('g0/0'), findsOneWidget);
     semantics.dispose();
   });
+
+  testWidgets('every device is a semantics stop and the summary speaks', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 800,
+            height: 600,
+            child: TopologyCanvas(intent: _intent()),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    // One spoken summary for the whole plan...
+    expect(
+      find.bySemanticsLabel(RegExp(r'Topology of office: 5 devices')),
+      findsOneWidget,
+    );
+    expect(find.bySemanticsLabel(RegExp(r'4 cables')), findsOneWidget);
+    // ...and one stop per device, each naming what it is cabled to.
+    for (final name in ['R1', 'SW1', 'PC1', 'PC2', 'SRV1']) {
+      expect(
+        find.bySemanticsLabel(RegExp('$name\\.'), skipOffstage: false),
+        findsWidgets,
+        reason: '$name must be reachable without a pointer',
+      );
+    }
+    expect(find.bySemanticsLabel(RegExp(r'cabled to SW1')), findsWidgets);
+    semantics.dispose();
+  });
+
+  testWidgets('marquee drag selects every device inside the box', (
+    tester,
+  ) async {
+    Set<String> selected = const {};
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 800,
+            height: 600,
+            child: TopologyCanvas(
+              intent: _intent(),
+              marqueeSelection: true,
+              onMarqueeSelected: (names) => selected = names,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final gesture = await tester.startGesture(const Offset(5, 5));
+    await tester.pump();
+    await gesture.moveBy(const Offset(790, 550));
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('topology-marquee')),
+      findsOneWidget,
+      reason: 'the lasso rectangle must be painted while dragging',
+    );
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(selected, containsAll(['R1', 'SW1', 'PC1', 'PC2', 'SRV1']));
+  });
+
+  testWidgets('layout tools align the selected devices', (tester) async {
+    Map<String, Offset>? changed;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 800,
+            height: 600,
+            child: TopologyCanvas(
+              intent: _intent(),
+              selectedNodes: const {'PC1', 'PC2'},
+              showLayoutTools: true,
+              onLayoutChanged: (positions) => changed = positions,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Align left'), findsOneWidget);
+    await tester.tap(find.byTooltip('Align left'));
+    await tester.pumpAndSettle();
+    expect(changed, isNotNull);
+    expect(changed!['PC1']!.dx, changed!['PC2']!.dx);
+  });
+
+  testWidgets('canvas honours the label and grid switches', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 800,
+            height: 600,
+            child: TopologyCanvas(
+              intent: _intent(),
+              showLabels: false,
+              showGrid: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final painters = tester
+        .widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((paint) => paint.painter)
+        .whereType<TopologyDiagramPainter>()
+        .toList();
+    expect(painters, isNotEmpty);
+    expect(painters.first.showLabels, isFalse);
+    expect(painters.first.showGrid, isFalse);
+  });
+
+  testWidgets('zoom controls show the current scale', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 800,
+            height: 600,
+            child: TopologyCanvas(intent: _intent()),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('%'), findsOneWidget);
+    await tester.tap(find.byTooltip('Zoom in'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('%'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a large lab lays out and renders without errors', (
+    tester,
+  ) async {
+    final big = NetworkIntent(
+      projectName: 'big',
+      nodes: [
+        for (var index = 0; index < 300; index++)
+          NetNode(name: 'PC$index', type: 'pc'),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 800,
+            height: 600,
+            child: TopologyCanvas(intent: big),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(TopologyCanvas), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

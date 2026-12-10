@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
+
+import '../services/file_dialogs.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
@@ -67,13 +69,12 @@ class _PktFilesScreenState extends State<PktFilesScreen> {
 
   Future<void> _pickPkt() async {
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final picked = await FileDialogs.instance.pickFile(
         type: FileType.custom,
         allowedExtensions: const ['pkt'],
-        allowMultiple: false,
         dialogTitle: 'Choose a Packet Tracer .pkt file',
       );
-      final selected = result?.files.single.path;
+      final selected = picked?.path;
       if (selected == null || selected.trim().isEmpty) return;
       if (p.extension(selected).toLowerCase() != '.pkt') {
         setState(

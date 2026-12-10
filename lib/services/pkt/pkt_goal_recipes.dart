@@ -64,13 +64,20 @@ class PktGoalRecipes {
 
     return _planCentralDhcp(body, devices, interfaces, links) ??
         _planOspfEverywhere(body, devices, interfaces) ??
+        _planOspfAdvanced(body, devices, interfaces, links) ??
         _planSshEverywhere(body, devices) ??
         _planNoShutAllDown(body, devices, interfaces) ??
         _planRouterOnAStick(body, devices, interfaces, links) ??
         _planNatOverload(body, devices, interfaces, links) ??
         _planExtendedAcl(body, devices, interfaces) ??
         _planSwitchHardening(body, devices, interfaces, links) ??
-        _planRouterDhcpPools(body, devices, interfaces);
+        _planRouterDhcpPools(body, devices, interfaces) ??
+        _planEtherChannelLacp(body, devices, links) ??
+        _planHsrp(body, devices, interfaces) ??
+        _planL3SwitchSvi(body, devices, interfaces) ??
+        _planDhcpRelay(body, devices, interfaces) ??
+        _planGreIpsecVpn(body, devices, interfaces) ??
+        _planIpv6Ospfv3(body, devices, interfaces);
   }
 
   static PktGoalPlan? _planCentralDhcp(
@@ -1121,6 +1128,580 @@ class PktGoalRecipes {
       fixes: fixes,
       preview: previews.map((p) => '- $p').join('\n'),
       summary: 'Configure IOS DHCP pools across ${fixes.length} router(s)',
+    );
+  }
+
+  /// 1. OSPF multi-area + passive LAN interfaces + default-information originate.
+  static PktGoalPlan? _planOspfAdvanced(
+    String body,
+    List<Map<String, dynamic>> devices,
+    List<Map<String, dynamic>> interfaces,
+    List<Map<String, dynamic>> links,
+  ) {
+    final asksAdvanced = RegExp(
+      r'\b(?:multi-?area\s+ospf|ospf\s+area\s+[1-9]\d*|passive-?interface|default-?information\s+originate|advertise\s+default\s+route)\b',
+      caseSensitive: false,
+    ).hasMatch(body);
+    if (!asksAdvanced) return null;
+
+    final routers = devices
+        .where((d) => '${d['type'] ?? ''}'.toLowerCase().contains('router'))
+        .toList();
+    if (routers.isEmpty) return null;
+
+    final areaMatch = RegExp(
+      r'\barea\s+([1-9]\d*)\b',
+      caseSensitive: false,
+    ).firstMatch(body);
+    final secondaryArea = areaMatch?.group(1) ?? '10';
+    final wantsDefaultOrig = RegExp(
+      r'\b(?:default-?information|advertise\s+default|default\s+route)\b',
+      caseSensitive: false,
+    ).hasMatch(body);
+
+    final fixes = <Map<String, dynamic>>[];
+    final previews = <String>[];
+    for (var i = 0; i < routers.length; i++) {
+      final rName = '${routers[i]['name']}'.trim();
+      final rIfs = interfaces
+          .where(
+            (row) =>
+                '${row['device'] ?? ''}'.toLowerCase() == rName.toLowerCase(),
+          )
+          .toList();
+      final cli = <String>['router ospf 1'];
+      var passiveCount = 0;
+      for (final row in rIfs) {
+        final ifName = '${row['name'] ?? ''}'.trim();
+        final ip = '${row['ip'] ?? ''}'.trim();
+        final mask = '${row['mask'] ?? ''}'.trim();
+        final prefix = NetworkMath.prefixFromMask(mask);
+        final sub = prefix == null ? null : NetworkTools.subnet('$ip/$prefix');
+        if (sub != null) {
+          final wildcard = NetworkMath.wildcardFromMask(mask);
+          final area = i == 0 ? '0' : secondaryArea;
+          cli.add('network ${sub.network} $wildcard area $area');
+        }
+        // Passive-interface on switch/PC facing access links (non-router peer).
+        final linkedToHostOrSwitch = links.any((l) {
+          final a = '${l['a'] ?? ''}'.toLowerCase();
+          final b = '${l['b'] ?? ''}'.toLowerCase();
+          final aIf = '${l['aPort'] ?? l['aIf'] ?? ''}'.toLowerCase();
+          final bIf = '${l['bPort'] ?? l['bIf'] ?? ''}'.toLowerCase();
+          final peerName =
+              a == rName.toLowerCase() && aIf == ifName.toLowerCase()
+              ? b
+              : b == rName.toLowerCase() && bIf == ifName.toLowerCase()
+              ? a
+              : '';
+          if (peerName.isEmpty) return false;
+          final peerDev = devices.firstWhere(
+            (d) => '${d['name'] ?? ''}'.toLowerCase() == peerName,
+            orElse: () => const {},
+          );
+          final peerType = '${peerDev['type'] ?? ''}'.toLowerCase();
+          return peerType.contains('switch') ||
+              peerType.contains('pc') ||
+              peerType.contains('server');
+        });
+        if (linkedToHostOrSwitch && ifName.isNotEmpty) {
+          cli.add('passive-interface $ifName');
+          passiveCount++;
+        }
+      }
+      if (wantsDefaultOrig && i == 0) {
+        cli.add('default-information originate');
+      }
+      if (cli.length <= 1) continue;
+      fixes.add({
+        'device': rName,
+        'fix_cli': cli,
+        'text':
+            '$rName: OSPF area ${i == 0 ? '0' : secondaryArea}'
+            '${passiveCount > 0 ? ', $passiveCount passive-interface(s)' : ''}',
+      });
+      previews.add('$rName: OSPF process 1 (${cli.length - 1} directives)');
+    }
+    if (fixes.isEmpty) return null;
+    return PktGoalPlan(
+      fixes: fixes,
+      preview: previews.map((p) => '- $p').join('\n'),
+      summary: 'Configure advanced OSPF across ${fixes.length} router(s)',
+    );
+  }
+
+  /// 2. LACP EtherChannel + Port-channel trunk on parallel links between switches.
+  static PktGoalPlan? _planEtherChannelLacp(
+    String body,
+    List<Map<String, dynamic>> devices,
+    List<Map<String, dynamic>> links,
+  ) {
+    final asksEc = RegExp(
+      r'\b(?:etherchannel|port-?channel|lacp|bundle\s+(?:the\s+)?links?)\b',
+      caseSensitive: false,
+    ).hasMatch(body);
+    if (!asksEc) return null;
+
+    final switchNames = {
+      for (final d in devices)
+        if ('${d['type'] ?? ''}'.toLowerCase().contains('switch'))
+          '${d['name']}'.trim(),
+    };
+    if (switchNames.length < 2) return null;
+
+    // Group links between pairs of switches.
+    final pairLinks = <String, List<Map<String, dynamic>>>{};
+    for (final l in links) {
+      final a = '${l['a'] ?? ''}'.trim();
+      final b = '${l['b'] ?? ''}'.trim();
+      if (!switchNames.contains(a) || !switchNames.contains(b) || a == b) {
+        continue;
+      }
+      final key = a.compareTo(b) < 0 ? '$a|$b' : '$b|$a';
+      pairLinks.putIfAbsent(key, () => []).add(l);
+    }
+
+    final fixesByDev = <String, List<String>>{};
+    var groupNum = 1;
+    for (final entry in pairLinks.entries) {
+      if (entry.value.length < 2) continue;
+      final parts = entry.key.split('|');
+      final swA = parts[0];
+      final swB = parts[1];
+      for (final link in entry.value) {
+        final a = '${link['a']}'.trim();
+        final aPort = '${link['aPort'] ?? link['aIf'] ?? ''}'.trim();
+        final bPort = '${link['bPort'] ?? link['bIf'] ?? ''}'.trim();
+        if (aPort.isNotEmpty) {
+          fixesByDev.putIfAbsent(a, () => []).addAll([
+            'interface $aPort',
+            'channel-group $groupNum mode active',
+            'no shutdown',
+          ]);
+        }
+        final b = '${link['b']}'.trim();
+        if (bPort.isNotEmpty) {
+          fixesByDev.putIfAbsent(b, () => []).addAll([
+            'interface $bPort',
+            'channel-group $groupNum mode active',
+            'no shutdown',
+          ]);
+        }
+      }
+      for (final sw in [swA, swB]) {
+        fixesByDev.putIfAbsent(sw, () => []).addAll([
+          'interface Port-channel$groupNum',
+          'switchport mode trunk',
+        ]);
+      }
+      groupNum++;
+    }
+    if (fixesByDev.isEmpty) return null;
+    final fixes = [
+      for (final e in fixesByDev.entries)
+        {
+          'device': e.key,
+          'fix_cli': e.value,
+          'text': '${e.key}: LACP Port-channel trunk',
+        },
+    ];
+    return PktGoalPlan(
+      fixes: fixes,
+      preview: fixes.map((f) => '- ${f['text']}').join('\n'),
+      summary: 'Configure LACP EtherChannel across ${fixes.length} switch(es)',
+    );
+  }
+
+  /// 3. HSRP active/standby gateway redundancy across two routers on a shared subnet.
+  static PktGoalPlan? _planHsrp(
+    String body,
+    List<Map<String, dynamic>> devices,
+    List<Map<String, dynamic>> interfaces,
+  ) {
+    if (!RegExp(
+      r'\b(?:hsrp|standby\s+(?:gateway|redundancy)|first-?hop\s+redundancy)\b',
+      caseSensitive: false,
+    ).hasMatch(body)) {
+      return null;
+    }
+
+    final routers = {
+      for (final d in devices)
+        if ('${d['type'] ?? ''}'.toLowerCase().contains('router'))
+          '${d['name']}'.trim().toLowerCase(): '${d['name']}'.trim(),
+    };
+    if (routers.length < 2) return null;
+
+    // Group router interfaces by subnet CIDR.
+    final bySubnet =
+        <
+          String,
+          List<({String device, String iface, String ip, SubnetInfo sub})>
+        >{};
+    for (final row in interfaces) {
+      final devLow = '${row['device'] ?? ''}'.trim().toLowerCase();
+      final dev = routers[devLow];
+      if (dev == null) continue;
+      final ifName = '${row['name'] ?? ''}'.trim();
+      final ip = '${row['ip'] ?? ''}'.trim();
+      final mask = '${row['mask'] ?? ''}'.trim();
+      final prefix = NetworkMath.prefixFromMask(mask);
+      final sub = prefix == null ? null : NetworkTools.subnet('$ip/$prefix');
+      if (sub == null || ifName.isEmpty) continue;
+      bySubnet.putIfAbsent('${sub.network}/${sub.prefix}', () => []).add((
+        device: dev,
+        iface: ifName,
+        ip: ip,
+        sub: sub,
+      ));
+    }
+
+    final explicitVip = RegExp(
+      r'\bvip\s+(\d{1,3}(?:\.\d{1,3}){3})\b',
+      caseSensitive: false,
+    ).firstMatch(body)?.group(1);
+
+    final fixes = <Map<String, dynamic>>[];
+    final previews = <String>[];
+    for (final entry in bySubnet.entries) {
+      final peers = entry.value;
+      if (peers.length < 2) continue;
+      final usedIps = {for (final p in peers) p.ip};
+      final firstSub = peers.first.sub;
+      var vip = explicitVip;
+      if (vip == null || usedIps.contains(vip)) {
+        // Choose .1 if unused, else lastUsable (.254).
+        vip = !usedIps.contains(firstSub.firstHost)
+            ? firstSub.firstHost
+            : firstSub.lastHost;
+      }
+      for (var i = 0; i < peers.length; i++) {
+        final peer = peers[i];
+        final cli = <String>[
+          'interface ${peer.iface}',
+          'standby 10 ip $vip',
+          'standby 10 priority ${i == 0 ? 110 : 90}',
+          if (i == 0) 'standby 10 preempt',
+        ];
+        fixes.add({
+          'device': peer.device,
+          'fix_cli': cli,
+          'text':
+              '${peer.device} (${peer.iface}): HSRP group 10 VIP $vip '
+              '(priority ${i == 0 ? 110 : 90})',
+        });
+        previews.add('${peer.device} ${peer.iface}: HSRP VIP $vip');
+      }
+    }
+    if (fixes.isEmpty) return null;
+    return PktGoalPlan(
+      fixes: fixes,
+      preview: previews.map((p) => '- $p').join('\n'),
+      summary:
+          'Configure HSRP redundancy on ${fixes.length} router interface(s)',
+    );
+  }
+
+  /// 4. L3 switch `ip routing` + SVI `interface Vlan<id>`.
+  static PktGoalPlan? _planL3SwitchSvi(
+    String body,
+    List<Map<String, dynamic>> devices,
+    List<Map<String, dynamic>> interfaces,
+  ) {
+    final asksSvi = RegExp(
+      r'\b(?:svi|layer\s*3\s*switch|l3\s*switch|ip\s+routing\s+on\s+(?:the\s+)?switch)\b',
+      caseSensitive: false,
+    ).hasMatch(body);
+    if (!asksSvi) return null;
+
+    final l3Switches = devices.where((d) {
+      final t = '${d['type'] ?? ''} ${d['model'] ?? ''} ${d['name'] ?? ''}'
+          .toLowerCase();
+      return t.contains('3560') ||
+          t.contains('3650') ||
+          t.contains('3850') ||
+          t.contains('l3') ||
+          t.contains('multilayer') ||
+          (t.contains('switch') &&
+              RegExp(r'\bsvi\b', caseSensitive: false).hasMatch(body));
+    }).toList();
+    if (l3Switches.isEmpty) return null;
+
+    // Extract requested VLAN & optional IP/prefix (`vlan 10 192.168.10.1/24`)
+    final explicitMatches = RegExp(
+      r'\bvlan\s*(\d{1,4})(?:\s+(\d{1,3}(?:\.\d{1,3}){3})(?:/(\d{1,2}))?)?',
+      caseSensitive: false,
+    ).allMatches(body).toList();
+
+    final fixes = <Map<String, dynamic>>[];
+    final previews = <String>[];
+    for (final sw in l3Switches) {
+      final swName = '${sw['name']}'.trim();
+      final cli = <String>['ip routing'];
+      if (explicitMatches.isNotEmpty) {
+        for (final m in explicitMatches) {
+          final vlanId = m.group(1)!;
+          final ip = m.group(2) ?? '10.$vlanId.0.1';
+          final prefix = (int.tryParse(m.group(3) ?? '24') ?? 24).clamp(1, 30);
+          final mask = NetworkTools.prefixToMask(prefix);
+          cli.addAll([
+            'vlan $vlanId',
+            'interface Vlan$vlanId',
+            'ip address $ip $mask',
+            'no shutdown',
+          ]);
+        }
+      } else {
+        final existingSvis = interfaces.where(
+          (row) =>
+              '${row['device'] ?? ''}'.toLowerCase() == swName.toLowerCase() &&
+              '${row['name'] ?? ''}'.toLowerCase().startsWith('vlan'),
+        );
+        if (existingSvis.isEmpty) {
+          cli.addAll([
+            'vlan 10',
+            'interface Vlan10',
+            'ip address 192.168.10.1 255.255.255.0',
+            'no shutdown',
+          ]);
+        }
+      }
+      fixes.add({
+        'device': swName,
+        'fix_cli': cli,
+        'text': '$swName: enable ip routing and SVI interface(s)',
+      });
+      previews.add('$swName: L3 routing + SVI (${cli.length} lines)');
+    }
+    return PktGoalPlan(
+      fixes: fixes,
+      preview: previews.map((p) => '- $p').join('\n'),
+      summary: 'Configure L3 switch SVIs on ${fixes.length} switch(es)',
+    );
+  }
+
+  /// 5. DHCP relay (`ip helper-address <dhcp-ip>`) on non-server LAN interfaces.
+  static PktGoalPlan? _planDhcpRelay(
+    String body,
+    List<Map<String, dynamic>> devices,
+    List<Map<String, dynamic>> interfaces,
+  ) {
+    if (!RegExp(
+      r'\b(?:dhcp\s+relay|ip\s+helper(?:-address)?)\b',
+      caseSensitive: false,
+    ).hasMatch(body)) {
+      return null;
+    }
+
+    var helperIp = RegExp(
+      r'(\d{1,3}(?:\.\d{1,3}){3})',
+    ).firstMatch(body)?.group(1);
+
+    if (helperIp == null) {
+      for (final d in devices) {
+        if (!'${d['type'] ?? ''}'.toLowerCase().contains('server')) continue;
+        final srvName = '${d['name'] ?? ''}'.toLowerCase();
+        for (final row in interfaces) {
+          if ('${row['device'] ?? ''}'.toLowerCase() != srvName) continue;
+          final ip = '${row['ip'] ?? ''}'.trim();
+          if (ip.isNotEmpty) {
+            helperIp = ip;
+            break;
+          }
+        }
+        if (helperIp != null) break;
+      }
+    }
+    if (helperIp == null) return null;
+
+    final routers = {
+      for (final d in devices)
+        if ('${d['type'] ?? ''}'.toLowerCase().contains('router'))
+          '${d['name']}'.trim().toLowerCase(): '${d['name']}'.trim(),
+    };
+    final fixesByDev = <String, List<String>>{};
+    for (final row in interfaces) {
+      final devLow = '${row['device'] ?? ''}'.trim().toLowerCase();
+      final dev = routers[devLow];
+      if (dev == null) continue;
+      final ifName = '${row['name'] ?? ''}'.trim();
+      final ip = '${row['ip'] ?? ''}'.trim();
+      final mask = '${row['mask'] ?? ''}'.trim();
+      final prefix = NetworkMath.prefixFromMask(mask);
+      final sub = prefix == null ? null : NetworkTools.subnet('$ip/$prefix');
+      if (sub == null || sub.prefix >= 30 || ifName.isEmpty) continue;
+      if (NetworkTools.sameSubnet('$helperIp/$prefix', '$ip/$prefix')) continue;
+      fixesByDev.putIfAbsent(dev, () => []).addAll([
+        'interface $ifName',
+        'ip helper-address $helperIp',
+      ]);
+    }
+    if (fixesByDev.isEmpty) return null;
+    final fixes = [
+      for (final e in fixesByDev.entries)
+        {
+          'device': e.key,
+          'fix_cli': e.value,
+          'text': '${e.key}: add ip helper-address $helperIp',
+        },
+    ];
+    return PktGoalPlan(
+      fixes: fixes,
+      preview: fixes.map((f) => '- ${f['text']}').join('\n'),
+      summary: 'Configure DHCP relay ($helperIp) on ${fixes.length} router(s)',
+    );
+  }
+
+  /// 6. GRE / IPsec VPN tunnel — NEVER invents a pre-shared key.
+  static PktGoalPlan? _planGreIpsecVpn(
+    String body,
+    List<Map<String, dynamic>> devices,
+    List<Map<String, dynamic>> interfaces,
+  ) {
+    final asksVpn = RegExp(
+      r'\b(?:gre\s+tunnel|ipsec|site-?to-?site\s+vpn|vpn\s+tunnel)\b',
+      caseSensitive: false,
+    ).hasMatch(body);
+    if (!asksVpn) return null;
+
+    final wantsIpsec = RegExp(
+      r'\b(?:ipsec|site-?to-?site|vpn)\b',
+      caseSensitive: false,
+    ).hasMatch(body);
+
+    final pskMatch = RegExp(
+      r'(?:psk|pre-?shared(?:\s+key)?|key)\s*[:=]?\s*"?([A-Za-z0-9!@#\$%^&*._-]{3,64})"?',
+      caseSensitive: false,
+    ).firstMatch(body);
+
+    if (wantsIpsec && pskMatch == null) {
+      return const PktGoalPlan(
+        fixes: [],
+        preview: '',
+        summary: 'IPsec VPN requires a pre-shared key',
+        clarificationQuestion:
+            'What pre-shared key (PSK) should I use for the IPsec tunnel between the peer routers?',
+      );
+    }
+
+    final routers = devices
+        .where((d) => '${d['type'] ?? ''}'.toLowerCase().contains('router'))
+        .map((d) => '${d['name']}'.trim())
+        .toList();
+    if (routers.length < 2) return null;
+
+    String? routerWanIp(String name) {
+      final rows = interfaces.where(
+        (r) =>
+            '${r['device'] ?? ''}'.toLowerCase() == name.toLowerCase() &&
+            '${r['ip'] ?? ''}'.trim().isNotEmpty,
+      );
+      return rows.isEmpty ? null : '${rows.first['ip']}'.trim();
+    }
+
+    final r1 = routers[0];
+    final r2 = routers[1];
+    final ip1 = routerWanIp(r1);
+    final ip2 = routerWanIp(r2);
+    if (ip1 == null || ip2 == null) return null;
+
+    final psk = pskMatch?.group(1);
+    List<String> cliFor(String localIp, String peerIp, String tunIp) {
+      final cmds = <String>[
+        if (wantsIpsec && psk != null) ...[
+          'crypto isakmp policy 10',
+          'encryption aes',
+          'authentication pre-share',
+          'group 2',
+          'crypto isakmp key $psk address $peerIp',
+          'crypto ipsec transform-set TS esp-aes esp-sha-hmac',
+          'crypto ipsec profile VPN_PROF',
+          'set transform-set TS',
+        ],
+        'interface Tunnel0',
+        'ip address $tunIp 255.255.255.252',
+        'tunnel source $localIp',
+        'tunnel destination $peerIp',
+        if (wantsIpsec) 'tunnel protection ipsec profile VPN_PROF',
+        'no shutdown',
+      ];
+      return cmds;
+    }
+
+    final fixes = [
+      {
+        'device': r1,
+        'fix_cli': cliFor(ip1, ip2, '172.16.0.1'),
+        'text': '$r1: ${wantsIpsec ? 'GRE over IPsec' : 'GRE'} Tunnel0 -> $ip2',
+      },
+      {
+        'device': r2,
+        'fix_cli': cliFor(ip2, ip1, '172.16.0.2'),
+        'text': '$r2: ${wantsIpsec ? 'GRE over IPsec' : 'GRE'} Tunnel0 -> $ip1',
+      },
+    ];
+    return PktGoalPlan(
+      fixes: fixes,
+      preview: fixes.map((f) => '- ${f['text']}').join('\n'),
+      summary:
+          'Configure ${wantsIpsec ? 'GRE/IPsec VPN' : 'GRE tunnel'} between $r1 and $r2',
+    );
+  }
+
+  /// 7. IPv6 unicast routing + OSPFv3 dual-stack.
+  static PktGoalPlan? _planIpv6Ospfv3(
+    String body,
+    List<Map<String, dynamic>> devices,
+    List<Map<String, dynamic>> interfaces,
+  ) {
+    final asksIpv6 = RegExp(
+      r'\b(?:ospfv3|ipv6\s+(?:ospf|routing|unicast|dual)|dual-?stack)\b',
+      caseSensitive: false,
+    ).hasMatch(body);
+    if (!asksIpv6) return null;
+
+    final routers = devices
+        .where((d) => '${d['type'] ?? ''}'.toLowerCase().contains('router'))
+        .toList();
+    if (routers.isEmpty) return null;
+
+    final fixes = <Map<String, dynamic>>[];
+    final previews = <String>[];
+    for (var i = 0; i < routers.length; i++) {
+      final rName = '${routers[i]['name']}'.trim();
+      final rIfs = interfaces
+          .where(
+            (row) =>
+                '${row['device'] ?? ''}'.toLowerCase() == rName.toLowerCase(),
+          )
+          .toList();
+      final rid = '${i + 1}.${i + 1}.${i + 1}.${i + 1}';
+      final cli = <String>[
+        'ipv6 unicast-routing',
+        'ipv6 router ospf 1',
+        'router-id $rid',
+      ];
+      var ifCount = 0;
+      for (final row in rIfs) {
+        final ifName = '${row['name'] ?? ''}'.trim();
+        final ip = '${row['ip'] ?? ''}'.trim();
+        if (ifName.isEmpty || ip.isEmpty) continue;
+        cli.addAll(['interface $ifName', 'ipv6 enable', 'ipv6 ospf 1 area 0']);
+        ifCount++;
+      }
+      if (ifCount == 0) continue;
+      fixes.add({
+        'device': rName,
+        'fix_cli': cli,
+        'text': '$rName: IPv6 unicast routing + OSPFv3 ($ifCount interface(s))',
+      });
+      previews.add('$rName: OSPFv3 PID 1 (router-id $rid)');
+    }
+    if (fixes.isEmpty) return null;
+    return PktGoalPlan(
+      fixes: fixes,
+      preview: previews.map((p) => '- $p').join('\n'),
+      summary: 'Enable IPv6 & OSPFv3 across ${fixes.length} router(s)',
     );
   }
 }

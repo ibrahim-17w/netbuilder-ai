@@ -15,6 +15,7 @@ import 'package:net_builder/screens/chat_screen.dart';
 import 'package:net_builder/screens/layout_gallery_screen.dart';
 import 'package:net_builder/services/ai_provider.dart';
 import 'package:net_builder/services/layout_intent.dart';
+import 'package:net_builder/services/layout_preference_service.dart';
 import 'package:net_builder/services/memory_service.dart';
 import 'package:net_builder/services/provider_chat_service.dart';
 import 'package:net_builder/services/request_understanding/request_route_selector.dart';
@@ -889,6 +890,26 @@ void main() {
       await tester.tap(find.textContaining('Checked the network'));
       expect(toggled, isTrue);
     });
+
+    testWidgets('the receipt can be dismissed when a handler is given', (
+      tester,
+    ) async {
+      var dismissed = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ActivityPanel(
+              entries: const [ActivityEntry('Ran a tool')],
+              expanded: false,
+              onToggle: _noop,
+              onDismiss: () => dismissed = true,
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byTooltip('Hide this list'));
+      expect(dismissed, isTrue);
+    });
   });
 
   group('the network inspector', () {
@@ -1105,7 +1126,10 @@ void main() {
       await tester.enterText(_composer(), 'one flat network');
       await tester.testTextInput.receiveAction(TextInputAction.send);
       await tester.pumpAndSettle();
-      expect(find.textContaining('VLANs: one flat network'), findsWidgets);
+      expect(
+        find.textContaining('Segmentation: one flat network'),
+        findsWidgets,
+      );
 
       await tester.enterText(
         _composer(),
@@ -1164,6 +1188,9 @@ void main() {
         }
         documentPath.createSync(recursive: true);
         SharedPreferences.setMockInitialValues({});
+        // The remembered drawing style outlives one chat on purpose; a new
+        // test starts a new app, so clear the in-memory copy too.
+        LayoutPreferenceService.resetForTests();
         final previousPathProvider = PathProviderPlatform.instance;
         PathProviderPlatform.instance = _FixedPathProvider(documentPath.path);
         addTearDown(() => PathProviderPlatform.instance = previousPathProvider);
@@ -1252,6 +1279,9 @@ void main() {
         }
         documentPath.createSync(recursive: true);
         SharedPreferences.setMockInitialValues({});
+        // The remembered drawing style outlives one chat on purpose; a new
+        // test starts a new app, so clear the in-memory copy too.
+        LayoutPreferenceService.resetForTests();
         final previousPathProvider = PathProviderPlatform.instance;
         PathProviderPlatform.instance = _FixedPathProvider(documentPath.path);
         addTearDown(() => PathProviderPlatform.instance = previousPathProvider);
@@ -1705,6 +1735,9 @@ void main() {
         }
         documentPath.createSync(recursive: true);
         SharedPreferences.setMockInitialValues({});
+        // The remembered drawing style outlives one chat on purpose; a new
+        // test starts a new app, so clear the in-memory copy too.
+        LayoutPreferenceService.resetForTests();
         final previousPathProvider = PathProviderPlatform.instance;
         PathProviderPlatform.instance = _FixedPathProvider(documentPath.path);
         addTearDown(() => PathProviderPlatform.instance = previousPathProvider);
@@ -1789,6 +1822,9 @@ void main() {
         }
         documentPath.createSync(recursive: true);
         SharedPreferences.setMockInitialValues({});
+        // The remembered drawing style outlives one chat on purpose; a new
+        // test starts a new app, so clear the in-memory copy too.
+        LayoutPreferenceService.resetForTests();
         final previousPathProvider = PathProviderPlatform.instance;
         PathProviderPlatform.instance = _FixedPathProvider(documentPath.path);
         addTearDown(() => PathProviderPlatform.instance = previousPathProvider);
@@ -4245,6 +4281,18 @@ end
         expect(find.text('Build .pkt'), findsNothing);
       },
     );
+  });
+
+  group('the chat holds up under accessibility settings', () {
+    testWidgets('1.6x text scaling does not overflow the chat', (tester) async {
+      _wide(tester);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final store = _seeded();
+      await tester.pumpWidget(_chat(store));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
   });
 }
 

@@ -295,6 +295,7 @@ class _LayoutGalleryScreenState extends State<LayoutGalleryScreen> {
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
+          tooltip: 'Back to layouts',
           icon: const Icon(Icons.arrow_back),
           onPressed: () => setState(() => _zoomed = null),
         ),

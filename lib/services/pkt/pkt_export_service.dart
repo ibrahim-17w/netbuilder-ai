@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
+import '../file_dialogs.dart';
 
 /// Where a built .pkt ended up, and what the app can honestly say about it.
 class PktExport {
@@ -116,8 +116,8 @@ class PktExportService {
   /// Put [file] somewhere the user can browse themselves.
   ///
   /// [saveBytes] is the seam the tests replace; on a device it is
-  /// [_platformSave], which writes the bytes on desktop after the picker
-  /// returns. On mobile the picker writes through the OS document provider.
+  /// [_platformSave], which lets the save dialog write the bytes (through
+  /// the OS document provider on mobile) and verifies what landed.
   static Future<PktExport> saveToChosenFolder(
     File file, {
     File? companion,
@@ -216,24 +216,35 @@ class PktExportService {
     String? dialogTitle,
     String? protectedPath,
   }) async {
-    final pickerWrites = Platform.isAndroid || Platform.isIOS;
-    final path = await FilePicker.platform.saveFile(
+    // file_picker 13's save dialog writes the bytes itself on every
+    // platform, so there is no path-only mode to check [protectedPath]
+    // against before the write. Remember the protected file's bytes and
+    // put them back if the user points the dialog at it anyway.
+    Uint8List? protectedBytes;
+    if (protectedPath != null && await File(protectedPath).exists()) {
+      protectedBytes = await File(protectedPath).readAsBytes();
+    }
+    // The extension is carried by the name; [type] is kept only for the
+    // injected-seam signature tests use.
+    final uri = await FileDialogs.instance.saveFile(
       fileName: fileName,
-      bytes: pickerWrites ? bytes : null,
-      // The extension is carried by the name. FileType.any lets the document
-      // provider handle .pkt even where it does not recognize that extension.
-      type: FileType.any,
+      bytes: bytes,
       dialogTitle: dialogTitle,
     );
-    if (!pickerWrites && path != null && path.trim().isNotEmpty) {
-      if (protectedPath != null &&
-          await File(protectedPath).exists() &&
-          await File(path).exists() &&
-          await FileSystemEntity.identical(protectedPath, path)) {
-        throw const FileSystemException('Choose a different name for the copy');
+    final path = fileDialogPath(uri);
+    if (path == null || path.trim().isEmpty) return path;
+    if (protectedPath != null &&
+        await File(protectedPath).exists() &&
+        await File(path).exists() &&
+        await FileSystemEntity.identical(protectedPath, path)) {
+      if (protectedBytes != null) {
+        await File(protectedPath).writeAsBytes(protectedBytes, flush: true);
       }
-      final file = await File(path).writeAsBytes(bytes, flush: true);
-      if (await file.length() != bytes.length) {
+      throw const FileSystemException('Choose a different name for the copy');
+    }
+    if (uri!.scheme == 'file') {
+      final file = File(path);
+      if (!await file.exists() || await file.length() != bytes.length) {
         throw FileSystemException('The saved file is incomplete', path);
       }
     }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -18,14 +19,18 @@ import 'misparse_ledger.dart';
 import 'phrasing_memory_service.dart';
 import 'plan_repair_service.dart';
 import 'repair_learning_service.dart';
+import 'semantic/semantic_encoder_service.dart';
+import 'semantic/semantic_vector_index.dart';
 import 'stored_privacy.dart';
 import 'secret_vault.dart';
+import 'unified_knowledge_store.dart';
 
 /// On-device learning memory: builds + rules + preferences + chat.
 /// SQLite file stays on device; nothing is uploaded.
 class MemoryService extends ChangeNotifier {
   Database? _db;
   final Database? injected; // for tests
+  Future<void>? _knowledgeSyncFuture;
   MemoryService({this.injected});
 
   /// How many chat turns are kept. Older turns are pruned on insert so a
@@ -38,6 +43,9 @@ class MemoryService extends ChangeNotifier {
 
   bool get ready => _db != null || injected != null;
   Database? get _active => injected ?? _db;
+
+  /// Active SQLite executor for local knowledge/RAG queries.
+  DatabaseExecutor? get knowledgeDb => _active;
 
   /// The live store, for tests that assert on rows behind the service.
   @visibleForTesting
@@ -75,7 +83,18 @@ class MemoryService extends ChangeNotifier {
           'Check secure storage and restart the app to finish protecting history.';
     }
     await _refreshPhrasingIndex();
+    // Notify before static FTS5 backfill so the first UI frame paints fast on
+    // budget devices while corpus sync completes asynchronously.
     notifyListeners();
+    final syncFuture = _syncDynamicKnowledge(includeStatic: true);
+    _knowledgeSyncFuture = syncFuture;
+    unawaited(
+      syncFuture.whenComplete(() {
+        if (identical(_knowledgeSyncFuture, syncFuture)) {
+          _knowledgeSyncFuture = null;
+        }
+      }),
+    );
   }
 
   /// Open [path], and if the store on disk cannot be opened, preserve it and
@@ -135,7 +154,7 @@ class MemoryService extends ChangeNotifier {
   static Future<Database> _openAt(String path) async {
     final db = await openDatabase(
       path,
-      version: 14,
+      version: 16,
       // PRAGMA assignments return a row in SQLite. Android's sqflite plugin
       // requires rawQuery for statements with a result, while the FFI backend
       // happens to accept execute and hid this startup failure in tests.
@@ -147,6 +166,14 @@ class MemoryService extends ChangeNotifier {
         // with "database is locked".
         await db.rawQuery('PRAGMA busy_timeout = 5000');
         await db.rawQuery('PRAGMA journal_mode = WAL');
+        // WAL makes NORMAL crash-safe (no corruption, at most the last
+        // transaction is lost to a power cut) and far cheaper per write
+        // than FULL's fsync-per-commit; this store also keeps automatic
+        // recovery points. A bigger page cache and memory temp store keep
+        // the 10k-row retrieval sweeps off disk.
+        await db.rawQuery('PRAGMA synchronous = NORMAL');
+        await db.rawQuery('PRAGMA cache_size = -8000');
+        await db.rawQuery('PRAGMA temp_store = MEMORY');
         // WAL keeps committed pages in the -wal file until a checkpoint, so
         // secure_delete alone no longer puts a deleted row's bytes beyond
         // reach on disk. Truncating on open discards whatever the previous
@@ -156,6 +183,13 @@ class MemoryService extends ChangeNotifier {
       onCreate: (db, v) async => _create(db),
       onUpgrade: (db, oldVersion, newVersion) async =>
           _upgrade(db, oldVersion, newVersion),
+      // Let SQLite maintain its own planner statistics when it judges them
+      // stale - cheap insurance for the hot sweeps on a grown library.
+      onOpen: (db) async {
+        try {
+          await db.rawQuery('PRAGMA optimize');
+        } catch (_) {}
+      },
     );
     return db;
   }
@@ -308,6 +342,15 @@ CREATE TABLE IF NOT EXISTS builds(
         // already has them.
         await _createHotIndexes(db);
       }
+      if (oldVersion < 15) {
+        await UnifiedKnowledgeStore.ensureFts5(db);
+        await UnifiedKnowledgeStore.syncStaticCorpus(db);
+      }
+      if (oldVersion < 16) {
+        // No schema change: two more hot-query indexes (attempts by build,
+        // clarifications by question). Re-runnable like every step above.
+        await _createHotIndexes(db);
+      }
     }
   }
 
@@ -396,6 +439,7 @@ CREATE TABLE IF NOT EXISTS attempts(
     // A fresh store gets the same indexes the version-14 migration adds to an
     // existing one.
     await _createHotIndexes(db);
+    await UnifiedKnowledgeStore.ensureFts5(db);
   }
 
   /// Attachments are paths on disk, not blobs: screenshots are hundreds of
@@ -514,6 +558,18 @@ CREATE TABLE IF NOT EXISTS knowledge_concept(
       ['projectName'],
       'CREATE INDEX IF NOT EXISTS idx_attempts_project '
           'ON attempts(projectName)',
+    ),
+    (
+      'attempts',
+      ['buildId'],
+      'CREATE INDEX IF NOT EXISTS idx_attempts_build '
+          'ON attempts(buildId)',
+    ),
+    (
+      'clarification_answer',
+      ['question_id', 'id'],
+      'CREATE INDEX IF NOT EXISTS idx_clarification_question '
+          'ON clarification_answer(question_id, id)',
     ),
   ];
 
@@ -762,6 +818,7 @@ CREATE TABLE IF NOT EXISTS open_question(
       // below still runs, and the caller reports the refreshed state.
     }
     await saveConcept(concept: name, label: requestedName, answer: safeAnswer);
+    await _syncDynamicKnowledge();
     notifyListeners();
   }
 
@@ -808,6 +865,11 @@ CREATE TABLE IF NOT EXISTS open_question(
             'lastSeenAt': now,
           });
         }
+        await txn.delete(
+          'open_question',
+          where: 'question = ?',
+          whereArgs: [_openQuestionKey(rawQuestion)],
+        );
       });
     } catch (_) {
       // Knowledge capture never breaks the turn that produced it.
@@ -824,6 +886,7 @@ CREATE TABLE IF NOT EXISTS open_question(
       qkey: key,
       confirmed: false,
     );
+    await _syncDynamicKnowledge();
     notifyListeners();
   }
 
@@ -1827,6 +1890,7 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
     final db = _active;
     if (db == null) return;
     await db.delete('learned_answer', where: 'id = ?', whereArgs: [id]);
+    await _syncDynamicKnowledge();
     notifyListeners();
   }
 
@@ -1925,6 +1989,7 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
       beginner: NetworkIntent.redactSecrets(beginner),
       example: NetworkIntent.redactSecrets(example),
     );
+    await _syncDynamicKnowledge();
     notifyListeners();
   }
 
@@ -2063,7 +2128,46 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
   Future<ConceptRetrieval?> retrieveConcepts(String query) async {
     final rows = await allConcepts();
     if (rows.isEmpty) return null;
-    return ConceptKnowledge.retrieve(query, rows);
+    final sync = ConceptKnowledge.retrieve(query, rows);
+    // Alias-anchored answers stand as they are; the semantic rerank only
+    // speaks where tokens had nothing (or only a weak overlap did).
+    if (sync != null &&
+        (sync.confidence == 'high' || sync.missing.isNotEmpty)) {
+      return sync;
+    }
+    if (!SemanticEncoderService.instance.isInstalled) return sync;
+    try {
+      final vec = await SemanticEncoderService.instance.encode(
+        query,
+        isQuery: true,
+      );
+      if (vec == null) return sync;
+      final hits = SemanticVectorIndex.instance.search(
+        vec,
+        limit: 6,
+        minSimilarity: 0.30,
+      );
+      final mapped = <({int conceptId, double similarity})>[];
+      for (final hit in hits) {
+        if (hit.kind != 'concept' || !hit.docId.startsWith('concept:')) {
+          continue;
+        }
+        final id = int.tryParse(hit.docId.substring('concept:'.length));
+        if (id != null) {
+          mapped.add((conceptId: id, similarity: hit.score));
+        }
+      }
+      if (mapped.isEmpty) return sync;
+      return ConceptKnowledge.semanticRerank(
+            query: query,
+            rows: rows,
+            hits: mapped,
+            sync: sync,
+          ) ??
+          sync;
+    } catch (_) {
+      return sync;
+    }
   }
 
   /// The user corrected an entry. The edited text is what the user means,
@@ -2091,6 +2195,7 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
       where: 'id = ?',
       whereArgs: [id],
     );
+    await _syncDynamicKnowledge();
     notifyListeners();
   }
 
@@ -2100,6 +2205,7 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
     final db = _active;
     if (db == null) return;
     await db.delete('knowledge_concept', where: 'id = ?', whereArgs: [id]);
+    await _syncDynamicKnowledge();
     notifyListeners();
   }
 
@@ -2110,7 +2216,44 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
     final db = _active;
     if (db == null) return;
     await db.delete('knowledge_concept');
+    await _syncDynamicKnowledge();
     notifyListeners();
+  }
+
+  /// Hydrate both the SQLite FTS5 index and the synchronous in-memory
+  /// [UnifiedKnowledgeIndex] mirror from current learned answers and concepts.
+  Future<void> syncKnowledgeIndex() async {
+    final inFlight = _knowledgeSyncFuture;
+    if (inFlight != null) {
+      await inFlight;
+      return;
+    }
+    await _syncDynamicKnowledge(includeStatic: true);
+  }
+
+  Future<void> _syncDynamicKnowledge({bool includeStatic = false}) async {
+    final db = _active;
+    if (db == null) return;
+    try {
+      await UnifiedKnowledgeStore.ensureFts5(db);
+      if (includeStatic) {
+        await UnifiedKnowledgeStore.syncStaticCorpus(db);
+      }
+      final learnedRows = await allLearnedAnswers();
+      final conceptRows = await allConcepts();
+      await UnifiedKnowledgeStore.syncAllDynamic(
+        db,
+        learnedRows: learnedRows,
+        conceptRows: conceptRows,
+      );
+      if (SemanticEncoderService.instance.isInstalled) {
+        unawaited(
+          SemanticVectorIndex.instance.syncDynamicIfReady(
+            UnifiedKnowledgeIndex.allDocs(kinds: const {'learned', 'concept'}),
+          ),
+        );
+      }
+    } catch (_) {}
   }
 
   Future<void> _capConcepts() async {

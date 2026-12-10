@@ -1,5 +1,6 @@
-import 'dart:io';
 import 'package:file_picker/file_picker.dart';
+
+import '../services/file_dialogs.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/build_record.dart';
@@ -44,17 +45,13 @@ class ProjectPackageActions {
         memory,
         includePkt: includePkt,
       );
-      final path = await FilePicker.platform.saveFile(
+      final uri = await FileDialogs.instance.saveFile(
         dialogTitle: 'Save project package',
         fileName: 'network.nbproject',
-        type: FileType.any,
         bytes: bytes,
       );
+      final path = fileDialogPath(uri);
       if (path == null) return;
-      // Desktop pickers choose a path; Android writes the supplied bytes via SAF.
-      if (!Platform.isAndroid && !Platform.isIOS) {
-        await File(path).writeAsBytes(bytes, flush: true);
-      }
       messenger.showSnackBar(
         SnackBar(content: Text('Project package saved to $path')),
       );
@@ -69,26 +66,20 @@ class ProjectPackageActions {
     final memory = context.read<MemoryService>();
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final selection = await FilePicker.platform.pickFiles(
+      final file = await FileDialogs.instance.pickFile(
         dialogTitle: 'Open project package',
         type: FileType.any,
-        withData: false,
       );
-      if (selection == null || selection.files.isEmpty || !context.mounted) {
+      if (file == null || !context.mounted) {
         return null;
       }
-      final file = selection.files.single;
-      if (file.size > ProjectPackage.maxBytes) {
+      if ((await file.length()) case final size?
+          when size > ProjectPackage.maxBytes) {
         throw const FormatException(
           'Project packages must be 20 MB or smaller.',
         );
       }
-      final bytes =
-          file.bytes ??
-          (file.path == null ? null : await File(file.path!).readAsBytes());
-      if (bytes == null) {
-        throw const FormatException('The selected file could not be read.');
-      }
+      final bytes = await file.readBytes();
       final preview = ProjectPackage.inspect(bytes);
       if (!context.mounted) return null;
       final accepted = await showDialog<bool>(
@@ -160,15 +151,12 @@ class ProjectPackageActions {
         ),
       );
       if (name == null) return;
-      final path = await FilePicker.platform.saveFile(
+      final uri = await FileDialogs.instance.saveFile(
         fileName: name,
-        type: FileType.any,
-        bytes: entries[name],
+        bytes: entries[name]!,
       );
+      final path = fileDialogPath(uri);
       if (path == null) return;
-      if (!Platform.isAndroid && !Platform.isIOS) {
-        await File(path).writeAsBytes(entries[name]!, flush: true);
-      }
       messenger.showSnackBar(SnackBar(content: Text('Saved $name')));
     } catch (e) {
       messenger.showSnackBar(

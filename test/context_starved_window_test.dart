@@ -64,4 +64,46 @@ void main() {
     expect(plan.report, isNotNull);
     expect(plan.notes, isNotEmpty, reason: 'the compaction is said out loud');
   });
+
+  test(
+    'a small window keeps a trimmed working picture instead of dropping it',
+    () {
+      final network = [
+        '## Network in this conversation',
+        for (var i = 0; i < 160; i++)
+          '- SW${i % 8} port $i is VLAN ${(i % 5) + 10}',
+      ].join('\n');
+      const session =
+          '## Session state\nfocus device: R1\n'
+          'problem: guest VLAN cannot reach staff\n'
+          'last change: allowed VLAN 10,20 on the trunk';
+      final plan = ContextBudget.plan(
+        history: [
+          for (var i = 0; i < 24; i++)
+            ChatMessage(
+              role: i.isEven ? 'user' : 'model',
+              text: 'turn $i ${'x' * 1500}',
+            ),
+        ],
+        systemContext: 'you are a network engineer',
+        networkContext: network,
+        sessionState: session,
+        pendingText: 'what are we working on?',
+        budgetTokens: 4096,
+      );
+      expect(plan.windowTokens, 4096);
+      expect(
+        plan.networkBlock,
+        isNotEmpty,
+        reason: 'the working picture is trimmed, never dropped whole',
+      );
+      expect(plan.sessionStateBlock, isNotEmpty);
+      expect(plan.tokensUsed, lessThanOrEqualTo(plan.windowTokens));
+      expect(plan.notes.join(' '), contains('trimmed'));
+      expect(
+        plan.report!.sections.map((section) => section.label),
+        contains('session state'),
+      );
+    },
+  );
 }

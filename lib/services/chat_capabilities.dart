@@ -185,8 +185,13 @@ class ChatCapabilities {
     final t = (normalized.isEmpty ? lower : normalized).trim().toLowerCase();
     if (t.isEmpty) return null;
     // An export ask routes even when phrased "how do I export...": the
-    // export questions are answered by the capability, not the how-to path.
-    if (t.contains('export')) {
+    // export questions are answered by the capability, not the how-to path,
+    // UNLESS the user is asking about protocol/flow export (NetFlow/BGP/etc.).
+    if (t.contains('export') &&
+        !RegExp(
+          r'\b(?:netflow|sflow|ipfix|telemetry|flow|bgp|ospf|vrf|mpls|route|routes)\b',
+        ).hasMatch(t) &&
+        !t.startsWith('how does ')) {
       return t.contains('gns3')
           ? ChatCapability.exportGns3
           : ChatCapability.exportHelp;

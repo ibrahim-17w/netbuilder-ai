@@ -1,6 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
+
+import '../services/file_dialogs.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -10,7 +14,9 @@ import '../services/adapters/gns3_adapter.dart';
 import '../services/adapters/packet_tracer_adapter.dart';
 import '../services/adapters/terraform_adapter.dart';
 import '../services/address_table.dart';
+import '../services/config_auditor_service.dart';
 import '../services/diagnostics_service.dart';
+import '../services/engineering_doc_export_service.dart';
 import '../services/human_language.dart';
 import '../services/ipv6_tools.dart';
 import '../services/network_math.dart';
@@ -34,6 +40,7 @@ enum ToolkitSection {
   acl,
   diagnostics,
   local,
+  auditor,
   exporters;
 
   String get title => switch (this) {
@@ -45,6 +52,7 @@ enum ToolkitSection {
     ToolkitSection.acl => 'ACL and masks',
     ToolkitSection.diagnostics => 'Live diagnostics',
     ToolkitSection.local => 'This machine',
+    ToolkitSection.auditor => 'Config auditor',
     ToolkitSection.exporters => 'Config and IaC exports',
   };
 
@@ -66,6 +74,8 @@ enum ToolkitSection {
       'DNS, TCP ports, HTTP and ICMP - run from this machine to your target.',
     ToolkitSection.local =>
       'Interfaces, ARP table, route table and open connections.',
+    ToolkitSection.auditor =>
+      'Audit Cisco IOS, MikroTik, FortiGate and Junos configs for security and cross-device issues.',
     ToolkitSection.exporters =>
       'Cisco IOS, Packet Tracer CLI, GNS3 project and Terraform from the current plan.',
   };
@@ -79,6 +89,7 @@ enum ToolkitSection {
     ToolkitSection.acl => Icons.shield_outlined,
     ToolkitSection.diagnostics => Icons.network_ping,
     ToolkitSection.local => Icons.computer_outlined,
+    ToolkitSection.auditor => Icons.security_outlined,
     ToolkitSection.exporters => Icons.ios_share,
   };
 }
@@ -271,6 +282,7 @@ class _NetworkToolkitScreenState extends State<NetworkToolkitScreen> {
       ToolkitSection.acl => const _AclTool(),
       ToolkitSection.diagnostics => const _DiagnosticsTool(),
       ToolkitSection.local => const _LocalTool(),
+      ToolkitSection.auditor => const _AuditorTool(),
       ToolkitSection.exporters => _ExporterTool(intent: intent),
     };
   }
@@ -1789,6 +1801,259 @@ class _LocalToolState extends State<_LocalTool> {
   }
 }
 
+// --- multi-vendor running-config auditor -----------------------------------
+
+class _AuditorTool extends StatefulWidget {
+  const _AuditorTool();
+
+  @override
+  State<_AuditorTool> createState() => _AuditorToolState();
+}
+
+class _AuditorToolState extends State<_AuditorTool> {
+  final TextEditingController _input = TextEditingController();
+  ConfigAuditReport? _report;
+  AuditSeverity? _filter;
+  String _error = '';
+
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickFile() async {
+    try {
+      final file = await FileDialogs.instance.pickFile(
+        type: FileType.any,
+        dialogTitle: 'Open configuration file (.cfg, .txt)',
+      );
+      if (file == null) return;
+      String text;
+      try {
+        text = utf8.decode(await file.readBytes(), allowMalformed: true);
+      } on Object {
+        text = file.path != null && file.path!.isNotEmpty
+            ? await File(file.path!).readAsString()
+            : '';
+      }
+      if (!mounted) return;
+      if (text.trim().isEmpty) {
+        setState(() => _error = 'Selected file is empty.');
+        return;
+      }
+      _input.text = text;
+      _runAudit();
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Could not read config file: $e');
+    }
+  }
+
+  void _loadSample() {
+    _input.text = '''hostname Core-SW1
+enable password cisco
+ip http server
+snmp-server community public RO
+snmp-server community private RW
+interface FastEthernet0/1
+ switchport mode access
+interface GigabitEthernet0/1
+ switchport mode trunk
+ switchport trunk native vlan 10
+line vty 0 4
+ transport input telnet
+!
+hostname Dist-SW2
+interface GigabitEthernet0/1
+ switchport mode trunk
+ switchport trunk native vlan 99''';
+    _runAudit();
+  }
+
+  void _runAudit() {
+    final text = _input.text.trim();
+    if (text.isEmpty) {
+      setState(() {
+        _error =
+            'Paste a running configuration or load a .cfg/.txt file first.';
+        _report = null;
+      });
+      return;
+    }
+    setState(() {
+      _error = '';
+      _filter = null;
+      _report = ConfigAuditorService.audit(text);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final report = _report;
+    final visible = report == null
+        ? const <ConfigAuditFinding>[]
+        : _filter == null
+        ? report.findings
+        : report.findings.where((f) => f.severity == _filter).toList();
+    final scheme = Theme.of(context).colorScheme;
+
+    return _Section(
+      title: ToolkitSection.auditor.title,
+      blurb: ToolkitSection.auditor.blurb,
+      children: [
+        TextField(
+          controller: _input,
+          minLines: 6,
+          maxLines: 12,
+          style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
+          decoration: const InputDecoration(
+            labelText: 'Paste one or more device running-configs',
+            hintText:
+                'Cisco IOS (`hostname R1`), MikroTik (`/ip service`), FortiGate (`config system`), or Junos (`set system`)',
+            alignLabelWithHint: true,
+          ),
+        ),
+        const SizedBox(height: AppTheme.s10),
+        Wrap(
+          spacing: AppTheme.s8,
+          runSpacing: AppTheme.s8,
+          children: [
+            FilledButton.icon(
+              onPressed: _runAudit,
+              icon: const Icon(Icons.security_outlined, size: 18),
+              label: const Text('Run audit'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _pickFile,
+              icon: const Icon(Icons.folder_open_outlined, size: 18),
+              label: const Text('Load .cfg / .txt'),
+            ),
+            TextButton.icon(
+              onPressed: _loadSample,
+              icon: const Icon(Icons.science_outlined, size: 18),
+              label: const Text('Load sample'),
+            ),
+          ],
+        ),
+        if (_error.isNotEmpty) ...[
+          const SizedBox(height: AppTheme.s10),
+          Text(_error, style: TextStyle(color: AppPalette.danger(scheme))),
+        ],
+        if (report != null) ...[
+          const SizedBox(height: AppTheme.s16),
+          AppPanel(
+            icon: Icons.verified_user_outlined,
+            title:
+                'Audit score: ${report.score}/100 (${report.devicesAudited.length} device(s))',
+            subtitle: report.devicesAudited.join(', '),
+            trailing: AppTag(
+              label: report.score >= 85
+                  ? 'good'
+                  : report.score >= 60
+                  ? 'fair'
+                  : 'at risk',
+              tone: report.score >= 85
+                  ? AppTone.success
+                  : report.score >= 60
+                  ? AppTone.warning
+                  : AppTone.danger,
+            ),
+            children: [
+              Wrap(
+                spacing: AppTheme.s8,
+                runSpacing: AppTheme.s6,
+                children: [
+                  ChoiceChip(
+                    label: Text('All (${report.findings.length})'),
+                    selected: _filter == null,
+                    onSelected: (_) => setState(() => _filter = null),
+                  ),
+                  for (final sev in AuditSeverity.values)
+                    ChoiceChip(
+                      label: Text(
+                        '${sev.name.toUpperCase()} (${report.countBySeverity(sev)})',
+                      ),
+                      selected: _filter == sev,
+                      onSelected: (_) =>
+                          setState(() => _filter = _filter == sev ? null : sev),
+                    ),
+                ],
+              ),
+              if (report.remediationScript.isNotEmpty) ...[
+                const SizedBox(height: AppTheme.s10),
+                OutlinedButton.icon(
+                  onPressed: () => copyText(
+                    context,
+                    report.remediationScript,
+                    message: 'Copied remediation CLI script',
+                  ),
+                  icon: const Icon(Icons.copy_all_outlined, size: 18),
+                  label: const Text('Copy fix script'),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: AppTheme.s10),
+          if (visible.isEmpty)
+            const _Result(
+              title: 'No findings in this view',
+              body: 'Nothing flagged for the selected severity filter.',
+            )
+          else
+            for (final f in visible) ...[
+              Card(
+                margin: const EdgeInsets.only(bottom: AppTheme.s8),
+                color: AppPalette.panel(scheme),
+                child: Padding(
+                  padding: const EdgeInsets.all(AppTheme.s12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          AppTag(
+                            label: f.severity.name.toUpperCase(),
+                            tone:
+                                f.severity == AuditSeverity.critical ||
+                                    f.severity == AuditSeverity.high
+                                ? AppTone.danger
+                                : f.severity == AuditSeverity.medium
+                                ? AppTone.warning
+                                : AppTone.info,
+                          ),
+                          const SizedBox(width: AppTheme.s8),
+                          Expanded(
+                            child: Text(
+                              '${f.device}: ${f.title}',
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: AppTheme.s6),
+                      Text(f.explanation),
+                      if (f.evidence.isNotEmpty) ...[
+                        const SizedBox(height: AppTheme.s6),
+                        Text(
+                          'Evidence: ${f.evidence}',
+                          style: TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 12,
+                            color: AppPalette.mutedText(scheme),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
+        ],
+      ],
+    );
+  }
+}
+
 // --- exporters -------------------------------------------------------------
 
 class _ExporterTool extends StatelessWidget {
@@ -1868,6 +2133,34 @@ class _ExporterTool extends StatelessWidget {
             render: () => const JsonEncoder.withIndent(
               '  ',
             ).convert(plan.toJson(includeSecrets: false)),
+          ),
+          _ExportTile(
+            title: 'Engineering HLD / LLD (Markdown)',
+            description:
+                'Architecture summary, device inventory, IPAM table, cabling schedule, and Mermaid diagram.',
+            icon: Icons.article_outlined,
+            render: () =>
+                EngineeringDocExportService.fromPlan(plan).hldLldMarkdown,
+          ),
+          _ExportTile(
+            title: 'IPAM & VLAN table (CSV)',
+            description:
+                'Spreadsheet-ready device interface addressing and masks.',
+            icon: Icons.table_chart_outlined,
+            render: () => EngineeringDocExportService.fromPlan(plan).ipamCsv,
+          ),
+          _ExportTile(
+            title: 'Cabling schedule (CSV)',
+            description: 'Port-to-port link matrix with cable media types.',
+            icon: Icons.cable_outlined,
+            render: () => EngineeringDocExportService.fromPlan(plan).cablingCsv,
+          ),
+          _ExportTile(
+            title: 'Topology diagram (SVG)',
+            description:
+                'Standalone labeled vector topology diagram for reports.',
+            icon: Icons.account_tree_outlined,
+            render: () => EngineeringDocExportService.fromPlan(plan).svgDiagram,
           ),
         ],
       ],

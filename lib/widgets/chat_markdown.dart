@@ -214,6 +214,7 @@ class ChatMarkdown {
     Color? linkColor,
     void Function(String path)? onFilePathTap,
   }) {
+    final rtlContext = BidiText.isRtl(text);
     final spans = <InlineSpan>[];
     final linkStyle = base.copyWith(
       color: linkColor,
@@ -289,7 +290,7 @@ class ChatMarkdown {
       } else if (code != null) {
         spans.add(
           TextSpan(
-            text: code,
+            text: rtlContext ? '\u2066$code\u2069' : code,
             style: TextStyle(
               fontFamily: 'monospace',
               backgroundColor: base.color?.withValues(alpha: 0.10),

@@ -136,8 +136,9 @@ class ConversationMemory {
   static String summarize(List<ChatMessage> dropped) {
     if (dropped.isEmpty) return '';
     final asks = userAsks(dropped);
-    if (asks.isEmpty) return '';
     final facts = pinnedFacts(dropped);
+    final lastReply = _lastAssistantLine(dropped);
+    if (asks.isEmpty && facts.isEmpty && lastReply.isEmpty) return '';
     final proposals = <String>{
       for (final m in dropped)
         for (final a in m.actions) a.kind,
@@ -151,18 +152,26 @@ class ConversationMemory {
       ..writeln(
         'These turns are no longer sent word-for-word, but they still '
         'matter. Treat them as things the user already said:',
-      )
+      );
+    if (asks.isNotEmpty) {
       // Compacted asks are quoted short on purpose: a real request is one
       // sentence, and this block competes with the live turns for budget.
-      ..writeln('- The user\'s ORIGINAL request: "${_short(asks.first, 140)}"');
-    if (asks.length > 1) {
-      b.writeln(
-        '- Requests after that, oldest first: '
-        '${asks.skip(1).map((a) => '"${_short(a, 140)}"').join('; ')}',
-      );
+      b.writeln('- The user\'s ORIGINAL request: "${_short(asks.first, 140)}"');
+      if (asks.length > 1) {
+        b.writeln(
+          '- Requests after that, oldest first: '
+          '${asks.skip(1).map((a) => '"${_short(a, 140)}"').join('; ')}',
+        );
+      }
     }
     if (facts.isNotEmpty) {
       b.writeln('- Technical values from these turns: ${facts.join(' | ')}');
+    }
+    if (lastReply.isNotEmpty) {
+      // Keeping the assistant's own last conclusion stops a follow-up like
+      // "and the second one?" from losing the answer it refers to - the old
+      // summary kept only what the user asked, never what was established.
+      b.writeln('- The assistant last said: ${_short(lastReply, 180)}');
     }
     if (proposals.isNotEmpty) {
       b.writeln(
@@ -208,6 +217,7 @@ class ConversationMemory {
       previous,
       '- Technical values from these turns: ',
     );
+    final previousReply = _after(previous, '- The assistant last said: ');
 
     final asks = <String>{
       ...?previousAsks,
@@ -242,6 +252,11 @@ class ConversationMemory {
     }
     if (facts.isNotEmpty) {
       b.writeln('- Technical values from these turns: ${facts.join(' | ')}');
+    }
+    final reply = _lastAssistantLine(dropped);
+    final keptReply = reply.isNotEmpty ? _short(reply, 180) : previousReply;
+    if (keptReply.isNotEmpty) {
+      b.writeln('- The assistant last said: $keptReply');
     }
     if (proposals.isNotEmpty) {
       b.writeln(
@@ -300,6 +315,19 @@ class ConversationMemory {
           .toSet();
 
   static String _tidy(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
+
+  /// The most recent assistant answer, so a compacted conversation keeps the
+  /// conclusion as well as the questions. System notices and errors are not
+  /// something the assistant established.
+  static String _lastAssistantLine(List<ChatMessage> messages) {
+    for (var i = messages.length - 1; i >= 0; i--) {
+      final message = messages[i];
+      if (message.role != 'model') continue;
+      final text = _tidy(message.text);
+      if (text.isNotEmpty) return text;
+    }
+    return '';
+  }
 
   static String _short(String s, int max) {
     if (s.length <= max) return s;

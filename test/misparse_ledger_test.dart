@@ -201,4 +201,53 @@ void main() {
       expect(out.proposed, isNull);
     });
   });
+
+  group('the ledger reports whether corrections converge', () {
+    MisparseEntry row(String status, int count) => MisparseEntry(
+      key: 'k-$status-$count',
+      original: 'original',
+      understood: 'wrong',
+      corrected: 'right',
+      slot: 'count:pc',
+      source: 'tap',
+      status: status,
+      count: count,
+      createdAt: '2026-10-08T00:00:00.000',
+      updatedAt: '2026-10-08T00:00:00.000',
+    );
+
+    test('sightings, statuses and averages are summed', () {
+      final stats = MisparseLedger.stats([
+        row('ledger', 2),
+        row('proposed', 3),
+        row('taught', 5),
+        row('dismissed', 1),
+      ]);
+      expect(stats.entries, 4);
+      expect(stats.sightings, 11);
+      expect(stats.pending, 1);
+      expect(stats.proposed, 1);
+      expect(stats.taught, 1);
+      expect(stats.dismissed, 1);
+      expect(stats.averageSightings, 2.75);
+    });
+
+    test('repeats after a lesson are counted separately from first fixes', () {
+      final stats = MisparseLedger.stats([
+        row('ledger', 2),
+        row('proposed', 3),
+        row('proposed', 4),
+        row('taught', 5),
+      ]);
+      // 4 - promoteAfter + 5 - promoteAfter; the row at the threshold and
+      // the un-reviewed ones contribute nothing.
+      expect(stats.recurrencesAfterProposal, 3);
+    });
+
+    test('an empty ledger has zero averages, not a division error', () {
+      final stats = MisparseLedger.stats(const []);
+      expect(stats.entries, 0);
+      expect(stats.averageSightings, 0);
+    });
+  });
 }

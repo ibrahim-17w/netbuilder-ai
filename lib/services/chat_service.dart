@@ -611,6 +611,7 @@ class ChatService {
     required List<String> knownBlockers,
     required List<String> unsupportedCapabilities,
     required String liveState,
+    String groundedKnowledge = '',
   }) {
     final sb = StringBuffer();
     sb.writeln(
@@ -692,6 +693,13 @@ class ChatService {
       sb.writeln();
       sb.writeln('## Live run state (just read from the sidecar)');
       sb.writeln(liveState.trim());
+    }
+    if (groundedKnowledge.trim().isNotEmpty) {
+      sb.writeln();
+      sb.writeln(
+        '## Grounded local networking references (prefer over guessing syntax)',
+      );
+      sb.writeln(groundedKnowledge.trim());
     }
     sb.writeln();
     sb.writeln('## Voice');

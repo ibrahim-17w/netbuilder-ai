@@ -145,8 +145,30 @@ except ImportError:  # pragma: no cover - package import fallback
 
 try:
     import model_gateway
+    import shots_evidence
+    from shots_evidence import (SHOT_LIST_LIMIT, SHOT_MAX_BYTES,
+                                safe_stem as _safe_stem,
+                                shot_name as _shot_name)
 except ImportError:  # pragma: no cover - package import fallback
-    from . import model_gateway
+    from . import model_gateway, shots_evidence
+    from .shots_evidence import (SHOT_LIST_LIMIT, SHOT_MAX_BYTES,
+                                 safe_stem as _safe_stem,
+                                 shot_name as _shot_name)
+
+try:
+    import pkt_files
+    from pkt_files import (pkt_info as _pkt_info,
+                           pkt_manifest_path as _pkt_manifest_path,
+                           pkt_sha256 as _pkt_sha256,
+                           pkt_write_manifest as _pkt_write_manifest,
+                           resolve_pkt_path as _pkt_path)
+except ImportError:  # pragma: no cover - package import fallback
+    from . import pkt_files
+    from .pkt_files import (pkt_info as _pkt_info,
+                            pkt_manifest_path as _pkt_manifest_path,
+                            pkt_sha256 as _pkt_sha256,
+                            pkt_write_manifest as _pkt_write_manifest,
+                            resolve_pkt_path as _pkt_path)
 
 HOST = "127.0.0.1"
 PORT = 5005
@@ -206,90 +228,17 @@ GLOBAL_HOTKEYS = _flag("NETBUILDER_ENABLE_GLOBAL_HOTKEYS")
 # EVIDENCE FOR THE CHAT: the app can attach a screenshot the run already took
 # so the user can ask "what is it looking at?" and get an answer grounded in
 # the actual pixels rather than in a description of them.  Read-only: this
-# never writes to shots/ and never touches the live screen.
-SHOT_MAX_BYTES = 8 * 1024 * 1024
-SHOT_LIST_LIMIT = 60
-
-
-def _shot_name(name: str) -> str:
-    """Sanitize a requested screenshot name the same way `shot()` wrote it.
-
-    `shot()` keeps the extension but sanitizes both halves, so a request has
-    to be normalized identically before the containment check - otherwise a
-    legitimate file would 404 while a crafted name could still be probed.
-    """
-    stem, dot, ext = str(name or "").rpartition(".")
-    if dot and ext:
-        safe = _safe_stem(stem) + "." + _safe_stem(ext)
-    else:
-        safe = _safe_stem(str(name)) + ".png"
-    return safe if safe.lower().endswith(".png") else ""
-
-
+# never writes to shots/ and never touches the live screen.  The logic lives
+# in shots_evidence.py; these wrappers pass the configured SHOTS folder at
+# call time so a relocated folder (packaged build, tests) is honoured.
 def shot_listing(limit: int = SHOT_LIST_LIMIT) -> list:
     """Recent evidence screenshots, newest first.  Never raises."""
-    rows = []
-    try:
-        # `_`-prefixed names are scratch files (`_ocr_tmp.png` from the OCR
-        # pass), not evidence - they must not show up in the picker.
-        names = [n for n in os.listdir(SHOTS)
-                 if n.lower().endswith(".png")
-                 and not n.startswith("_")
-                 and os.path.isfile(os.path.join(SHOTS, n))]
-    except Exception:
-        return []
-    for name in names:
-        path = os.path.join(SHOTS, name)
-        try:
-            stat = os.stat(path)
-        except Exception:
-            continue
-        rows.append({
-            "name": name,
-            "bytes": stat.st_size,
-            "epoch": stat.st_mtime,
-            "modified": time.strftime("%Y-%m-%d %H:%M:%S",
-                                      time.localtime(stat.st_mtime)),
-        })
-    rows.sort(key=lambda row: row["epoch"], reverse=True)
-    return rows[:max(1, min(200, int(limit or SHOT_LIST_LIMIT)))]
+    return shots_evidence.shot_listing(SHOTS, limit=limit)
 
 
 def read_shot(name: str, limit_bytes: int = SHOT_MAX_BYTES) -> dict:
     """One evidence screenshot as base64, or {} when it is not readable."""
-    safe = _shot_name(name)
-    if not safe:
-        return {}
-    # Resolve against the *configured* evidence folder (a packaged build or
-    # a test may relocate it) and enforce containment against that folder, so
-    # a read can never walk out of the place screenshots actually live.
-    try:
-        base = os.path.realpath(SHOTS)
-        path = os.path.realpath(os.path.join(SHOTS, safe))
-    except Exception:
-        return {}
-    if not (path == base or path.startswith(base + os.sep)):
-        return {}
-    if os.path.basename(path) != safe:
-        return {}
-    try:
-        if not os.path.isfile(path):
-            return {}
-        size = os.path.getsize(path)
-        if size <= 0 or size > limit_bytes:
-            return {}
-        with open(path, "rb") as stream:
-            data = stream.read()
-    except Exception:
-        return {}
-    return {
-        "name": safe,
-        "bytes": len(data),
-        "mimeType": "image/png",
-        "modified": time.strftime("%Y-%m-%d %H:%M:%S",
-                                  time.localtime(os.path.getmtime(path))),
-        "data": base64.b64encode(data).decode("ascii"),
-    }
+    return shots_evidence.read_shot(SHOTS, name, limit_bytes=limit_bytes)
 
 
 def _hidden_subprocess_options() -> dict:
@@ -919,9 +868,7 @@ def _safe_path(name: str) -> str:
     return p
 
 
-def _safe_stem(s: str) -> str:
-    """Sanitize a name for use inside file paths (device names etc.)."""
-    return re.sub(r"[^A-Za-z0-9_\-]", "_", (s or ""))[:60] or "unnamed"
+# _safe_stem lives in shots_evidence.py (imported as _safe_stem above).
 
 # CALIBRATION -----------------------------------------------------------
 # PT 9.0 maximized on 1080p. These are FRACTIONS of the PT window rect,
@@ -13760,93 +13707,12 @@ PKT_STATE = {
 PKT_BACKUP_DIR = os.path.join(os.path.dirname(__file__), "pkt_backups")
 
 
-def _pkt_path(raw: str, must_exist: bool = True) -> str:
-    """Resolve a user-selected .pkt path without changing the file.
-
-    The path arrives over HTTP when the engine serves another device, so a
-    plain `..` segment is rejected even after normalization: a legitimate
-    client always names a real file outright, and one that games the
-    resolver is probing, not auditing.
-    """
-    raw_value = str(raw or "").strip()
-    # The raw check comes first: abspath collapses `..` before the parts
-    # ever see it, so only the caller's own segments prove the probe.
-    if ".." in Path(raw_value.replace("\\", "/")).parts:
-        raise ValueError("The path must not contain '..' segments.")
-    value = os.path.abspath(os.path.expanduser(raw_value))
-    if not value.lower().endswith(".pkt"):
-        raise ValueError("Only Packet Tracer .pkt files are supported here.")
-    if must_exist and not os.path.isfile(value):
-        raise FileNotFoundError(f"Packet Tracer file not found: {value}")
-    return value
-
-
-def _pkt_sha256(path: str) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _pkt_info(path: str) -> dict:
-    stat = os.stat(path)
-    return {
-        "path": path,
-        "name": os.path.basename(path),
-        "bytes": stat.st_size,
-        "modified": time.strftime("%Y-%m-%d %H:%M:%S",
-                                   time.localtime(stat.st_mtime)),
-        "sha256": _pkt_sha256(path),
-        "format": "pkt",
-        "binaryAuthority": "Packet Tracer",
-    }
-
-
-def _pkt_manifest_path(path: str) -> str:
-    return path + ".netbuilder.json"
-
-
 def _pkt_backup(path: str) -> str:
-    os.makedirs(PKT_BACKUP_DIR, exist_ok=True)
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    stem = _safe_stem(os.path.splitext(os.path.basename(path))[0])
-    target = os.path.join(PKT_BACKUP_DIR, f"{stem}-{stamp}.pkt")
-    # Avoid a same-second collision without overwriting an older backup.
-    suffix = 1
-    candidate = target
-    while os.path.exists(candidate):
-        candidate = os.path.join(PKT_BACKUP_DIR,
-                                 f"{stem}-{stamp}-{suffix}.pkt")
-        suffix += 1
-    shutil.copy2(path, candidate)
-    return candidate
+    return pkt_files.pkt_backup(path, PKT_BACKUP_DIR)
 
 
 def _pkt_manifest(path: str) -> dict | None:
-    companion = _pkt_manifest_path(path)
-    if not os.path.isfile(companion):
-        return None
-    try:
-        with path_guard.open_state(companion, encoding="utf-8") as stream:
-            value = json.load(stream)
-        return value if isinstance(value, dict) else None
-    except Exception as exc:
-        log(f"PKT companion manifest unreadable: {exc}")
-        return None
-
-
-def _pkt_write_manifest(path: str, manifest: dict) -> str:
-    companion = _pkt_manifest_path(path)
-    payload = dict(manifest or {})
-    payload["schema"] = 1
-    payload["pkt"] = _pkt_info(path)
-    payload["generated"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    temp = path_guard.ensure_no_traversal(companion) + ".tmp"
-    with open(temp, "w", encoding="utf-8") as stream:
-        json.dump(payload, stream, indent=2)
-    os.replace(temp, companion)
-    return companion
+    return pkt_files.pkt_manifest(path, on_error=log)
 
 
 def _click_any_window_control(names: list[str], timeout_s: float = 3.0) -> bool:
@@ -14019,10 +13885,7 @@ PKT_OUT_DIR = os.path.join(os.path.dirname(__file__), "pkt_output")
 
 def _pkt_out_dir(override: str = "") -> str:
     """Resolve the artifact directory: explicit > NETBUILDER_PKT_DIR > default."""
-    path = (override or os.environ.get("NETBUILDER_PKT_DIR") or PKT_OUT_DIR)
-    path = os.path.abspath(path)
-    os.makedirs(path, exist_ok=True)
-    return path
+    return pkt_files.pkt_out_dir(override, PKT_OUT_DIR)
 
 
 def _pkt_plan_vs_run(plan: dict, project: str) -> dict:

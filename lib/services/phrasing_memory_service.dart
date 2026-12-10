@@ -90,7 +90,9 @@ class PhrasingMemoryService {
       .trim();
 
   /// A brief that already states device counts is parsed exactly as written -
-  /// the index (and the sizing pack) must never second-guess it.
+  /// a NEAR match (and the sizing pack) must never second-guess it. An exact
+  /// lesson the user taught is the one exception: those are the user's own
+  /// words, and they corrected them on purpose.
   static final RegExp _explicitCounts = RegExp(
     r'\b\d{1,3}\s*(routers?|switches|switch|pcs?|servers?|laptops?|printers?|'
     r'firewalls?|access points?|aps?|phones?|tablets?|clouds?|modems?|'
@@ -207,10 +209,14 @@ class PhrasingMemoryService {
   /// than a bare rewrite string - is what makes that decision possible.
   static PhrasingMatch? lookupMatch(String bridged) {
     if (_index.isEmpty) return null;
-    if (_explicitCounts.hasMatch(bridged)) return null;
     final key = normalizeKey(bridged);
     if (key.isEmpty) return null;
+    final statesCounts = _explicitCounts.hasMatch(bridged);
 
+    // EXACT FIRST, counts or not. A key that carries counts only exists
+    // because the user taught that exact wording (the automatic learner
+    // refuses to store one), so replaying it is their own correction, not the
+    // index second-guessing a number they just typed.
     for (final e in _index) {
       if (e.phrasing == key) {
         return PhrasingMatch(
@@ -221,6 +227,9 @@ class PhrasingMemoryService {
         );
       }
     }
+
+    // A near twin never rewrites a brief that states its own counts.
+    if (statesCounts) return null;
 
     final keyTokens = contentTokens(key);
     if (keyTokens.length < 3) return null;

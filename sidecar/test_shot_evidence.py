@@ -13,6 +13,7 @@ import os
 import pytest
 
 import pt_autopilot as pt
+import shots_evidence
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"fake-pixels" * 8
 
@@ -117,6 +118,20 @@ def test_a_read_never_writes_to_the_evidence_folder(shots):
     pt.read_shot("before.png")
     pt.shot_listing()
     assert sorted(os.listdir(shots)) == before
+
+
+def test_extracted_module_keeps_the_same_rules(shots):
+    """shots_evidence is the implementation now; pt_* are thin wrappers."""
+    assert shots_evidence.safe_stem("HQ: Switch/1") == "HQ__Switch_1"
+    assert shots_evidence.safe_stem("") == "unnamed"
+    assert shots_evidence.shot_name("a b.png") == "a_b.png"
+    assert shots_evidence.shot_name("x.txt") == ""
+    _write(shots, "before.png")
+    assert [r["name"] for r in shots_evidence.shot_listing(str(shots))] == [
+        "before.png"]
+    row = shots_evidence.read_shot(str(shots), "before.png")
+    assert base64.b64decode(row["data"]) == PNG
+    assert shots_evidence.read_shot(str(shots), "../before.png") == {}
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -16,6 +16,7 @@ import 'pkt/pkt_edit_request_parser.dart';
 import 'pkt/pkt_goal_recipes.dart';
 import 'pkt_scan_diff.dart';
 import 'semantic_intent_normalizer.dart';
+import 'text_normalization_pipeline.dart';
 
 /// A bounded, serializable snapshot of what the offline .pkt audit actually
 /// read. Follow-up questions use this same evidence after a restart.
@@ -177,11 +178,122 @@ class PktAnalysisChat {
     }
   }
 
+  /// Design checks are not faults: a save can be internally consistent and
+  /// still not implement the request. These read the saved VLAN database,
+  /// access ports and trunks and say what the file will actually do.
+  ///
+  /// They exist because of the 2026-12-07 export: a plan that asked for VLANs
+  /// 10-50 produced every access port in VLAN 10, and the review said nothing
+  /// had tripped the checks. "No fault found" is not "the design is right".
+  static List<String> designChecks(Map<String, dynamic> analysis) {
+    final notes = <String>[];
+    final configured = <int>{};
+    final accessPorts = <int, Set<String>>{};
+    final roles = <String, String>{};
+    for (final raw in (analysis['devices'] as List?) ?? const []) {
+      if (raw is! Map) continue;
+      final name = '${raw['name'] ?? ''}'.trim();
+      if (name.isEmpty) continue;
+      roles[name.toLowerCase()] = '${raw['type'] ?? ''}'.toLowerCase();
+      if (!roles[name.toLowerCase()]!.contains('switch')) continue;
+      for (final v in (raw['vlans'] as List?) ?? const []) {
+        if (v is num) configured.add(v.toInt());
+      }
+      for (final rawPort in (raw['switchports'] as List?) ?? const []) {
+        if (rawPort is! Map) continue;
+        if ('${rawPort['mode'] ?? ''}'.toLowerCase() != 'access') continue;
+        final vlan = rawPort['accessVlan'];
+        if (vlan is num) {
+          accessPorts.putIfAbsent(vlan.toInt(), () => <String>{}).add(name);
+        }
+      }
+    }
+    if (configured.length > 1 && accessPorts.length == 1) {
+      final only = accessPorts.keys.first;
+      final unused = (configured.toList()..sort())
+          .where((vlan) => vlan != only)
+          .toList();
+      notes.add(
+        'VLANs ${unused.join(', ')} exist in the VLAN database, but no access '
+        'port uses them - every access port is in VLAN $only. If the request '
+        'was one VLAN per group, this save does not segment the users yet.',
+      );
+    } else if (configured.length > 1 && accessPorts.isEmpty) {
+      notes.add(
+        'VLANs ${configured.toList()..sort()} exist, but no access port is '
+        'assigned to any of them, so no user traffic reaches those VLANs.',
+      );
+    }
+    // A trunk into a router is only useful when the router terminates it with
+    // dot1Q subinterfaces. Without them, only the native VLAN is routed.
+    final interfaceNames = <String, Set<String>>{};
+    void addInterface(String device, String name) {
+      if (device.isEmpty || name.isEmpty) return;
+      interfaceNames
+          .putIfAbsent(device.toLowerCase(), () => <String>{})
+          .add(name.toLowerCase());
+    }
+
+    for (final raw in (analysis['interfaces'] as List?) ?? const []) {
+      if (raw is! Map) continue;
+      addInterface('${raw['device'] ?? ''}', '${raw['name'] ?? ''}');
+    }
+    // Snapshot rows are top-level, but a caller can hand the review the raw
+    // per-device report; read both shapes so the check cannot silently miss.
+    for (final raw in (analysis['devices'] as List?) ?? const []) {
+      if (raw is! Map) continue;
+      final device = '${raw['name'] ?? ''}';
+      for (final entry in (raw['interfaces'] as List?) ?? const []) {
+        if (entry is Map) addInterface(device, '${entry['name'] ?? ''}');
+      }
+    }
+    final reported = <String>{};
+    for (final raw in (analysis['links'] as List?) ?? const []) {
+      if (raw is! Map) continue;
+      final a = '${raw['a'] ?? ''}'.trim();
+      final b = '${raw['b'] ?? ''}'.trim();
+      final aIf = '${raw['aIf'] ?? raw['aPort'] ?? ''}'.trim();
+      final bIf = '${raw['bIf'] ?? raw['bPort'] ?? ''}'.trim();
+      for (final (swName, port, peer) in [(a, aIf, b), (b, bIf, a)]) {
+        if (!(roles[swName.toLowerCase()] ?? '').contains('switch')) continue;
+        if (!(roles[peer.toLowerCase()] ?? '').contains('router')) continue;
+        if (port.isEmpty) continue;
+        final switchDev = ((analysis['devices'] as List?) ?? const [])
+            .whereType<Map>()
+            .where(
+              (d) => '${d['name'] ?? ''}'.toLowerCase() == swName.toLowerCase(),
+            )
+            .firstOrNull;
+        final wanted = canonicalInterface(port).toLowerCase();
+        final saved = ((switchDev?['switchports'] as List?) ?? const [])
+            .whereType<Map>()
+            .where(
+              (p) =>
+                  canonicalInterface('${p['interface'] ?? ''}').toLowerCase() ==
+                  wanted,
+            )
+            .firstOrNull;
+        if ('${saved?['mode'] ?? ''}'.toLowerCase() != 'trunk') continue;
+        final hasSubinterface = (interfaceNames[peer.toLowerCase()] ?? const {})
+            .any((name) => name.contains('.'));
+        if (hasSubinterface) continue;
+        if (!reported.add('$swName/$port')) continue;
+        notes.add(
+          '$swName $port is a trunk to $peer, but $peer has no dot1Q '
+          'subinterface saved, so only the native VLAN is routed there. The '
+          'other VLANs stay on the switch and cannot reach the router.',
+        );
+      }
+    }
+    return notes;
+  }
+
   static String reportText(
     Map<String, dynamic> analysis, {
     List<String> planIssueLines = const [],
   }) {
     final findings = _findings(analysis);
+    final design = designChecks(analysis);
     final labReview = '${analysis['labReview'] ?? ''}'.trim();
     final high = findings.where((f) => _severity(f) == 'high').length;
     final conditional = findings.where(_isConditional).length;
@@ -196,8 +308,9 @@ class PktAnalysisChat {
       b
         ..writeln()
         ..writeln(
-          'Nothing in the saved configuration or topology tripped the checks '
-          'this scan can run.',
+          'Nothing in the saved configuration or topology tripped the fault '
+          'checks this scan can run. That is not the same as "the design is '
+          'right" - see the design checks below when there are any.',
         );
     } else if (findings.isNotEmpty) {
       b
@@ -216,6 +329,15 @@ class PktAnalysisChat {
       }
       if (findings.length > 12) {
         b.writeln('- ${findings.length - 12} more findings are in the scan.');
+      }
+    }
+    if (design.isNotEmpty) {
+      b
+        ..writeln()
+        ..writeln('**Design checks (not faults)**')
+        ..writeln();
+      for (final note in design) {
+        b.writeln('- $note');
       }
     }
     if (labReview.isNotEmpty) {
@@ -340,11 +462,12 @@ class PktAnalysisChat {
     Iterable<String> recentUserTurns = const [],
     bool answeringPingQuestion = false,
   }) {
-    final normalizedQuestion = SemanticIntentNormalizer.normalize(
+    final stage = TextNormalizationPipeline.run(
       question,
+      mode: NormalizationMode.pktEdit,
       keepQuestionMark: true,
     );
-    final q = (normalizedQuestion.isEmpty ? question : normalizedQuestion)
+    final q = (stage.canonical.isEmpty ? question : stage.canonical)
         .trim()
         .toLowerCase();
     if (q.isEmpty) return null;
@@ -370,11 +493,16 @@ class PktAnalysisChat {
         '${analysis['labReview'] ?? ''}'.trim().isEmpty &&
         planIssueLines.isEmpty) {
       final fileName = '${analysis['name'] ?? 'this capture'}';
+      final design = designChecks(analysis);
+      final designNote = design.isEmpty
+          ? ''
+          : '\n\n**Design checks (not faults)**\n\n'
+                "${design.map((note) => '- $note').join('\n')}\n";
       return PktAnalysisReply(
         'Nothing failed the offline checks on `$fileName` '
         '(${_number(analysis['deviceCount'])} devices, '
         '${_number(analysis['linkCount'])} links), so there are no saved '
-        'faults queued to fix first.\n\n'
+        'faults queued to fix first.$designNote\n'
         'To verify the topology live in Packet Tracer, test end-to-end pings, '
         'check routing/neighbor state (`show ip route`, `show ip ospf neighbor`), '
         'and confirm client addresses. You can also ask "show devices", '

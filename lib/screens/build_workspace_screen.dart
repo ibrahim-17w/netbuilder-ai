@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show File;
 
@@ -11,6 +12,7 @@ import '../services/build_artifact_service.dart';
 import '../services/human_language.dart';
 import '../services/layout_engine.dart' show layoutStyleLabel, resolveSideNames;
 import '../services/layout_intent.dart';
+import '../services/layout_preference_service.dart';
 import '../services/pkt/on_device_pkt_builder.dart';
 import '../services/pkt_build_job_service.dart';
 import '../services/pkt/pkt_export_service.dart';
@@ -314,6 +316,7 @@ class _PhoneBuildPanelState extends State<_PhoneBuildPanel> {
       currentStyle: _designStyle.isEmpty ? 'tree' : _designStyle,
     );
     if (!mounted || picked == null) return;
+    unawaited(LayoutPreferenceService.rememberStyle(picked));
     final parked = picked == 'grouped'
         ? resolveSideNames(intent, kinds: LayoutRequest.defaultSideKinds)
         : const <String>[];

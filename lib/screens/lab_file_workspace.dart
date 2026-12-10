@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+
+import '../services/file_dialogs.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -320,14 +322,13 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
   }
 
   Future<void> _pick({required bool comparison}) => _run(() async {
-    final result = await FilePicker.platform.pickFiles(
+    final picked = await FileDialogs.instance.pickFile(
       dialogTitle: comparison
           ? 'Open repaired .pkt'
           : 'Open Packet Tracer file',
       type: FileType.custom,
       allowedExtensions: const ['pkt'],
     );
-    final picked = result?.files.single;
     if (picked == null) return;
     final path = picked.path;
     if (path == null) {
@@ -618,14 +619,13 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
     final revision = side == LabCaseSide.original
         ? record.original
         : record.repaired;
-    final result = await FilePicker.platform.pickFiles(
+    final picked = await FileDialogs.instance.pickFile(
       dialogTitle: side == LabCaseSide.original
           ? 'Locate original revision'
           : 'Locate repaired revision',
       type: FileType.custom,
       allowedExtensions: const ['pkt'],
     );
-    final picked = result?.files.single;
     if (picked == null) return;
     final path = picked.path;
     if (path == null) {

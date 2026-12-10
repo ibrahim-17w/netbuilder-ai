@@ -132,8 +132,77 @@ class FuzzyMatch {
   /// fuzzed.
   static const Set<String> _realWords = {
     'model',
+    'models',
     'mode',
     'modal',
+    'route',
+    'routes',
+    'routed',
+    // Modals: 'could' shares its consonant skeleton with 'cloud', so the
+    // skeleton path would otherwise happily rewrite the modal verb.
+    'could',
+    'would',
+    'should',
+    'shall',
+    'print',
+    'prints',
+    'printed',
+    'printing',
+    // One budget-edge from 'firewall' (distance 3 at length 8): fuzzing it
+    // rerouted a firmware-change report onto the firewall-change ladder.
+    'firmware',
+    // Terms of art one edit from a plainer neighbour: 'vxlan'->'vlan' and
+    // 'dscp'->'dhcp' both fired once this guard backed the planner stage.
+    'vxlan',
+    'vxlans',
+    'dscp',
+    // Verified against this app's own corpora (catalog, playbooks, golden
+    // prompts): ordinary words within budget of a device/protocol term.
+    // 'table'->'tablet' and 'filter'->'fiber' were the worst, inventing
+    // devices from the commonest routing nouns and verbs. Also here:
+    // skeleton-only collisions ('dense'/'denies'->'dns', 'medium'->'modem',
+    // 'cold'/'collide'->'cloud') that distance budgets alone cannot see.
+    'table',
+    'tables',
+    'filter',
+    'filters',
+    'filtering',
+    'filtered',
+    'target',
+    'targets',
+    'sender',
+    'spoofing',
+    'survey',
+    'surveyed',
+    'surveying',
+    'status',
+    'modern',
+    'modest',
+    'modes',
+    'scanning',
+    'dense',
+    'honestly',
+    'honest',
+    'denies',
+    'statistics',
+    'statistic',
+    'subject',
+    'subset',
+    'medium',
+    'stacking',
+    'servfail',
+    'pointer',
+    'wireline',
+    'closed',
+    'cold',
+    'collide',
+    'station',
+    'states',
+    'serves',
+    'severe',
+    'truck',
+    'trucks',
+    'asap',
     'part',
     'port',
     'post',
@@ -356,6 +425,11 @@ class FuzzyMatch {
   /// True when the word is a real English word (so not a typo to fix).
   static bool isRealWord(String word) => _realWords.contains(word);
 
+  /// Per-run collector for corrections applied by [correct], set only by
+  /// `TextNormalizationPipeline` around one synchronous run and cleared in
+  /// its finally block.
+  static List<(String, String)>? correctionSink;
+
   /// The canonical term [word] most likely meant, or null when nothing is
   /// close enough (or two things are equally close).
   ///
@@ -364,6 +438,15 @@ class FuzzyMatch {
   /// match, and the nearest candidate must be strictly nearer than the
   /// runner-up, so no coin-flip guesses.
   static String? correct(String word) {
+    final result = _correct(word);
+    final w = word.trim().toLowerCase();
+    if (result != null && result != w) {
+      correctionSink?.add((w, result));
+    }
+    return result;
+  }
+
+  static String? _correct(String word) {
     final w = word.trim().toLowerCase();
     if (w.isEmpty || isProtected(w)) return null;
     if (terms.containsKey(w)) return terms[w];
@@ -398,6 +481,10 @@ class FuzzyMatch {
       if (fixed != null) return _pluralize(fixed, w);
     }
     if (isPlural) {
+      // A real-word singular makes the plural a real word too: 'models'
+      // must never fuzz to 'modems' (it invents devices in inventory
+      // briefs), however close the strings sit.
+      if (_realWords.contains(singular)) return null;
       // Never de-pluralize: match the plural as-is and, if it lands on a
       // singular term, put the plural back.
       final fixed = _nearest(w);

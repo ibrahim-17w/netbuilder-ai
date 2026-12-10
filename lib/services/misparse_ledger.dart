@@ -82,6 +82,42 @@ class MisparseEntry {
   );
 }
 
+/// The counts behind the ledger, for the Memory screen and for judging
+/// whether corrections are actually converging.
+class MisparseStats {
+  final int entries;
+  final int sightings;
+  final int pending;
+  final int proposed;
+  final int taught;
+  final int dismissed;
+  final int recurrencesAfterProposal;
+
+  const MisparseStats({
+    required this.entries,
+    required this.sightings,
+    required this.pending,
+    required this.proposed,
+    required this.taught,
+    required this.dismissed,
+    required this.recurrencesAfterProposal,
+  });
+
+  /// Sightings per corrected wording. Above one means the same words needed
+  /// fixing more than once.
+  double get averageSightings => entries == 0 ? 0 : sightings / entries;
+
+  Map<String, dynamic> toMap() => {
+    'entries': entries,
+    'sightings': sightings,
+    'pending': pending,
+    'proposed': proposed,
+    'taught': taught,
+    'dismissed': dismissed,
+    'recurrencesAfterProposal': recurrencesAfterProposal,
+  };
+}
+
 /// The misparse ledger: a conversation-side twin of the build side's
 /// failures journal.
 ///
@@ -174,6 +210,48 @@ class MisparseLedger {
 
   static List<MisparseEntry> _trim(List<MisparseEntry> entries) =>
       entries.length <= maxEntries ? entries : entries.sublist(0, maxEntries);
+
+  /// What the ledger knows, as numbers.
+  ///
+  /// [recurrencesAfterProposal] is the honest measure of whether the loop is
+  /// working: a row that was already proposed or taught and still needed the
+  /// same correction again is a lesson that did not take. Counting sightings
+  /// alone would make a worsening problem look like progress.
+  static MisparseStats stats(Iterable<MisparseEntry> entries) {
+    var rows = 0;
+    var sightings = 0;
+    var pending = 0;
+    var proposed = 0;
+    var taught = 0;
+    var dismissed = 0;
+    var recurrences = 0;
+    for (final entry in entries) {
+      rows++;
+      sightings += entry.count;
+      switch (entry.status) {
+        case 'proposed':
+          proposed++;
+        case 'taught':
+          taught++;
+        case 'dismissed':
+          dismissed++;
+        default:
+          pending++;
+      }
+      if (entry.status != 'ledger' && entry.count > promoteAfter) {
+        recurrences += entry.count - promoteAfter;
+      }
+    }
+    return MisparseStats(
+      entries: rows,
+      sightings: sightings,
+      pending: pending,
+      proposed: proposed,
+      taught: taught,
+      dismissed: dismissed,
+      recurrencesAfterProposal: recurrences,
+    );
+  }
 
   /// The brief a corrected plan replays as, so a taught phrasing parses back
   /// to exactly the plan the user fixed.

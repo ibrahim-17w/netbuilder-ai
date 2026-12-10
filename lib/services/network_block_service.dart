@@ -171,11 +171,12 @@ class NetworkBlockService {
   static Future<void> delete(String name) async {
     final blocks = await load();
     final prefs = await SharedPreferences.getInstance();
+    final wanted = name.trim().toLowerCase();
     await prefs.setString(
       _key,
       jsonEncode(
         blocks
-            .where((block) => block.name != name)
+            .where((block) => block.name.trim().toLowerCase() != wanted)
             .map((block) => block.toJson())
             .toList(),
       ),

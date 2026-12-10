@@ -68,25 +68,35 @@ class TroubleshootFlows {
     final raw = text.toLowerCase();
     final t = CasualEnglish.canonical(raw);
     if (_namesTarget.hasMatch(t)) return null;
+    // The words may arrive apart after bridging ("pc ما في ping cannot"):
+    // a ping plus any fault word is the same open symptom as "cannot ping".
+    final pingFault =
+        RegExp(r'\bping\b').hasMatch(t) &&
+        RegExp(r"\b(?:cannot|can'?t|no|not|fail\w*)\b").hasMatch(t);
+    final portDown = RegExp(
+      r'\b(?:interface|port|link)\b[^.;\n]{0,24}\b(?:is\s+)?down\b',
+    ).hasMatch(t);
     if (raw.contains('internet') && _troubleWord.hasMatch(raw)) {
       return 'no-internet';
     }
-    if (_any(t, const [
-      'cannot ping',
-      "can't ping",
-      'cant ping',
-      'no connectivity',
-      'cannot reach',
-      "can't reach",
-      'cannot connect',
-      'not connecting',
-      'troubleshoot my connection',
-      'troubleshoot my network',
-      'troubleshoot connectivity',
-      'debug my network',
-      'help me debug my network',
-      'diagnose my network',
-    ])) {
+    if (pingFault ||
+        portDown ||
+        _any(t, const [
+          'cannot ping',
+          "can't ping",
+          'cant ping',
+          'no connectivity',
+          'cannot reach',
+          "can't reach",
+          'cannot connect',
+          'not connecting',
+          'troubleshoot my connection',
+          'troubleshoot my network',
+          'troubleshoot connectivity',
+          'debug my network',
+          'help me debug my network',
+          'diagnose my network',
+        ])) {
       return 'pc-unreachable';
     }
     if (_any(t, const [
@@ -172,7 +182,11 @@ class TroubleshootFlows {
   /// them; the flows ask the questions only an open symptom needs.
   static final RegExp _namesTarget = RegExp(
     r'\bgateway\b|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b(?:pc|router|switch|'
-    r'server|laptop)\s*\d+\b',
+    r'server|laptop)\s*\d+\b|'
+    // Naming the remedy is naming the target: "serial link down clock
+    // rate" asks how clocking works, and the corpus ladder owns it - the
+    // port-down flow must not claim it just because 'link down' appears.
+    r'\bclock(?:\s*rate|ing)?\b',
   );
 
   static bool _any(String t, List<String> phrases) => phrases.any(t.contains);

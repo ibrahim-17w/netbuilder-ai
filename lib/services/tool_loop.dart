@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'generation_control.dart';
 import 'tool_protocol.dart';
@@ -58,6 +59,11 @@ class ToolLoop {
   final ToolExecutor execute;
   final TextExtractor extractText;
 
+  /// Which calls have no side effects. Read-only calls in one model turn run
+  /// together and their identical repeats are answered from the run's own
+  /// results. Unknown tools are treated as state-changing (sequential).
+  final bool Function(ToolCall call)? isReadOnly;
+
   /// "a reasonable maximum number of iterations to prevent infinite loops"
   /// (spec §3). Hitting it is reported, never hidden.
   final int maxIterations;
@@ -66,6 +72,7 @@ class ToolLoop {
     required this.send,
     required this.execute,
     required this.extractText,
+    this.isReadOnly,
     this.maxIterations = 6,
   });
 
@@ -77,6 +84,10 @@ class ToolLoop {
   /// its image, because the working copy flattened content to a string.
   Stream<ToolLoopEvent> run(List<Map<String, dynamic>> messages) async* {
     final working = [for (final m in messages) _copy(m)];
+    // Results of read-only calls already executed in this run, by call key.
+    // A model that repeats the same check gets the same answer without
+    // another engine round trip.
+    final seenResults = <String, Object?>{};
     var rounds = 0;
 
     while (true) {
@@ -117,35 +128,115 @@ class ToolLoop {
         return;
       }
 
-      // Echo the assistant's request, then answer each call in order.
+      // Echo the assistant's request, then answer every call in order.
       working.add(ToolProtocol.assistantTurn(calls));
-      for (final call in calls) {
-        yield ToolLoopEvent(
-          ToolLoopEventKind.status,
-          ToolProtocol.statusLine(call),
-          call: call,
-        );
-        Object? result;
-        try {
-          result = await execute(call);
-        } on AbortedException {
-          rethrow;
-        } catch (e) {
-          // A failed tool is information, not a dead end: tell the model.
-          result = {
-            'error': e.toString().replaceFirst('Exception: ', ''),
-            'tool': call.name,
-          };
+      var reused = 0;
+      var index = 0;
+      while (index < calls.length) {
+        final call = calls[index];
+        if (!(isReadOnly?.call(call) ?? false)) {
+          yield ToolLoopEvent(
+            ToolLoopEventKind.status,
+            ToolProtocol.statusLine(call),
+            call: call,
+          );
+          final result = await _executeSafely(call);
+          yield ToolLoopEvent(
+            ToolLoopEventKind.result,
+            '${call.name} -> ${_short(result)}',
+            call: call,
+            data: result,
+          );
+          working.add(ToolProtocol.resultMessage(call, result));
+          index++;
+          continue;
         }
+
+        // A run of read-only calls: emit their statuses first, execute the
+        // ones not already answered together, then report in call order.
+        var end = index;
+        while (end < calls.length && (isReadOnly?.call(calls[end]) ?? false)) {
+          end++;
+        }
+        final batch = calls.sublist(index, end);
+        final fresh = <ToolCall>[];
+        for (final item in batch) {
+          if (seenResults.containsKey(_callKey(item))) {
+            reused++;
+          } else {
+            fresh.add(item);
+          }
+        }
+        for (final item in batch) {
+          yield ToolLoopEvent(
+            ToolLoopEventKind.status,
+            ToolProtocol.statusLine(item),
+            call: item,
+          );
+        }
+        final executed = await Future.wait([
+          for (final item in fresh) _executeSafely(item),
+        ]);
+        final freshResults = <String, Object?>{
+          for (var i = 0; i < fresh.length; i++)
+            _callKey(fresh[i]): executed[i],
+        };
+        for (final item in batch) {
+          final key = _callKey(item);
+          final wasCached = seenResults.containsKey(key);
+          final result = wasCached ? seenResults[key] : freshResults[key];
+          if (!wasCached) seenResults[key] = result;
+          yield ToolLoopEvent(
+            ToolLoopEventKind.result,
+            '${item.name} -> ${_short(result)}${wasCached ? ' (reused)' : ''}',
+            call: item,
+            data: result,
+          );
+          working.add(ToolProtocol.resultMessage(item, result));
+        }
+        index = end;
+      }
+
+      // Every check this round was one we already ran: the model has all the
+      // evidence it is going to get, so another round trip would only repeat
+      // it. Say so instead of burning the remaining iterations.
+      if (reused == calls.length) {
         yield ToolLoopEvent(
-          ToolLoopEventKind.result,
-          '${call.name} -> ${_short(result)}',
-          call: call,
-          data: result,
+          ToolLoopEventKind.limit,
+          'Stopped because the same checks repeated with the same results. '
+          'Here is what the tools established so far.',
         );
-        working.add(ToolProtocol.resultMessage(call, result));
+        return;
       }
     }
+  }
+
+  Future<Object?> _executeSafely(ToolCall call) async {
+    try {
+      return await execute(call);
+    } on AbortedException {
+      rethrow;
+    } catch (e) {
+      // A failed tool is information, not a dead end: tell the model.
+      return {
+        'error': e.toString().replaceFirst('Exception: ', ''),
+        'tool': call.name,
+      };
+    }
+  }
+
+  /// Identity of one call, independent of map insertion order.
+  static String _callKey(ToolCall call) {
+    String canon(Object? value) {
+      if (value is Map) {
+        final keys = value.keys.map((key) => '$key').toList()..sort();
+        return '{${keys.map((key) => '$key:${canon(value[key])}').join(',')}}';
+      }
+      if (value is Iterable) return '[${value.map(canon).join(',')}]';
+      return jsonEncode(value);
+    }
+
+    return '${call.name}:${canon(call.args)}';
   }
 
   /// A private copy of one message.

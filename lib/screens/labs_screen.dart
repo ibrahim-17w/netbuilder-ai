@@ -8,13 +8,16 @@ import '../models/network_intent.dart';
 import '../services/lab_grading_service.dart';
 import '../services/lab_catalog.dart';
 import '../services/lab_progress_service.dart';
+import '../services/labs/break_fix_scenarios.dart';
 import '../services/labs/custom_assignment.dart';
+import '../services/labs/dynamic_break_fix_generator.dart';
 import '../services/labs/graded_lab_catalog.dart';
 import '../services/labs/lab_attempt_store.dart';
 import '../services/memory_service.dart';
 import '../theme/app_kit.dart';
 import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
+import 'break_fix_lab_screen.dart';
 import 'lab_challenge_screen.dart';
 import 'lab_custom_screen.dart';
 import 'lab_file_workspace.dart';
@@ -30,7 +33,11 @@ final _practiceLabs = LabCatalog.all;
 class LabsScreen extends StatefulWidget {
   final void Function(String brief, String project) onUseBrief;
 
-  const LabsScreen({super.key, required this.onUseBrief});
+  /// The plan the app currently has open, when there is one. It lets the
+  /// Break-Fix panel generate a practice fault on that exact topology.
+  final NetworkIntent? activePlan;
+
+  const LabsScreen({super.key, required this.onUseBrief, this.activePlan});
 
   @override
   State<LabsScreen> createState() => _LabsScreenState();
@@ -75,6 +82,49 @@ class _LabsScreenState extends State<LabsScreen> {
       final row = await service.load(lab.id);
       if (row != null && mounted) setState(() => _progress[lab.id] = row);
     }
+    for (final scenario in BreakFixScenarios.all) {
+      final id = 'breakfix:${scenario.id}';
+      final row = await service.load(id);
+      if (row != null && mounted) setState(() => _progress[id] = row);
+    }
+  }
+
+  int get _breakFixPassed => BreakFixScenarios.all
+      .where(
+        (scenario) =>
+            ((_progress['breakfix:${scenario.id}']?['passed'] as num?) ?? 0) >
+            0,
+      )
+      .length;
+
+  Future<void> _openBreakFix(BreakFixScenario scenario) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => BreakFixLabScreen(
+          scenario: scenario,
+          arabic: _arabic,
+          onCompleted: _reloadProgress,
+        ),
+      ),
+    );
+    await _reloadProgress();
+  }
+
+  Future<void> _practiceFault() async {
+    final plan = widget.activePlan;
+    if (plan == null) return;
+    final scenario = DynamicBreakFixGenerator.fromPlan(plan);
+    if (scenario == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'This plan needs at least two devices to practise a fault.',
+          ),
+        ),
+      );
+      return;
+    }
+    await _openBreakFix(scenario);
   }
 
   Future<void> _reloadChallenges() async {
@@ -192,8 +242,8 @@ class _LabsScreenState extends State<LabsScreen> {
       );
       final results = LabGradingService.grade(lab.id, plan);
       await LabProgressService(context.read<MemoryService>()).record(
-        lab,
-        plan,
+        lab: lab,
+        plan: plan,
         buildId: chosen.id,
         hintUsed: results.any((r) => !r.passed),
       );
@@ -345,6 +395,52 @@ class _LabsScreenState extends State<LabsScreen> {
               icon: const Icon(Icons.tune, size: 18),
               label: Text(_t('Custom assignment', 'تمرين مخصص')),
             ),
+          ],
+        ),
+        const SizedBox(height: AppTheme.s16),
+        AppPanel(
+          icon: Icons.healing_outlined,
+          title: _t('Interactive break-fix labs', 'مختبرات الأعطال التفاعلية'),
+          subtitle: _t(
+            'Trace the broken packet hop-by-hop, inspect simulated CLI outputs, and repair live faults offline. $_breakFixPassed / ${BreakFixScenarios.all.length} passed',
+            'تتبع مسار الحزمة خطوة بخطوة، افحص مخرجات CLI، وأصلح الأعطال التفاعلية دون إنترنت. $_breakFixPassed / ${BreakFixScenarios.all.length} ناجح',
+          ),
+          children: [
+            if (widget.activePlan != null &&
+                widget.activePlan!.nodes.length >= 2)
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppTheme.s8),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: FilledButton.icon(
+                    onPressed: _practiceFault,
+                    icon: const Icon(Icons.bolt_outlined, size: 18),
+                    label: Text(
+                      _t(
+                        'Practice fault on active plan',
+                        'تدرب على عطل في خطتك النشطة',
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            for (final scenario in BreakFixScenarios.all)
+              ListTile(
+                title: Text(_t(scenario.title, scenario.titleAr)),
+                subtitle: Text(_t(scenario.symptom, scenario.symptomAr)),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (((_progress['breakfix:${scenario.id}']?['passed']
+                                as num?) ??
+                            0) >
+                        0)
+                      const AppTag(label: 'Passed', tone: AppTone.success),
+                    const Icon(Icons.chevron_right),
+                  ],
+                ),
+                onTap: () => _openBreakFix(scenario),
+              ),
           ],
         ),
         const SizedBox(height: AppTheme.s16),

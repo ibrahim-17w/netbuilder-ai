@@ -144,7 +144,8 @@ class AttachmentGrounding {
 
   static final _embeddedDirective = RegExp(
     r'\b(?:ignore|override|disregard)\b.*\b(?:user|instructions?|system|previous)\b|'
-    r'\b(?:system|developer|assistant)\s*(?:message|prompt|:)\b|تجاهل.*(?:المستخدم|التعليمات)',
+    r'\b(?:system|developer|assistant)\s*(?:(?:message|prompt)\b|:)|'
+    r'تجاهل.*(?:المستخدم|التعليمات)',
     caseSensitive: false,
   );
 

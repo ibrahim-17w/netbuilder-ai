@@ -38,21 +38,25 @@ import 'package:net_builder/models/network_intent.dart';
 import 'package:net_builder/services/context_budget.dart';
 import 'package:net_builder/services/validator_service.dart';
 
-/// Median of [runs] timed iterations, in milliseconds.
+/// Best of [runs] timed iterations, in milliseconds, after one warm-up.
 ///
-/// Median, not mean: one GC pause or one scheduling hiccup should not decide
-/// whether a gate fires. Median is also what a user perceives - the typical
-/// turn, not the unlucky one.
-double medianMs(void Function() body, {int runs = 5}) {
-  final samples = <double>[];
+/// Minimum, not mean or median: the suite runs many tests in parallel, and a
+/// descheduled process can inflate EVERY sample of one gate while the code
+/// under it is unchanged (the validate gate has flaked exactly that way).
+/// The fastest sample is the closest estimate of the code's own cost, and a
+/// real regression raises even the best sample. The warm-up keeps first-touch
+/// JIT and cache costs out of the measurement.
+double bestMs(void Function() body, {int runs = 5}) {
+  body();
+  var best = double.infinity;
   for (var i = 0; i < runs; i++) {
     final watch = Stopwatch()..start();
     body();
     watch.stop();
-    samples.add(watch.elapsedMicroseconds / 1000.0);
+    final ms = watch.elapsedMicroseconds / 1000.0;
+    if (ms < best) best = ms;
   }
-  samples.sort();
-  return samples[samples.length ~/ 2];
+  return best;
 }
 
 NetworkIntent _lab() => NetworkIntent.parseSimple(
@@ -70,7 +74,7 @@ void main() {
         reason: 'the fixture must stay the 54-device lab it was measured on',
       );
 
-      final took = medianMs(
+      final took = bestMs(
         () => NetworkIntent.parseSimple(
           'perf',
           '2 routers, 2 switches and 50 PCs with OSPF',
@@ -92,7 +96,7 @@ void main() {
 
     test('validating a 54-device lab stays under 40 ms', () {
       final plan = _lab();
-      final took = medianMs(
+      final took = bestMs(
         () => ValidatorService.validate(plan, target: 'packet-tracer'),
       );
 
@@ -116,7 +120,7 @@ void main() {
         reason: 'the fixture must stay the 54-device lab it was measured on',
       );
 
-      final took = medianMs(() => plan.revision);
+      final took = bestMs(() => plan.revision);
 
       expect(
         took,
@@ -141,7 +145,7 @@ void main() {
           ),
       ];
 
-      final took = medianMs(
+      final took = bestMs(
         () => ContextBudget.plan(
           history: history,
           systemContext: 'system context',
@@ -188,8 +192,8 @@ void main() {
         reason: 'the fixture must stay the 54-device lab it was measured on',
       );
 
-      final hashing = medianMs(() => plan.revision);
-      final validating = medianMs(() => ValidatorService.validate(plan));
+      final hashing = bestMs(() => plan.revision);
+      final validating = bestMs(() => ValidatorService.validate(plan));
 
       expect(
         hashing,

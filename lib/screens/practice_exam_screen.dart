@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:file_picker/file_picker.dart';
+import '../services/file_dialogs.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -295,14 +295,13 @@ class _PracticeExamScreenState extends State<PracticeExamScreen> {
     PracticeExamAttempt attempt,
     GradedLab lab,
   ) => _perform(() async {
-    final result = await FilePicker.platform.pickFiles(
+    final file = await FileDialogs.instance.pickFile(
       dialogTitle: _t(
         'Choose the saved Packet Tracer file',
         'اختر ملف Packet Tracer المحفوظ',
       ),
     );
-    if (result == null) return null;
-    final file = result.files.single;
+    if (file == null) return null;
     final selectedAt = DateTime.now();
     if (!attempt.accepts(selectedAt)) return attempt.finish(selectedAt);
     final path = file.path;

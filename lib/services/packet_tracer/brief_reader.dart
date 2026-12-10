@@ -632,6 +632,19 @@ class PtBriefRequest {
       r'\b(router|switch|pc|server|laptop|access point|hub|firewall|controller|plc|sbc|mcu)\s+(?:named|called)\s+([A-Za-z][\w.-]*)',
       caseSensitive: false,
     ).allMatches(text)) {
+      // "server named ibrahim with password X" is an ACCOUNT, not a device
+      // hostname: the name is followed by a bare password clause, which is
+      // how people state the login. Naming a device and giving an account
+      // needs a username label ("server named SRV1 with username bob ..."),
+      // and that form still binds the hostname.
+      final after = text.substring(match.end);
+      if (RegExp(
+        r'^\s*[,;]?\s*(?:(?:with|and|its|their|the)\s+)*'
+        r'(?:password|pass|pwd|passwd|secret)\b',
+        caseSensitive: false,
+      ).hasMatch(after)) {
+        continue;
+      }
       bind(match[2]!, _namedKinds[match[1]!.toLowerCase()]!);
     }
     for (final mention in modelMentions) {

@@ -625,7 +625,7 @@ class NetworkingConsultant {
     // Fault questions belong to the playbook.
     if (RegExp(
       r'\b(?:not working|fails?|failing|no ip|169\.254|snooping|relay|'
-      r'rogue|conflict|stuck)\b',
+      r'rogue|conflict|stuck|gateway|wrong|incorrect|misconfig\w*|option)\b',
     ).hasMatch(t)) {
       return null;
     }

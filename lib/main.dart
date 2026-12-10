@@ -16,6 +16,7 @@ import 'screens/import_screen.dart';
 import 'screens/pkt_files_screen.dart';
 import 'screens/pkt_viewer_screen.dart';
 import 'services/app_diagnostics.dart';
+import 'services/feedback_service.dart';
 import 'services/incoming_pkt_service.dart';
 import 'services/capability_registry.dart';
 import 'services/human_language.dart';
@@ -35,6 +36,7 @@ import 'services/engine_status.dart';
 import 'services/engine_configuration_sync.dart';
 import 'services/layout_engine.dart';
 import 'services/layout_intent.dart';
+import 'services/layout_preference_service.dart';
 import 'services/pkt/pkt_export_service.dart';
 import 'services/pkt_build_job_service.dart';
 import 'services/settings_service.dart';
@@ -48,6 +50,9 @@ import 'widgets/pkt_build_job_banner.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // The remembered drawing per project is read once so the build payload can
+  // use it synchronously.
+  unawaited(LayoutPreferenceService.preload());
   // The context budget walk runs before every provider turn. Keep it off the
   // UI isolate in the shipped app; widget tests leave this off because their
   // fake clock cannot complete a real isolate future.
@@ -56,6 +61,13 @@ void main() {
   // and let the shell paint while the redacted file fills in the background.
   AppDiagnostics.instance.install();
   final settings = SettingsService();
+  // The opt-in crash-report queue reads the Settings switch on every crash,
+  // so turning it off again stops queueing immediately. It defaults to off
+  // and to "never queue" until this runs.
+  FeedbackService.instance.enabled = () => settings.shareDiagnostics;
+  AppDiagnostics.instance.crashReporter = (kind, error, stack) {
+    unawaited(FeedbackService.instance.queue(kind, error, stack: stack));
+  };
   final memory = MemoryService();
   // The shell paints before any of these finish. Each loader is timeboxed and
   // reports its own readiness; a slow keychain or a locked database becomes a
@@ -476,6 +488,9 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
     final parked = style == 'grouped'
         ? resolveSideNames(current, kinds: LayoutRequest.defaultSideKinds)
         : const <String>[];
+    // A named drawing is also this user's usual one, so a later network with
+    // no drawing of its own starts from it. "grouped" is ignored inside.
+    unawaited(LayoutPreferenceService.rememberStyle(style));
     _onOpenIntentChanged(
       current.copyWith(
         notes: [
@@ -698,6 +713,7 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
         );
       case AppDestination.labs:
         return LabsScreen(
+          activePlan: _openIntent,
           onUseBrief: (brief, project) =>
               _openChat(project: project, prefill: brief),
         );

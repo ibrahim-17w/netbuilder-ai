@@ -197,9 +197,13 @@ const _foundationTopics = <NetworkTech>[
       'routers and switches',
       'difference between a router and a switch',
       'router and a switch',
+      'hub switch router',
+      'hub vs switch vs router',
+      'hub and switch and router',
     ],
     summary:
-        'A switch connects devices that belong to the same network and '
+        'A hub repeats every frame to every port (one collision domain); a '
+        'switch connects devices that belong to the same network and '
         'forwards by MAC address; a router connects different networks and '
         'forwards by IP address.',
     mechanism:

@@ -6,6 +6,7 @@ import '../services/bidi_text.dart';
 import '../services/labs/graded_lab_catalog.dart';
 import '../services/labs/lab_grading.dart';
 import '../services/memory_service.dart';
+import '../l10n/app_localizations.dart';
 import '../theme/app_kit.dart';
 import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
@@ -393,7 +394,7 @@ class _LabCustomScreenState extends State<LabCustomScreen> {
                           ? TextInputType.number
                           : TextInputType.text,
                       decoration: InputDecoration(
-                        labelText: _EditableObjective.labelFor(key, _ar),
+                        labelText: LabCustomLabels.labelFor(key, _ar),
                         border: const OutlineInputBorder(),
                         isDense: true,
                       ),
@@ -407,6 +408,29 @@ class _LabCustomScreenState extends State<LabCustomScreen> {
         ],
       ),
     );
+  }
+}
+
+/// Rubric parameter labels, from the gen-l10n ARB files (lib/l10n) rather
+/// than hand-twinned ternaries. The screen's existing `arabic` flag picks
+/// the locale; unknown keys show themselves, as they did when these were
+/// literals.
+class LabCustomLabels {
+  const LabCustomLabels._();
+
+  static String labelFor(String key, bool arabic) {
+    final l10n = lookupAppLocalizations(Locale(arabic ? 'ar' : 'en'));
+    return switch (key) {
+      'vlan' => l10n.customLabVlan,
+      'minimum' => l10n.customLabMinimum,
+      'vlans' => l10n.customLabVlans,
+      'area' => l10n.customLabArea,
+      'subnet' => l10n.customLabSubnet,
+      'gateway' => l10n.customLabGateway,
+      'address' => l10n.customLabAddress,
+      'type' => l10n.customLabType,
+      _ => key,
+    };
   }
 }
 
@@ -443,18 +467,6 @@ class _EditableObjective {
   };
 
   static bool isNumeric(String key) => _numericKeys.contains(key);
-
-  static String labelFor(String key, bool arabic) => switch (key) {
-    'vlan' => 'VLAN',
-    'minimum' => arabic ? 'العدد المطلوب' : 'Required count',
-    'vlans' => 'VLANs',
-    'area' => arabic ? 'المنطقة' : 'Area',
-    'subnet' => arabic ? 'الشبكة' : 'Subnet',
-    'gateway' => arabic ? 'البوابة' : 'Gateway',
-    'address' => arabic ? 'العنوان' : 'Address',
-    'type' => arabic ? 'نوع الجهاز' : 'Device type',
-    _ => key,
-  };
 
   static String _paramText(Object? value) {
     if (value == null) return '';

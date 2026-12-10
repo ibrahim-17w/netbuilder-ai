@@ -1,0 +1,230 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:net_builder/services/casual_english.dart';
+import 'package:net_builder/services/diagnosis_case.dart';
+import 'package:net_builder/services/offline_assistant_service.dart';
+import 'package:net_builder/services/unified_cli_analyzer.dart';
+
+void main() {
+  test(
+    'UnifiedCliAnalyzer parses NAT, BGP, EtherChannel, Port-Security, and DHCP pool',
+    () {
+      final nat = UnifiedCliAnalyzer.analyze('''
+Pro Inside global      Inside local       Outside local      Outside global
+Total active translations: 0
+misses: 14
+''');
+      expect(nat, isNotNull);
+      expect(nat!.command, 'show ip nat translations');
+      expect(nat.factTags, contains('nat_no_translations'));
+      expect(nat.findings.join(' '), contains('0 active translations'));
+
+      final bgp = UnifiedCliAnalyzer.analyze('''
+BGP router identifier 1.1.1.1, local AS number 65001
+Neighbor        V    AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd
+203.0.113.2     4 65002       0       0        1    0    0 never    Active
+198.51.100.2    4 65003     120     118        4    0    0 01:12:00 12
+''');
+      expect(bgp, isNotNull);
+      expect(bgp!.command, 'show ip bgp summary');
+      expect(bgp.factTags, contains('bgp_stuck_active'));
+      expect(bgp.findings.join('\n'), contains('Active'));
+      expect(bgp.findings.join('\n'), contains('Established (12 prefixes)'));
+
+      final ec = UnifiedCliAnalyzer.analyze('''
+Number of channel-groups in use: 1
+Group  Port-channel  Protocol    Ports
+------+-------------+-----------+-----------------------------------------------
+1      Po1(SD)         LACP      Gi0/1(I)    Gi0/2(s)
+''');
+      expect(ec, isNotNull);
+      expect(ec!.command, 'show etherchannel summary');
+      expect(ec.factTags, contains('etherchannel_suspended'));
+
+      final portSec = UnifiedCliAnalyzer.analyze('''
+Secure Port  MaxSecureAddr  CurrentAddr  SecurityViolation  Security Action
+---------------------------------------------------------------------------
+  Fa0/1                  1            1                  3         Shutdown
+%PORT_SECURITY-2-PSECURE_VIOLATION: Security violation occurred on Fa0/1
+''');
+      expect(portSec, isNotNull);
+      expect(portSec!.command, 'show port-security');
+      expect(portSec.factTags, contains('port_security_violation'));
+
+      final dhcp = UnifiedCliAnalyzer.analyze('''
+Pool SALES_LAN :
+ Utilization mark (high/low)    : 100 / 0
+ Leased addresses               : 254
+ Total addresses                : 254
+''');
+      expect(dhcp, isNotNull);
+      expect(dhcp!.command, 'show ip dhcp pool');
+      expect(dhcp.findings.join(' '), contains('exhausted'));
+    },
+  );
+
+  test('OfflineAssistantService diagnoses multi-vendor CLI outputs directly', () {
+    const mikrotik = '''[admin@MT-Edge] > /ip route print
+Flags: X - disabled, A - active, D - dynamic, C - connect, S - static
+ #      DST-ADDRESS        PREF-SRC        GATEWAY            DISTANCE
+ 0 ADC  192.168.88.0/24    192.168.88.1    ether2                    0''';
+    const fortigate = '''FG-Core # get router info routing-table all
+S*    0.0.0.0/0 [10/0] via 203.0.113.1, wan1
+C     192.168.1.0/24 is directly connected, internal''';
+    const junos = '''user@SRX1> show interfaces terse
+Interface               Admin Link Proto    Local                 Remote
+ge-0/0/0                up    up
+ge-0/0/0.0              up    up   inet     10.0.0.1/30
+lo0.0                   up    up   inet     10.255.255.1''';
+    const bgp = '''BGP router identifier 1.1.1.1, local AS number 65001
+Neighbor        V    AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd
+203.0.113.2     4 65002       0       0        1    0    0 never    Active
+198.51.100.2    4 65003     120     118        4    0    0 01:12:00 12''';
+    const nat =
+        '''Pro Inside global      Inside local       Outside local      Outside global
+Total active translations: 0
+misses: 14''';
+
+    AssistantReply ask(String raw) => OfflineAssistantService.reply(
+      rawText: raw,
+      normalized: CasualEnglish.normalize(raw),
+      target: 'packet-tracer',
+    );
+
+    final mt = ask(mikrotik);
+    expect(mt.intent, 'howto');
+    expect(mt.text, contains('/ip route print'));
+    expect(mt.text, contains('MikroTik'));
+
+    final fg = ask(fortigate);
+    expect(fg.intent, 'howto');
+    expect(fg.text, contains('get router info routing-table'));
+    expect(fg.text, contains('FortiGate'));
+
+    final jn = ask(junos);
+    expect(jn.intent, 'howto');
+    expect(jn.text, contains('show interfaces terse'));
+    expect(jn.text, contains('Junos'));
+
+    final bgpReply = ask(bgp);
+    expect(bgpReply.intent, 'howto');
+    expect(bgpReply.text, contains('show ip bgp summary'));
+    expect(bgpReply.text, contains('NOT Established'));
+    expect(bgpReply.text, contains('Active'));
+
+    final natReply = ask(nat);
+    expect(natReply.intent, 'howto');
+    expect(natReply.text, contains('show ip nat translations'));
+    expect(natReply.text, contains('0 active translations'));
+  });
+
+  test(
+    'UnifiedCliReport renders Arabic framing while keeping commands and findings',
+    () {
+      final bgp = UnifiedCliAnalyzer.analyze('''
+BGP router identifier 1.1.1.1, local AS number 65001
+Neighbor        V    AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd
+203.0.113.2     4 65002       0       0        1    0    0 never    Active
+''');
+      expect(bgp, isNotNull);
+      final ar = bgp!.toText(priorChecks: 1, arabic: true);
+      expect(ar, contains('نتائج تحليل مخرجات الأمر'));
+      expect(ar, contains('`show ip bgp summary`'));
+      expect(ar, contains('هذا هو الفحص رقم 2 في هذه الحالة'));
+      expect(ar, contains('الخطوات التالية المقترحة'));
+      expect(ar, contains('Active'));
+      expect(ar, contains('`show ip bgp neighbors <peer>`'));
+      // The English rendering is unchanged by the new parameter.
+      expect(bgp.toText(), contains('**show ip bgp summary**'));
+      expect(bgp.toText(), contains('Next checks:'));
+      expect(bgp.toText(), isNot(contains('نتائج')));
+    },
+  );
+
+  test(
+    'DiagnosisCase preserves facts through JSON and correlates multi-turn faults',
+    () {
+      final ipconfig = UnifiedCliAnalyzer.analyze('''
+Ethernet adapter Ethernet0:
+   Autoconfiguration IPv4 Address. . : 169.254.12.44(Preferred)
+   Subnet Mask . . . . . . . . . . . : 255.255.0.0
+   Default Gateway . . . . . . . . . :
+''');
+      final trunk = UnifiedCliAnalyzer.analyze('''
+Port        Mode             Encapsulation  Status        Native vlan
+Gi0/1       on               802.1q         trunking      1
+Port        Vlans allowed on trunk
+Gi0/1       1,10
+''');
+      expect(ipconfig, isNotNull);
+      expect(trunk, isNotNull);
+
+      var dCase = const DiagnosisCase();
+      dCase = dCase.add(
+        DiagnosisCheck(
+          command: ipconfig!.command,
+          findings: ipconfig.findings,
+          nextCommands: ipconfig.nextCommands,
+          facts: ipconfig.factTags.toList(),
+        ),
+      );
+      dCase = dCase.add(
+        DiagnosisCheck(
+          command: trunk!.command,
+          findings: trunk.findings,
+          nextCommands: trunk.nextCommands,
+          facts: trunk.factTags.toList(),
+        ),
+      );
+
+      final decoded = DiagnosisCase.decode(dCase.encode());
+      expect(decoded.allFacts, containsAll(['apipa_169']));
+
+      // Simulate explicit missing trunk VLAN + APIPA correlation and other pairs
+      const multi = DiagnosisCase(
+        checks: [
+          DiagnosisCheck(
+            command: 'ipconfig',
+            findings: ['APIPA'],
+            nextCommands: [],
+            facts: ['apipa_169', 'ping_timeout'],
+          ),
+          DiagnosisCheck(
+            command: 'show interfaces trunk',
+            findings: ['VLAN 20 missing'],
+            nextCommands: [],
+            facts: ['trunk_missing_vlan', 'no_default_route'],
+          ),
+        ],
+      );
+      final correlations = multi.correlate();
+      expect(
+        correlations.map((c) => c.title),
+        containsAll([
+          'DHCP blocked by missing VLAN on trunk',
+          'Ping timeout caused by missing default/return route',
+        ]),
+      );
+
+      const ospfCase = DiagnosisCase(
+        checks: [
+          DiagnosisCheck(
+            command: 'show ip ospf neighbor',
+            findings: ['EXSTART'],
+            nextCommands: [],
+            facts: ['ospf_stuck_exstart'],
+          ),
+          DiagnosisCheck(
+            command: 'show interfaces Gi0/0',
+            findings: ['MTU 1400'],
+            nextCommands: [],
+            facts: ['mtu_mismatch'],
+          ),
+        ],
+      );
+      expect(
+        ospfCase.correlate().single.title,
+        'OSPF EXSTART confirmed as MTU mismatch',
+      );
+    },
+  );
+}

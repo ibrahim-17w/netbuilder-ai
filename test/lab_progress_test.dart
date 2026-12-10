@@ -33,7 +33,7 @@ void main() {
         chatGrade.results.map((r) => r.ok),
       );
       final service = LabProgressService(memory);
-      await service.record(lab, plan, buildId: 42, hintUsed: true);
+      await service.record(lab: lab, plan: plan, buildId: 42, hintUsed: true);
       final saved = (await LabProgressService(memory).load('vlan-dhcp'))!;
       expect(saved['buildId'], 42);
       expect(saved['hintsUsed'], 1);

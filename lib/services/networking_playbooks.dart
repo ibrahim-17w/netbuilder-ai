@@ -129,6 +129,9 @@ class NetworkingPlaybooks {
       }
     }
     if (signal == 0) return null;
+    if (playbook.id == 'dhcp-client-no-ip' && t.contains('169.254')) {
+      signal = signal < 18 ? 18 : signal;
+    }
     final subject = playbook.subjects.isEmpty
         ? 0
         : playbook.subjects

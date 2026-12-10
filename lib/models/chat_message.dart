@@ -214,6 +214,8 @@ class ChatAction {
     // persists so a reopened conversation still shows what was settled.
     'brief_card',
     'ledger',
+    // Open the interactive visual packet-trace walkthrough on the topology canvas.
+    'trace_path',
   };
 
   Map<String, dynamic> toMap() => {
@@ -298,6 +300,8 @@ class ChatAction {
         return 'Build the .pkt from the current plan';
       case 'build_guide':
         return 'Show step-by-step build instructions (no .pkt)';
+      case 'trace_path':
+        return 'Visualize packet path';
       case 'pkt_edit':
         return 'Edit ${payload['name'] ?? payload['path'] ?? 'the file'} in '
             'place (a backup is kept)';

@@ -1,3 +1,5 @@
+import 'arabic_networking_bridge.dart';
+
 /// What a short turn with no topic of its own is doing with the answer
 /// before it.
 ///
@@ -223,6 +225,10 @@ class DialogueFollowup {
         .replaceAll(_spaces, ' ')
         .replaceFirst(_padding, '');
     if (text.isEmpty) return const FollowUp(FollowUpKind.none);
+    if (ArabicNetworkingBridge.hasArabic(rawText)) {
+      final ar = ArabicNetworkingBridge.readArabicFollowUp(rawText);
+      if (!ar.isNone) return ar;
+    }
     if (_shorter.hasMatch(text)) return const FollowUp(FollowUpKind.shorter);
     if (_simpler.hasMatch(text)) return const FollowUp(FollowUpKind.simpler);
     if (_longer.hasMatch(text)) return const FollowUp(FollowUpKind.longer);

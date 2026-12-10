@@ -807,6 +807,61 @@ class ConceptKnowledge {
     );
   }
 
+  /// Semantic rerank of the token-overlap fallback, over dense hits the
+  /// caller fetched from the vector index (`concept:<id>` → similarity).
+  ///
+  /// Pure and synchronous so it can be pinned without an encoder model:
+  /// the caller supplies hits, this decides. The rules keep the tiers
+  /// honest - an alias-anchored answer (high, or medium-but-partial with
+  /// named-missing concepts) is NEVER overridden; semantics only speak
+  /// where tokens had nothing or only token overlap spoke, and even there
+  /// the bar is higher when it would overrule an existing medium answer.
+  /// The result is always confidence 'medium': similarity is relevance,
+  /// never correctness.
+  static ConceptRetrieval? semanticRerank({
+    required String query,
+    required List<KnowledgeConcept> rows,
+    required List<({int conceptId, double similarity})> hits,
+    required ConceptRetrieval? sync,
+  }) {
+    if (sync != null &&
+        (sync.confidence == 'high' || sync.missing.isNotEmpty)) {
+      return sync;
+    }
+    if (hits.isEmpty) return sync;
+    final threshold = sync == null ? 0.55 : 0.65;
+    ({int conceptId, double similarity})? best;
+    for (final hit in hits) {
+      if (hit.similarity < threshold) continue;
+      if (best == null ||
+          hit.similarity > best.similarity ||
+          (hit.similarity == best.similarity &&
+              hit.conceptId < best.conceptId)) {
+        best = hit;
+      }
+    }
+    if (best == null) return sync;
+    KnowledgeConcept? row;
+    for (final candidate in rows) {
+      if (candidate.id == best.conceptId) {
+        row = candidate;
+        break;
+      }
+    }
+    if (row == null) return sync;
+    // Agreement with the token answer: keep its score and phrasing tier.
+    if (sync != null && sync.known.any((known) => known.id == row!.id)) {
+      return sync;
+    }
+    return ConceptRetrieval(
+      known: [row],
+      missing: const [],
+      score: best.similarity,
+      confidence: 'medium',
+      style: styleFor(query),
+    );
+  }
+
   /// Every concept [query] names, in the order the aliases appear. A query
   /// naming two concepts ("IP versus MAC") returns both - the caller needs
   /// the FULL coverage picture to answer partially without inventing.
@@ -1161,6 +1216,11 @@ class ConceptKnowledge {
         if (w.length >= 3 && !LearnedAnswers.stopwords.contains(w)) w,
     };
     if (content.isEmpty) return null;
+    // Character-trigram recall runs beside exact tokens at a discount: it
+    // rescues morphological paraphrases ("switched" for "switch") that no
+    // model download is needed for, but it is weaker evidence than a token
+    // hit, so it can never outscore one or rise above the medium tier.
+    final queryTrigrams = {for (final w in content) ..._trigramsOfWord(w)};
     (KnowledgeConcept, double)? best;
     for (final row in rows) {
       final vocab = _vocabularyOf(row);
@@ -1168,11 +1228,36 @@ class ConceptKnowledge {
       for (final w in content) {
         if (vocab.contains(w)) shared++;
       }
-      final score = shared / content.length;
+      var score = shared / content.length;
+      if (queryTrigrams.isNotEmpty) {
+        final rowTrigrams = _trigramsOf(vocab);
+        var sharedTri = 0;
+        for (final tri in queryTrigrams) {
+          if (rowTrigrams.contains(tri)) sharedTri++;
+        }
+        final triScore = (sharedTri / queryTrigrams.length) * 0.85;
+        if (triScore > score) score = triScore;
+      }
       if (best == null || score > best.$2) best = (row, score);
     }
     return best;
   }
+
+  static Set<String> _trigramsOfWord(String word) => {
+    if (word.length <= 3)
+      word
+    else
+      for (var i = 0; i <= word.length - 3; i++) word.substring(i, i + 3),
+  };
+
+  static final Expando<Set<String>> _trigramCache = Expando<Set<String>>(
+    'concept-trigrams',
+  );
+
+  static Set<String> _trigramsOf(Set<String> vocabulary) =>
+      _trigramCache[vocabulary] ??= {
+        for (final w in vocabulary) ..._trigramsOfWord(w),
+      };
 
   /// The tokens a row can be matched on, computed once per row instance.
   /// Rows are immutable query results, and repeated asks over the same

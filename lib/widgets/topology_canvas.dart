@@ -7,6 +7,7 @@ import '../models/network_intent.dart';
 import '../services/adapters/packet_tracer_adapter.dart';
 import '../services/human_language.dart';
 import '../services/packet_tracer/catalog.dart';
+import '../services/topology_layout_tools.dart';
 import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
 
@@ -719,6 +720,28 @@ class TopologyCanvas extends StatefulWidget {
   final bool allowNodeDrag;
   final String? selectedNode;
   final Set<String> selectedNodes;
+  final List<String> traceNodes;
+  final int? activeTraceIndex;
+  final bool traceFailedAtActive;
+
+  /// Round dragged devices to the workspace dot grid.
+  final bool snapToGrid;
+  final double gridSize;
+
+  /// Drag on empty workspace to lasso a group instead of panning the view.
+  final bool marqueeSelection;
+  final ValueChanged<Set<String>>? onMarqueeSelected;
+
+  /// Show align/distribute/snap buttons for [selectedNodes] while editing.
+  final bool showLayoutTools;
+
+  /// Draw device names and the dot grid. Turning both off is a clean
+  /// presentation view of the drawing.
+  final bool showLabels;
+  final bool showGrid;
+
+  /// Secondary (right) click on a device, for a Packet Tracer-style menu.
+  final void Function(String name, Offset globalPosition)? onNodeSecondaryTap;
 
   const TopologyCanvas({
     super.key,
@@ -735,6 +758,17 @@ class TopologyCanvas extends StatefulWidget {
     this.allowNodeDrag = true,
     this.selectedNode,
     this.selectedNodes = const <String>{},
+    this.traceNodes = const <String>[],
+    this.activeTraceIndex,
+    this.traceFailedAtActive = false,
+    this.snapToGrid = false,
+    this.gridSize = 24,
+    this.marqueeSelection = false,
+    this.onMarqueeSelected,
+    this.showLayoutTools = false,
+    this.showLabels = true,
+    this.showGrid = true,
+    this.onNodeSecondaryTap,
   });
 
   @override
@@ -751,6 +785,8 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
   Offset _dragPointer = Offset.zero;
   NetworkIntent? _vlanIntent;
   Map<String, int> _cachedVlans = const {};
+  Rect? _marquee;
+  Offset? _marqueeStart;
 
   Map<String, int> _vlansFor(NetworkIntent intent) {
     if (!identical(intent, _vlanIntent)) {
@@ -812,6 +848,53 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
 
   bool _canDrag(String name) =>
       widget.allowNodeDrag && (widget.draggableNodes?.contains(name) ?? true);
+
+  /// Turn the lasso rectangle into a selection. The rectangle is in viewport
+  /// coordinates, so each device's scene position is transformed before the
+  /// containment test. A press without a drag is a tap on a device instead,
+  /// which keeps tap-to-select working while the lasso owns the pointer.
+  void _finishMarquee(Map<String, Offset> displayed) {
+    final rect = _marquee;
+    final start = _marqueeStart;
+    setState(() {
+      _marquee = null;
+      _marqueeStart = null;
+    });
+    if (rect == null) return;
+    if (rect.width < 8 && rect.height < 8) {
+      final name = _nodeAtViewport(displayed, start ?? rect.center);
+      if (name != null) widget.onNodeTap?.call(name);
+      return;
+    }
+    final selected = <String>{
+      for (final entry in displayed.entries)
+        if (rect.contains(MatrixUtils.transformPoint(_view.value, entry.value)))
+          entry.key,
+    };
+    widget.onMarqueeSelected?.call(selected);
+  }
+
+  String? _nodeAtViewport(Map<String, Offset> displayed, Offset point) {
+    for (final entry in displayed.entries) {
+      final centre = MatrixUtils.transformPoint(_view.value, entry.value);
+      if (Rect.fromCenter(
+        center: centre,
+        width: kNodeWidth,
+        height: kNodeHeight,
+      ).contains(point)) {
+        return entry.key;
+      }
+    }
+    return null;
+  }
+
+  void _applyLayoutTool(
+    Map<String, Offset> Function(Map<String, Offset>) transform,
+  ) {
+    final next = transform(Map<String, Offset>.of(_positions));
+    setState(() => _positions = next);
+    widget.onLayoutChanged?.call(Map<String, Offset>.of(next));
+  }
 
   void _zoom(double factor, Size viewport) {
     final centre = viewport.center(Offset.zero);
@@ -881,6 +964,7 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                 child: InteractiveViewer(
                   transformationController: _view,
                   constrained: false,
+                  panEnabled: !widget.marqueeSelection,
                   minScale: 0.01,
                   maxScale: 8,
                   boundaryMargin: const EdgeInsets.all(600),
@@ -911,13 +995,20 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                                     vlanIds: vlans,
                                     visibleRect: visible,
                                     highlightedLinks: widget.highlightedLinks,
+                                    traceNodes: widget.traceNodes,
+                                    activeTraceIndex: widget.activeTraceIndex,
+                                    traceFailedAtActive:
+                                        widget.traceFailedAtActive,
+                                    showLabels: widget.showLabels,
+                                    showGrid: widget.showGrid,
                                   ),
                                 ),
                               );
                             },
                           ),
                         ),
-                        if (widget.onWorkspaceTap != null)
+                        if (!widget.marqueeSelection &&
+                            widget.onWorkspaceTap != null)
                           Positioned.fill(
                             child: GestureDetector(
                               behavior: HitTestBehavior.translucent,
@@ -997,6 +1088,29 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                                               );
                                             }
                                           },
+                                          onSecondaryTapDown:
+                                              widget.onNodeSecondaryTap == null
+                                              ? null
+                                              : (details) =>
+                                                    widget.onNodeSecondaryTap!(
+                                                      entry.key,
+                                                      details.globalPosition,
+                                                    ),
+                                          onLongPress:
+                                              widget.onNodeSecondaryTap == null
+                                              ? null
+                                              : () {
+                                                  final box =
+                                                      context.findRenderObject()
+                                                          as RenderBox?;
+                                                  widget.onNodeSecondaryTap!(
+                                                    entry.key,
+                                                    box?.localToGlobal(
+                                                          entry.value,
+                                                        ) ??
+                                                        entry.value,
+                                                  );
+                                                },
                                           onPanStart: !_canDrag(entry.key)
                                               ? null
                                               : (d) {
@@ -1034,8 +1148,23 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                                                       if (current == null) {
                                                         continue;
                                                       }
-                                                      final point =
+                                                      var point =
                                                           current + delta;
+                                                      if (widget.snapToGrid &&
+                                                          widget.gridSize > 0) {
+                                                        point = Offset(
+                                                          (point.dx /
+                                                                      widget
+                                                                          .gridSize)
+                                                                  .round() *
+                                                              widget.gridSize,
+                                                          (point.dy /
+                                                                      widget
+                                                                          .gridSize)
+                                                                  .round() *
+                                                              widget.gridSize,
+                                                        );
+                                                      }
                                                       _positions[name] = Offset(
                                                         point.dx.clamp(
                                                           frame.origin.dx + 44,
@@ -1097,6 +1226,77 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                   ),
                 ),
               ),
+              if (widget.marqueeSelection)
+                Positioned.fill(
+                  child: Listener(
+                    behavior: HitTestBehavior.opaque,
+                    onPointerDown: (event) {
+                      _marqueeStart = event.localPosition;
+                      setState(
+                        () => _marquee = Rect.fromPoints(
+                          event.localPosition,
+                          event.localPosition,
+                        ),
+                      );
+                    },
+                    onPointerMove: (event) {
+                      final start = _marqueeStart;
+                      if (start == null) return;
+                      setState(
+                        () => _marquee = Rect.fromPoints(
+                          start,
+                          event.localPosition,
+                        ),
+                      );
+                    },
+                    onPointerUp: (_) => _finishMarquee(displayed),
+                    onPointerCancel: (_) => setState(() {
+                      _marquee = null;
+                      _marqueeStart = null;
+                    }),
+                  ),
+                ),
+              if (_marquee != null)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: CustomPaint(
+                      key: const ValueKey('topology-marquee'),
+                      painter: _MarqueePainter(_marquee!, 1),
+                    ),
+                  ),
+                ),
+              if (widget.showLayoutTools &&
+                  widget.selectedNodes.length >= 2 &&
+                  widget.onLayoutChanged != null)
+                Positioned(
+                  left: 8,
+                  right: 72,
+                  bottom: 8,
+                  child: _LayoutToolsBar(
+                    count: widget.selectedNodes.length,
+                    onAlign: (align) => _applyLayoutTool(
+                      (positions) => TopologyLayoutTools.align(
+                        positions,
+                        widget.selectedNodes,
+                        align,
+                      ),
+                    ),
+                    onDistribute: (horizontal) => _applyLayoutTool(
+                      (positions) => TopologyLayoutTools.distribute(
+                        positions,
+                        widget.selectedNodes,
+                        horizontal: horizontal,
+                      ),
+                    ),
+                    onSnap: () => _applyLayoutTool(
+                      (positions) => TopologyLayoutTools.snap(
+                        positions,
+                        widget.selectedNodes,
+                        grid: widget.gridSize,
+                      ),
+                    ),
+                  ),
+                ),
               Positioned(
                 right: 8,
                 bottom: 8,
@@ -1156,6 +1356,21 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                         color: kWorkspaceInk,
                         icon: const Icon(Icons.remove, size: 20),
                         onPressed: () => _zoom(1 / 1.3, viewport),
+                      ),
+                      ValueListenableBuilder<Matrix4>(
+                        valueListenable: _view,
+                        builder: (context, matrix, _) => SizedBox(
+                          width: 46,
+                          child: Text(
+                            '${(matrix.getMaxScaleOnAxis() * 100).round()}%',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: kWorkspaceLabel,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
                       ),
                       IconButton(
                         tooltip: 'Fit network',
@@ -1431,6 +1646,8 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
 class _NodeTarget extends StatelessWidget {
   final String label;
   final VoidCallback onOpen;
+  final GestureTapDownCallback? onSecondaryTapDown;
+  final VoidCallback? onLongPress;
   final GestureDragStartCallback? onPanStart;
   final GestureDragUpdateCallback? onPanUpdate;
   final GestureDragEndCallback? onPanEnd;
@@ -1439,6 +1656,8 @@ class _NodeTarget extends StatelessWidget {
   const _NodeTarget({
     required this.label,
     required this.onOpen,
+    this.onSecondaryTapDown,
+    this.onLongPress,
     this.onPanStart,
     this.onPanUpdate,
     this.onPanEnd,
@@ -1467,6 +1686,8 @@ class _NodeTarget extends StatelessWidget {
           behavior: HitTestBehavior.opaque,
           dragStartBehavior: DragStartBehavior.down,
           onTap: onOpen,
+          onSecondaryTapDown: onSecondaryTapDown,
+          onLongPress: onLongPress,
           onPanStart: onPanStart,
           onPanUpdate: onPanUpdate,
           onPanEnd: onPanEnd,
@@ -1691,6 +1912,9 @@ class TopologyDiagramPainter extends CustomPainter {
   final String? selected;
   final Set<String> selectedNodes;
   final Set<(String, String)> highlightedLinks;
+  final List<String> traceNodes;
+  final int? activeTraceIndex;
+  final bool traceFailedAtActive;
   final Map<String, int>? vlanIds;
   final Rect? visibleRect;
   final bool showLabels;
@@ -1704,6 +1928,9 @@ class TopologyDiagramPainter extends CustomPainter {
     this.selected,
     this.selectedNodes = const <String>{},
     this.highlightedLinks = const {},
+    this.traceNodes = const <String>[],
+    this.activeTraceIndex,
+    this.traceFailedAtActive = false,
     this.vlanIds,
     this.visibleRect,
     this.showLabels = true,
@@ -1750,6 +1977,32 @@ class TopologyDiagramPainter extends CustomPainter {
             ..strokeWidth = 5
             ..strokeCap = StrokeCap.round,
         );
+      }
+      if (traceNodes.length >= 2) {
+        final maxEdgeIdx = (activeTraceIndex ?? (traceNodes.length - 1)).clamp(
+          0,
+          traceNodes.length - 1,
+        );
+        for (var ti = 0; ti < maxEdgeIdx; ti++) {
+          final tFrom = traceNodes[ti];
+          final tTo = traceNodes[ti + 1];
+          final matchesEdge =
+              (link.a == tFrom && link.b == tTo) ||
+              (link.a == tTo && link.b == tFrom);
+          if (!matchesEdge) continue;
+          final isFailingSegment = traceFailedAtActive && ti + 1 == maxEdgeIdx;
+          canvas.drawLine(
+            start,
+            end,
+            Paint()
+              ..color = isFailingSegment
+                  ? const Color(0xFFEF4444)
+                  : const Color(0xFF14B8A6)
+              ..strokeWidth = 6
+              ..strokeCap = StrokeCap.round,
+          );
+          break;
+        }
       }
       final ink = Paint()
         ..color = ptCableColor(link.cable)
@@ -1877,6 +2130,33 @@ class TopologyDiagramPainter extends CustomPainter {
       if (hasIssues) {
         canvas.drawCircle(glyph.topRight, 4, Paint()..color = kWorkspaceSerial);
       }
+      final traceIdx = traceNodes.indexOf(node.name);
+      if (traceIdx >= 0) {
+        final isActiveHop = activeTraceIndex == traceIdx;
+        final ringColor = isActiveHop && traceFailedAtActive
+            ? const Color(0xFFEF4444)
+            : const Color(0xFF14B8A6);
+        if (isActiveHop) {
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(glyph.inflate(9), const Radius.circular(9)),
+            Paint()
+              ..color = ringColor
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 2.6,
+          );
+        }
+        final badgeCenter = glyph.topRight + const Offset(4, -4);
+        canvas.drawCircle(badgeCenter, 8, Paint()..color = ringColor);
+        drawHaloText(
+          canvas,
+          '${traceIdx + 1}',
+          badgeCenter - const Offset(0, 5),
+          9,
+          Colors.white,
+          maxWidth: 16,
+          fontWeight: FontWeight.w700,
+        );
+      }
     }
   }
 
@@ -1884,6 +2164,9 @@ class TopologyDiagramPainter extends CustomPainter {
   bool shouldRepaint(covariant TopologyDiagramPainter old) =>
       old.positions != positions ||
       old.highlightedLinks != highlightedLinks ||
+      old.traceNodes != traceNodes ||
+      old.activeTraceIndex != activeTraceIndex ||
+      old.traceFailedAtActive != traceFailedAtActive ||
       old.intent != intent ||
       old.dragging != dragging ||
       old.selected != selected ||
@@ -1893,4 +2176,129 @@ class TopologyDiagramPainter extends CustomPainter {
       old.issues != issues ||
       old.showLabels != showLabels ||
       old.showGrid != showGrid;
+}
+
+/// The lasso rectangle, drawn in scene coordinates. [scaleCompensation] keeps
+/// its border one screen pixel wide at any zoom level.
+class _MarqueePainter extends CustomPainter {
+  final Rect rect;
+  final double scaleCompensation;
+
+  const _MarqueePainter(this.rect, this.scaleCompensation);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final area = Rect.fromPoints(rect.topLeft, rect.bottomRight);
+    canvas.drawRect(area, Paint()..color = const Color(0x1A2178B0));
+    canvas.drawRect(
+      area,
+      Paint()
+        ..color = const Color(0xFF2178B0)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2 * scaleCompensation,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _MarqueePainter old) =>
+      old.rect != rect || old.scaleCompensation != scaleCompensation;
+}
+
+/// Align, distribute and snap for the selected devices - the tidying half of
+/// direct manipulation that a drag alone cannot express.
+class _LayoutToolsBar extends StatelessWidget {
+  final int count;
+  final ValueChanged<LayoutAlign> onAlign;
+  final ValueChanged<bool> onDistribute;
+  final VoidCallback onSnap;
+
+  const _LayoutToolsBar({
+    required this.count,
+    required this.onAlign,
+    required this.onDistribute,
+    required this.onSnap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    Widget action(String tooltip, IconData icon, VoidCallback onPressed) =>
+        IconButton(
+          tooltip: tooltip,
+          visualDensity: VisualDensity.compact,
+          iconSize: 18,
+          color: kWorkspaceInk,
+          onPressed: onPressed,
+          icon: Icon(icon),
+        );
+    return Align(
+      alignment: Alignment.bottomLeft,
+      child: Material(
+        color: kWorkspaceBackground.withValues(alpha: 0.94),
+        shape: RoundedRectangleBorder(
+          side: const BorderSide(color: kWorkspaceDot),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Text(
+                  '$count selected',
+                  style: const TextStyle(
+                    color: kWorkspaceLabel,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              action(
+                'Align left',
+                Icons.align_horizontal_left,
+                () => onAlign(LayoutAlign.left),
+              ),
+              action(
+                'Align horizontal centres',
+                Icons.align_horizontal_center,
+                () => onAlign(LayoutAlign.centerX),
+              ),
+              action(
+                'Align right',
+                Icons.align_horizontal_right,
+                () => onAlign(LayoutAlign.right),
+              ),
+              action(
+                'Align top',
+                Icons.align_vertical_top,
+                () => onAlign(LayoutAlign.top),
+              ),
+              action(
+                'Align vertical centres',
+                Icons.align_vertical_center,
+                () => onAlign(LayoutAlign.centerY),
+              ),
+              action(
+                'Align bottom',
+                Icons.align_vertical_bottom,
+                () => onAlign(LayoutAlign.bottom),
+              ),
+              action(
+                'Distribute horizontally',
+                Icons.horizontal_distribute,
+                () => onDistribute(true),
+              ),
+              action(
+                'Distribute vertically',
+                Icons.vertical_distribute,
+                () => onDistribute(false),
+              ),
+              action('Snap selection to grid', Icons.grid_on, onSnap),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

@@ -8,6 +8,7 @@ import '../file_edit_intent.dart';
 import '../lab_report.dart';
 import '../layout_intent.dart';
 import '../networking_help_reader.dart';
+import '../nlu/parser.dart' show bridgeBrief;
 import '../scope_gate.dart';
 import 'requested_action_reader.dart';
 
@@ -33,10 +34,12 @@ enum EarlyRequestHandler {
 
 class EarlyRequestSelection {
   final bool answerSmallTalkImmediately;
+  final bool answerUnclearImmediately;
   final List<EarlyRequestHandler> handlers;
 
   const EarlyRequestSelection({
     required this.answerSmallTalkImmediately,
+    this.answerUnclearImmediately = false,
     required this.handlers,
   });
 }
@@ -86,6 +89,8 @@ class RequestRouteSelector {
     required bool isEditing,
     required bool hasPendingAttachments,
     bool continuesTroubleshooting = false,
+    bool hasPendingQuestions = false,
+    bool hasOpenAnalysis = false,
   }) {
     if (isEditing) {
       return const EarlyRequestSelection(
@@ -99,6 +104,24 @@ class RequestRouteSelector {
         ScopeGate.isSmallTalk(text)) {
       return const EarlyRequestSelection(
         answerSmallTalkImmediately: true,
+        handlers: [],
+      );
+    }
+
+    // A message with no device, count, verb or networking word is not a
+    // brief. It used to become a default 1-router + 1-switch lab, which is
+    // how a misspelled greeting turned into a network.
+    // An analyzed .pkt is an open topic: a rough two-word follow-up ("trnik
+    // ded") belongs to that file, not to the unclear answer. The same holds
+    // while a question is open, where a bare "50" is a real answer.
+    if (!hasPendingAttachments &&
+        !continuesTroubleshooting &&
+        !hasPendingQuestions &&
+        !hasOpenAnalysis &&
+        _isUnclear(text)) {
+      return const EarlyRequestSelection(
+        answerSmallTalkImmediately: false,
+        answerUnclearImmediately: true,
         handlers: [],
       );
     }
@@ -125,9 +148,98 @@ class RequestRouteSelector {
     );
   }
 
+  /// Words that are answers or commands, never a brief on their own.
+  static final RegExp _answerOrCommand = RegExp(
+    r'^(?:yes|yeah|yep|yup|no|nope|nah|ok|okay|sure|correct|right|wrong|'
+    r'both|none|all|first|second|third|option|continue|more|again|next|back|'
+    r'done|stop|cancel|undo|redo|help|fix|repair|check|test|scan|analyze|'
+    r'show|open|save|export|import|load|delete|remove|rename|start|go|'
+    r'example|examples|why|how|what|who|when|where|which)\b',
+    caseSensitive: false,
+  );
+
+  /// Verbs that make a short message a request.
+  static final RegExp _planVerb = RegExp(
+    r'\b(?:add|build|create|design|make|set\s?up|connect|configure|plan|'
+    r'give|need|want|use|change|update|apply|enable|remove|delete|replace|'
+    r'convert|include|attach|edit|revise|draw|generate|deploy|install)\b',
+    caseSensitive: false,
+  );
+
+  /// Short words that may sit next to an answer or a command ("undo that",
+  /// "yes please") without making the message a brief.
+  static const Set<String> _filler = {
+    'that',
+    'this',
+    'it',
+    'them',
+    'the',
+    'last',
+    'previous',
+    'one',
+    'please',
+    'thanks',
+    'thank',
+    'you',
+    'again',
+    'now',
+    'all',
+    'both',
+    'of',
+    'and',
+    'to',
+    'for',
+    'me',
+    'my',
+    'a',
+    'an',
+  };
+
+  /// True when the message carries nothing to plan from: no device, no
+  /// count, no verb, no networking word, and only one or two words.
+  ///
+  /// A bare number is not a brief either ("123" used to plan a default
+  /// lab); a number that answers a pending question is handled by the
+  /// caller, which skips this guard while a question is open.
+  static bool _isUnclear(String text) {
+    final t = text.trim();
+    if (t.isEmpty) return false;
+    if (t.startsWith('/')) return false;
+    if (ScopeGate.isNetworking(t)) return false;
+    if (ScopeGate.isAssistantAsk(t)) return false;
+    if (_planVerb.hasMatch(t)) return false;
+    final words = t
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .toList();
+    if (words.length > 2) return false;
+    // One word must be a real answer or command. Without this, a lone
+    // filler word ("and", "to", "a") counted as known and planned a lab.
+    if (!words.any(_answerOrCommand.hasMatch)) return true;
+    return !words.every(
+      (w) => _answerOrCommand.hasMatch(w) || _filler.contains(w),
+    );
+  }
+
   /// Keep output requests and direct edits out of the advice-only path.
   /// This same gate is used before online parsing and during offline fallback.
   static bool isHelpOnly(String text) {
+    // The readers below are English patterns, so an Arabic question used to
+    // fall straight through to the planner: "ما هو الـ VLAN" came back as an
+    // invented 1-router lab. Route Arabic through the vocabulary bridge the
+    // planner already uses. ScopeGate keeps the RAW text - its Arabic lists
+    // match spellings the bridge rewrites ("شو فيك تعمل" -> "what فيك create").
+    final routed = _arabicScript.hasMatch(text) ? bridgeBrief(text) : text;
+    // A question about the output formats ("can you make packet tracer
+    // files?") and frustration at the assistant are conversation, not a
+    // brief. They used to reach the planner, which answered with a default
+    // 1-router lab and a "how many PCs?" question the user never asked.
+    if (ScopeGate.capabilityKind(text) != null ||
+        ScopeGate.isFrustration(text) ||
+        ScopeGate.isAssistantAsk(text)) {
+      return true;
+    }
     final hasRequestedAction = RequestedActionReader.read(
       text: text,
       turnId: 'route',
@@ -140,19 +252,17 @@ class RequestRouteSelector {
     // routing: the classifier already reads "2 routers and 4 switches" as a
     // brief, and a counted sentence that also asks something keeps the
     // question.
-    if (!_deviceCount.hasMatch(text) &&
+    if (!_deviceCount.hasMatch(routed) &&
         (FaultReport.isReport(text) || DialogueFollowup.isFollowUp(text))) {
       return true;
     }
-    return NetworkingHelpReader.matches(text) ||
-        const {
-          'howto',
-          'question',
-          'advice',
-          'social',
-          'empty',
-        }.contains(NetworkIntent.classifyBrief(CasualEnglish.normalize(text)));
+    return NetworkingHelpReader.matches(routed) ||
+        const {'howto', 'question', 'advice', 'social', 'empty'}.contains(
+          NetworkIntent.classifyBrief(CasualEnglish.normalize(routed)),
+        );
   }
+
+  static final RegExp _arabicScript = RegExp(r'[\u0600-\u06FF]');
 
   /// A counted inventory ("2 routers and 4 switches"): a lab brief, whatever
   /// else the sentence says.

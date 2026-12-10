@@ -1394,10 +1394,10 @@ const List<DiagnosticPlaybook> diagnosticPlaybooks = [
       'dhcp failing',
     ],
     meaning:
-        'When a DHCP client self-assigns a 169.254.x.x address, it has no '
-        'usable IPv4 lease. The request might never have left the client, '
-        'the server might not have answered, or the reply might have been '
-        'dropped on the way back.',
+        'When a DHCP client self-assigns a 169.254.x.x address, it means '
+        'DHCP never answered with a usable IPv4 lease: the request might '
+        'never have left the client, the server might not have answered, or '
+        'the reply might have been dropped on the way back.',
     causes: [
       'The client is in the wrong VLAN, or its port is down or in the wrong '
           'access VLAN, so the broadcast never reaches the relay.',
@@ -2506,7 +2506,6 @@ const List<DiagnosticPlaybook> diagnosticPlaybooks = [
       'poe budget exceeded',
       'poe budget exhausted',
       'not turning on',
-      'keeps rebooting',
       'power inline',
       'device not powering',
       'reboots at night',
@@ -3260,8 +3259,6 @@ const List<DiagnosticPlaybook> diagnosticPlaybooks = [
       'keeps going down',
       'up and down',
       'goes down repeatedly',
-      'link down',
-      'link is down',
       'link is down on',
       'interface down',
       'port is down on',
@@ -5074,7 +5071,6 @@ const List<DiagnosticPlaybook> diagnosticPlaybooks = [
       'link light is off',
       'link led',
       'no light',
-      'link down',
     ],
     meaning:
         'A copper port LED is a tiny state machine, not a diagnostic: green '
@@ -7170,6 +7166,11 @@ const List<DiagnosticPlaybook> diagnosticPlaybooks = [
     subjects: ['teams', 'zoom', 'voice', 'video', 'jitter', 'call'],
     signals: [
       'teams calls freeze',
+      'video calls freeze',
+      'calls freeze when',
+      'downloads a huge file',
+      'downloads a big file',
+      'bufferbloat',
       'calls freeze but ping is fine',
       'video freezes but ping is fine',
       'call drops but ping works',
@@ -8213,6 +8214,10 @@ const List<DiagnosticPlaybook> diagnosticPlaybooks = [
       'reloads by itself',
       'rebooted by itself',
       'reboots by itself',
+      'keeps rebooting',
+      'keeps restarting',
+      'rebooting over and over',
+      'restarts over and over',
       'restarted on its own',
       'restarts on its own',
       'unexpected reload',

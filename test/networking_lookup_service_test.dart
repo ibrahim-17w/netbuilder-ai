@@ -97,4 +97,75 @@ void main() {
     );
     expect(result, isNull);
   });
+
+  test(
+    'troubleshooting/CLI queries try Network Engineering SE first and strip HTML cleanly',
+    () async {
+      final visited = <String>[];
+      final result = await NetworkingLookupService.lookup(
+        question: 'how to troubleshoot bgp peer flapping over gre',
+        fetch: (uri) async {
+          visited.add(uri.host);
+          if (uri.host == 'api.stackexchange.com' &&
+              uri.path.contains('/search/advanced')) {
+            return jsonEncode({
+              'items': [
+                {
+                  'question_id': 9001,
+                  'accepted_answer_id': 9002,
+                  'title': 'BGP peer flapping over GRE tunnel',
+                  'link': 'https://networkengineering.stackexchange.com/q/9001',
+                },
+              ],
+            });
+          }
+          if (uri.host == 'api.stackexchange.com' &&
+              uri.path.contains('/answers/9002')) {
+            return jsonEncode({
+              'items': [
+                {
+                  'body':
+                      '<p>Ensure the GRE tunnel destination is NOT learned via the '
+                      'GRE tunnel itself (recursive routing). Use <code>ip route</code> '
+                      'with a specific next-hop and lower <code>ip mtu 1400</code>.</p>',
+                },
+              ],
+            });
+          }
+          return null;
+        },
+      );
+      expect(visited.first, 'api.stackexchange.com');
+      expect(result, isNotNull);
+      expect(result!.sourceLabel, 'Network Engineering SE');
+      expect(result.text, isNot(contains('<p>')));
+      expect(result.text, contains('`ip route`'));
+      expect(result.text, contains('recursive routing'));
+    },
+  );
+
+  test('RFC queries try IETF Datatracker first', () async {
+    final visited = <String>[];
+    final result = await NetworkingLookupService.lookup(
+      question: 'what does rfc 4271 specify for bgp',
+      fetch: (uri) async {
+        visited.add(uri.host);
+        if (uri.host == 'datatracker.ietf.org') {
+          return jsonEncode({
+            'name': 'rfc4271',
+            'title': 'A Border Gateway Protocol 4 (BGP-4)',
+            'abstract':
+                'This document defines BGP-4, an inter-Autonomous System routing '
+                'protocol that exchanges network reachability information.',
+          });
+        }
+        return null;
+      },
+    );
+    expect(visited.first, 'datatracker.ietf.org');
+    expect(result, isNotNull);
+    expect(result!.sourceLabel, 'IETF Datatracker');
+    expect(result.title, contains('RFC4271'));
+    expect(result.sourceUrl, 'https://datatracker.ietf.org/doc/rfc4271/');
+  });
 }

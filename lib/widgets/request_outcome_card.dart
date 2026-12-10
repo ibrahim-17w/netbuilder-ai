@@ -110,6 +110,15 @@ class _RequestOutcomeCardState extends State<RequestOutcomeCard> {
       addIssue(question.id, question.prompt, question.prompt);
     }
     final changes = _changes(widget.outcome);
+    // What the app filled in rather than being told. Shown in the open,
+    // because an assumption the user cannot see is a decision made for them.
+    final assumed = <String>[
+      for (final assumption in plan?.assumptions ?? const <String>[])
+        if (assumption.trim().isNotEmpty) assumption.trim(),
+      for (final fact in active)
+        if (fact.origin == RequirementOrigin.derivedDefault)
+          _factLine(fact, coverage?.forRequirement(fact.id)),
+    ];
     final counts = <String, int>{};
     for (final node in plan?.nodes ?? <NetNode>[]) {
       counts.update(node.type, (value) => value + 1, ifAbsent: () => 1);
@@ -299,6 +308,22 @@ class _RequestOutcomeCardState extends State<RequestOutcomeCard> {
                     arabic ? 'لم تتغير الشبكة.' : 'No network changes applied.',
                     style: theme.textTheme.labelSmall,
                   ),
+                ],
+                if (assumed.isNotEmpty) ...[
+                  const SizedBox(height: AppTheme.s8),
+                  Text(
+                    arabic ? 'افتراضات:' : 'Assumed:',
+                    style: theme.textTheme.labelMedium,
+                  ),
+                  for (final note in assumed.take(4))
+                    Text(note, style: theme.textTheme.labelSmall),
+                  if (assumed.length > 4)
+                    Text(
+                      arabic
+                          ? 'و${assumed.length - 4} غيرها'
+                          : '+${assumed.length - 4} more',
+                      style: theme.textTheme.labelSmall,
+                    ),
                 ],
                 if (widget.correctionNote.isNotEmpty) ...[
                   const SizedBox(height: AppTheme.s6),

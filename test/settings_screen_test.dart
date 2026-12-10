@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/main.dart';
+import 'package:net_builder/services/layout_preference_service.dart';
 import 'package:net_builder/services/memory_service.dart';
 import 'package:net_builder/services/settings_service.dart';
 import 'package:net_builder/screens/settings_screen.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 Widget _settingsApp(SettingsService settings) => MultiProvider(
   providers: [
@@ -15,6 +17,11 @@ Widget _settingsApp(SettingsService settings) => MultiProvider(
 );
 
 void main() {
+  setUp(() async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    await LayoutPreferenceService.rememberStyle('');
+  });
+
   testWidgets(
     'one settings page groups provider, build, and privacy controls',
     (tester) async {
@@ -34,6 +41,43 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('the saved drawing style is shown and can be cleared', (
+    tester,
+  ) async {
+    await LayoutPreferenceService.rememberStyle('campus');
+    final settings = SettingsService();
+    await tester.pumpWidget(_settingsApp(settings));
+    await tester.pumpAndSettle();
+
+    final row = find.text('Saved drawing style');
+    expect(row, findsOneWidget);
+    await tester.ensureVisible(row);
+    expect(find.text('Campus tiers'), findsOneWidget);
+    expect(
+      find.textContaining('New networks use Campus tiers'),
+      findsOneWidget,
+    );
+
+    final clear = find.widgetWithText(TextButton, 'Clear saved style');
+    await tester.ensureVisible(clear);
+    await tester.tap(clear);
+    await tester.pumpAndSettle();
+
+    expect(LayoutPreferenceService.preferredStyle, isEmpty);
+    expect(find.textContaining('No saved style'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the settings page survives 1.6x text scaling', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final settings = SettingsService();
+    await tester.pumpWidget(_settingsApp(settings));
+    await tester.pumpAndSettle();
+    expect(find.text('Settings'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('the shell has one settings button and no settings drawer', (
     tester,

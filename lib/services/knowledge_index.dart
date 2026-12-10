@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'concept_knowledge.dart';
 import 'diagnostic_playbooks.dart';
 import 'fuzzy_match.dart';
 import 'networking_catalog.dart';
@@ -162,10 +163,9 @@ class KnowledgeIndex {
     'hi', 'hello',
   };
 
-  /// Protocol and technology words a misspelling may be corrected to. Three
-  /// letters and fewer are never corrected (`nat`/`hat`, `rip`/`rpc`), and
-  /// neither are words with an ordinary English neighbour one edit away.
-  static const Set<String> _correctable = {
+  /// Core protocol/technology words that always participate in typo correction
+  /// even if they happen to share a spelling with an everyday English word.
+  static const Set<String> _baseCorrectable = {
     'ospf',
     'eigrp',
     'trunk',
@@ -212,7 +212,71 @@ class KnowledgeIndex {
     'connect',
     'pruning',
     'checksum',
+    'bridge',
+    'tunnel',
+    'jitter',
+    'latency',
+    'firewall',
+    'wireguard',
+    'wireshark',
+    'tcpdump',
+    'traceroute',
+    'switchport',
+    'subinterface',
+    'portfast',
+    'bpduguard',
+    'multicast',
+    'unicast',
+    'anycast',
+    'mikrotik',
+    'fortigate',
+    'pfsense',
+    'juniper',
+    'ubiquiti',
   };
+
+  /// Lazily auto-built typo dictionary merging [_baseCorrectable] with all
+  /// safe 4+ letter single-word terms across [networkCatalog],
+  /// [diagnosticPlaybooks], and [ConceptKnowledge.specs].
+  static final Set<String> _allCorrectable = _buildCorrectable();
+
+  static Set<String> _buildCorrectable() {
+    final words = <String>{..._baseCorrectable};
+    void consider(String raw) {
+      for (final token in raw.toLowerCase().split(RegExp(r'[^a-z]+'))) {
+        if (token.length < 5) continue;
+        if (_neverCorrect.contains(token) || _stop.contains(token)) continue;
+        if (FuzzyMatch.isRealWord(token) && !_baseCorrectable.contains(token)) {
+          continue;
+        }
+        words.add(token);
+      }
+    }
+
+    for (final tech in networkCatalog) {
+      consider(tech.name);
+      for (final alias in tech.aliases) {
+        consider(alias);
+      }
+    }
+    for (final playbook in diagnosticPlaybooks) {
+      for (final subject in playbook.subjects) {
+        consider(subject);
+      }
+    }
+    for (final spec in ConceptKnowledge.specs.values) {
+      consider(spec.label);
+      for (final alias in spec.aliases) {
+        consider(alias);
+      }
+    }
+    // The shared guard's own terms are correctable here too, seeded
+    // through the same filters as corpus words so the lists cannot drift.
+    for (final term in FuzzyMatch.terms.keys) {
+      consider(term);
+    }
+    return Set.unmodifiable(words);
+  }
 
   /// Real words that sit one edit from a correctable term and must stay
   /// themselves: "lack of bandwidth" is not LACP and "as I said" is not an
@@ -225,6 +289,7 @@ class KnowledgeIndex {
     'truck',
     'part',
     'slack',
+    'cafe',
   };
 
   static final RegExp _token = RegExp(r'[a-z]+(?:\d+)?|\d+(?:\.\d+)*[a-z]*');
@@ -256,6 +321,9 @@ class KnowledgeIndex {
 
   /// The corpus's own terms, for callers deciding whether a word is one.
   static Set<String> get vocabulary => _vocabulary;
+
+  /// True when [word] is common question scaffolding rather than a domain term.
+  static bool isStopWord(String word) => _stop.contains(word);
 
   static List<_Entry> _build() {
     final entries = <_Entry>[];
@@ -498,12 +566,21 @@ class KnowledgeIndex {
   /// Only a whole token of letters is ever touched. The letters of a token
   /// that carries a digit are not a word: "ospfv3" is not "ospfv" with a 3
   /// on the end, and splitting it turned a known term into "ospf3".
+  /// Per-run collector for corrections applied by [correctTypos], set only
+  /// by `TextNormalizationPipeline` around one synchronous run and cleared
+  /// in its finally block.
+  static List<(String, String)>? fuzzyCorrectionSink;
+
   static String correctTypos(String text) {
     if (!_mayContainTypo(text)) return text;
     return text.replaceAllMapped(_token, (match) {
       final word = match[0]!;
       if (!_word.hasMatch(word)) return word;
-      return _correct(word) ?? word;
+      final fixed = _correct(word);
+      if (fixed != null && fixed != word) {
+        fuzzyCorrectionSink?.add((word, fixed));
+      }
+      return fixed ?? word;
     });
   }
 
@@ -512,8 +589,9 @@ class KnowledgeIndex {
       final word = match[0]!;
       if (!_word.hasMatch(word)) continue;
       if (word.length >= 4 &&
+          !_stop.contains(word) &&
           !_vocabulary.contains(word) &&
-          !_correctable.contains(word) &&
+          !_allCorrectable.contains(word) &&
           !_neverCorrect.contains(word) &&
           !FuzzyMatch.isRealWord(word)) {
         return true;
@@ -524,13 +602,15 @@ class KnowledgeIndex {
 
   static String? _correct(String word) {
     if (word.length < 4 || !_word.hasMatch(word)) return null;
-    if (_neverCorrect.contains(word)) return null;
-    if (_vocabulary.contains(word) || _correctable.contains(word)) return null;
+    if (_stop.contains(word) || _neverCorrect.contains(word)) return null;
+    if (_vocabulary.contains(word) || _allCorrectable.contains(word)) {
+      return null;
+    }
     if (FuzzyMatch.isRealWord(word)) return null;
     final target = _stem(word);
     String? best;
     var found = 0;
-    for (final candidate in _correctable) {
+    for (final candidate in _allCorrectable) {
       if (candidate[0] != word[0]) continue;
       if ((candidate.length - target.length).abs() > 1) continue;
       if (_withinOneEdit(target, candidate)) {

@@ -34,6 +34,14 @@ class AppDiagnostics {
   Future<void> _writes = Future<void>.value();
   bool _installed = false;
 
+  /// Optional second sink for crashes, set by the app bootstrap. Invoked
+  /// for framework (`flutter`) and uncaught (`uncaught`) events only, after
+  /// the local log write is queued. The bootstrap points this at the
+  /// opt-in feedback queue, which decides for itself whether the user
+  /// allowed anything to be kept for sharing. Must never throw - callers
+  /// here swallow anything it raises.
+  void Function(String kind, Object error, StackTrace? stack)? crashReporter;
+
   /// Whether the global handlers have been installed. Unit tests and
   /// standalone widgets leave this false, so startup failures do not create a
   /// log in the developer's real support directory.
@@ -53,11 +61,23 @@ class AppDiagnostics {
       unawaited(
         record('flutter', details.exceptionAsString(), stack: details.stack),
       );
+      _notifyCrashReporter('flutter', details.exception, details.stack);
     };
     PlatformDispatcher.instance.onError = (error, stack) {
       unawaited(record('uncaught', error, stack: stack));
+      _notifyCrashReporter('uncaught', error, stack);
       return true;
     };
+  }
+
+  void _notifyCrashReporter(String kind, Object error, StackTrace? stack) {
+    final reporter = crashReporter;
+    if (reporter == null) return;
+    try {
+      reporter(kind, error, stack);
+    } catch (_) {
+      // A reporting sink must never become the crash it was reporting.
+    }
   }
 
   /// Append one redacted event. Failures to log are deliberately swallowed:

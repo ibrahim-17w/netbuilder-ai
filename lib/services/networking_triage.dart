@@ -48,7 +48,7 @@ class NetworkingTriage {
     if (_connectedNoInternet.hasMatch(evidence)) {
       return TriageAnswer(_connectedNoInternetAnswer, 'connected-no-internet');
     }
-    if (_pingButNoBrowse.hasMatch(evidence)) {
+    if (_pingButNoBrowse.hasMatch(evidence) && !_pingClearlyFails(evidence)) {
       return TriageAnswer(_pingButNoBrowseAnswer, 'ping-no-browse');
     }
     if (_pingButService.hasMatch(evidence)) {
@@ -509,10 +509,30 @@ class NetworkingTriage {
     r'\bping\b.{0,30}?\b(?:works|work|is fine|succeeds|passes|good)\b'
     r'.{0,80}?\b(?:cannot browse|cannot open|cannot load|will not load|'
     r'do not load|does not load|https? (?:fails|hangs|times out)|'
-    r'browser (?:fails|hangs|times out)|website (?:fails|hangs))\b|'
+    r'browser (?:fails|hangs|times out|does not|doesn.t)|'
+    r'website (?:fails|hangs))\b|'
+    // "can ping <ip> but cannot open websites": the ping is asserted by
+    // the contrast itself, with no success adverb to key on.
+    r'\bping\b.{0,40}?\bbut\b.{0,80}?\b(?:cannot browse|cannot open|'
+    r'cannot load|will not load|no browse|no connectivity|no internet|'
+    r'browser (?:fails|hangs|does not|doesn.t)|websites? (?:fail|hang|do not))\b|'
     r'\b(?:cannot browse|cannot open websites?|websites? (?:do not|will not) '
     r'load)\b.{0,60}?\b(?:but )?ping\b.{0,20}?\b(?:works|is fine|succeeds)\b',
   );
+
+  static final RegExp _pingFails = RegExp(
+    r'\bping\b.{0,25}?\b(?:fails|does not work|doesn.t work|not working|'
+    r'no response|times? ?out|unreachable|cannot ping|can.t ping)\b',
+  );
+
+  static final RegExp _pingSucceeds = RegExp(
+    r'\bping\b.{0,30}?\b(?:works|work|is fine|succeeds|passes|good)\b',
+  );
+
+  /// "Ping fails" must never be served the "ping works" ladder on the
+  /// strength of the browse half alone.
+  static bool _pingClearlyFails(String evidence) =>
+      _pingFails.hasMatch(evidence) && !_pingSucceeds.hasMatch(evidence);
 
   static final RegExp _pingButService = RegExp(
     r'\b(?:no image|no video|no stream|black screen|no picture)\b.{0,60}?'

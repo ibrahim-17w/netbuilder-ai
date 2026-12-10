@@ -48,6 +48,11 @@ class ReasonStep {
   /// Fix-oriented next actions the user can send straight back.
   final List<String> fixes;
 
+  /// Optional link endpoints and status for visual packet-trace rendering.
+  final String? linkFrom;
+  final String? linkTo;
+  final String status;
+
   const ReasonStep({
     required this.check,
     required this.detail,
@@ -55,7 +60,10 @@ class ReasonStep {
     this.cannotTell = false,
     this.command,
     this.fixes = const [],
-  });
+    this.linkFrom,
+    this.linkTo,
+    String? status,
+  }) : status = status ?? (blocked ? 'fail' : (cannotTell ? 'info' : 'pass'));
 
   bool get ok => !blocked && !cannotTell;
 }
@@ -313,6 +321,10 @@ class ReachabilityVerdict {
   /// A device-console command that confirms the verdict, when one applies.
   final String? verifyCommand;
 
+  /// Ordered device hops along the walked path, plus per-hop status.
+  final List<String> hopNodes;
+  final List<({String from, String to, bool ok})> hopEdges;
+
   const ReachabilityVerdict({
     required this.reachable,
     required this.ladder,
@@ -320,7 +332,27 @@ class ReachabilityVerdict {
     required this.to,
     required this.target,
     this.verifyCommand,
+    this.hopNodes = const [],
+    this.hopEdges = const [],
   });
+
+  ReachabilityVerdict withTracePath(List<String> nodes) {
+    if (nodes.length < 2) return this;
+    final ok = reachable == true;
+    return ReachabilityVerdict(
+      reachable: reachable,
+      ladder: ladder,
+      from: from,
+      to: to,
+      target: target,
+      verifyCommand: verifyCommand,
+      hopNodes: List<String>.unmodifiable(nodes),
+      hopEdges: List<({String from, String to, bool ok})>.unmodifiable([
+        for (var i = 0; i + 1 < nodes.length; i++)
+          (from: nodes[i], to: nodes[i + 1], ok: ok || i + 2 < nodes.length),
+      ]),
+    );
+  }
 
   /// Fix-oriented next actions. For a blocking verdict these are the fixes
   /// of the step that stopped the ladder; for a reachable verdict, the one
@@ -519,7 +551,24 @@ class TopologyReasoner {
         detail: '${_renderPath(path)} - a cabled path exists.',
       ),
     );
+    return _explainOnPath(
+      plan: plan,
+      nodeA: nodeA,
+      nodeB: nodeB,
+      path: path,
+      steps: steps,
+      target: target,
+    ).withTracePath(path.nodes);
+  }
 
+  static ReachabilityVerdict _explainOnPath({
+    required NetworkIntent plan,
+    required NetNode nodeA,
+    required NetNode nodeB,
+    required _Path path,
+    required List<ReasonStep> steps,
+    required String target,
+  }) {
     // 4. End-device addressing: IP + mask on both ends, read from the plan's
     //    own addressing rows (the same rows Desktop > IP Configuration is
     //    filled from).

@@ -126,6 +126,49 @@ class _LocalModelSectionState extends State<LocalModelSection> {
     });
   }
 
+  Future<void> _detectLocalServer() async {
+    final s = widget.settings;
+    setState(() {
+      _testing = true;
+      _probe = null;
+    });
+    for (final preset in _presets.take(2)) {
+      final result = await LocalModelProber.probe(baseUrl: preset.url);
+      if (!mounted) return;
+      if (result.reachable) {
+        if (!s.usesOpenAi) await s.setProviderName('openai');
+        await s.setOpenAiBaseUrl(preset.url);
+        widget.baseUrl.text = preset.url;
+        if (result.models.isNotEmpty) {
+          widget.modelId.text = result.models.first;
+          await s.setOpenAiModel(result.models.first);
+        }
+        if (s.privacyMode == PrivacyMode.offlineOnly) {
+          await s.setPrivacyMode(PrivacyMode.localOnly);
+        }
+        if (!mounted) return;
+        setState(() {
+          _testing = false;
+          _probe = result;
+          _probedBase = preset.url;
+        });
+        widget.onNote('Detected ${preset.label} at ${preset.url}.');
+        return;
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _testing = false;
+      _probe = const LocalModelProbe(
+        reachable: false,
+        local: true,
+        message:
+            'No local Ollama (:11434) or LM Studio (:1234) server responded on 127.0.0.1.',
+      );
+      _probedBase = widget.baseUrl.text.trim();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = widget.settings;
@@ -201,11 +244,24 @@ class _LocalModelSectionState extends State<LocalModelSection> {
             color: AppPalette.mutedText(theme.colorScheme),
           ),
         ),
-        if (s.usesOpenAi) ...[
+        if (s.usesOpenAi || !SettingsService.isMobile) ...[
           const SizedBox(height: 8),
-          OutlinedButton(
-            onPressed: _testing ? null : _test,
-            child: const Text('Test local server'),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              if (s.usesOpenAi)
+                OutlinedButton(
+                  onPressed: _testing ? null : _test,
+                  child: const Text('Test local server'),
+                ),
+              if (!SettingsService.isMobile)
+                FilledButton.tonalIcon(
+                  onPressed: _testing ? null : _detectLocalServer,
+                  icon: const Icon(Icons.radar_outlined, size: 16),
+                  label: const Text('Detect local server'),
+                ),
+            ],
           ),
           if (_testing)
             const Padding(

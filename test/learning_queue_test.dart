@@ -134,7 +134,7 @@ void main() {
     },
   );
 
-    test('a scoped lookup is kept with its source for offline replay', () async {
+  test('a scoped lookup is kept with its source for offline replay', () async {
     await mem.saveLookupAnswer(
       question: 'what is a network digital twin',
       topic: 'Digital twin',
@@ -149,8 +149,11 @@ void main() {
     );
     expect(learned, isNotNull);
     expect(learned!.answer, contains('virtual model'));
-    expect(learned.confirmed, isFalse,
-        reason: 'a web source is a lead, not a verified fact');
+    expect(
+      learned.confirmed,
+      isFalse,
+      reason: 'a web source is a lead, not a verified fact',
+    );
     final concepts = await mem.allConcepts();
     expect(concepts, hasLength(1));
     expect(concepts.single.origin, 'web');
@@ -158,8 +161,9 @@ void main() {
     expect(concepts.single.verified, isFalse);
   });
 
-  test('dismissing a queued question removes it without teaching anything',
-      () async {
+  test(
+    'dismissing a queued question removes it without teaching anything',
+    () async {
       await mem.recordOpenQuestion('what is an svi');
       await mem.dismissOpenQuestion('what is an svi');
       expect(await mem.openQuestions(), isEmpty);

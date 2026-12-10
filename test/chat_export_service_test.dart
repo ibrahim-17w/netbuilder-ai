@@ -70,7 +70,26 @@ void main() {
       'builds': [
         {'id': 1, 'projectName': 'office'},
       ],
-      'prefs': {'outputDir': root.path},
+      'prefs': {
+        'outputDir': root.path,
+        'misparse_ledger': jsonEncode({
+          'turns': 12,
+          'entries': [
+            {
+              'key': 'fifty-pcs',
+              'original': 'make me a lab for fifty pcs',
+              'understood': '40 pcs',
+              'corrected': '50 pcs',
+              'slot': 'count:pc',
+              'source': 'tap',
+              'status': 'proposed',
+              'count': 3,
+              'createdAt': '2026-01-01T00:00:00',
+              'updatedAt': '2026-01-01T00:00:00',
+            },
+          ],
+        }),
+      },
     };
     final jobs = <Map<String, dynamic>>[
       {'filePath': pkt.path, 'savedLocation': pkt.path, 'status': 'ready'},
@@ -92,7 +111,10 @@ void main() {
     final doc = jsonDecode(utf8.decode(result.bytes)) as Map<String, dynamic>;
 
     expect(doc['format'], ChatExportService.format);
-    expect(doc['version'], 1);
+    expect(doc['version'], 2);
+    // A person opens this file, so it must not be one unreadable line.
+    expect(utf8.decode(result.bytes), contains('\n  "format"'));
+    expect(utf8.decode(result.bytes), contains('"transcriptText"'));
     expect(doc['app'], {
       'version': '1.1.0+2',
       'platform': 'windows',
@@ -129,6 +151,46 @@ void main() {
     expect(training[1]['executed'], ['Built']);
     expect(training[1]['source'], 'from the built-in planner');
 
+    // The readable view is the first thing a person opens the export for:
+    // one entry per conversation, in order, with the turns spelled out.
+    final transcripts = (doc['transcripts'] as List)
+        .cast<Map<String, dynamic>>();
+    expect(transcripts, hasLength(1));
+    expect(transcripts.single['title'], 'Office lab');
+    expect(transcripts.single['messageCount'], 2);
+    expect(transcripts.single['messages'][0]['role'], 'user');
+    expect(transcripts.single['messages'][1]['text'], 'Here is the lab.');
+    expect(
+      doc['transcriptText'],
+      allOf(
+        contains('## Office lab (c1)'),
+        contains('You: build a small office lab'),
+        contains('NetBuilder: Here is the lab.'),
+      ),
+    );
+    final summary = doc['summary'] as Map<String, dynamic>;
+    expect(summary['conversations'], hasLength(1));
+    expect(
+      (summary['conversations'] as List).single['firstUserMessage'],
+      'build a small office lab',
+    );
+    expect(summary['builds'], 1);
+    final schema = doc['schema'] as Map<String, dynamic>;
+    expect(schema['startHere'], contains('transcriptText'));
+    expect(
+      (schema['fields'] as List).cast<Map<String, dynamic>>().map(
+        (field) => field['key'],
+      ),
+      containsAll([
+        'findings',
+        'misparse',
+        'transcriptText',
+        'transcripts',
+        'training',
+        'memory',
+      ]),
+    );
+
     final buildJobs = (doc['buildJobs'] as List).cast<Map<String, dynamic>>();
     expect(buildJobs.single['filePath'], 'files/generated/office.pkt');
     expect(
@@ -138,6 +200,25 @@ void main() {
     );
     expect(doc['appLog'], 'a redacted log line');
     expect(doc['openQuestions'], hasLength(1));
+
+    // The correction ledger rides in `prefs`, which is otherwise dropped: it
+    // must reach the training export under its own section, with the user's
+    // wording, the wrong reading and the intended one.
+    final misparse = doc['misparse'] as Map<String, dynamic>;
+    expect(misparse['turns'], 12);
+    expect(misparse['entries'], hasLength(1));
+    expect((misparse['stats'] as Map)['proposed'], 1);
+    final findings = (doc['findings'] as List).cast<Map<String, dynamic>>();
+    expect(
+      findings.any(
+        (row) =>
+            row['kind'] == 'misparse' &&
+            row['wording'] == 'make me a lab for fifty pcs' &&
+            row['userMeant'] == '50 pcs',
+      ),
+      isTrue,
+    );
+    expect((doc['summary'] as Map)['misparseEntries'], 1);
 
     final imageEntry = files.firstWhere(
       (f) => f['path'] == 'files/chat/shot.png',

@@ -2404,5 +2404,35 @@ const List<NetworkingFact> networkingFacts = [
         'There is no broadcast in IPv6: the all-nodes multicast is the '
         'replacement, which is why ARP is gone and ND does the work.',
   ),
+  NetworkingFact(
+    id: 'wireshark-display-filters',
+    requires: [
+      ['wireshark', 'tshark'],
+      ['filter', 'tls', 'ssl', 'handshake', 'display'],
+    ],
+    excludes: ['span', 'mirror'],
+    priority: 6,
+    answer:
+        'Useful Wireshark display filters narrow a capture in one line:\n'
+        '- TLS handshakes / ClientHello: `tls.handshake` or `tls.handshake.type == 1` (older captures: `ssl.handshake`).\n'
+        '- Specific host or subnet: `ip.addr == 10.0.10.5` or `ip.src == 192.168.1.0/24`.\n'
+        '- Service / control plane: `tcp.port == 443`, `dns`, `bootp || dhcp`, `arp`, or `ospf`.\n'
+        '- Packet loss & retransmissions: `tcp.analysis.retransmission || tcp.analysis.duplicate_ack`.\n'
+        'Remember that capture filters (BPF, e.g. `host 10.0.10.5 and tcp port 443`) run before saving frames, whereas display filters (`==`) slice an already-captured pcap.',
+  ),
+  NetworkingFact(
+    id: 'rfc1918-private-ranges',
+    requires: [
+      ['rfc1918', 'rfc 1918', 'private ip', 'private ipv4'],
+      ['range', 'ranges', 'list', 'address', 'cidr', 'what', 'space'],
+    ],
+    priority: 6,
+    answer:
+        'RFC 1918 private IPv4 address ranges (non-routable on the public internet, requiring NAT/PAT at the edge):\n'
+        '- `10.0.0.0/8` (`10.0.0.0` – `10.255.255.255`, Class A single block, 16,777,214 hosts).\n'
+        '- `172.16.0.0/12` (`172.16.0.0` – `172.31.255.255`, 16 contiguous Class B blocks).\n'
+        '- `192.168.0.0/16` (`192.168.0.0` – `192.168.255.255`, 256 contiguous Class C blocks).\n'
+        'Companion reserved blocks you will also see: CGNAT `100.64.0.0/10` (RFC 6598) and link-local APIPA `169.254.0.0/16` (RFC 3927).',
+  ),
   // __END__
 ];

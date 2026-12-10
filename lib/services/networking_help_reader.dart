@@ -1,4 +1,5 @@
 import 'english_networking_help.dart';
+import 'nlu/parser.dart' show bridgeBrief;
 
 /// Recognizes requests to learn or diagnose, rather than change a topology.
 class NetworkingHelpReader {
@@ -7,6 +8,7 @@ class NetworkingHelpReader {
   static final _instruction = RegExp(
     r'\b(?:explain|teach|describe|clarify|troubleshoot|diagnose)\b|'
     r'\b(?:help\s+(?:me\s+)?(?:understand|with|troubleshoot)|'
+    r'tell\s+me\s+about|'
     r'how\s+(?:to|do\s+i|can\s+i|should\s+i|does|do\s+we)|'
     r'walk\s+me\s+through|step[\s-]*by[\s-]*step|'
     r'(?:give|show)\s+me\s+(?:an?\s+)?(?:example|instructions|steps))\b',
@@ -33,10 +35,16 @@ class NetworkingHelpReader {
     r'vlans?|subnetting|subnets?|ipv6|ssh|acls?|vpn|routing|port\s+security)'
     r'[\s?!.,]*$',
   );
+
+  /// "help me" on its own asks for help; "help me build a network" does not,
+  /// so the whole message has to be the ask. Arabic reaches it through the
+  /// bridge ("ساعدني" -> "help me").
+  static final _bareHelpAsk = RegExp(r'^help\s+me[\s?!.,]*$');
   static final _followup = RegExp(
-    r'^(?:please\s+)?(?:explain\s+(?:it\s+)?more|tell\s+me\s+more|'
+    r'^(?:(?:ok|okay|so|and|alright)\s+)?(?:please\s+)?'
+    r'(?:explain\s+(?:it\s+)?more|tell\s+me\s+more|'
     r'give\s+(?:me\s+)?(?:an?\s+)?example|show\s+(?:me\s+)?'
-    r'(?:an?\s+)?example|what\s+(?:should\s+i\s+check\s+)?next|'
+    r'(?:an?\s+)?example|what\s+(?:should\s+i\s+check\s+)?(?:next|now)|'
     r'what\s+does\s+that\s+mean|explain\s+(?:it|that)|'
     r'continue|go\s+on)[\s?!.,]*$',
   );
@@ -80,11 +88,21 @@ class NetworkingHelpReader {
       return true;
     }
     if (_instruction.hasMatch(t) || _symptom.hasMatch(t)) return true;
+    if (_bareHelpAsk.hasMatch(t)) return true;
     if (_whQuestion.hasMatch(t)) return true;
     return _topic.hasMatch(t) ||
         RegExp(r'\b(?:instructions|guidance|advice)\s+only\b').hasMatch(t);
   }
 
-  static String _normalize(String text) =>
-      text.trim().toLowerCase().replaceAll('\u2019', "'");
+  static final RegExp _arabicScript = RegExp(r'[\u0600-\u06FF]');
+
+  /// Arabic question words and the Arabic question mark are invisible to the
+  /// English patterns above, so "ما هو الـ VLAN" used to reach the planner and
+  /// come back as an invented 1-router lab. The vocabulary bridge the planner
+  /// already uses turns them into the words these patterns read. English text
+  /// is returned untouched.
+  static String _normalize(String text) {
+    final t = text.trim().toLowerCase().replaceAll('\u2019', "'");
+    return _arabicScript.hasMatch(t) ? bridgeBrief(t) : t;
+  }
 }

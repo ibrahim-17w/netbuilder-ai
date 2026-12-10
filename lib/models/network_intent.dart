@@ -16,899 +16,14 @@ import '../services/packet_tracer/brief_reader.dart' show PtBriefRequest;
 import '../services/packet_tracer/endpoint_reference.dart';
 import '../services/sizing_service.dart';
 
-class NetNode {
-  final String name;
-  final String type; // router, switch, pc, server, firewall, cloud
-  final String? model; // e.g. c3725, 2960
-  final bool exactModel;
-  final List<String> modules;
-
-  /// Exact bundled hardware variant selected by the user. Preserve the key
-  /// verbatim: module sets alone cannot identify a physical slot layout.
-  /// Null retains the legacy model/module-inclusion selection behavior.
-  final String? variantKey;
-  final String? mgmtIp;
-
-  /// Explicit site ownership when the source brief scopes this device to a
-  /// named or repeated site. Null means the source did not identify a site.
-  final String? siteId;
-
-  /// Server roles for Services-tab automation: dhcp, dns, http, aaa,
-  /// email, ftp, ntp, tftp, syslog. Empty for all other types.
-  final List<String> services;
-
-  /// Optional, target-neutral rules for the requested server services.
-  /// Examples: {'dns': {'records': [...]}} or
-  /// {'email': {'domain': 'lab.local', 'users': [...]}}.
-  /// Password-like values are removed from planner/export context.
-  final Map<String, dynamic> serviceRules;
-
-  const NetNode({
-    required this.name,
-    required this.type,
-    this.model,
-    this.exactModel = false,
-    this.modules = const [],
-    this.variantKey,
-    this.mgmtIp,
-    this.siteId,
-    this.services = const [],
-    this.serviceRules = const {},
-  });
-
-  Map<String, dynamic> toJson({bool includeSecrets = true}) => {
-    'name': name,
-    'type': type,
-    if (model != null) 'model': model,
-    if (exactModel) 'exactModel': true,
-    if (modules.isNotEmpty) 'modules': modules,
-    if (variantKey != null) 'variantKey': variantKey,
-    if (mgmtIp != null) 'mgmtIp': mgmtIp,
-    if (siteId != null) 'siteId': siteId,
-    if (services.isNotEmpty) 'services': services,
-    if (serviceRules.isNotEmpty)
-      'serviceRules': _copyServiceValue(serviceRules, includeSecrets),
-  };
-
-  factory NetNode.fromJson(Map<String, dynamic> j) => NetNode(
-    name: j['name'] as String? ?? '',
-    type: j['type'] as String? ?? '',
-    model: j['model'] as String?,
-    exactModel: j['exactModel'] == true,
-    modules: List<String>.from(j['modules'] ?? const []),
-    variantKey: j['variantKey'] as String?,
-    mgmtIp: j['mgmtIp'] as String?,
-    siteId: j['siteId'] as String?,
-    services: ((j['services'] as List?) ?? [])
-        .map((e) => e.toString())
-        .toList(),
-    serviceRules: Map<String, dynamic>.from(
-      (j['serviceRules'] as Map?) ?? const {},
-    ),
-  );
-}
-
-dynamic _copyServiceValue(dynamic value, bool includeSecrets) {
-  if (value is Map) {
-    final out = <String, dynamic>{};
-    for (final entry in value.entries) {
-      final key = entry.key.toString();
-      if (!includeSecrets &&
-          RegExp(
-            r'(password|secret|psk|token)',
-            caseSensitive: false,
-          ).hasMatch(key)) {
-        continue;
-      }
-      out[key] = _copyServiceValue(entry.value, includeSecrets);
-    }
-    return out;
-  }
-  if (value is List) {
-    return value
-        .map((item) => _copyServiceValue(item, includeSecrets))
-        .toList();
-  }
-  return value;
-}
-
-class NetLink {
-  final String a;
-  final String aIf;
-  final String b;
-  final String bIf;
-
-  /// Cable kind the executor must pick: 'copper' (default), 'copper-cross',
-  /// 'serial', 'serial-dce', 'serial-dte', 'fiber', 'console'.  A link whose
-  /// interfaces are Serial ports is wired as serial whatever this says - the
-  /// field exists for the pairs the interface names cannot express.
-  final String? cable;
-  final bool exactPorts;
-
-  /// Which endpoint supplies the clock on a serial link: 'a', 'b', or a
-  /// device name.  Null leaves the executor's deterministic default ('a'),
-  /// and this same side is the one whose interface config gets `clock rate`.
-  final String? dce;
-
-  const NetLink({
-    required this.a,
-    required this.aIf,
-    required this.b,
-    required this.bIf,
-    this.cable,
-    this.exactPorts = false,
-    this.dce,
-  });
-
-  /// True when either end sits on a Serial port.
-  bool get isSerial =>
-      RegExp(
-        r'^(?:s|se|ser|serial)\d',
-        caseSensitive: false,
-      ).hasMatch(aIf.replaceAll(' ', '')) ||
-      RegExp(
-        r'^(?:s|se|ser|serial)\d',
-        caseSensitive: false,
-      ).hasMatch(bIf.replaceAll(' ', '')) ||
-      (cable ?? '').toLowerCase().startsWith('serial');
-
-  /// The endpoint that clocks this link ('a' unless stated otherwise).
-  ///
-  /// The hint may be the side ('a'/'b') or the device name the brief named
-  /// as the clocking end ("R1 is the only DCE end"), and either end can be
-  /// the one that was named - so both sides are compared, not just 'b'.
-  String get dceEnd {
-    final hint = (dce ?? '').trim().toLowerCase();
-    if (hint == 'b' || hint == b.toLowerCase()) return 'b';
-    if (hint.isEmpty && cable == 'serial-dte') return 'b';
-    return 'a';
-  }
-
-  Map<String, dynamic> toJson() => {
-    'a': a,
-    'aIf': aIf,
-    'b': b,
-    'bIf': bIf,
-    if (cable != null) 'cable': cable,
-    if (exactPorts) 'exactPorts': true,
-    if (dce != null) 'dce': dce,
-  };
-
-  factory NetLink.fromJson(Map<String, dynamic> j) => NetLink(
-    a: j['a'] as String,
-    aIf: j['aIf'] as String,
-    b: j['b'] as String,
-    bIf: j['bIf'] as String,
-    cable: j['cable'] as String?,
-    exactPorts: j['exactPorts'] == true,
-    dce: j['dce'] as String?,
-  );
-
-  /// Device kinds whose port is a SWITCH port - the port a straight-through
-  /// copper cable exists for.
-  ///
-  /// A hub, a cloud and a modem are the same shape: several Ethernet ports
-  /// bridged together. Everything else (a router, a firewall, a PC, a server,
-  /// a phone, an access point) presents a host/DTE-style port.
-  static const Set<String> _switchLike = {
-    'switch',
-    'hub',
-    'bridge',
-    'cloud',
-    'modem',
-    'wlc',
-  };
-
-  /// True when a copper link between these two device kinds needs a CROSSOVER
-  /// cable rather than the default straight-through.
-  ///
-  /// The rule is "crossover when both ends are the same shape" - router to
-  /// router, switch to switch, PC to PC, and a host plugged straight into a
-  /// router all put transmit on the pin the other end transmits on, which is
-  /// exactly what a straight-through cable cannot carry. A straight-through is
-  /// only correct between a switch port and something that is not another
-  /// switch port.
-  ///
-  /// This is not cosmetic. Packet Tracer holds such a link DOWN: both ports
-  /// stay down, the cable is drawn red, and every packet that has to cross it
-  /// is dropped in simulation - so a generated two-router lab's whole transit
-  /// network was dead on arrival while the file itself looked perfect.
-  static bool pairNeedsCrossover(String typeA, String typeB) {
-    final a = typeA.trim().toLowerCase();
-    final b = typeB.trim().toLowerCase();
-    return _switchLike.contains(a) == _switchLike.contains(b);
-  }
-}
-
-/// One device kind the planner can put on the canvas.
-///
-/// A single table instead of six scattered `if (type == ...)` ladders: the
-/// planner reads the keywords, the adapters read `cli`/`ipConfig`/`wired`,
-/// and the executor gets the interface name in `port`, so adding a device is
-/// one entry rather than a change in five files.
-/// One account a brief actually supplies, with where it was said.
-///
-/// [at] and [text] are what let a parser decide WHICH server the credential
-/// belongs to: the account is found inside a sentence, and the node named
-/// nearest in front of that sentence is the one it configures.
-class Credential {
-  final String username;
-  final String password;
-
-  /// Offset in the source text where the credential was written.
-  final int at;
-
-  /// The matched phrase, for the same ownership decision.
-  final String text;
-
-  const Credential(this.username, this.password, this.at, this.text);
-}
-
-/// A single table instead of six scattered `if (type == ...)` ladders: the
-/// planner reads the keywords, the adapters read `cli`/`ipConfig`/`wired`,
-/// and the executor gets the interface name in `port`, so adding a device is
-/// one entry rather than a change in five files.
-class DeviceKind {
-  final String type;
-
-  /// Words that request this kind.  Matched case-insensitively, longest
-  /// phrase first, so 'wireless controller' never reads as 'wireless'.
-  final List<String> keywords;
-
-  /// Best-fit Packet Tracer models, preferred first.
-  final List<String> models;
-
-  /// The interface spec used when this device hangs off a switch.  Empty
-  /// means the executor must not invent a cable for it.
-  final String port;
-
-  /// Has an IOS-style CLI in Packet Tracer (so it can be typed into).
-  final bool cli;
-
-  /// Configured through Desktop > IP Configuration.
-  final bool ipConfig;
-
-  /// Joins the network wirelessly (no cable; PT associates it with the AP).
-  final bool wireless;
-
-  const DeviceKind({
-    required this.type,
-    required this.keywords,
-    required this.models,
-    this.port = '',
-    this.cli = false,
-    this.ipConfig = false,
-    this.wireless = false,
-  });
-
-  bool get wired => port.isNotEmpty;
-}
-
-/// Every device kind the offline planner understands.  Packet Tracer 9.x
-/// names are used verbatim, because that is what the executor clicks.
-
-/// Canonical node-name prefixes per device kind (FW1, AP1, ISP1, ...).
-
-String devicePrefix(String type) => devicePrefixes[type] ?? type.toUpperCase();
-
-/// The kind with this canonical type, or null.
-DeviceKind? deviceKindOf(String type) {
-  final t = type.trim().toLowerCase();
-  for (final kind in deviceKinds) {
-    if (kind.type == t) return kind;
-  }
-  return null;
-}
-
-/// The kind whose keyword matches this text first (longest keyword wins).
-DeviceKind? deviceKindFor(String word) {
-  final w = word.trim().toLowerCase();
-  DeviceKind? best;
-  var bestLen = 0;
-  for (final kind in deviceKinds) {
-    for (final k in kind.keywords) {
-      if (k == w && k.length > bestLen) {
-        best = kind;
-        bestLen = k.length;
-      }
-    }
-  }
-  return best;
-}
-
-class InterfaceAddr {
-  final String node;
-  final String iface;
-  final String ipCidr; // e.g. 192.168.1.1/24
-
-  /// Optional IPv6 address for this interface, e.g. 2001:db8:1::1/64.
-  /// Router interfaces get it spelled out; endpoints are left null and use
-  /// SLAAC/autoconfig against the router advertisement instead.
-  final String? ip6Cidr;
-
-  const InterfaceAddr({
-    required this.node,
-    required this.iface,
-    required this.ipCidr,
-    this.ip6Cidr,
-  });
-
-  Map<String, dynamic> toJson() => {
-    'node': node,
-    'iface': iface,
-    'ipCidr': ipCidr,
-    if (ip6Cidr != null) 'ip6Cidr': ip6Cidr,
-  };
-
-  factory InterfaceAddr.fromJson(Map<String, dynamic> j) => InterfaceAddr(
-    node: j['node'] as String,
-    iface: j['iface'] as String,
-    ipCidr: j['ipCidr'] as String,
-    ip6Cidr: j['ip6Cidr'] is String && (j['ip6Cidr'] as String).isNotEmpty
-        ? j['ip6Cidr'] as String
-        : null,
-  );
-}
-
-/// Structured security requirements.  This is intentionally target-neutral:
-/// adapters decide how to compile each requested control for IOS/Packet
-/// Tracer, while the planner keeps the user's intent and open questions
-/// visible before execution.
-class SecurityIntent {
-  final bool portSecurity;
-  final bool dhcpSnooping;
-  final String? dhcpTrustedInterface;
-  final bool aaa;
-  final String aaaProtocol;
-  final String? aaaServer;
-  final String? aaaRouter;
-  final String? aaaUsername;
-
-  /// The shared secret the AAA client and the AAA server both know (written
-  /// as `tacacs-server key` on the router and as the client entry on the
-  /// server).
-  ///
-  /// Deliberately NOT the account password: a brief that says "add user
-  /// netadmin with password X ... using the same shared key on the server and
-  /// router" has supplied the account and left the key unsaid, and the app must
-  /// not invent one. See [aaaAccountPassword] for the other half.
-  final String? aaaPassword;
-
-  /// The password of [aaaUsername] ON THE ACCOUNT SERVER.
-  ///
-  /// This is what the router needs for its own local login line
-  /// (`username <name> secret 0 <password>`), so the account matches what the
-  /// server holds.  Keeping it apart from [aaaPassword] is what lets a plan
-  /// carry a real account without claiming a shared key nobody supplied.
-  final String? aaaAccountPassword;
-  final bool telnet;
-  final String? managerIp;
-  final String? officeHours;
-  final bool extendedAcl;
-  final String? branchNetwork;
-  final String? protectedServerIp;
-  final String? allowedWebServerIp;
-  final bool ipsecVpn;
-  final String? vpnPeerA;
-  final String? vpnPeerB;
-  final String? vpnEncryption;
-  final String? vpnHash;
-  final String? vpnPreSharedKey;
-  final String? vpnLocalNetwork;
-  final String? vpnRemoteNetwork;
-
-  /// Secure device access: SSH replaces Telnet on VTY lines (router AND
-  /// switch), with the keys/certificate Packet Tracer can generate locally.
-  final bool ssh;
-
-  /// EtherChannel between the switches (or switch and router): LACP by
-  /// default, PAgP when the brief says so.
-  final bool etherChannel;
-  final String etherChannelProtocol; // lacp | pagp
-
-  /// Router-redundancy on the LAN gateways (HSRP; PT also accepts VRRP/GLBP
-  /// wording but HSRP is what its images implement).
-  final bool hsrp;
-  final String? hsrpVirtualIp;
-
-  /// Layer-2 hardening of the access layer: rapid STP root bridge pinned.
-  final bool spanningTree;
-
-  /// Router-on-a-stick: one router interface, one dot1Q sub-interface per
-  /// VLAN. Turned on automatically when VLANs exist and a router is cabled
-  /// to a switch, unless the brief asked for a plain flat LAN.
-  final bool interVlanRouting;
-
-  /// Enable-mode password policy the lab briefs keep asking for.
-  final bool consolePassword;
-  final String? enableSecret;
-
-  final List<String> tests;
-
-  const SecurityIntent({
-    this.portSecurity = false,
-    this.dhcpSnooping = false,
-    this.dhcpTrustedInterface,
-    this.aaa = false,
-    this.aaaProtocol = 'tacacs+',
-    this.aaaServer,
-    this.aaaRouter,
-    this.aaaUsername,
-    this.aaaPassword,
-    this.aaaAccountPassword,
-    this.telnet = false,
-    this.managerIp,
-    this.officeHours,
-    this.extendedAcl = false,
-    this.branchNetwork,
-    this.protectedServerIp,
-    this.allowedWebServerIp,
-    this.ipsecVpn = false,
-    this.vpnPeerA,
-    this.vpnPeerB,
-    this.vpnEncryption,
-    this.vpnHash,
-    this.vpnPreSharedKey,
-    this.vpnLocalNetwork,
-    this.vpnRemoteNetwork,
-    this.ssh = false,
-    this.etherChannel = false,
-    this.etherChannelProtocol = 'lacp',
-    this.hsrp = false,
-    this.hsrpVirtualIp,
-    this.spanningTree = false,
-    this.interVlanRouting = false,
-    this.consolePassword = false,
-    this.enableSecret,
-    this.tests = const [],
-  });
-
-  /// The same intent with [count] fields replaced.
-  ///
-  /// Every field has a default, so a caller can name only what it changes and
-  /// leave the rest standing - which is what keeps the repair pass from having
-  /// to restate thirty fields to add one credential.
-  SecurityIntent copyWith({
-    bool? portSecurity,
-    bool? dhcpSnooping,
-    String? dhcpTrustedInterface,
-    bool? aaa,
-    String? aaaProtocol,
-    String? aaaServer,
-    String? aaaRouter,
-    String? aaaUsername,
-    String? aaaPassword,
-    String? aaaAccountPassword,
-    bool? telnet,
-    String? managerIp,
-    String? officeHours,
-    bool? extendedAcl,
-    String? branchNetwork,
-    String? protectedServerIp,
-    String? allowedWebServerIp,
-    bool? ipsecVpn,
-    String? vpnPeerA,
-    String? vpnPeerB,
-    String? vpnEncryption,
-    String? vpnHash,
-    String? vpnPreSharedKey,
-    String? vpnLocalNetwork,
-    String? vpnRemoteNetwork,
-    bool? ssh,
-    bool? etherChannel,
-    String? etherChannelProtocol,
-    bool? hsrp,
-    String? hsrpVirtualIp,
-    bool? spanningTree,
-    bool? interVlanRouting,
-    bool? consolePassword,
-    String? enableSecret,
-    List<String>? tests,
-  }) => SecurityIntent(
-    portSecurity: portSecurity ?? this.portSecurity,
-    dhcpSnooping: dhcpSnooping ?? this.dhcpSnooping,
-    dhcpTrustedInterface: dhcpTrustedInterface ?? this.dhcpTrustedInterface,
-    aaa: aaa ?? this.aaa,
-    aaaProtocol: aaaProtocol ?? this.aaaProtocol,
-    aaaServer: aaaServer ?? this.aaaServer,
-    aaaRouter: aaaRouter ?? this.aaaRouter,
-    aaaUsername: aaaUsername ?? this.aaaUsername,
-    aaaPassword: aaaPassword ?? this.aaaPassword,
-    aaaAccountPassword: aaaAccountPassword ?? this.aaaAccountPassword,
-    telnet: telnet ?? this.telnet,
-    managerIp: managerIp ?? this.managerIp,
-    officeHours: officeHours ?? this.officeHours,
-    extendedAcl: extendedAcl ?? this.extendedAcl,
-    branchNetwork: branchNetwork ?? this.branchNetwork,
-    protectedServerIp: protectedServerIp ?? this.protectedServerIp,
-    allowedWebServerIp: allowedWebServerIp ?? this.allowedWebServerIp,
-    ipsecVpn: ipsecVpn ?? this.ipsecVpn,
-    vpnPeerA: vpnPeerA ?? this.vpnPeerA,
-    vpnPeerB: vpnPeerB ?? this.vpnPeerB,
-    vpnEncryption: vpnEncryption ?? this.vpnEncryption,
-    vpnHash: vpnHash ?? this.vpnHash,
-    vpnPreSharedKey: vpnPreSharedKey ?? this.vpnPreSharedKey,
-    vpnLocalNetwork: vpnLocalNetwork ?? this.vpnLocalNetwork,
-    vpnRemoteNetwork: vpnRemoteNetwork ?? this.vpnRemoteNetwork,
-    ssh: ssh ?? this.ssh,
-    etherChannel: etherChannel ?? this.etherChannel,
-    etherChannelProtocol: etherChannelProtocol ?? this.etherChannelProtocol,
-    hsrp: hsrp ?? this.hsrp,
-    hsrpVirtualIp: hsrpVirtualIp ?? this.hsrpVirtualIp,
-    spanningTree: spanningTree ?? this.spanningTree,
-    interVlanRouting: interVlanRouting ?? this.interVlanRouting,
-    consolePassword: consolePassword ?? this.consolePassword,
-    enableSecret: enableSecret ?? this.enableSecret,
-    tests: tests ?? this.tests,
-  );
-
-  bool get requested =>
-      portSecurity ||
-      dhcpSnooping ||
-      aaa ||
-      telnet ||
-      managerIp != null ||
-      extendedAcl ||
-      ipsecVpn ||
-      ssh ||
-      etherChannel ||
-      hsrp ||
-      spanningTree ||
-      interVlanRouting ||
-      consolePassword ||
-      enableSecret != null;
-
-  Map<String, dynamic> toJson({bool includeSecrets = true}) => {
-    'portSecurity': portSecurity,
-    'dhcpSnooping': dhcpSnooping,
-    if (dhcpTrustedInterface != null)
-      'dhcpTrustedInterface': dhcpTrustedInterface,
-    'aaa': aaa,
-    'aaaProtocol': aaaProtocol,
-    if (aaaServer != null) 'aaaServer': aaaServer,
-    if (aaaRouter != null) 'aaaRouter': aaaRouter,
-    if (aaaUsername != null) 'aaaUsername': aaaUsername,
-    // Passwords are needed by the executor, but are never included in
-    // notes/search context by the UI.  Keep the intent export explicit.
-    if (includeSecrets && aaaPassword != null) 'aaaPassword': aaaPassword,
-    if (includeSecrets && aaaAccountPassword != null)
-      'aaaAccountPassword': aaaAccountPassword,
-    'telnet': telnet,
-    if (managerIp != null) 'managerIp': managerIp,
-    if (officeHours != null) 'officeHours': officeHours,
-    'extendedAcl': extendedAcl,
-    if (branchNetwork != null) 'branchNetwork': branchNetwork,
-    if (protectedServerIp != null) 'protectedServerIp': protectedServerIp,
-    if (allowedWebServerIp != null) 'allowedWebServerIp': allowedWebServerIp,
-    'ipsecVpn': ipsecVpn,
-    if (vpnPeerA != null) 'vpnPeerA': vpnPeerA,
-    if (vpnPeerB != null) 'vpnPeerB': vpnPeerB,
-    if (vpnEncryption != null) 'vpnEncryption': vpnEncryption,
-    if (vpnHash != null) 'vpnHash': vpnHash,
-    if (includeSecrets && vpnPreSharedKey != null)
-      'vpnPreSharedKey': vpnPreSharedKey,
-    if (vpnLocalNetwork != null) 'vpnLocalNetwork': vpnLocalNetwork,
-    if (vpnRemoteNetwork != null) 'vpnRemoteNetwork': vpnRemoteNetwork,
-    'ssh': ssh,
-    'etherChannel': etherChannel,
-    'etherChannelProtocol': etherChannelProtocol,
-    'hsrp': hsrp,
-    if (hsrpVirtualIp != null) 'hsrpVirtualIp': hsrpVirtualIp,
-    'spanningTree': spanningTree,
-    'interVlanRouting': interVlanRouting,
-    'consolePassword': consolePassword,
-    if (includeSecrets && enableSecret != null) 'enableSecret': enableSecret,
-    if (tests.isNotEmpty) 'tests': tests,
-  };
-
-  factory SecurityIntent.fromJson(Map<String, dynamic> j) => SecurityIntent(
-    portSecurity: j['portSecurity'] == true,
-    dhcpSnooping: j['dhcpSnooping'] == true,
-    dhcpTrustedInterface: j['dhcpTrustedInterface'] as String?,
-    aaa: j['aaa'] == true,
-    aaaProtocol: j['aaaProtocol'] as String? ?? 'tacacs+',
-    aaaServer: _optionalText(j['aaaServer']),
-    aaaRouter: _optionalText(j['aaaRouter']),
-    aaaUsername: _optionalText(j['aaaUsername']),
-    aaaPassword: _optionalText(j['aaaPassword']),
-    aaaAccountPassword: _optionalText(j['aaaAccountPassword']),
-    telnet: j['telnet'] == true,
-    managerIp: _optionalText(j['managerIp']),
-    officeHours: _optionalText(j['officeHours']),
-    extendedAcl: j['extendedAcl'] == true,
-    branchNetwork: _optionalText(j['branchNetwork']),
-    protectedServerIp: _optionalText(j['protectedServerIp']),
-    allowedWebServerIp: _optionalText(j['allowedWebServerIp']),
-    ipsecVpn: j['ipsecVpn'] == true,
-    vpnPeerA: _optionalText(j['vpnPeerA']),
-    vpnPeerB: _optionalText(j['vpnPeerB']),
-    vpnEncryption: _optionalText(j['vpnEncryption']),
-    vpnHash: _optionalText(j['vpnHash']),
-    vpnPreSharedKey: _optionalText(j['vpnPreSharedKey']),
-    vpnLocalNetwork: _optionalText(j['vpnLocalNetwork']),
-    vpnRemoteNetwork: _optionalText(j['vpnRemoteNetwork']),
-    ssh: j['ssh'] == true,
-    etherChannel: j['etherChannel'] == true,
-    etherChannelProtocol: (j['etherChannelProtocol'] as String?) == 'pagp'
-        ? 'pagp'
-        : 'lacp',
-    hsrp: j['hsrp'] == true,
-    hsrpVirtualIp: _optionalText(j['hsrpVirtualIp']),
-    spanningTree: j['spanningTree'] == true,
-    interVlanRouting: j['interVlanRouting'] == true,
-    consolePassword: j['consolePassword'] == true,
-    enableSecret: _optionalText(j['enableSecret']),
-    tests: ((j['tests'] as List?) ?? []).map((e) => e.toString()).toList(),
-  );
-
-  static String? _optionalText(dynamic value) {
-    final text = value?.toString().trim();
-    if (text == null || text.isEmpty) return null;
-    const placeholders = {
-      'only when supplied',
-      'only when provided',
-      'ip',
-      'cidr',
-      'string',
-    };
-    return placeholders.contains(text.toLowerCase()) ? null : text;
-  }
-}
-
-/// One question the planner puts to the user BEFORE the plan is executed, as a
-/// popup with buttons rather than a sentence buried in the answer.
-///
-/// It exists for briefs that contradict themselves: "a corporate network for 40
-/// users ... 15 PCs ... 10 PCs" asks for 40 seats and then lists 25. Both
-/// readings are defensible, so the app builds the list it was given and asks -
-/// instead of choosing silently for the user. Silently is what happened: 35
-/// devices were built, the audit said "nothing to fix", and the 15 missing PCs
-/// were never mentioned in the answer or the file.
-class PlanPrompt {
-  /// Stable identity, so one disagreement is asked about once, not every turn.
-  final String id;
-  final String title;
-  final String message;
-  final List<PlanPromptOption> options;
-
-  const PlanPrompt({
-    required this.id,
-    required this.title,
-    required this.message,
-    this.options = const [],
-  });
-
-  Map<String, dynamic> toJson() => {
-    'id': id,
-    'title': title,
-    'message': message,
-    'options': options.map((o) => o.toJson()).toList(),
-  };
-
-  factory PlanPrompt.fromJson(Map<String, dynamic> j) => PlanPrompt(
-    id: j['id'] as String? ?? '',
-    title: j['title'] as String? ?? '',
-    message: j['message'] as String? ?? '',
-    options: ((j['options'] as List?) ?? const [])
-        .map(
-          (e) => PlanPromptOption.fromJson(Map<String, dynamic>.from(e as Map)),
-        )
-        .toList(),
-  );
-}
-
-/// One button in a [PlanPrompt].
-///
-/// [reply] is sent as the user's own next message when the button is pressed,
-/// so the choice travels the same planning path a typed request does. An empty
-/// reply only closes the popup ("keep what I listed"), so agreeing to nothing
-/// can never change the plan by accident.
-class PlanPromptOption {
-  final String label;
-  final String reply;
-
-  /// The option the app would pick - shown first, and highlighted by the UI.
-  final bool recommended;
-
-  const PlanPromptOption({
-    required this.label,
-    this.reply = '',
-    this.recommended = false,
-  });
-
-  Map<String, dynamic> toJson() => {
-    'label': label,
-    'reply': reply,
-    'recommended': recommended,
-  };
-
-  factory PlanPromptOption.fromJson(Map<String, dynamic> j) => PlanPromptOption(
-    label: j['label'] as String? ?? '',
-    reply: j['reply'] as String? ?? '',
-    recommended: j['recommended'] as bool? ?? false,
-  );
-}
-
-/// What kind of ADVISORY turn a message is, if any.
-///
-/// Advice is a turn that asks for a CHOICE, a SIZE, a COMPARISON or a
-/// REVIEW - the questions whose answer is a recommendation with its
-/// trade-offs, not a configuration step and not a new topology. The reader
-/// is deliberately narrow:
-///
-/// * a device COUNT makes it a build request ("recommend 2 routers" plans),
-/// * a protocol configuration question stays how-to (the concept and
-///   knowledge answers own those), and
-/// * something merely shaped like a question ("what cable do I use between
-///   two switches") stays with the knowledge table: only phrasings that
-///   really ask to choose, size, compare or review become advice.
-///
-/// Nothing here may ever change the plan: [NetworkIntent.followUp] uses the
-/// same reader so an advice turn is never read as a specification.
-enum AdviceKind {
-  none,
-
-  /// "Which router should I use?", "What firewall do we need?"
-  recommendation,
-
-  /// "Fiber or copper?", "Is Wi-Fi 6 worth it over Wi-Fi 5?"
-  comparison,
-
-  /// "How many access points for 50 users?"
-  sizing,
-
-  /// "Review my design", "What would you improve?"
-  review,
-
-  /// "The wifi is slow in the back office - what should I do?"
-  troubleshoot,
-}
-
-/// The public reading of a message as an advisory turn, for the assistant
-/// and for the message-understanding card.
-class AdviceIntentReader {
-  const AdviceIntentReader._();
-
-  /// Asking for a recommendation in so many words.
-  static final RegExp _adviceWords = RegExp(
-    r'\b(?:recommend(?:ation|ations|ed|s)?|advice|advise|'
-    r'suggest(?:ion|ions|ed|s)?|your opinion|'
-    r'what would you (?:do|use|pick|choose)|what should i (?:do|use|get|buy)|'
-    r'best approach|best practices?|worth it|is it worth|pros and cons|'
-    r'trade-?offs?)\b',
-    caseSensitive: false,
-  );
-
-  /// Reviewing an existing design.
-  static final RegExp _reviewWords = RegExp(
-    r'\b(?:review|improve|evaluate|critique|look over|go over|'
-    r'sanity[- ]check)\b',
-    caseSensitive: false,
-  );
-
-  /// The object advice can be about. A phrase without one of these is too
-  /// vague to answer as advice.
-  static final RegExp _topicWords = RegExp(
-    r'\b(?:routers?|switches|switch|firewalls?|aps?|access points?|'
-    r'wifi|wi-fi|wireless|mesh|modem|gateway|poe|power over ethernet|'
-    r'cables?|cabling|fiber|fibre|copper|cat ?[568]e?|isp|internet|wan|vpn|'
-    r'networks?|design|infrastructure|bandwidth|vlans?|ports?|devices?|'
-    r'labs?|packet tracer|gns3|models?|port forwarding|ptz|cameras?|cctv|'
-    r'nvr|phones?|voip|servers?|rack|ups|guest|'
-    // Lab model numbers are topics too: "which is better, 2911 or 4331?"
-    // is a comparison, and without these the ask fell through to the
-    // missing-coverage reply because no noun it named was a topic word.
-    // The families are the ones the lab-models answer covers (the Packet
-    // Tracer routers/switches/APs and the ASA/ISA firewalls); keep this
-    // list in step with the model table in advisor_service.dart.
-    r'2950|2960|3560|1841|1941|2811|2901|2911|4321|4331|'
-    r'isr ?4321|isr ?4331|isr|catalyst|asa|isa-?3000)\b',
-    caseSensitive: false,
-  );
-
-  /// The choice phrasings. "what" alone is NOT one: "what cable do I use
-  /// between two switches" is a knowledge question. It only becomes a
-  /// selection when it names the thing to choose, or asks a decision
-  /// question ("should we separate...?", "do we need...?", "where should
-  /// we put the server?") about a topic this reader recognizes.
-  static final RegExp _selectionWords = RegExp(
-    r'\b(?:which|best|pick|choose|should|do (?:i|we|you|they) need|'
-    r'where should|how should|would you '
-    r'(?:use|pick|choose|recommend|go with)|'
-    r'what (?:router|routers|switch|switches|firewall|firewalls|ap|aps|'
-    r'access point|access points|modem|gateway|brand|model|wifi|'
-    r'wi-fi|wireless|vpn|isp|poe))\b',
-    caseSensitive: false,
-  );
-
-  static final RegExp _sizingWords = RegExp(
-    r'\b(?:how many|how much (?:bandwidth|throughput|speed)|'
-    r'size (?:the|my)|sizing|enough (?:for|to))\b',
-    caseSensitive: false,
-  );
-
-  static final RegExp _comparisonWords = RegExp(
-    r'\b(?:vs\.?|versus|difference between|which is better|better than|'
-    r'compared (?:to|with))\b',
-    caseSensitive: false,
-  );
-
-  static final RegExp _troubleWords = RegExp(
-    r'\b(?:slow|sluggish|dead ?spots?|unstable|'
-    r'keeps? (?:dropping|disconnecting|cutting)|drops? out|buffering|'
-    r'lag(?:gy)?|congested|overloaded|coverage)\b',
-    caseSensitive: false,
-  );
-
-  /// "A or B?" with a subject on BOTH sides ("port forwarding or vpn?",
-  /// "mesh or access points?") is a comparison, but only when it is a
-  /// question: "add a router or switch" is an addition, not advice.
-  static bool _orPair(String t) {
-    if (!t.endsWith('?') &&
-        !RegExp(
-          r'^(?:which|what|should|is|are|do|does|can|could|would)\b',
-        ).hasMatch(t)) {
-      return false;
-    }
-    final parts = t.split(RegExp(r'\bor\b'));
-    if (parts.length < 2) return false;
-    return parts.where((p) => _topicWords.hasMatch(p)).length >= 2;
-  }
-
-  /// The lab model numbers, for the one comparison shape a bare message can
-  /// carry: two models joined by "or" ("2911 or 4331"). Keep in step with
-  /// [_topicWords] and with the model table in advisor_service.dart.
-  static final RegExp _modelWords = RegExp(
-    r'\b(?:2950|2960|3560|1841|1941|2811|2901|2911|4321|4331|'
-    r'isr ?4321|isr ?4331|asa|isa-?3000)\b',
-    caseSensitive: false,
-  );
-
-  /// What turns a bare model pair into a REQUEST instead of a choice - the
-  /// build/change verb family, plus the "2 x 2911" counted-spec shape. A
-  /// counted build brief that happens to name models must never read as
-  /// advice.
-  static final RegExp _modelPairBuildGuard = RegExp(
-    r'\b(?:add|adding|build|create|design|make|set ?up|setup|connect|'
-    r'configure|use|deploy|install|remove|delete|replace|convert|include|'
-    r'attach)\b|\b\d{1,3}\s*x\s*\d',
-    caseSensitive: false,
-  );
-
-  /// "2911 or 4331", "2960 or 3560 for my lab" - two lab models joined by
-  /// "or" are a comparison even without a question mark or question word,
-  /// the same reading "fiber or copper?" gets. The guard keeps it from ever
-  /// reading a build as advice: with a build verb ("add a 2911 or a 4331")
-  /// or a counted spec ("2 x 2911") the message is a request, not a choice.
-  static bool _modelPair(String t) {
-    if (_modelPairBuildGuard.hasMatch(t)) return false;
-    final parts = t.split(RegExp(r'\bor\b'));
-    if (parts.length < 2) return false;
-    return parts.where(_modelWords.hasMatch).length >= 2;
-  }
-
-  /// The advisory reading of [brief], or [AdviceKind.none].
-  static AdviceKind read(String brief) {
-    final t = brief.trim().toLowerCase();
-    if (t.isEmpty) return AdviceKind.none;
-    final topic = _topicWords.hasMatch(t);
-    if ((_comparisonWords.hasMatch(t) || _orPair(t)) && topic) {
-      return AdviceKind.comparison;
-    }
-    // The bare model pair - the one "A or B" that needs no question shape,
-    // because a message made of two model numbers is never a build request.
-    if (_modelPair(t)) return AdviceKind.comparison;
-    if (_sizingWords.hasMatch(t) && topic) return AdviceKind.sizing;
-    if (_reviewWords.hasMatch(t) && topic) return AdviceKind.review;
-    if (_adviceWords.hasMatch(t)) {
-      if (topic && _troubleWords.hasMatch(t)) return AdviceKind.troubleshoot;
-      return AdviceKind.recommendation;
-    }
-    if (_troubleWords.hasMatch(t) && topic) return AdviceKind.troubleshoot;
-    if (_selectionWords.hasMatch(t) && topic) return AdviceKind.recommendation;
-    return AdviceKind.none;
-  }
-}
+// The intent model is one library split across part files by seam:
+// the building-block types, the device-kind table, the security
+// intent, and the advice reader live beside this file; the plan class
+// itself ([NetworkIntent]) stays here because a class cannot be split.
+part 'network_intent_nodes.dart';
+part 'network_intent_kinds.dart';
+part 'network_intent_security.dart';
+part 'network_intent_advice.dart';
 
 class NetworkIntent {
   final String projectName;
@@ -1448,7 +563,7 @@ class NetworkIntent {
       'with',
     };
     final credentialPattern = RegExp(
-      r'\b(username|user|login|account|name|cli(?:ent)?\s?name|clinet\s?name)\s*'
+      r'\b(username|user|login|account|name|cli(?:ent)?\s?name|clinet\s?name)\b\s*'
       r'((?:is|:|=)\s*)?([A-Za-z0-9_.-]+)'
       r'[\s\S]{0,80}?(?:password|pass|pwd|passwd|secret)\s*(?:is\s+|[:=]\s*)?([^\s,.;]+)',
       caseSensitive: false,
@@ -1479,6 +594,10 @@ class NetworkIntent {
       credentialMatch = m;
       break;
     }
+    // Every account the brief states, in the order it says them. The shared
+    // reader understands "AAA server with name ibrahim and password X", which
+    // the older profile-only pattern below does not.
+    final statedAccounts = readCredentials(text);
     final ftpCredentialMatch = RegExp(
       r'\bftp\s+(?:user|username)\s+([A-Za-z0-9_.-]+)[^\n.]{0,80}?(?:password|pass)\s+([^\s,.]+)',
       caseSensitive: false,
@@ -1708,18 +827,26 @@ class NetworkIntent {
       // Group 3/4 are the account the brief stated; that is the account
       // password, not the shared key (which this profile leaves to the
       // adapters' documented default unless the brief supplies one).
-      aaaUsername: credentialMatch?.group(3),
-      aaaAccountPassword: credentialMatch?.group(4),
+      // The account the brief states, whichever spelling it used. The older
+      // profile pattern is tried first; the shared reader covers the forms it
+      // does not ("AAA server with name ibrahim and password X").
+      // The shared reader understands every label spelling, so it wins when
+      // it found something; the older profile pattern is the fallback.
+      aaaUsername:
+          statedAccounts.firstOrNull?.username ?? credentialMatch?.group(3),
+      aaaAccountPassword:
+          statedAccounts.firstOrNull?.password ?? credentialMatch?.group(4),
       aaaPassword: resolveAaaKey(
         text,
-        credentialMatch == null
-            ? null
-            : Credential(
-                credentialMatch.group(3)!,
-                credentialMatch.group(4)!,
-                credentialMatch.start,
-                credentialMatch.group(0)!,
-              ),
+        statedAccounts.firstOrNull ??
+            (credentialMatch == null
+                ? null
+                : Credential(
+                    credentialMatch.group(3)!,
+                    credentialMatch.group(4)!,
+                    credentialMatch.start,
+                    credentialMatch.group(0)!,
+                  )),
       ),
       telnet: hasTelnet,
       // A manager-only VTY rule the brief never asked for is a control the
@@ -1766,7 +893,7 @@ class NetworkIntent {
     );
 
     final questions = <String>[
-      if (credentialMatch == null)
+      if (credentialMatch == null && statedAccounts.isEmpty)
         'Provide the TACACS+ username and password; they were not supplied, '
             'and the plan never invents a credential.',
       // Only a brief that asked for a tunnel is asked for its key. The old
@@ -3658,110 +2785,286 @@ class NetworkIntent {
     return null;
   }
 
-  /// The label a brief puts in front of a user name.
+  /// The nouns people use for the login half of an account.
   ///
-  /// Users write the label, not the schema: "for the AAA server clinet name
-  /// admin password 123" states the same three facts as "aaa username admin
-  /// password 123", so every spelling of the noun is accepted, including the
-  /// very common "clinet" and the two-word "client name".  The two-word forms
-  /// come first so they win over the bare noun.
-  ///
-  /// The guard against reading ordinary prose as a login is ADJACENCY, not a
-  /// separator: between the user name and the word "password" this pattern
-  /// allows only punctuation and a small set of connectives.  "the user ports
-  /// and the password policy" is rejected because "policy" is a
-  /// [secretStopWords] entry, and a phrase with real words in between never
-  /// reaches the password half at all.
-  static const String _credentialLabel =
-      r'\b(?:'
-      r'username|user\s+name|user\s+id|login|account'
-      r'|client\s+name|clinet\s+name|cli(?:ent)?\s+name|client\s+id'
-      r'|name(?=\s*[:=])'
-      r'|user|client|clinet|cli'
+  /// A brief is not a schema: "client name", "client-name", "clinet name",
+  /// "login", "account name", "userid" and the Arabic "اسم المستخدم" all mean
+  /// the same thing. The list is ordered longest-first so "username" and
+  /// "user name" win over the bare "user". Every variant is rewritten to the
+  /// same short token before the pair is read, and the rewrite keeps the
+  /// text's length, so a credential's offset still points at the words the
+  /// user actually typed - which is how it is assigned to the right server.
+  static const String _userLabel =
+      r'(?:'
+      r'اسم\s*المستخدم|اسم\s*الحساب|اسم\s*العميل|'
+      r'باسم|الاسم|اسمه|اسم|'
+      r'المستخدم|اليوزر|يوزر|الحساب|العميل|'
+      r'client\s*[-\s_]?\s*name|clinet\s*[-\s_]?\s*name|'
+      r'cli\s*[-\s_]?\s*name|'
+      r'user\s*[-\s_]?\s*name|user\s*[-\s_]?\s*id|'
+      r'login\s*[-\s_]?\s*name|account\s*[-\s_]?\s*name|'
+      r'acct\s*[-\s_]?\s*name|client\s*[-\s_]?\s*id|'
+      r'client|clinet|cli|user|login|account|acct'
       r')';
 
-  /// "username admin password 123", "clinet name admin with password 123".
-  static final RegExp credentialPattern = RegExp(
-    '$_credentialLabel'
-    r'\s*[:=]?\s*'
-    r'([A-Za-z0-9_.-]{1,32})'
-    r'\s*[,;]?\s*(?:(?:with|and|its|their|is|of)\s+)?'
-    r'\b(?:password|pass|pwd|passwd|secret)\b\s*(?:is\s+|[:=]\s*)?'
-    r'([^\s,;.]+)',
-    caseSensitive: false,
-  );
+  /// The nouns people use for the password, including two-word spellings.
+  static const String _passwordLabel =
+      r'(?:'
+      r'كلمة\s*المرور|كلمة\s*السر|كلمة\s*مرور|كلمة\s*سر|'
+      r'الباسورد|باسوورد|باسورد|'
+      r'password|pass\s*[-\s_]?\s*word|passcode|pass\s*code|'
+      r'passwd|pwd|pass|secret'
+      r')';
 
-  /// The same pair written the other way round, which briefs use when the
-  /// password is stated first ("password 123 for the admin account").
-  static final RegExp credentialPatternReversed = RegExp(
-    r'\b(?:password|pass|pwd|passwd)\b\s*[:=]?\s*([^\s,;.]+)\s*'
-    r'(?:for|with|of|as|and)?\s*'
-    '($_credentialLabel)'
-    r'\s*[:=]?\s*([A-Za-z0-9_.-]{1,32})',
-    caseSensitive: false,
-  );
-
-  /// "server name admin password 123", "AAA server named admin with
-  /// password 123".
+  /// Every phrase that introduces an account, in one pass.
   ///
-  /// People label the login with the box it lives on instead of the word
-  /// "username", and the generic labels above do not cover that: the brief
-  /// "1 AAA server name admin password 123" parsed as an AAA server with NO
-  /// account, so the build was held back by a warning that read like the
-  /// user had done something wrong. The label is deliberately tied to
-  /// "server", so a device hostname ("switch name SW1") is never read as a
-  /// login.
-  static final RegExp _serverCredentialPattern = RegExp(
-    r'\b(?:a{2,4}|radius|tacacs\+?)?\s*servers?\s+(?:named|name)\s*[:=]?\s*'
-    r'([A-Za-z0-9_.-]{1,32})'
-    r'\s*[,;]?\s*(?:(?:with|and|its|their|is|of)\s+)?'
-    r'\b(?:password|pass|pwd|passwd|secret)\b\s*(?:is\s+|[:=]\s*)?'
-    r'([^\s,;.]+)',
+  /// The contextual forms are here because people label the account with the
+  /// server it lives on or with "with name": "AAA server with name ibrahim",
+  /// "server named ibrahim", "whose name is ibrahim", "name: ibrahim". A bare
+  /// "name" away from those phrases is not a login label.
+  static final RegExp _credentialLabel = RegExp(
+    '(?<user>(?<![A-Za-z0-9_])$_userLabel(?![A-Za-z0-9_]))|'
+    '(?<passlabel>(?<![A-Za-z0-9_])$_passwordLabel(?![A-Za-z0-9_]))|'
+    r'(?<server>\bservers?\b\s*[,;]?\s*(?:with\s+)?(?:the\s+)?'
+    r'(?:named|name|called)\b)|'
+    r'(?<withname>\bwith\s+(?:the\s+)?name\b)|'
+    r'(?<whosename>\bwhose\s+name\s+is\b)|'
+    r'(?<nameis>\b(?:the\s+)?name\s+is\b)|'
+    r'(?<namepunct>\b(?:the\s+)?name\s*[:=])',
     caseSensitive: false,
   );
+
+  /// Rewrite every label to the same short token without moving an offset.
+  static String _canonicalCredentialText(String text) {
+    if (text.isEmpty) return text;
+    final out = StringBuffer();
+    var index = 0;
+    for (final quoted in _quotedCredentialValue.allMatches(text)) {
+      out.write(_canonicalLabels(text.substring(index, quoted.start)));
+      out.write(quoted.group(0)!);
+      index = quoted.end;
+    }
+    out.write(_canonicalLabels(text.substring(index)));
+    return out.toString();
+  }
+
+  /// A label word inside a quoted value belongs to the value: "password
+  /// "Lab Pass 1"" must not canonicalize the "Pass" in the middle of it.
+  static final RegExp _quotedCredentialValue = RegExp(
+    r'''(?:"[^"\r\n]{1,128}"|'[^'\r\n]{1,128}')''',
+  );
+
+  static String _canonicalLabels(String text) => text.replaceAllMapped(
+    _credentialLabel,
+    (match) {
+      final matched = match.group(0)!;
+      // replaceAllMapped types its callback as Match, which has no named
+      // groups; the pattern is a RegExp, so the value is always a RegExpMatch.
+      final named = match as RegExpMatch;
+      final isUser =
+          named.namedGroup('user') != null ||
+          named.namedGroup('server') != null ||
+          named.namedGroup('withname') != null ||
+          named.namedGroup('whosename') != null ||
+          named.namedGroup('nameis') != null ||
+          named.namedGroup('namepunct') != null;
+      final token = isUser ? 'usr' : 'pwd';
+      // The tokens are three characters and every label is at least that
+      // long; keeping the length exact is what preserves [Credential.at].
+      if (matched.length < token.length) return matched;
+      return token.padRight(matched.length);
+    },
+  );
+
+  /// One account value: a quoted phrase with spaces, or one unbroken word.
+  static const String _credentialValue =
+      r'''(?:"[^"\r\n]{1,128}"|'[^'\r\n]{1,128}'|[^\s,;:]{1,128})''';
+
+  /// The same value, captured. [readCredentials] reads the pair by group
+  /// number, so every value position has to be this and not the bare
+  /// [_credentialValue]; a non-capturing group there throws a RangeError.
+  static const String _credentialValueCapture = '($_credentialValue)';
+
+  /// "username ibrahim with password LabPass1" and every label variant.
+  static final RegExp credentialPattern = RegExp(
+    r'\busr\b\s*(?:is|are|was|:|=|-|of)?\s*'
+    '$_credentialValueCapture'
+    r'\s*[,;]?\s*(?:(?:(?:with|and|its|their|is|of|plus)\s+)|(?:و\s*)){0,2}'
+    r'(?:the\s+)?\bpwd\b\s*(?:is|are|was|:|=|-|of)?\s*'
+    '$_credentialValueCapture',
+    caseSensitive: false,
+  );
+
+  /// The pair written password-first: "password X for username ibrahim".
+  static final RegExp credentialPatternReversed = RegExp(
+    r'\bpwd\b\s*(?:is|are|was|:|=|-)?\s*'
+    '$_credentialValueCapture'
+    r'\s*[,;]?\s*(?:(?:(?:with|and|for|of|as|plus)\s+)|(?:و\s*)){0,2}'
+    r'(?:the\s+)?\busr\b\s*(?:is|are|was|:|=|-|of)?\s*'
+    '$_credentialValueCapture',
+    caseSensitive: false,
+  );
+
+  /// "password for user ibrahim is X", where the password value comes last.
+  static final RegExp _passwordForUser = RegExp(
+    r'\bpwd\b\s+(?:for|of)\s+(?:the\s+)?\busr\b\s*'
+    '$_credentialValueCapture'
+    r'\s*(?:is|:|=)\s*'
+    '$_credentialValueCapture',
+    caseSensitive: false,
+  );
+
+  /// Arabic particles, in the spelling the bridge folds them to (أ/إ/آ -> ا,
+  /// ى -> ي) plus the un-folded forms for the callers that read raw text.
+  ///
+  /// A brief that says "the router asks for the username and password" names
+  /// the two concepts and states no account at all, so the word sitting
+  /// between the two labels is a conjunction and never a value.
+  static const Set<String> _arabicValueStopWords = {
+    'و',
+    'او',
+    'أو',
+    'ثم',
+    'مع',
+    'من',
+    'الي',
+    'إلى',
+    'علي',
+    'على',
+    'عن',
+    'في',
+    'بل',
+    'لكن',
+    'ايضا',
+    'أيضا',
+    'كذلك',
+    'هو',
+    'هي',
+    'هم',
+    'ان',
+    'أن',
+    'إن',
+    'كان',
+    'ما',
+    'لا',
+    'كل',
+    'هذا',
+    'هذه',
+    'ذلك',
+    'الذي',
+    'التي',
+    'عند',
+    'بعد',
+    'قبل',
+    'ام',
+    'أم',
+    'لها',
+    'له',
+    'بها',
+    'به',
+  };
+
+  /// Values that are labels or prose, never the account itself.
+  static const Set<String> _credentialValueStopWords = {
+    ...secretStopWords,
+    ..._arabicValueStopWords,
+    'plus',
+    'name',
+    'named',
+    'username',
+    'user',
+    'userid',
+    'login',
+    'account',
+    'acct',
+    'client',
+    'clinet',
+    'cli',
+    'password',
+    'pass',
+    'pwd',
+    'passwd',
+    'secret',
+    'credential',
+    'credentials',
+    'something',
+    'whatever',
+    'nothing',
+    'placeholder',
+    'redacted',
+    '[redacted]',
+    '<redacted>',
+    'none',
+    'null',
+    'empty',
+    'unchanged',
+    'required',
+    'mandatory',
+    'needed',
+    'stored',
+    'hashed',
+    'encrypted',
+    'strong',
+    'weak',
+    'complex',
+    'unknown',
+    'missing',
+    'supplied',
+    'provided',
+    'configured',
+    'changed',
+    'reset',
+    'default',
+    'case',
+    'sensitive',
+  };
 
   /// Every login the brief states, in the order it says them.
   ///
-  /// Both orders are scanned and the earliest match of a given user name
-  /// wins, so a brief that writes one of each does not end up with the second
-  /// one doubled onto the first server.  Values that are only a keyword in
-  /// disguise are skipped, on the same [secretStopWords] rule the rest of the
-  /// parser already uses for secrets.
+  /// All three shapes are scanned, so order does not matter: user first,
+  /// password first, and "password for user X is Y". A value that is only a
+  /// label, a connective, or a placeholder is skipped on the same
+  /// [secretStopWords] rule the rest of the parser uses.
   static List<Credential> readCredentials(String text) {
     final found = <Credential>[];
-    // A brief wraps its clauses: "password 123)" and "password 123." put the
-    // punctuation of the sentence inside the value, and "123" is what the
-    // server is actually told.
-    final trimValue = RegExp("[.,;:)\\]}\"']+\$");
+    final canonical = _canonicalCredentialText(text);
+
+    String clean(String value) {
+      var out = value.trim();
+      if (out.length >= 2 &&
+          ((out.startsWith('"') && out.endsWith('"')) ||
+              (out.startsWith("'") && out.endsWith("'")))) {
+        out = out.substring(1, out.length - 1).trim();
+      }
+      return out.replaceAll(RegExp(r'''[.,;:)\]}"']+$'''), '');
+    }
+
     void take(String user, String pass, int at, String whole) {
-      final u = user.replaceAll(trimValue, '');
-      final p = pass.replaceAll(trimValue, '');
+      final u = clean(user);
+      final p = clean(pass);
       if (u.isEmpty || p.isEmpty) return;
-      if (secretStopWords.contains(u.toLowerCase())) return;
-      if (secretStopWords.contains(p.toLowerCase())) return;
-      if (found.any((c) => c.username.toLowerCase() == u.toLowerCase())) return;
+      if (!RegExp(r'[A-Za-z0-9\u0600-\u06ff]').hasMatch(u)) return;
+      if (_credentialValueStopWords.contains(u.toLowerCase())) return;
+      if (_credentialValueStopWords.contains(p.toLowerCase())) return;
+      if (found.any((c) => c.username.toLowerCase() == u.toLowerCase())) {
+        return;
+      }
       found.add(Credential(u, p, at, whole));
     }
 
-    for (final m in credentialPattern.allMatches(text)) {
-      take(m.group(1)!, m.group(2)!, m.start, m.group(0)!);
+    String source(int start, int end) =>
+        start >= 0 && end <= text.length && start <= end
+        ? text.substring(start, end)
+        : canonical.substring(start, end);
+
+    for (final m in credentialPattern.allMatches(canonical)) {
+      take(m.group(1)!, m.group(2)!, m.start, source(m.start, m.end));
     }
-    // Reversed: the password comes first, so the label is group 2 and the
-    // user name group 3.
-    for (final m in credentialPatternReversed.allMatches(text)) {
-      take(m.group(3)!, m.group(1)!, m.start, m.group(0)!);
+    for (final m in credentialPatternReversed.allMatches(canonical)) {
+      take(m.group(2)!, m.group(1)!, m.start, source(m.start, m.end));
     }
-    for (final m in _serverCredentialPattern.allMatches(text)) {
-      // "server name password 123" (no user name at all) must not become an
-      // account called "password": the pattern's label is the box, and the
-      // word after it is only a name when it is not itself a credential word.
-      if (RegExp(
-        r'^(?:password|pass|pwd|passwd|name|named)$',
-        caseSensitive: false,
-      ).hasMatch(m.group(1)!)) {
-        continue;
-      }
-      take(m.group(1)!, m.group(2)!, m.start, m.group(0)!);
+    for (final m in _passwordForUser.allMatches(canonical)) {
+      take(m.group(1)!, m.group(2)!, m.start, source(m.start, m.end));
     }
     found.sort((a, b) => a.at.compareTo(b.at));
     return found;
@@ -3960,6 +3263,10 @@ class NetworkIntent {
         final bare = value
             .replaceAll(RegExp(r'''^["']|["']$'''), '')
             .replaceAll(RegExp(r'[.,;:]+$'), '');
+        // Redaction must be idempotent: a span's excerpt is redacted when it
+        // is built and again when it is serialised, and a second pass must
+        // not change [redacted] into [redacted]] or similar.
+        if (bare == NetworkIntent.redacted) return m.group(0)!;
         if (bare.isEmpty || secretStopWords.contains(bare.toLowerCase())) {
           return m.group(0)!;
         }
@@ -3972,7 +3279,10 @@ class NetworkIntent {
   /// The ";" and "." a brief puts after a value, which belong to the sentence
   /// rather than to the secret.
   static String _trailingPunctuation(String value) =>
-      RegExp(r'[.,;:]+$').firstMatch(value)?.group(0) ?? '';
+      // A value inside a sentence often ends in a closing bracket as well as
+      // punctuation ("added account admin (password cisco123)"). Keeping the
+      // bracket is what stops a redacted export from reading as broken prose.
+      RegExp(r'[.,;:)]+$').firstMatch(value)?.group(0) ?? '';
 
   /// Put back the secrets a redacted copy of [plan] dropped, using the app's
   /// own record of what the user said - [transcript].
@@ -6774,6 +6084,11 @@ class NetworkIntent {
           }
         }
       }
+      // A brief that states an account anywhere has supplied it, even when the
+      // server row was not the place the older pattern looked. This is what
+      // stops "server with name ibrahim and password X" from becoming a
+      // placeholder account called admin.
+      aaaAccount ??= readCredentials(text).firstOrNull;
       final security = SecurityIntent(
         portSecurity: wantsPortSecurity,
         dhcpSnooping: wantsSnooping,
