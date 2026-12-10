@@ -2976,6 +2976,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
                         'Include screenshots',
                         style: theme.textTheme.titleSmall,
                       ),
+                      const SizedBox(height: 2),
                       Text(
                         'Screenshots may contain visible names or addresses.',
                         style: theme.textTheme.bodySmall?.copyWith(
@@ -2993,7 +2994,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: AppTheme.s10),
+            const SizedBox(height: AppTheme.s8),
             Row(
               children: [
                 FilledButton.icon(

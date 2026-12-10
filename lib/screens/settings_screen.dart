@@ -1431,8 +1431,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onChanged: s.allowsCloud ? (v) => s.setAutoOnlineLookup(v) : null,
             ),
             if (context.watch<EngineConfigurationSync?>()?.error.isNotEmpty ??
-                false)
+                false) ...[
+              const SizedBox(height: AppTheme.s8),
               Text(context.watch<EngineConfigurationSync?>()!.error),
+            ],
           ],
         ),
         AppPanel(
