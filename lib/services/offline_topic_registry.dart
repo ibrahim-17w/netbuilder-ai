@@ -233,6 +233,49 @@ class OfflineTopicRegistry {
       expectedIntent: 'howto',
       mustMention: 'clock rate',
     ),
+    OfflineTopic(
+      id: 'bgp-dampening-suppressed',
+      area: 'faults',
+      question: 'bgp route suppressed by dampening after repeated peer resets',
+      expectedIntent: 'howto',
+      mustMention: 'show ip bgp dampening flap-statistics',
+    ),
+    OfflineTopic(
+      id: 'etherchannel-protocol-mismatch',
+      area: 'faults',
+      question: 'etherchannel pagp on one side lacp on the other not bundling',
+      expectedIntent: 'howto',
+      mustMention: 'show pagp neighbor',
+    ),
+    OfflineTopic(
+      id: 'ip-sla-track-not-triggering',
+      area: 'faults',
+      question: 'ip sla track not triggering failover when the wan dies',
+      expectedIntent: 'howto',
+      mustMention: 'show track',
+    ),
+    OfflineTopic(
+      id: 'serial-keepalive-failure',
+      area: 'faults',
+      question: 'serial keepalive failures line protocol down every 30 seconds',
+      expectedIntent: 'howto',
+      mustMention: 'show controllers serial',
+    ),
+    OfflineTopic(
+      id: 'storm-control-drops',
+      area: 'faults',
+      question: 'storm control drops traffic on the switch port',
+      expectedIntent: 'howto',
+      mustMention: 'show storm-control',
+    ),
+    OfflineTopic(
+      id: 'pvlan-promiscuous-misconfig',
+      area: 'faults',
+      question:
+          'private vlan promiscuous port misconfigured isolated hosts cannot reach gateway',
+      expectedIntent: 'howto',
+      mustMention: 'switchport private-vlan mapping',
+    ),
     // Design and comparison
     OfflineTopic(
       id: 'cable-choice',

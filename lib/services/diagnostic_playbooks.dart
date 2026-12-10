@@ -8274,5 +8274,459 @@ const List<DiagnosticPlaybook> diagnosticPlaybooks = [
         'A reload without a command has a reason in `show version`, `show '
         'reload` or the crashinfo. Read the reason before replacing hardware.',
   ),
+  DiagnosticPlaybook(
+    id: 'bgp-dampening-suppressed',
+    title: 'BGP route suppressed by dampening after repeated flaps',
+    subjects: ['bgp', 'ebgp', 'ibgp', 'border gateway protocol'],
+    signals: [
+      'route suppressed by dampening',
+      'bgp route suppressed',
+      'suppressed route',
+      'route is dampened',
+      'dampened route',
+      'suppressing the route',
+    ],
+    meaning:
+        'The prefix was received but is held down locally: each flap added a '
+        'penalty, the penalty crossed the suppress threshold and the route '
+        'stays in the BGP table marked dampened instead of becoming best. '
+        'That is memory of past flaps, not a peer refusing to send the route '
+        'today - which is why the same prefix can be absent from the RIB '
+        'while the session looks perfectly healthy.',
+    causes: [
+      'A marginal link, peer or provider path really flapped several times. '
+          'With the defaults (penalty 1000 per flap, suppress 2000, reuse '
+          '750, ceiling 6000, half-life 15 minutes) two or three flaps in '
+          'quick succession cross the suppress threshold.',
+      'Dampening is enabled with defaults on a path whose normal flap rate '
+          'did not justify them, so ordinary instability is punished as if '
+          'it were an attack on the table.',
+      'The flap source underneath (link resets, BFD or hold-timer drops, a '
+          'provider maintenance event) is still present. The suppressed '
+          'route hides it from the RIB, but each re-advertisement keeps '
+          'adding penalty.',
+      'An old instability left a penalty near the ceiling, so the reuse '
+          'time is measured in tens of minutes even though the path has '
+          'been stable since.',
+    ],
+    checks: [
+      PlaybookCheck(
+        'show ip bgp <prefix>',
+        'the prefix is present but flagged dampened, with no > best marker '
+            '- received and suppressed, not absent',
+      ),
+      PlaybookCheck(
+        'show ip bgp dampening flap-statistics',
+        'the penalty, flap count and suppress/reuse times for the prefix; '
+            'a penalty above the reuse value is the hold-down in numbers',
+      ),
+      PlaybookCheck(
+        'show running-config | section router bgp',
+        'the bgp dampening line and its thresholds, or a per-address-family '
+            'dampening statement',
+      ),
+      PlaybookCheck(
+        'show ip bgp neighbors <peer> | include Last reset',
+        'whether the session itself is still flapping underneath the '
+            'suppressed route',
+      ),
+    ],
+    fix:
+        'Fix the flap source first - clearing a still-flapping route only '
+        'buys one more suppression. Once the path is stable, release it '
+        'with clear ip bgp dampening <prefix> (or clear ip bgp dampening '
+        'for all), and if dampening stays, tune the thresholds or exempt '
+        'stable critical prefixes with a dampening route-map instead of '
+        'relying on the defaults everywhere.',
+    rule:
+        'Suppressed is not the same as not received. Read the dampened '
+        'flag in show ip bgp before blaming the peer policy, and remember '
+        'the penalty decays by half-life - a route can stay down long '
+        'after the link recovered.',
+  ),
+  DiagnosticPlaybook(
+    id: 'etherchannel-protocol-mismatch',
+    title: 'EtherChannel will not bundle: PAgP on one side, LACP on the other',
+    subjects: [
+      'etherchannel',
+      'port-channel',
+      'port channel',
+      'pagp',
+      'lacp',
+      'link aggregation',
+    ],
+    signals: [
+      'pagp on one side lacp on the other',
+      'lacp on one side pagp on the other',
+      'etherchannel protocol mismatch',
+      'pagp lacp protocol mismatch',
+      'pagp vs lacp',
+      'pagp and lacp mismatch',
+    ],
+    meaning:
+        'PAgP and LACP are different negotiation protocols, not two names '
+        'for one. Each side listens only for its own protocol frames, so a '
+        'PAgP side facing an LACP side never agrees a bundle: the physical '
+        'links are up, the member configs can look identical, and every '
+        'member stays individual or suspended instead of bundled.',
+    causes: [
+      'Cross-protocol configuration: one end runs channel-group mode '
+          'desirable or auto (PAgP) while the other runs mode active or '
+          'passive (LACP). This is the whole fault when the summary shows '
+          'a different protocol at each end.',
+      'Same protocol, incompatible modes: PAgP auto/auto never forms (one '
+          'side must be desirable), and LACP passive/passive never forms '
+          '(one side must be active).',
+      'Static on on one side: on sends no protocol frames at all, so a '
+          'dynamic peer on the other end keeps its members individual or '
+          'suspended forever.',
+      'The far platform does not offer the protocol chosen here (PAgP is '
+          'Cisco-only), so a like-for-like config still gets no partner '
+          'PDUs back.',
+    ],
+    checks: [
+      PlaybookCheck(
+        'show etherchannel summary',
+        'the Protocol column per port-channel (PAgP versus LACP) and the '
+            'member flags - I for individual, s for suspended, P only '
+            'when bundled',
+      ),
+      PlaybookCheck(
+        'show pagp neighbor',
+        'empty or one-sided where the other end expects PAgP proves the '
+            'peer is not speaking PAgP at all',
+      ),
+      PlaybookCheck(
+        'show lacp neighbor',
+        'the mirror check: a partner system ID here and silence in PAgP '
+            'on the same bundle names the mismatch from the other side',
+      ),
+      PlaybookCheck(
+        'show running-config interface <member> (both ends)',
+        'the channel-group mode lines side by side - desirable/auto '
+            'against active/passive is visible in one screen',
+      ),
+    ],
+    fix:
+        'Choose one protocol for both ends - LACP whenever either end is '
+        'not Cisco, PAgP only for a deliberate Cisco-to-Cisco bundle - '
+        'then set compatible modes (desirable/desirable for PAgP, or '
+        'active/passive for LACP) and shut/no shut the port-channel. '
+        'Verify the members flag P in show etherchannel summary before '
+        'declaring it fixed.',
+    rule:
+        'The protocol is a property of the bundle, agreed before any '
+        'member is bundled. Read the Protocol column first: no mode '
+        'tuning inside one protocol repairs the other protocol across '
+        'the link.',
+    variants: [
+      PlaybookVariant(
+        'NX-OS',
+        'show port-channel summary; show lacp neighbor interface <member>',
+      ),
+    ],
+  ),
+  DiagnosticPlaybook(
+    id: 'ip-sla-track-not-triggering',
+    title: 'IP SLA probe or track object never triggers failover',
+    subjects: ['ip sla', 'track', 'tracking', 'sla probe'],
+    signals: [
+      'ip sla track not triggering',
+      'ip sla not triggering failover',
+      'track not triggering failover',
+      'track not triggering',
+      'tracked object never goes down',
+      'track object never changes state',
+    ],
+    meaning:
+        'Failover is a chain - probe, track state, then the consumer '
+        '(HSRP/VRRP priority decrement, a floating static route, PBR). '
+        'Not triggering means one link in that chain never changes, which '
+        'is different from triggering slowly: the probe can stay Up '
+        'while the path it was meant to guard is dead, or the track can '
+        'go Down with nothing bound to it.',
+    causes: [
+      'The probe measures the wrong thing: an icmp-echo to a target that '
+          'still answers by another path (the ISP gateway itself, a '
+          'loopback, or a route that survives the failure), or a '
+          'source-interface/VRF the probe traffic never leaves by.',
+      'The track object is not bound to its consumer: no standby track '
+          'decrement on the FHRP group, no track keyword on the floating '
+          'static route, or the track number on one side does not match '
+          'the object that was configured.',
+      'The SLA operation itself never runs or errors: not scheduled, or '
+          'in error state, so show track faithfully reports a state that '
+          'was never measured.',
+      'The decrement is too small to change the outcome: priorities '
+          '110 and 100 with a decrement of 1 leave the failed gateway '
+          'active by arithmetic, exactly as designed.',
+    ],
+    checks: [
+      PlaybookCheck(
+        'show ip sla statistics',
+        'the operation state and last return code - Up while the guarded '
+            'path is dead proves the target or path is wrong, error '
+            'proves the probe never ran cleanly',
+      ),
+      PlaybookCheck(
+        'show track',
+        'the track object state and what applies it; a probe Down with '
+            'track Up, or track Down with no consumer listed, names the '
+            'broken link in the chain',
+      ),
+      PlaybookCheck(
+        'show ip sla configuration',
+        'the real target, protocol, frequency and source/VRF the probe '
+            'uses, and whether it is scheduled',
+      ),
+      PlaybookCheck(
+        'show standby brief / show ip route <prefix>',
+        'the consumer side: priority actually decremented, or the '
+            'tracked static still installed after the track went Down',
+      ),
+    ],
+    fix:
+        'Point the probe at the far end of the path being guarded (past '
+        'the first-hop gateway), schedule the operation, bind the same '
+        'track number to the consumer, and make the decrement larger '
+        'than the priority gap it must overcome. Then prove the chain '
+        'by failing the path and watching show track flip before '
+        'touching any FHRP or routing timer.',
+    rule:
+        'Debug the chain left to right - probe state, track state, '
+        'consumer state. The first link you cannot prove is the fault; '
+        'never tune gateway timers for a probe that never went Down.',
+  ),
+  DiagnosticPlaybook(
+    id: 'serial-keepalive-failure',
+    title: 'Serial interface line protocol down from keepalive failures',
+    subjects: ['serial', 'hdlc', 'keepalive', 'keepalives'],
+    signals: [
+      'serial keepalive failures',
+      'serial keepalive',
+      'keepalive failures',
+      'missed keepalives',
+      'keepalives missed',
+    ],
+    excludes: ['clock rate'],
+    meaning:
+        'On HDLC serial links each end must keep receiving the peer '
+        'keepalives (every 10 seconds by default; roughly three missed '
+        'keepalives drops the line protocol). Physical carrier can be '
+        'up while that agreement fails, so up/down here is a clock, '
+        'cable, encapsulation or keepalive disagreement at layer 2 - '
+        'not an IP addressing problem above it.',
+    causes: [
+      'No clock where one is owed: the DCE end has no clock rate, an '
+          'inverted DTE/DCE cable was fitted, or the CSU/DSU has no '
+          'carrier. The router then receives nothing to keep alive.',
+      'Encapsulation mismatch: one side HDLC, the other PPP (or Frame '
+          'Relay), so the framing and keepalive/LCP negotiation never '
+          'agree and the line protocol stays down.',
+      'Keepalive configured on one side only (no keepalive on the peer '
+          'while this side still expects sequence replies), or mismatched '
+          'keepalive values after a template was pasted on one end.',
+      'An intermittent carrier or clock: a marginal cable, CSU alarms '
+          'or provider slips that lose three keepalives at a time, which '
+          'is why the interface resets on a suspiciously regular '
+          'interval instead of staying down.',
+    ],
+    checks: [
+      PlaybookCheck(
+        'show interfaces serial <intf>',
+        'up/down versus down/down and the last-input and reset history; '
+            'physical up with line down is the keepalive signature',
+      ),
+      PlaybookCheck(
+        'show controllers serial <intf>',
+        'cable type (DTE versus DCE), clock source and rate, and carrier '
+            '- proves which end owes the clock and whether it is there',
+      ),
+      PlaybookCheck(
+        'show running-config interface <intf> (both ends)',
+        'encapsulation and keepalive lines side by side, plus clock rate '
+            'on the DCE end',
+      ),
+      PlaybookCheck(
+        'debug serial interface (briefly)',
+        'keepalives sent and received with their sequence numbers, and '
+            'the exact timeout that drops the line protocol',
+      ),
+    ],
+    fix:
+        'Supply clock only where the cable makes this end DCE (clock rate '
+        'under that serial interface), fit the correct DTE/DCE cable, '
+        'match encapsulation on both ends, and make keepalive values '
+        'match - or disable keepalive on both ends only as a documented '
+        'workaround. Replace the cable or CSU when carrier itself is '
+        'unstable, then confirm received keepalives keep incrementing.',
+    rule:
+        'Up/down on serial is never fixed by addressing or routing '
+        'changes. Prove clock, cable type, encapsulation and keepalive '
+        'agreement at layer 2 first; the reset interval is evidence, '
+        'not a coincidence.',
+  ),
+  DiagnosticPlaybook(
+    id: 'storm-control-drops',
+    title: 'Storm control is dropping traffic or shutting the port down',
+    subjects: ['storm control', 'storm-control'],
+    signals: [
+      'err-disabled by storm control',
+      'storm control action shutdown',
+      'storm control shutting down',
+      'storm control dropping',
+      'drops by storm control',
+      'storm control drops',
+    ],
+    excludes: ['broadcast storm', 'switching loop', 'layer 2 loop', 'l2 loop'],
+    meaning:
+        'Storm control polices broadcast, multicast and (if configured) '
+        'unknown-unicast traffic against a level in pps or percent of '
+        'bandwidth. Crossing it triggers the configured action: excess '
+        'frames dropped silently, an SNMP trap, or shutdown, which '
+        'err-disables the port until someone investigates. The control '
+        'tripping is proof a level was crossed - not proof of which '
+        'side, the traffic or the threshold, is wrong.',
+    causes: [
+      'A real surge: a loop, a malfunctioning host or NIC, or an ARP '
+          'scan generating broadcast/multicast far above the level. '
+          'Here the control is doing its job and the source is the fault.',
+      'The level is too low for legitimate traffic on this port: a '
+          'small pps or percent value against normal ARP, DHCP, proxy '
+          'ARP or multicast-join bursts, often copied from a faster '
+          'uplink template onto a slow access port.',
+      'Action shutdown with no errdisable recovery: one transient '
+          'burst puts the port err-disabled and it stays down looking '
+          'like a dead port or cable long after the burst passed.',
+      'Unknown-unicast policing enabled (unicast level) on a VLAN with '
+          'heavy unknown unicast - wrong-VLAN hosts or a full MAC table '
+          '- where ordinary unicast is punished as if it were a storm.',
+    ],
+    checks: [
+      PlaybookCheck(
+        'show storm-control',
+        'the configured level, type, action and current utilization per '
+            'interface - the numbers the port is actually judged by',
+      ),
+      PlaybookCheck(
+        'show interfaces status err-disabled',
+        'whether the reason recorded is storm-control, which separates '
+            'a shutdown action from a dead cable at a glance',
+      ),
+      PlaybookCheck(
+        'show interfaces <intf> | include broadcast|multicast|drops',
+        'the real broadcast/multicast rate and drop counters against '
+            'the configured level: a genuine storm versus a hair-trigger '
+            'threshold',
+      ),
+      PlaybookCheck(
+        'show log | include STORM|ERRDISABLE',
+        'when it tripped and which action fired, correlated with the '
+            'change or host that arrived at that minute',
+      ),
+    ],
+    fix:
+        'If the traffic is a real storm, find and remove its source '
+        'first and leave the control in place. If the level is wrong, '
+        'raise it to the measured legitimate burst plus headroom and '
+        'prefer action drop over shutdown on ports where a transient '
+        'burst must not take the user down; enable errdisable recovery '
+        'for storm-control only where automatic return is safe.',
+    rule:
+        'Storm control is a circuit breaker, not a root cause. Read '
+        'whether it tripped on a real fault or a mis-set level before '
+        'blaming the switch - and never fix a loop by simply deleting '
+        'the breaker that reported it.',
+  ),
+  DiagnosticPlaybook(
+    id: 'pvlan-promiscuous-misconfig',
+    title: 'Private VLAN hosts cannot reach the gateway or each other',
+    subjects: [
+      'private vlan',
+      'pvlan',
+      'promiscuous',
+      'isolated vlan',
+      'community vlan',
+    ],
+    signals: [
+      'private vlan promiscuous',
+      'pvlan promiscuous',
+      'promiscuous port not configured',
+      'promiscuous port misconfigured',
+      'private vlan port not promiscuous',
+      'isolated hosts cannot reach',
+      'isolated vlan hosts cannot talk',
+      'same private vlan cannot ping',
+    ],
+    meaning:
+        'A private VLAN keeps one primary VLAN but splits host ports '
+        'into isolated (never directly to another host port) and '
+        'community (to each other, never to isolated) secondaries. '
+        'Every path off the secondary VLAN - gateway, routed SVI '
+        'leg, or the other secondary - must hairpin through a '
+        'promiscuous port that is mapped to both. Without that mapped '
+        'promiscuous leg, isolated hosts lose their gateway even '
+        'though their own port mode looks correct.',
+    causes: [
+      'The gateway/router port is missing its promiscuous mapping: no '
+          'switchport mode private-vlan promiscuous, or no switchport '
+          'private-vlan mapping <primary-id> <secondary-list> tying the '
+          'primary VLAN to the isolated/community VLANs it serves.',
+      'Working as designed, misread as a fault: two isolated hosts (or '
+          'an isolated and a community host) pinging each other '
+          'directly. PVLAN blocks host-to-host at layer 2 on purpose; '
+          'that traffic must route via the promiscuous gateway or the '
+          'hosts belong in one community.',
+      'Host port association wrong: the access port is not in host '
+          'mode, or its private-vlan host-association names a primary '
+          'VLAN the secondary was never associated with.',
+      'The secondary VLAN exists on the access switch but is not '
+          'allowed or extended on the trunk toward the switch holding '
+          'the promiscuous gateway port, so the gateway leg of the '
+          'mapping simply never arrives.',
+    ],
+    checks: [
+      PlaybookCheck(
+        'show interfaces <promiscuous-port> switchport',
+        'the port VLAN mode and its private-VLAN mapping - the single '
+            'output that proves whether the gateway leg exists',
+      ),
+      PlaybookCheck(
+        'show interfaces <host-port> switchport',
+        'host mode plus the primary/secondary association on the '
+            'affected access port, compared with a working host',
+      ),
+      PlaybookCheck(
+        'show vlan brief / show vlan id <secondary>',
+        'primary and secondary VLANs exist and are associated; a '
+            'secondary with no primary association is a mapping with '
+            'nothing to map to',
+      ),
+      PlaybookCheck(
+        'ping <gateway> from an isolated host',
+        'gateway unreachable separates a missing promiscuous mapping '
+            '(cause 1) from host-to-host blocked by design (cause 2)',
+      ),
+    ],
+    fix:
+        'Put the router/firewall/SVI uplink in promiscuous mode and '
+        'map every secondary it must serve (switchport private-vlan '
+        'mapping <primary-id> <secondary-list>), associate each '
+        'secondary with the primary VLAN, set host ports to host mode '
+        'with the matching host-association, and allow the primary and '
+        'secondary VLANs on every trunk between access and gateway '
+        'switches. Where host-to-host is genuinely required, route it '
+        'via the gateway or move the hosts into one community VLAN.',
+    rule:
+        'In a private VLAN there is no direct host-to-host path to '
+        'debug - there is only the promiscuous leg. Prove the mapping '
+        'on the gateway port before touching a single host port.',
+    variants: [
+      PlaybookVariant(
+        'NX-OS',
+        'show interface switchport; show vlan private-vlan',
+      ),
+    ],
+  ),
   // __END__
 ];
