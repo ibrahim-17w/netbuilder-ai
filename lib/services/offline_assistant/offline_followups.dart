@@ -16,17 +16,46 @@ String _followUpFocus(FollowUpKind kind) => switch (kind) {
   FollowUpKind.retry || FollowUpKind.tone || FollowUpKind.none => 'that',
 };
 
+/// The standing-lab tail appended to a gap/aspect answer, in the turn's
+/// language. The device counts stay in [_labLine]'s English nouns (device
+/// names and counts read that way in the Arabic replies too); the prose
+/// around them follows the user, instead of an English tail landing under
+/// an Arabic answer.
+String _labTail(NetworkIntent plan, {bool arabic = false}) => arabic
+    ? 'المختبر الحالي: ${_labLine(plan)}. سمِّ أحد أجهزته '
+          '(مثلاً ${plan.nodes.first.name}) وسأشرح ما يفعله هناك بالضبط.'
+    : 'Your lab on the table: ${_labLine(plan)}. Name one of '
+          'its devices (for example ${plan.nodes.first.name}) and I\'ll '
+          'explain exactly what it does there.';
+
+/// [_continuity] in the turn's language: the definition lives in
+/// offline_plan_answers.dart (not editable here), so its English opening
+/// is swapped for the Arabic equivalent at the call sites instead of
+/// leaking "For the lab you have planned (...):" above an Arabic answer.
+String _localizedContinuity(
+  NetworkIntent? plan,
+  String t,
+  List<ChatMessage> history, {
+  bool arabic = false,
+}) {
+  final raw = _continuity(plan, t, history);
+  if (raw.isEmpty || !arabic || plan == null) return raw;
+  return 'بالنسبة للمختبر الذي خططته (${_labLine(plan)}):\n\n';
+}
+
 /// The gap answer followed by the standing lab, named device by device:
 /// when the reply is still a question, the lab's own devices are ground
 /// the reply does not name by itself.
-AssistantReply _withLabLine(AssistantReply gap, NetworkIntent? plan) {
+AssistantReply _withLabLine(
+  AssistantReply gap,
+  NetworkIntent? plan, {
+  bool arabic = false,
+}) {
   if (plan == null || plan.nodes.isEmpty || gap.intent != 'missing') {
     return gap;
   }
   return AssistantReply(
-    '${gap.text}\n\nYour lab on the table: ${_labLine(plan)}. Name one of '
-    'its devices (for example ${plan.nodes.first.name}) and I\'ll '
-    'explain exactly what it does there.',
+    '${gap.text}\n\n${_labTail(plan, arabic: arabic)}',
     questions: gap.questions,
     quickReplies: gap.quickReplies,
     intent: gap.intent,
@@ -37,7 +66,11 @@ AssistantReply _withLabLine(AssistantReply gap, NetworkIntent? plan) {
 /// vlans?" is the VLAN answer), or null when they only mean something
 /// together with the topic before them. When the words name a kind of
 /// device and a lab stands, the answer also points at the lab's own ones.
-AssistantReply? _ownAnswer(String words, {NetworkIntent? plan}) {
+AssistantReply? _ownAnswer(
+  String words, {
+  NetworkIntent? plan,
+  bool arabic = false,
+}) {
   final text = words.trim();
   if (text.isEmpty) return null;
   final answer = OfflineKnowledge.answerFor(text);
@@ -51,9 +84,7 @@ AssistantReply? _ownAnswer(String words, {NetworkIntent? plan}) {
     return reply;
   }
   return AssistantReply(
-    '${reply.text}\n\nYour lab on the table: ${_labLine(plan)}. Name one of '
-    'its devices (for example ${plan.nodes.first.name}) and I\'ll explain '
-    'exactly what it does there.',
+    '${reply.text}\n\n${_labTail(plan, arabic: arabic)}',
     quickReplies: [
       for (final node in plan.nodes.take(4)) 'Explain ${node.name}',
       'Not what I meant?',
@@ -104,7 +135,7 @@ AssistantReply? _resumeLastAnswer(
   // answer by themselves are answered by themselves, whatever was said
   // before - but only when they really do: "and the timers?" does not.
   if (followUp.kind == FollowUpKind.aspect) {
-    final own = _ownAnswer(followUp.aspect, plan: plan);
+    final own = _ownAnswer(followUp.aspect, plan: plan, arabic: arabic);
     if (own != null) {
       return arabic
           ? AssistantReply(
@@ -125,7 +156,14 @@ AssistantReply? _resumeLastAnswer(
     // commands" are the lab's own. That answer was the plan dump. "Give me
     // an example" stays what it was - a question about which part.
     final wantsCommands = followUp.kind == FollowUpKind.commands;
-    return wantsCommands ? _planCommands(plan, target) : null;
+    final commands = wantsCommands ? _planCommands(plan, target) : null;
+    if (commands == null || !arabic) return commands;
+    return AssistantReply(
+      '$_arabicLead\n\n${commands.text}',
+      questions: commands.questions,
+      quickReplies: commands.quickReplies,
+      intent: commands.intent,
+    );
   }
   final bridgedLastAsk = ArabicNetworkingBridge.hasArabic(last.ask)
       ? ArabicNetworkingBridge.bridge(last.ask)

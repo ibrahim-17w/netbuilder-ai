@@ -145,6 +145,38 @@ class OfflineAssistantService {
     caseSensitive: false,
   );
 
+  // ARABIC VAGUE BUILD guard (see the check before NetworkingIntellect in
+  // reply): an Arabic build imperative, anchored on a non-Arabic letter
+  // because \b is ASCII-only here - so "سوي" cannot fire inside "سويتش"
+  // (switch) and "اعمل" cannot fire inside a longer word. Longer forms
+  // (ابنيلي / اعمل لي) precede their prefixes.
+  static final RegExp _arabicBuildVerb = RegExp(
+    r'(?:^|[^\u0621-\u064A])'
+    r'(?:ابنيلي|ابنلي|ابني|ابن[\u064B-\u0652]?|اعمللي|اعملي|اعمل لي|اعمل|عملي|سويلي|سو[\u0651]?ي|انشئلي|انشئ لي|انشئ|أنشئ|جهزلي|جهز)'
+    r'(?:$|[^\u0621-\u064A])',
+  );
+
+  static final RegExp _anyDigit = RegExp(r'[0-9\u0660-\u0669\u06F0-\u06F9]');
+
+  // A spelled-out number counting an Arabic device noun ("ثلاثة راوترات"):
+  // the bridge only expands some of these into t, so the raw text is read
+  // too. Duals carry their count in the noun itself (راوترين = 2 routers).
+  static final RegExp _arabicDeviceCount = RegExp(
+    r'(?:واحد|واحدة|اثنان|اثنين|اتنين|ثلاثة|ثلاث|تلاتة|أربعة|أربع|خمسة|خمس|ستة|ست|سبعة|سبع|ثمانية|ثمان|تسعة|تسع|عشرة|عشر)'
+    r'\s*(?:من\s+)?'
+    r'(?:راوتر|راوترات|سويتش|سويتشات|حاسوب|حواسيب|كمبيوتر|أجهزة|اجهزة|جهاز|جهازا|خادم|سيرفر|طابعة|هاتف|هواتف|مودم|فايروول)',
+  );
+
+  static final RegExp _arabicDualCount = RegExp(
+    r'(?:راوترين|سويتشين|جهازين|جهازان|حاسوبين|كمبيوترين|سيرفرين|طابعتين|هاتفين|هاتفان|فايروولين|شبكتين|فرعين|موقعين)',
+  );
+
+  // "كيف أعمل شبكة...؟" / "ما هي الشبكة الافتراضية؟" ask HOW or WHAT:
+  // they keep their concept/how-to answers and never reach the guard.
+  static final RegExp _arabicHowQuestion = RegExp(
+    r'^\s*(?:كيف|شلون|ازاي|إزاي|لماذا|ليه|ليش|ما هو|ما هي|ما الفرق|هل)\s',
+  );
+
   static AssistantReply reply({
     required String rawText,
     required String normalized,
@@ -833,6 +865,33 @@ class OfflineAssistantService {
         ? null
         : EnglishNetworkingHelp.firstCheck(originalText);
     if (firstCheck != null) return AssistantReply(firstCheck, intent: 'howto');
+    // ARABIC VAGUE BUILD: "ابني لي شبكة افتراضية" (build me a virtual
+    // network) names a build and a network but no devices. Left to the
+    // readers below, the bridged "vlan" token made it a what-is-VLAN
+    // lecture instead of entering the build/clarification flow. Narrow
+    // on purpose: an Arabic build imperative + شبكة + no device counts
+    // (no digit anywhere, no English _deviceCount in t, no spelled-out
+    // or dual Arabic count) - and never a كيف/ما هو question, so
+    // "ما هي الشبكة الافتراضية؟" still gets the concept explanation.
+    // A counted brief keeps its existing route below untouched.
+    final vagueArabicBuild =
+        arabic &&
+        !_arabicHowQuestion.hasMatch(originalText) &&
+        _arabicBuildVerb.hasMatch(originalText) &&
+        (originalText.contains('شبكة') || originalText.contains('شبكات')) &&
+        !_deviceCount.hasMatch(t) &&
+        !_anyDigit.hasMatch(originalText) &&
+        !_anyDigit.hasMatch(t) &&
+        !_arabicDeviceCount.hasMatch(originalText) &&
+        !_arabicDualCount.hasMatch(originalText);
+    if (vagueArabicBuild) {
+      return AssistantReply(
+        _join(opening, _vagueAnswerAr),
+        questions: _vagueQuestions,
+        quickReplies: _exampleReplies,
+        intent: 'vague',
+      );
+    }
     final intellect = NetworkingIntellect.answer(t);
     // A cable question that names devices ("what cable between router and
     // switch") is about the cable, not about the devices: the device
@@ -937,7 +996,7 @@ class OfflineAssistantService {
         _join(
           opening,
           '${arabic ? '$_arabicLead\n\n' : ''}'
-          '${_continuity(plan, t, history)}${advice.toText(seed: seed, tone: tone, concise: concise)}',
+          '${_localizedContinuity(plan, t, history, arabic: arabic)}${advice.toText(seed: seed, tone: tone, concise: concise)}',
         ),
         questions: advice.questions,
         quickReplies: advice.quickReplies.isNotEmpty
@@ -1130,7 +1189,7 @@ class OfflineAssistantService {
       return AssistantReply(
         _join(
           opening,
-          '${_continuity(plan, t, history)}'
+          '${_localizedContinuity(plan, t, history, arabic: arabic)}'
           '$conceptText'
           '${grounded == null ? ungroundedTail : '\n\n$grounded'}'
           '${briefNote.isEmpty ? '' : '\n\n$briefNote'}',
@@ -1181,7 +1240,7 @@ class OfflineAssistantService {
       return AssistantReply(
         _join(
           opening,
-          '${_continuity(plan, t, history)}$renderedBody'
+          '${_localizedContinuity(plan, t, history, arabic: arabic)}$renderedBody'
           '${grounded == null ? ungroundedNote : '\n\n$grounded'}'
           '${briefNote.isEmpty ? '' : '\n\n$briefNote'}',
         ),
@@ -1211,7 +1270,7 @@ class OfflineAssistantService {
           _join(
             opening,
             '${arabic ? '$_arabicLead\n\n' : ''}'
-            '${_continuity(plan, t, history)}$grounded'
+            '${_localizedContinuity(plan, t, history, arabic: arabic)}$grounded'
             '${briefNote.isEmpty ? '' : '\n\n$briefNote'}',
           ),
           quickReplies: _nextStepsFor(plan, help: true),
@@ -1261,6 +1320,7 @@ class OfflineAssistantService {
           semanticHits: semanticHits,
         ),
         plan,
+        arabic: arabic,
       );
     }
     // A FAULT REPORT IS NEVER ANSWERED WITH THE LAB. "pc3 suddenly lost
@@ -1404,7 +1464,9 @@ class OfflineAssistantService {
         arabic: arabic,
         semanticHits: semanticHits,
       );
-      if (uncovered != null) return _withLabLine(uncovered, plan);
+      if (uncovered != null) {
+        return _withLabLine(uncovered, plan, arabic: arabic);
+      }
     }
     return AssistantReply(
       _join(
