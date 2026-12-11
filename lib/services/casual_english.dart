@@ -155,7 +155,7 @@ class CasualEnglish {
     // Three-letter slips are too close to fuzz safely (`pss`/`pc` is two
     // edits but `aaa`/`asa` is one, and they mean different things), so the
     // common ones are asserted here by hand instead.
-    'pss': 'pc', 'pcc': 'pc',
+    'pss': 'pc', 'pcc': 'pc', 'foz': 'fix',
     // Observed domain aliases, not edit-distance guesses. Ordinary words
     // such as "serve", "could", "role" and "services" are not aliases.
     'rotuer': 'router',

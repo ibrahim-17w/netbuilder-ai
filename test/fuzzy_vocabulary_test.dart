@@ -62,6 +62,21 @@ void main() {
     );
   });
 
+  test('building floors are not rewritten to flood', () {
+    expect(FuzzyMatch.correct('floor'), isNull);
+    expect(FuzzyMatch.correct('floors'), isNull);
+    expect(
+      CasualEnglish.normalize('two floors and a switch'),
+      contains('floors'),
+    );
+  });
+
+  test("'foz' is a table-only three-letter typo for 'fix'", () {
+    final normalized = CasualEnglish.normalize('foz the issues');
+    expect(normalized, contains('fix'));
+    expect(normalized, isNot(contains('foz')));
+  });
+
   test('inventory words survive the planner stage untouched', () {
     final intent = NetworkIntent.parseSimple(
       'chat',

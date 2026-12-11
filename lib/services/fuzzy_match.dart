@@ -268,6 +268,10 @@ class FuzzyMatch {
     'tall',
     'call',
     'fall',
+    // A real export rewrote building "floors" to "flood" at the fuzzy
+    // stage; the plural is listed alongside its singular like the rest.
+    'floor',
+    'floors',
     'full',
     'pull',
     'push',
