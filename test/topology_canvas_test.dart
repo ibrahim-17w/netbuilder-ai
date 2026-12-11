@@ -261,4 +261,285 @@ void main() {
     expect(find.byType(TopologyCanvas), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  group('ptCableColor maps every kind to its Packet Tracer colour', () {
+    test('copper straight-through is the solid dark default', () {
+      expect(ptCableColor(null), kWorkspaceInk);
+      expect(ptCableColor('copper'), kWorkspaceInk);
+      expect(ptCableColor('straight-through'), kWorkspaceInk);
+      expect(ptCableColor('no-such-cable'), kWorkspaceInk);
+    });
+
+    test('copper crossover is dashed red-brown', () {
+      expect(ptCableColor('copper-cross'), const Color(0xFFA64B2A));
+      expect(ptCableColor('cross-over'), const Color(0xFFA64B2A));
+    });
+
+    test('all fiber kinds share the Packet Tracer blue', () {
+      for (final kind in ['fiber', 'fiber-single', 'fiber-multi']) {
+        expect(ptCableColor(kind), const Color(0xFF1976D2), reason: kind);
+      }
+    });
+
+    test('serial kinds are dark, console is light blue', () {
+      for (final kind in ['serial', 'serial-dce', 'serial-dte']) {
+        expect(ptCableColor(kind), kWorkspaceLabel, reason: kind);
+      }
+      expect(ptCableColor('console'), const Color(0xFF4A90D9));
+    });
+
+    test('phone, coaxial, octal and ioe keep their solid hues', () {
+      expect(ptCableColor('phone'), const Color(0xFF4B7D3A));
+      expect(ptCableColor('coaxial'), const Color(0xFF395CB2));
+      expect(ptCableColor('octal'), const Color(0xFF9463A7));
+      expect(ptCableColor('ioe'), const Color(0xFF90653F));
+    });
+  });
+
+  group('ptCableStyle dash table', () {
+    test('copper straight and the solid kinds have no dash', () {
+      for (final kind in [
+        'copper',
+        'console',
+        'phone',
+        'coaxial',
+        'octal',
+        'ioe',
+      ]) {
+        expect(ptCableStyle(kind).dash, isNull, reason: kind);
+        expect(ptCableStyle(kind).serialClock, isFalse, reason: kind);
+      }
+    });
+
+    test('crossover, fiber and serial dash patterns differ', () {
+      expect(ptCableStyle('copper-cross').dash, [4.0, 3.0]);
+      for (final kind in ['fiber', 'fiber-single', 'fiber-multi']) {
+        expect(ptCableStyle(kind).dash, [7.0, 4.0], reason: kind);
+      }
+      for (final kind in ['serial', 'serial-dce', 'serial-dte']) {
+        expect(ptCableStyle(kind).dash, [5.0, 3.0], reason: kind);
+        expect(ptCableStyle(kind).serialClock, isTrue, reason: kind);
+      }
+    });
+
+    test(
+      'console is thinner than copper; colour always comes from ptCableColor',
+      () {
+        expect(
+          ptCableStyle('console').width,
+          lessThan(ptCableStyle('copper').width),
+        );
+        for (final kind in ptCableStyles.keys) {
+          expect(ptCableStyle(kind).color, ptCableColor(kind), reason: kind);
+          expect(ptCableStyle(kind).id, kind);
+        }
+      },
+    );
+  });
+
+  group('ptLinkPath orthogonal anchor routing', () {
+    test('horizontal-dominant links elbow through the midpoint channel', () {
+      expect(ptLinkPath(const Offset(0, 0), const Offset(300, 100)), [
+        const Offset(44, 0),
+        const Offset(150, 0),
+        const Offset(150, 100),
+        const Offset(256, 100),
+      ]);
+    });
+
+    test('vertical-dominant links route vertical-first', () {
+      expect(ptLinkPath(const Offset(0, 0), const Offset(100, 300)), [
+        const Offset(0, 17),
+        const Offset(0, 150),
+        const Offset(100, 150),
+        const Offset(100, 283),
+      ]);
+    });
+
+    test('reverse directions exit the opposite box edges', () {
+      expect(ptLinkPath(const Offset(300, 100), const Offset(0, 0)), [
+        const Offset(256, 100),
+        const Offset(150, 100),
+        const Offset(150, 0),
+        const Offset(44, 0),
+      ]);
+      expect(ptLinkPath(const Offset(100, 300), const Offset(0, 0)), [
+        const Offset(100, 283),
+        const Offset(100, 150),
+        const Offset(0, 150),
+        const Offset(0, 17),
+      ]);
+    });
+
+    test('aligned centres stay a single straight anchor segment', () {
+      expect(ptLinkPath(const Offset(0, 0), const Offset(300, 0)), [
+        const Offset(44, 0),
+        const Offset(256, 0),
+      ]);
+      expect(ptLinkPath(const Offset(0, 0), const Offset(0, 300)), [
+        const Offset(0, 17),
+        const Offset(0, 283),
+      ]);
+    });
+
+    test('consecutive points share x or y and endpoints sit on box edges', () {
+      const pairs = [
+        (Offset(0, 0), Offset(300, 100)),
+        (Offset(0, 0), Offset(100, 300)),
+        (Offset(300, 200), Offset(50, 400)),
+        (Offset(-200, -100), Offset(150, 250)),
+        (Offset(0, 0), Offset(500, 20)),
+        (Offset(0, 0), Offset(20, 500)),
+        (Offset(100, 100), Offset(180, 160)),
+      ];
+      bool onBoxEdge(Offset point, Offset centre) =>
+          (point.dy == centre.dy &&
+              (point.dx == centre.dx - kNodeWidth / 2 ||
+                  point.dx == centre.dx + kNodeWidth / 2)) ||
+          (point.dx == centre.dx &&
+              (point.dy == centre.dy - kNodeHeight / 2 ||
+                  point.dy == centre.dy + kNodeHeight / 2));
+      for (final (a, b) in pairs) {
+        final path = ptLinkPath(a, b);
+        expect(path.length, greaterThanOrEqualTo(2), reason: '$a->$b');
+        expect(onBoxEdge(path.first, a), isTrue, reason: 'start $a->$b');
+        expect(onBoxEdge(path.last, b), isTrue, reason: 'end $a->$b');
+        for (var i = 1; i < path.length; i++) {
+          expect(
+            path[i].dx == path[i - 1].dx || path[i].dy == path[i - 1].dy,
+            isTrue,
+            reason: 'segment $i of $a->$b: ${path[i - 1]} -> ${path[i]}',
+          );
+        }
+      }
+    });
+
+    test('short links under ~40px stay a straight anchor segment', () {
+      final path = ptLinkPath(const Offset(0, 0), const Offset(20, 20));
+      expect(path, [const Offset(44, 0), const Offset(-24, 20)]);
+    });
+  });
+
+  group('ptTopologyZones', () {
+    const positions = {
+      'PC1': Offset(100, 100),
+      'PC2': Offset(300, 100),
+      'PC3': Offset(100, 300),
+    };
+
+    test(
+      'groups VLAN members, labels the unambiguous subnet, skips singletons',
+      () {
+        final intent = NetworkIntent(
+          projectName: 'zones',
+          nodes: const [
+            NetNode(name: 'PC1', type: 'pc'),
+            NetNode(name: 'PC2', type: 'pc'),
+            NetNode(name: 'PC3', type: 'pc'),
+          ],
+          addressing: const [
+            InterfaceAddr(node: 'PC1', iface: 'f0', ipCidr: '192.168.10.10/24'),
+            InterfaceAddr(node: 'PC2', iface: 'f0', ipCidr: '192.168.10.11/24'),
+            InterfaceAddr(node: 'PC3', iface: 'f0', ipCidr: '192.168.20.10/24'),
+          ],
+        );
+        final zones = ptTopologyZones(
+          intent,
+          positions,
+          vlanIds: const {'PC1': 10, 'PC2': 10, 'PC3': 20},
+        );
+        // PC3 is alone on VLAN 20, so it gets no zone.
+        expect(zones, hasLength(1));
+        expect(zones.single.isSite, isFalse);
+        expect(zones.single.label, 'VLAN 10 · 192.168.10.0/24');
+        expect(zones.single.rect.contains(positions['PC1']!), isTrue);
+        expect(zones.single.rect.contains(positions['PC2']!), isTrue);
+      },
+    );
+
+    test(
+      'omits the subnet text when addressing disagrees with the VLAN id',
+      () {
+        final intent = NetworkIntent(
+          projectName: 'zones',
+          nodes: const [
+            NetNode(name: 'PC1', type: 'pc'),
+            NetNode(name: 'PC2', type: 'pc'),
+          ],
+          addressing: const [
+            InterfaceAddr(node: 'PC1', iface: 'f0', ipCidr: '192.168.10.10/24'),
+            InterfaceAddr(node: 'PC2', iface: 'f0', ipCidr: '192.168.99.11/24'),
+          ],
+        );
+        final zones = ptTopologyZones(
+          intent,
+          positions,
+          vlanIds: const {'PC1': 10, 'PC2': 10},
+        );
+        expect(zones.single.label, 'VLAN 10');
+      },
+    );
+
+    test('falls back to vlanAssignments when no ids are supplied', () {
+      final intent = NetworkIntent(
+        projectName: 'zones',
+        nodes: const [
+          NetNode(name: 'PC1', type: 'pc'),
+          NetNode(name: 'PC2', type: 'pc'),
+          NetNode(name: 'PC3', type: 'pc'),
+        ],
+        addressing: const [
+          InterfaceAddr(node: 'PC1', iface: 'f0', ipCidr: '192.168.10.10/24'),
+          InterfaceAddr(node: 'PC2', iface: 'f0', ipCidr: '192.168.10.11/24'),
+          InterfaceAddr(node: 'PC3', iface: 'f0', ipCidr: '192.168.20.10/24'),
+        ],
+      );
+      final zones = ptTopologyZones(intent, positions);
+      // Sequential ids (1, 2) do not match the third octet (10), so the
+      // header must not claim a subnet.
+      expect(zones.single.label, 'VLAN 1');
+    });
+
+    test('site zones appear only with more than one distinct site', () {
+      const nodes = [
+        NetNode(name: 'PC1', type: 'pc', siteId: 'hq'),
+        NetNode(name: 'PC2', type: 'pc', siteId: 'hq'),
+        NetNode(name: 'PC3', type: 'pc', siteId: 'branch'),
+      ];
+      final multiSite = ptTopologyZones(
+        NetworkIntent(projectName: 'z', nodes: nodes),
+        positions,
+        vlanIds: const {'PC1': 0, 'PC2': 0, 'PC3': 0},
+      );
+      // branch has a single placed device, so only hq is zoned.
+      expect(multiSite.where((z) => z.isSite).map((z) => z.label), ['hq']);
+
+      final twoEach = {...positions, 'PC4': const Offset(300, 300)};
+      final both = ptTopologyZones(
+        NetworkIntent(
+          projectName: 'z',
+          nodes: [
+            ...nodes,
+            const NetNode(name: 'PC4', type: 'pc', siteId: 'branch'),
+          ],
+        ),
+        twoEach,
+        vlanIds: const {'PC1': 0, 'PC2': 0, 'PC3': 0, 'PC4': 0},
+      );
+      expect(both.map((z) => z.label), containsAll(['hq', 'branch']));
+
+      final singleSite = ptTopologyZones(
+        NetworkIntent(
+          projectName: 'z',
+          nodes: [
+            for (final node in nodes)
+              NetNode(name: node.name, type: node.type, siteId: 'hq'),
+          ],
+        ),
+        positions,
+        vlanIds: const {'PC1': 0, 'PC2': 0, 'PC3': 0},
+      );
+      expect(singleSite.where((z) => z.isSite), isEmpty);
+    });
+  });
 }

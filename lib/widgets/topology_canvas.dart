@@ -177,18 +177,192 @@ const Color kWorkspaceGlyphFill = Color(0xFFFDFCF8);
 const Color kWorkspaceSerial = Color(0xFFC62828);
 const Color kWorkspaceLabel = Color(0xFF263238);
 
+/// The single colour source for every cable kind, keyed by the Packet
+/// Tracer catalog id. Values follow Packet Tracer conventions: copper
+/// straight-through is the dark solid default, crossover is red-brown,
+/// fiber is blue, serial is dark (its dashes and clock tick, not a red
+/// warning colour, carry the meaning), console is light blue.
 Color ptCableColor(String? cable) =>
     switch (PacketTracerCatalog.instance.cable(cable)?.id) {
-      'console' => const Color(0xFF168BAD),
-      'fiber' || 'fiber-single' => const Color(0xFFD68016),
-      'fiber-multi' => const Color(0xFFAE6E16),
-      'serial' || 'serial-dce' || 'serial-dte' => kWorkspaceSerial,
+      'console' => const Color(0xFF4A90D9),
+      'fiber' || 'fiber-single' || 'fiber-multi' => const Color(0xFF1976D2),
+      'serial' || 'serial-dce' || 'serial-dte' => kWorkspaceLabel,
       'phone' => const Color(0xFF4B7D3A),
       'coaxial' => const Color(0xFF395CB2),
       'octal' => const Color(0xFF9463A7),
       'ioe' => const Color(0xFF90653F),
+      'copper-cross' => const Color(0xFFA64B2A),
       _ => kWorkspaceInk,
     };
+
+/// How one cable kind is stroked: width, optional dash pattern
+/// (`[on, off]`, null = solid) and whether a serial clock tick is drawn at
+/// the DCE end. The colour never lives here; it always comes from
+/// [ptCableColor].
+@immutable
+class PtCableStyle {
+  final String id;
+  final Color color;
+  final double width;
+  final List<double>? dash;
+  final bool serialClock;
+
+  const PtCableStyle({
+    required this.id,
+    required this.color,
+    required this.width,
+    this.dash,
+    this.serialClock = false,
+  });
+}
+
+/// The dash/width table, keyed by catalog cable id. Packet Tracer draws
+/// copper straight-through solid, crossover and fiber as dashes, serial as
+/// a dashed run with a clock symbol at the DCE end, and console as a thin
+/// solid light-blue line.
+@visibleForTesting
+const Map<String, ({double width, List<double>? dash, bool serialClock})>
+ptCableStyles = {
+  'copper': (width: 1.4, dash: null, serialClock: false),
+  'copper-cross': (width: 1.4, dash: [4, 3], serialClock: false),
+  'console': (width: 1.0, dash: null, serialClock: false),
+  'fiber': (width: 1.6, dash: [7, 4], serialClock: false),
+  'fiber-single': (width: 1.6, dash: [7, 4], serialClock: false),
+  'fiber-multi': (width: 1.6, dash: [7, 4], serialClock: false),
+  'serial': (width: 1.6, dash: [5, 3], serialClock: true),
+  'serial-dce': (width: 1.6, dash: [5, 3], serialClock: true),
+  'serial-dte': (width: 1.6, dash: [5, 3], serialClock: true),
+  'phone': (width: 1.3, dash: null, serialClock: false),
+  'coaxial': (width: 1.4, dash: null, serialClock: false),
+  'octal': (width: 1.3, dash: null, serialClock: false),
+  'ioe': (width: 1.3, dash: null, serialClock: false),
+  'usb': (width: 1.2, dash: null, serialClock: false),
+};
+
+/// Resolves [cable] (a raw cable name, alias or catalog id) to its Packet
+/// Tracer stroke: dash/width from [ptCableStyles], colour from
+/// [ptCableColor] so the two can never disagree.
+PtCableStyle ptCableStyle(String? cable) {
+  final id = PacketTracerCatalog.instance.cable(cable)?.id ?? 'copper';
+  final spec =
+      ptCableStyles[id] ?? (width: 1.4, dash: null, serialClock: false);
+  return PtCableStyle(
+    id: id,
+    color: ptCableColor(cable),
+    width: spec.width,
+    dash: spec.dash,
+    serialClock: spec.serialClock,
+  );
+}
+
+/// The catalog id that governs one link's drawing. A link whose interfaces
+/// are Serial ports ([NetLink.isSerial]) draws as serial even when no cable
+/// kind was recorded, preserving a specific serial variant when one was.
+String _effectiveCableId(NetLink link) {
+  final catalogId = PacketTracerCatalog.instance.cable(link.cable)?.id;
+  if (link.isSerial) {
+    if (catalogId != null && catalogId.startsWith('serial')) return catalogId;
+    return 'serial';
+  }
+  return catalogId ?? 'copper';
+}
+
+/// The elbow path Packet Tracer-style links are drawn along, between the
+/// edges of the two device boxes. [a] and [b] are device-box centres; the
+/// returned points start and end on the facing box edges
+/// ([kNodeWidth] x [kNodeHeight]).
+///
+/// Routing: the dominant axis decides the exit sides. When the centres are
+/// further apart horizontally than vertically the link leaves the facing
+/// side, runs horizontally to the midpoint channel, vertically, then
+/// horizontally in; when vertically dominant it is vertical-first. Joins
+/// are rounded by the painter. Consecutive points therefore always share
+/// an x or a y coordinate, except for very short links (centres under
+/// ~40px apart) which stay a single straight segment between anchors.
+///
+/// Returned in the same pre-transform coordinates as [a] and [b].
+@visibleForTesting
+List<Offset> ptLinkPath(Offset a, Offset b) {
+  final dx = b.dx - a.dx;
+  final dy = b.dy - a.dy;
+  final horizontalDominant = dx.abs() >= dy.abs();
+
+  Offset anchorFrom(Offset centre, double towardX, double towardY) =>
+      horizontalDominant
+      ? Offset(
+          centre.dx + (towardX >= 0 ? kNodeWidth / 2 : -kNodeWidth / 2),
+          centre.dy,
+        )
+      : Offset(
+          centre.dx,
+          centre.dy + (towardY >= 0 ? kNodeHeight / 2 : -kNodeHeight / 2),
+        );
+
+  final start = anchorFrom(a, dx, dy);
+  final end = anchorFrom(b, -dx, -dy);
+
+  if (math.sqrt(dx * dx + dy * dy) < 40) return [start, end];
+
+  if (horizontalDominant) {
+    if (start.dy == end.dy) return [start, end];
+    final midX = (start.dx + end.dx) / 2;
+    return _withoutConsecutiveDuplicates([
+      start,
+      Offset(midX, start.dy),
+      Offset(midX, end.dy),
+      end,
+    ]);
+  }
+  if (start.dx == end.dx) return [start, end];
+  final midY = (start.dy + end.dy) / 2;
+  return _withoutConsecutiveDuplicates([
+    start,
+    Offset(start.dx, midY),
+    Offset(end.dx, midY),
+    end,
+  ]);
+}
+
+List<Offset> _withoutConsecutiveDuplicates(List<Offset> points) {
+  final out = <Offset>[];
+  for (final point in points) {
+    if (out.isEmpty || out.last != point) out.add(point);
+  }
+  return out;
+}
+
+double _pathLength(List<Offset> points) {
+  var total = 0.0;
+  for (var i = 1; i < points.length; i++) {
+    total += (points[i] - points[i - 1]).distance;
+  }
+  return total;
+}
+
+/// The point [distance] along [points] and the unit direction of travel
+/// there, for placing interface labels on the elbow rather than beside the
+/// old diagonal.
+({Offset point, Offset unit}) _pointAlongPath(
+  List<Offset> points,
+  double distance,
+) {
+  var travelled = 0.0;
+  for (var i = 1; i < points.length; i++) {
+    final segment = points[i] - points[i - 1];
+    final length = segment.distance;
+    if (length == 0) continue;
+    if (travelled + length >= distance) {
+      final unit = segment / length;
+      return (point: points[i - 1] + unit * (distance - travelled), unit: unit);
+    }
+    travelled += length;
+  }
+  final last = points.last;
+  final previous = points.length > 1 ? points[points.length - 2] : last;
+  final delta = last - previous;
+  final length = delta.distance;
+  return (point: last, unit: length == 0 ? Offset.zero : delta / length);
+}
 
 /// The Packet Tracer-style glyph a device type renders as. One kind per
 /// classic shape: the Cisco router circle, the switch rectangle, the CRT
@@ -705,6 +879,156 @@ Map<String, int> vlanAssignments(NetworkIntent intent) {
   return out;
 }
 
+/// One background zone behind the devices: a translucent rounded rect with
+/// a header label. Site zones are drawn first (larger, fainter), VLAN zones
+/// on top of them.
+@immutable
+class PtTopologyZone {
+  final Rect rect;
+  final String label;
+  final Color color;
+  final bool isSite;
+
+  const PtTopologyZone({
+    required this.rect,
+    required this.label,
+    required this.color,
+    required this.isSite,
+  });
+}
+
+/// A small fixed palette cycled deterministically (by position in the
+/// sorted group order) so neighbouring zones never share a colour.
+const List<Color> _zonePalette = [
+  Color(0xFF4C9AFF),
+  Color(0xFF66BB6A),
+  Color(0xFFFFA726),
+  Color(0xFFAB47BC),
+  Color(0xFF26A69A),
+  Color(0xFFEF5350),
+  Color(0xFF5C6BC0),
+  Color(0xFF8D6E63),
+];
+
+/// The zones behind the drawing: one per site when the plan spans more than
+/// one site, and one per VLAN with at least two placed devices.
+///
+/// A zone's rect wraps the member device boxes with room for the header
+/// above and the device labels below. Groups of fewer than two placed
+/// devices get no zone: a lone device has nothing to group.
+@visibleForTesting
+List<PtTopologyZone> ptTopologyZones(
+  NetworkIntent intent,
+  Map<String, Offset> positions, {
+  Map<String, int>? vlanIds,
+}) {
+  Rect zoneRect(List<Offset> centres) {
+    var minX = centres.first.dx;
+    var maxX = centres.first.dx;
+    var minY = centres.first.dy;
+    var maxY = centres.first.dy;
+    for (final centre in centres) {
+      minX = math.min(minX, centre.dx);
+      maxX = math.max(maxX, centre.dx);
+      minY = math.min(minY, centre.dy);
+      maxY = math.max(maxY, centre.dy);
+    }
+    return Rect.fromLTRB(
+      minX - kNodeWidth / 2 - 16,
+      minY - kNodeHeight / 2 - 28,
+      maxX + kNodeWidth / 2 + 16,
+      maxY + 50,
+    );
+  }
+
+  final zones = <PtTopologyZone>[];
+
+  // (b) Site zones first, so VLAN zones sit on top of them.
+  final siteIds =
+      intent.nodes
+          .map((n) => n.siteId?.trim() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toSet()
+          .toList()
+        ..sort();
+  if (siteIds.length > 1) {
+    for (var i = 0; i < siteIds.length; i++) {
+      final members = [
+        for (final node in intent.nodes)
+          if ((node.siteId?.trim() ?? '') == siteIds[i] &&
+              positions[node.name] != null)
+            positions[node.name]!,
+      ];
+      if (members.length < 2) continue;
+      zones.add(
+        PtTopologyZone(
+          rect: zoneRect(members),
+          label: siteIds[i],
+          color: _zonePalette[i % _zonePalette.length],
+          isSite: true,
+        ),
+      );
+    }
+  }
+
+  // (a) VLAN zones, grouped by the resolved vlan id (> 0 only).
+  final vlans = vlanIds ?? vlanAssignments(intent);
+  final byVlan = <int, List<String>>{};
+  for (final node in intent.nodes) {
+    final vlan = vlans[node.name] ?? 0;
+    if (vlan <= 0 || positions[node.name] == null) continue;
+    byVlan.putIfAbsent(vlan, () => []).add(node.name);
+  }
+  final addressingByNode = <String, List<InterfaceAddr>>{};
+  for (final addr in intent.addressing) {
+    addressingByNode.putIfAbsent(addr.node, () => []).add(addr);
+  }
+  final vlanIdsSorted = byVlan.keys.toList()..sort();
+  for (var i = 0; i < vlanIdsSorted.length; i++) {
+    final vlan = vlanIdsSorted[i];
+    final members = byVlan[vlan]!;
+    if (members.length < 2) continue;
+    final subnet = _vlanSubnetText(vlan, members, addressingByNode);
+    zones.add(
+      PtTopologyZone(
+        rect: zoneRect([for (final name in members) positions[name]!]),
+        label: subnet == null ? 'VLAN $vlan' : 'VLAN $vlan · $subnet',
+        color: _zonePalette[i % _zonePalette.length],
+        isSite: false,
+      ),
+    );
+  }
+  return zones;
+}
+
+/// `192.168.<vlan>.0/24` when every addressed member sits in exactly that
+/// /24 and at least one member is addressed; null otherwise, so a header
+/// never claims a subnet the addressing does not unambiguously support.
+String? _vlanSubnetText(
+  int vlan,
+  List<String> memberNames,
+  Map<String, List<InterfaceAddr>> addressingByNode,
+) {
+  String? found;
+  for (final name in memberNames) {
+    for (final addr in addressingByNode[name] ?? const <InterfaceAddr>[]) {
+      final parts = addr.ipCidr.trim().split('/');
+      if (parts.length != 2 || parts[1] != '24') return null;
+      final octets = parts[0].split('.');
+      if (octets.length != 4) return null;
+      final parsed = [for (final octet in octets) int.tryParse(octet)];
+      if (parsed.any((value) => value == null)) return null;
+      if (parsed[0] != 192 || parsed[1] != 168 || parsed[2] != vlan) {
+        return null;
+      }
+      final text = '192.168.$vlan.0/24';
+      if (found != null && found != text) return null;
+      found = text;
+    }
+  }
+  return found;
+}
+
 /// Interactive plan canvas: drag nodes, tap for a detail sheet.
 class TopologyCanvas extends StatefulWidget {
   final NetworkIntent intent;
@@ -1023,18 +1347,30 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                                   if (a == null || b == null || a == b) {
                                     continue;
                                   }
-                                  final segment = b - a;
-                                  final delta = tap - a;
-                                  final fraction =
-                                      ((delta.dx * segment.dx +
-                                                  delta.dy * segment.dy) /
-                                              segment.distanceSquared)
-                                          .clamp(0.0, 1.0);
-                                  final candidate =
-                                      (tap - a - segment * fraction).distance;
-                                  if (candidate < distance) {
-                                    distance = candidate;
-                                    closest = link;
+                                  // Hit-test the elbow the painter draws,
+                                  // not the centre-to-centre diagonal.
+                                  final path = ptLinkPath(a, b);
+                                  for (var i = 0; i + 1 < path.length; i++) {
+                                    final segmentStart = path[i];
+                                    final segment = path[i + 1] - segmentStart;
+                                    if (segment.distanceSquared == 0) {
+                                      continue;
+                                    }
+                                    final delta = tap - segmentStart;
+                                    final fraction =
+                                        ((delta.dx * segment.dx +
+                                                    delta.dy * segment.dy) /
+                                                segment.distanceSquared)
+                                            .clamp(0.0, 1.0);
+                                    final candidate =
+                                        (tap -
+                                                segmentStart -
+                                                segment * fraction)
+                                            .distance;
+                                    if (candidate < distance) {
+                                      distance = candidate;
+                                      closest = link;
+                                    }
                                   }
                                 }
                                 widget.onWorkspaceTap!(
@@ -1759,7 +2095,7 @@ class TopologyLegend extends StatelessWidget {
                   height: 8,
                   child: CustomPaint(
                     painter: _KeyPainter(
-                      dashed: id == 'copper-cross',
+                      dash: ptCableStyle(id).dash,
                       color: ptCableColor(id),
                     ),
                   ),
@@ -1796,7 +2132,7 @@ class TopologyLegend extends StatelessWidget {
                 width: 18,
                 height: 8,
                 child: CustomPaint(
-                  painter: _KeyPainter(dashed: false, color: vlanColor(0)),
+                  painter: _KeyPainter(dash: null, color: vlanColor(0)),
                 ),
               ),
               const SizedBox(width: AppTheme.s4),
@@ -1812,8 +2148,8 @@ class TopologyLegend extends StatelessWidget {
                   height: 8,
                   child: CustomPaint(
                     painter: _KeyPainter(
-                      dashed: true,
-                      color: AppPalette.warning(theme.colorScheme),
+                      dash: ptCableStyle('serial').dash,
+                      color: ptCableColor('serial'),
                     ),
                   ),
                 ),
@@ -1840,39 +2176,46 @@ class TopologyLegend extends StatelessWidget {
   }
 }
 
-/// The legend's line samples: solid for a cable, dashed for a serial run, so
-/// the two read differently without relying on their colour.
+/// The legend's line samples, stroked with the same dash pattern as the
+/// cable they stand for, so kinds read differently without relying on
+/// colour alone.
 class _KeyPainter extends CustomPainter {
-  final bool dashed;
+  final List<double>? dash;
   final Color color;
 
-  const _KeyPainter({required this.dashed, required this.color});
+  const _KeyPainter({required this.dash, required this.color});
 
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
       ..strokeWidth = 2
-      ..color = color;
-    if (!dashed) {
-      canvas.drawLine(
-        Offset(0, size.height / 2),
-        Offset(size.width, size.height / 2),
-        paint,
-      );
+      ..color = color
+      ..strokeCap = StrokeCap.round;
+    final y = size.height / 2;
+    if (dash == null) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
       return;
     }
-    for (var x = 0.0; x < size.width; x += 6) {
-      canvas.drawLine(
-        Offset(x, size.height / 2),
-        Offset(math.min(x + 3, size.width), size.height / 2),
-        paint,
-      );
+    final pattern = dash!;
+    var x = 0.0;
+    var index = 0;
+    while (x < size.width) {
+      final step = pattern[index % pattern.length];
+      if (index.isEven) {
+        canvas.drawLine(
+          Offset(x, y),
+          Offset(math.min(x + step, size.width), y),
+          paint,
+        );
+      }
+      x += step;
+      index++;
     }
   }
 
   @override
   bool shouldRepaint(covariant _KeyPainter old) =>
-      old.dashed != dashed || old.color != color;
+      !identical(old.dash, dash) && old.dash != dash || old.color != color;
 }
 
 /// Bounds in network coordinates. Only uniform scaling and translation are
@@ -1953,6 +2296,31 @@ class TopologyDiagramPainter extends CustomPainter {
         }
       }
     }
+    final vlans = vlanIds ?? vlanAssignments(intent);
+    // Zone backgrounds go down before any link or device: fill only, with
+    // the header as the only text, so nothing added here can swallow a
+    // label. Headers follow the presentation switch like device labels.
+    for (final zone in ptTopologyZones(intent, positions, vlanIds: vlans)) {
+      if (visibleRect != null && !zone.rect.overlaps(visibleRect!)) {
+        continue;
+      }
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(zone.rect, const Radius.circular(10)),
+        Paint()
+          ..color = zone.color.withValues(alpha: zone.isSite ? 0.07 : 0.11),
+      );
+      if (showLabels) {
+        drawHaloText(
+          canvas,
+          zone.label,
+          Offset(zone.rect.center.dx, zone.rect.top + 11),
+          10,
+          kWorkspaceLabel,
+          maxWidth: math.max(40, zone.rect.width - 16),
+          fontWeight: FontWeight.w700,
+        );
+      }
+    }
     for (final link in intent.wiredLinks) {
       final a = positions[link.a];
       final b = positions[link.b];
@@ -1961,23 +2329,26 @@ class TopologyDiagramPainter extends CustomPainter {
           !Rect.fromPoints(a, b).inflate(48).overlaps(visibleRect!)) {
         continue;
       }
-      final delta = b - a;
-      final length = delta.distance;
+      final length = (b - a).distance;
       if (length < 1) continue;
-      final unit = delta / length;
-      final start = a + unit * 23;
-      final end = b - unit * 23;
+      // One geometry for the cable and every overlay on it: the elbow
+      // between the two device-box anchors.
+      final points = ptLinkPath(a, b);
+      final style = ptCableStyle(_effectiveCableId(link));
       if (highlightedLinks.contains((link.a, link.b)) ||
           highlightedLinks.contains((link.b, link.a))) {
-        canvas.drawLine(
-          start,
-          end,
+        _strokeElbow(
+          canvas,
+          points,
           Paint()
             ..color = const Color(0xFF38BDF8)
             ..strokeWidth = 5
-            ..strokeCap = StrokeCap.round,
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round,
         );
       }
+      Color? traceColor;
       if (traceNodes.length >= 2) {
         final maxEdgeIdx = (activeTraceIndex ?? (traceNodes.length - 1)).clamp(
           0,
@@ -1991,72 +2362,63 @@ class TopologyDiagramPainter extends CustomPainter {
               (link.a == tTo && link.b == tFrom);
           if (!matchesEdge) continue;
           final isFailingSegment = traceFailedAtActive && ti + 1 == maxEdgeIdx;
-          canvas.drawLine(
-            start,
-            end,
-            Paint()
-              ..color = isFailingSegment
-                  ? const Color(0xFFEF4444)
-                  : const Color(0xFF14B8A6)
-              ..strokeWidth = 6
-              ..strokeCap = StrokeCap.round,
-          );
+          traceColor = isFailingSegment
+              ? const Color(0xFFEF4444)
+              : const Color(0xFF14B8A6);
           break;
         }
       }
-      final ink = Paint()
-        ..color = ptCableColor(link.cable)
-        ..strokeWidth = link.isSerial ? 1.6 : 1.4
-        ..style = PaintingStyle.stroke;
-      if (link.isSerial) {
-        final normal = Offset(-unit.dy, unit.dx);
-        final path = Path()..moveTo(start.dx, start.dy);
-        final span = (end - start).distance;
-        for (var d = 8.0, i = 0; d < span; d += 8, i++) {
-          final point = start + unit * d + normal * (i.isEven ? 3 : -3);
-          path.lineTo(point.dx, point.dy);
-        }
-        path.lineTo(end.dx, end.dy);
-        canvas.drawPath(path, ink);
-      } else if (PacketTracerCatalog.instance.cable(link.cable)?.id ==
-          'copper-cross') {
-        final length = (end - start).distance;
-        for (var distance = 0.0; distance < length; distance += 7) {
-          canvas.drawLine(
-            start + unit * distance,
-            start + unit * math.min(distance + 4, length),
-            ink,
-          );
-        }
-      } else {
-        canvas.drawLine(start, end, ink);
+      if (traceColor != null) {
+        _strokeElbow(
+          canvas,
+          points,
+          Paint()
+            ..color = traceColor
+            ..strokeWidth = 6
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round,
+        );
+      }
+      _paintCable(canvas, points, style);
+      if (style.serialClock && points.length > 1) {
+        final fromDce = link.dceEnd == 'a';
+        _drawSerialClock(
+          canvas,
+          fromDce ? points.first : points.last,
+          fromDce ? points[1] : points[points.length - 2],
+          style.color,
+        );
       }
       // These mark physical cable ends, not simulated link status.
-      final mark = Paint()..color = ink.color;
-      canvas.drawCircle(start, 2.2, mark);
-      canvas.drawCircle(end, 2.2, mark);
+      final mark = Paint()..color = style.color;
+      canvas.drawCircle(points.first, 2.2, mark);
+      canvas.drawCircle(points.last, 2.2, mark);
       if (showLabels && length > 125) {
-        final side = Offset(-unit.dy, unit.dx) * 8;
-        drawHaloText(
-          canvas,
-          link.aIf,
-          a + delta * 0.23 + side,
-          8,
-          kWorkspaceLabel,
-          maxWidth: 64,
-        );
-        drawHaloText(
-          canvas,
-          link.bIf,
-          b - delta * 0.23 + side,
-          8,
-          kWorkspaceLabel,
-          maxWidth: 64,
-        );
+        final total = _pathLength(points);
+        if (total > 40) {
+          final inset = math.min(30.0, total * 0.3);
+          final atA = _pointAlongPath(points, inset);
+          final atB = _pointAlongPath(points, total - inset);
+          drawHaloText(
+            canvas,
+            link.aIf,
+            atA.point + Offset(-atA.unit.dy, atA.unit.dx) * 9,
+            8,
+            kWorkspaceLabel,
+            maxWidth: 64,
+          );
+          drawHaloText(
+            canvas,
+            link.bIf,
+            atB.point + Offset(-atB.unit.dy, atB.unit.dx) * 9,
+            8,
+            kWorkspaceLabel,
+            maxWidth: 64,
+          );
+        }
       }
     }
-
-    final vlans = vlanIds ?? vlanAssignments(intent);
     for (final node in intent.nodes) {
       final pos = positions[node.name];
       if (pos == null) continue;
@@ -2158,6 +2520,92 @@ class TopologyDiagramPainter extends CustomPainter {
         );
       }
     }
+  }
+
+  /// Strokes the whole elbow [points] with rounded joins, so highlighted
+  /// and trace overlays bend exactly where the cable bends.
+  static void _strokeElbow(Canvas canvas, List<Offset> points, Paint paint) {
+    if (points.length < 2) return;
+    final path = Path()..moveTo(points.first.dx, points.first.dy);
+    for (var i = 1; i < points.length; i++) {
+      path.lineTo(points[i].dx, points[i].dy);
+    }
+    canvas.drawPath(path, paint);
+  }
+
+  /// The one cable stroke: solid kinds draw the elbow as a single rounded
+  /// path; dashed kinds walk the same path carrying the dash phase across
+  /// corners, so a dash never stretches or snaps at a bend.
+  static void _paintCable(
+    Canvas canvas,
+    List<Offset> points,
+    PtCableStyle style,
+  ) {
+    final paint = Paint()
+      ..color = style.color
+      ..strokeWidth = style.width
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final dash = style.dash;
+    if (dash == null || dash.isEmpty) {
+      _strokeElbow(canvas, points, paint);
+      return;
+    }
+    var index = 0;
+    var remaining = dash[0];
+    for (var i = 1; i < points.length; i++) {
+      final start = points[i - 1];
+      final segment = points[i] - start;
+      final segmentLength = segment.distance;
+      if (segmentLength == 0) continue;
+      final unit = segment / segmentLength;
+      var travelled = 0.0;
+      while (travelled < segmentLength) {
+        final step = math.min(remaining, segmentLength - travelled);
+        if (index.isEven && step > 0) {
+          canvas.drawLine(
+            start + unit * travelled,
+            start + unit * (travelled + step),
+            paint,
+          );
+        }
+        travelled += step;
+        remaining -= step;
+        if (remaining <= 0) {
+          index = (index + 1) % dash.length;
+          remaining = dash[index];
+        }
+      }
+    }
+  }
+
+  /// Packet Tracer's serial clock symbol: a small filled triangle on the
+  /// cable just inside the DCE connector, tip pointing away from the
+  /// device.
+  static void _drawSerialClock(
+    Canvas canvas,
+    Offset anchor,
+    Offset neighbour,
+    Color color,
+  ) {
+    final delta = neighbour - anchor;
+    final length = delta.distance;
+    if (length < 2) return;
+    final unit = delta / length;
+    final perp = Offset(-unit.dy, unit.dx);
+    final centre = anchor + unit * 8;
+    final tip = centre + unit * 4.5;
+    final baseA = centre - unit * 3 + perp * 4.2;
+    final baseB = centre - unit * 3 - perp * 4.2;
+    canvas.drawPath(
+      Path()
+        ..moveTo(tip.dx, tip.dy)
+        ..lineTo(baseA.dx, baseA.dy)
+        ..lineTo(baseB.dx, baseB.dy)
+        ..close(),
+      Paint()..color = color,
+    );
   }
 
   @override
