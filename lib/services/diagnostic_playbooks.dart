@@ -8728,5 +8728,462 @@ const List<DiagnosticPlaybook> diagnosticPlaybooks = [
       ),
     ],
   ),
+  DiagnosticPlaybook(
+    id: 'bgp-private-as-still-advertised',
+    title: 'Provider rejects BGP routes still carrying a private AS',
+    subjects: ['bgp', 'ebgp', 'ibgp', 'border gateway protocol'],
+    signals: [
+      'private as still in the advertised as path',
+      'private as still in as path',
+      'private asn still in as path',
+      'routes rejected for private as',
+      'provider rejects private as',
+      'private as number still advertised',
+      'still advertising a private as',
+      'private as numbers rejected by provider',
+    ],
+    meaning:
+        'The session can be Established and the prefix correct in your own '
+        'table while the provider still refuses the update: the outbound '
+        'AS_PATH you actually send contains a private ASN (64512-65535, or '
+        '4200000000-4294967294 in 32-bit space) and the peering policy does '
+        'not accept private AS numbers from that peer. That is a path-content '
+        'fault at egress, not a transport, policy-list or loop fault.',
+    causes: [
+      'remove-private-as is missing on this outbound eBGP neighbour (or '
+          'present only under a different neighbour or address family), so '
+          'every advertised route keeps the private ASN in its AS_PATH.',
+      'The private ASN is your own origin AS - router bgp 65001 - and the '
+          'prefix is originated or redistributed locally, so the private '
+          'number is prepended by you, not leaked from downstream.',
+      'The stripping was configured in the wrong place: remove-private-as '
+          'acts on outbound eBGP updates to that peer, so an inbound '
+          'statement, or one on an iBGP neighbour, changes nothing the '
+          'provider receives.',
+      'The peering only looks inconsistent because the old eBGP peer or '
+          'route server accepts private ASNs while transit does not. The '
+          'migration to a public ASN was finished on one session and not '
+          'the other.',
+    ],
+    checks: [
+      PlaybookCheck(
+        'show ip bgp neighbors <peer> advertised-routes',
+        'the definitive egress test: paths sent to this peer still contain '
+            '65001 (or the private ASN in use) after your outbound policy '
+            'ran',
+      ),
+      PlaybookCheck(
+        'show running-config | section router bgp',
+        'whether remove-private-as is configured on this neighbour in this '
+            'address family, and what your local AS number is',
+      ),
+      PlaybookCheck(
+        'show ip bgp <prefix>',
+        'the local best path and where the private ASN sits in the AS_PATH '
+            'before egress - origin, prepend, or learned downstream',
+      ),
+      PlaybookCheck(
+        'show ip bgp neighbors <peer> received-routes (on the provider peer)',
+        'empty or filtered where your advertised-routes is populated proves '
+            'the peer received and refused the path, not that you never sent '
+            'it',
+      ),
+    ],
+    fix:
+        'Add neighbor <peer> remove-private-as under the correct address '
+        'family for each outbound eBGP peer whose policy rejects private '
+        'ASNs, then re-check advertised-routes: the private ASN must be gone '
+        'from the paths actually sent. Longer term, originate from the '
+        'public ASN your peering contract specifies - stripping hides the '
+        'private number, it does not create a public identity for the '
+        'origin. Leave the statement off peers and internal sessions whose '
+        'loop detection still needs the number.',
+    rule:
+        'Established session plus a correct local RIB plus refused updates '
+        'means: read the AS_PATH you send, not the one you keep. '
+        'advertised-routes is the evidence; the local table is only your '
+        'intention.',
+  ),
+  DiagnosticPlaybook(
+    id: 'pppoe-discovery-failure',
+    title: 'PPPoE session discovery times out waiting for PADO',
+    subjects: ['pppoe', 'pppoe session', 'access concentrator'],
+    signals: [
+      'pppoe session discovery timeout',
+      'timeout waiting for pado',
+      'waiting for pado',
+      'no pado response',
+      'padi gets no pado',
+      'pppoe discovery failure',
+      'pado never arrives',
+      'no pado from the concentrator',
+      'pppoe padi no response',
+    ],
+    meaning:
+        'PPPoE discovery is a four-step layer-2 broadcast exchange before '
+        'any PPP exists: PADI out, PADO back from an access concentrator '
+        '(BRAS), PADR, then PADS assigning a session. Timing out waiting '
+        'for PADO means no session was ever offered - the username, '
+        'password and CHAP negotiation have not been tested yet, however '
+        'wrong they might also be.',
+    causes: [
+      'Wrong access VLAN or service instance: the CPE or DSLAM port sits in '
+          'a VLAN the BRAS does not listen on, or the trunk toward the BRAS '
+          'prunes the PPPoE VLAN, so the PADI broadcast never arrives.',
+      'Service-name mismatch: the dialer requires a specific service tag '
+          'and the concentrator advertises a different one (or none), so it '
+          'silently ignores the PADI instead of answering with a PADO.',
+      'The CPE never sends a valid PADI: encapsulation is not PPPoE, the '
+          'dialer pool is not bound to the WAN interface, or the interface '
+          'is shut - the debug output shows nothing leaving.',
+      'The access concentrator is down, in maintenance, or at its session '
+          'limit and offers no PADO, while a known-good CPE on the same VLAN '
+          'also fails discovery.',
+      'An intermediate switch is dropping the repeated discovery broadcasts '
+          '(storm protection, a blocking STP port on the only path), so '
+          'retries die where a single broadcast would have been answered.',
+    ],
+    checks: [
+      PlaybookCheck(
+        'show pppoe session',
+        'empty proves no PADS was ever issued on this device - discovery, '
+            'not authentication, is where the attempt ends',
+      ),
+      PlaybookCheck(
+        'debug pppoe packets (briefly)',
+        'PADI sent with no PADO received separates a CPE that never asks '
+            'from a network or concentrator that never answers',
+      ),
+      PlaybookCheck(
+        'show running-config interface <wan/dialer>',
+        'PPPoE encapsulation, dialer-pool binding, any required service '
+            'name, and interface state - credentials are not exonerated or '
+            'suspected until PADS exists',
+      ),
+      PlaybookCheck(
+        'show vlan brief / show interfaces trunk (on the path switches)',
+        'the PPPoE VLAN exists and is allowed and forwarding toward the '
+            'BRAS uplink on every switch in between',
+      ),
+    ],
+    fix:
+        'Put the CPE/DSLAM port in the PPPoE service VLAN, allow that VLAN '
+        'on every trunk to the BRAS, and align the service name: require '
+        'the tag the concentrator actually advertises, or drop the '
+        'requirement if any concentrator may answer. Bind the dialer pool '
+        'to the correct WAN interface with PPPoE encapsulation, then prove '
+        'a PADO arrives in the debug output before touching the PPP '
+        'username or password.',
+    rule:
+        'No PADO is a broadcast-domain and concentrator-offer fault. '
+        'Credentials only matter after PADS; changing passwords for a '
+        'discovery timeout diagnoses a negotiation that never started.',
+  ),
+  DiagnosticPlaybook(
+    id: 'ospf-authentication-mismatch',
+    title: 'OSPF neighbour never leaves INIT: authentication mismatch',
+    subjects: ['ospf', 'ospfv3', 'ospf neighbor'],
+    signals: [
+      'authentication mismatch',
+      'ospf authentication failure',
+      'authentication failure',
+      'wrong ospf authentication key',
+      'ospf md5 key mismatch',
+      'bad password',
+      'message-digest key mismatch',
+      'ospf auth mismatch',
+    ],
+    excludes: ['eigrp', 'isis', 'bgp'],
+    meaning:
+        'Hello packets arrive but are discarded before they count as a '
+        'neighbour, so the adjacency never advances past INIT (or stays '
+        'absent) on that side. Area, timers and MTU can match perfectly and '
+        'change nothing: authentication is checked inside the packet, and a '
+        'receiver that rejects the credential drops the hello silently '
+        'except for the log line.',
+    causes: [
+      'Authentication type mismatch: one side plain text, the other MD5, or '
+          'authentication on one end only. The packet is well formed and '
+          'still discarded.',
+      'Key mismatch: the plain-text password differs (it is case-sensitive), '
+          'the MD5 key string differs, or the MD5 key IDs differ - key ID '
+          '1-255 must match on both ends even when the strings match.',
+      'Scope mismatch after a migration: area-level authentication on one '
+          'router against an interface-level override (or none) on the '
+          'other, often only on the transit sub-interface that was rebuilt.',
+      'A half-finished key rotation: the new key was added on one side and '
+          'the old key removed there before the peer was updated, so the '
+          'two ends share no valid key-ID/string pair.',
+      'OSPFv3 copied from a v2 design: v3 on platforms using IPsec AH '
+          'authenticates with SPI and cryptographic keys, so a v2 password '
+          'or MD5 key line configures nothing the peer will accept.',
+    ],
+    checks: [
+      PlaybookCheck(
+        'show ip ospf interface <intf> | include Authentication',
+        'the authentication type actually in effect on this end - compare '
+            'it with the same output on the peer',
+      ),
+      PlaybookCheck(
+        'show running-config interface <intf> (both ends)',
+        'the ip ospf authentication, password and message-digest-key lines '
+            'side by side: type, key ID and key in one screen',
+      ),
+      PlaybookCheck(
+        'show log | include OSPF.*AUTH|AUTH_FAILED',
+        'authentication-failure lines with timestamps prove hellos are '
+            'being received and discarded, not merely absent',
+      ),
+      PlaybookCheck(
+        'show ip ospf neighbor',
+        'stuck below 2-WAY while the interface counters show hellos '
+            'arriving - acceptance is failing, not the path',
+      ),
+    ],
+    fix:
+        'Make type, key ID and key identical on both ends. During rotation '
+        'add the new key-ID on both sides first, verify the adjacency '
+        'reaches FULL, then remove the old key; align area-level versus '
+        'interface-level scope, and for OSPFv3 align the IPsec AH SPI and '
+        'keys instead of copying v2 lines. Clear the adjacency only after '
+        'the credentials match, and check the impact before clearing a '
+        'production process.',
+    rule:
+        'INIT with matching timers, area and MTU is a packet-acceptance '
+        'fault, not a parameter fault. Read the auth log and both ends '
+        'interface authentication lines before tuning hello or dead timers.',
+  ),
+  DiagnosticPlaybook(
+    id: 'stp-bpdu-filter-enabled',
+    title: 'STP BPDU filter hides topology changes from a port',
+    subjects: ['stp', 'spanning tree', 'spanning-tree', 'bpdu'],
+    signals: [
+      'port forwards immediately because bpdu filter',
+      'bpdu filter is enabled',
+      'bpdu filtering is enabled',
+      'bpdu filter enabled on the uplink',
+      'bpdu filter on the uplink',
+      'bpdufilter enable',
+      'bpdufilter is enabled',
+      'bpdu filtered',
+    ],
+    meaning:
+        'spanning-tree bpdufilter enable makes a port stop sending BPDUs '
+        'and ignore the ones it receives. Spanning tree then computes from '
+        'stale evidence: a superior root, a topology-change notification or '
+        'a new bridge beyond that port is invisible, so the port can keep '
+        'forwarding where STP would have blocked it. The local tree looks '
+        'consistent because the facts that would contradict it were '
+        'filtered out.',
+    causes: [
+      'bpdufilter enable on an uplink, trunk or root-facing port (usually '
+          'copied from an access-port template): legitimate BPDUs from the '
+          'real neighbour never get processed on that port.',
+      'The global spanning-tree portfast bpdufilter default: every PortFast '
+          'edge port filters BPDUs, so a switch or hub plugged into an edge '
+          'port is invisible to STP and BPDU Guard never fires - the loop '
+          'forms with STP none the wiser.',
+      'Asymmetric filtering: one end of a link filters, the other sends, so '
+          'each switch computes a different topology for the same VLAN and '
+          'forwarding disagrees between them.',
+      'The filter was deliberate for a known non-STP edge device, then the '
+          'port was repatched to a switch or a virtual bridge that now '
+          'bridges two uplinks while STP still cannot see it.',
+    ],
+    checks: [
+      PlaybookCheck(
+        'show spanning-tree interface <intf> detail',
+        'the filtered state of the port - this flag, not the port role, is '
+            'the direct evidence',
+      ),
+      PlaybookCheck(
+        'show running-config interface <intf> | include bpdu|portfast',
+        'the bpdufilter enable line and the PortFast mode on the affected '
+            'port, compared with a working peer port',
+      ),
+      PlaybookCheck(
+        'show running-config | include bpdufilter',
+        'the global portfast bpdufilter default, if a template turned '
+            'filtering on for every edge port at once',
+      ),
+      PlaybookCheck(
+        'show spanning-tree vlan <id> (on both switches)',
+        'root port and topology-change counters that never move beyond the '
+            'filtered port, while the far switch reports changes',
+      ),
+    ],
+    fix:
+        'Remove spanning-tree bpdufilter enable from every port that must '
+        'participate in STP - uplinks, trunks and anything facing a switch '
+        'or bridge - and remove the global bpdufilter default if it was not '
+        'a deliberate edge policy. Keep filtering, if anywhere, only on a '
+        'documented PortFast edge port whose device cannot bridge, and '
+        'prefer BPDU Guard there instead. Verify the filtered flag is gone '
+        'and root/topology changes propagate past the port.',
+    rule:
+        'BPDU Guard reacts to BPDUs; BPDU Filter refuses to hear them. '
+        'Filtering never simplifies spanning tree, it blinds it - never '
+        'filter the port where the topology truth arrives.',
+  ),
+  DiagnosticPlaybook(
+    id: 'dot1x-guest-vlan-fallback-loop',
+    title: '802.1X endpoint loops through guest VLAN and MAB fallback',
+    subjects: ['802.1x', 'dot1x', 'guest vlan', 'mab'],
+    signals: [
+      'guest vlan fallback loop',
+      '802.1x guest vlan fallback',
+      'mab fallback loop',
+      'falls back to guest vlan',
+      'falling back to guest vlan',
+      'guest vlan fallback',
+      'keeps landing in guest vlan',
+      'guest vlan after mab fails',
+    ],
+    meaning:
+        '802.1X fallback is a state machine over event timers: an EAP '
+        'timeout or no-response, an authentication failure and a dead '
+        'RADIUS server can each be wired to a different authorize action '
+        '- guest VLAN, MAB, critical VLAN, production VLAN. When several '
+        'of those actions are enabled and inconsistent, one endpoint is '
+        'walked through them on every timer cycle: an address in one VLAN, '
+        'then the next, while DHCP and authentication repeat. Each device '
+        'can be answering its own verdict correctly; the loop is in how '
+        'the event policy is composed.',
+    causes: [
+      'Conflicting event actions all enabled: fail authorizes the guest '
+          'VLAN, no-response authorizes MAB, server-dead authorizes the '
+          'critical VLAN. A slow supplicant plus an intermittently '
+          'responding RADIUS walks the port through all three in sequence.',
+      'A headless device (printer, phone, camera) with no supplicant waits '
+          'out the full EAP/no-response timeout, fails the MAB identity '
+          'lookup, then lands in the guest VLAN - and the reauthentication '
+          'timer restarts the whole sequence before DHCP settles.',
+      'The RADIUS policy returns a production VLAN that does not exist on '
+          'this switch (or a downloadable ACL that fails to apply), so '
+          'authorization fails after authentication succeeded and the next '
+          'event drops the port to its guest action.',
+      'The MAB identity does not match the store: a randomized MAC, the '
+          'phone MAC on a multi-domain port where the PC is expected, or a '
+          'format the store does not normalize - so the fallback fails too.',
+    ],
+    checks: [
+      PlaybookCheck(
+        'show authentication sessions interface <intf> details',
+        'the live method, domain, status and authorized VLAN per session - '
+            'repeat it across one timer cycle and watch the domain change',
+      ),
+      PlaybookCheck(
+        'show running-config interface <intf> | include authentication|dot1x|mab',
+        'the event actions (fail, no-response, server-dead), host mode and '
+            'reauthentication values actually configured on the port',
+      ),
+      PlaybookCheck(
+        'RADIUS server log for the same timestamps',
+        'timeout, Reject, and Accept-with-VLAN verdicts in sequence - the '
+            'order of verdicts is what drives the endpoint between VLANs',
+      ),
+      PlaybookCheck(
+        'show vlan brief',
+        'the guest, critical and RADIUS-returned VLANs all exist on this '
+            'switch; a returned VLAN that is absent fails authorization',
+      ),
+    ],
+    fix:
+        'Give each port class one intended terminal fallback instead of a '
+        'chain: supplicant ports get no guest-on-fail action (or guest only '
+        'as a deliberate quarantine), headless ports authorize MAB on '
+        'no-response without also falling through to guest, and the '
+        'critical VLAN is reserved for genuine RADIUS loss. Create every '
+        'returned VLAN locally, correct the MAB identity store, and set '
+        'reauthentication longer than the supplicant/MAB/DHCP sequence. '
+        'Prove the fix on one port through a full timer cycle.',
+    rule:
+        'The guest VLAN is a terminal policy for unauthenticated devices, '
+        'not a retry bin. If a corporate endpoint lands there repeatedly, '
+        'the event policy is looping it - debug the sessions across a timer '
+        'cycle, not a single authentication attempt.',
+  ),
+  DiagnosticPlaybook(
+    id: 'ra-guard-drops-legitimate-ra',
+    title: 'RA Guard or DHCPv6 Guard drops legitimate IPv6 traffic',
+    subjects: [
+      'ipv6',
+      'ra guard',
+      'dhcpv6 guard',
+      'router advertisement',
+      'nd',
+    ],
+    signals: [
+      'ra guard drops legitimate router advertisements',
+      'ra guard blocks legitimate router advertisement',
+      'legitimate router advertisement dropped by ra guard',
+      'router advertisements dropped by ra guard',
+      'legitimate ra blocked by ra guard',
+      'dhcpv6 guard drops server replies',
+      'dhcpv6 guard drops server reply',
+      'ra guard is dropping router advertisements',
+      'dhcpv6 guard blocking server replies',
+    ],
+    meaning:
+        'RA Guard drops router advertisements (ICMPv6 type 134) arriving on '
+        'ports in the host role; only router-role ports may pass them. '
+        'DHCPv6 Guard does the same for server replies on untrusted ports. '
+        'Applied to the wrong role, the feature works exactly as designed '
+        'against the legitimate gateway: the router sends, the switch '
+        'discards, and hosts past it lose their SLAAC default route (RA '
+        'case) or their stateful DHCPv6 lease (guard case) while cabling '
+        'and IPv4 stay healthy.',
+    causes: [
+      'The guard policy is on the gateway-facing uplink or SVI port in the '
+          'host/client role instead of the router role - typically a '
+          'template applied to every switchport including the uplink.',
+      'DHCPv6 Guard is enabled on the client VLAN without the real DHCPv6 '
+          'server or relay port marked as a server port, so legitimate '
+          'Reply/Advertise messages (UDP 547 to 546) are discarded like '
+          'rogue-server traffic.',
+      'RA Guard and ND inspection were stacked from different templates '
+          'with different trusted-port bindings on the same VLAN: traffic '
+          'passes one check and is dropped by the next.',
+      'Working as designed, misread as a fault: the default route hosts '
+          'were using came from a rogue device on an access port, and RA '
+          'Guard correctly started blocking it. The rogue sender, not the '
+          'guard, is the fault.',
+    ],
+    checks: [
+      PlaybookCheck(
+        'show running-config interface <intf> | include raguard|dhcp guard',
+        'the guard role/policy this port carries - run it on the access '
+            'port, the uplink and the server port and compare roles',
+      ),
+      PlaybookCheck(
+        'show ipv6 interface <gateway-intf>',
+        'on the gateway side: RA enabled and the advertised prefix - proves '
+            'the router is sending, which the host side may never see',
+      ),
+      PlaybookCheck(
+        'capture ICMPv6 type 134 on both sides of the switch',
+        'the RA present on the gateway side and absent on the host side '
+            'proves the switch dropped it; absent on both sides proves the '
+            'router is not sending',
+      ),
+      PlaybookCheck(
+        'show log | include RAGUARD|DHCPV6|ND',
+        'guard drop events timestamped against the policy change that '
+            'enabled the feature',
+      ),
+    ],
+    fix:
+        'Set the role per port, not per switch: host/client role only on '
+        'access ports, router role on the gateway port and server role on '
+        'the DHCPv6 server/relay port under the same guard policy, and '
+        'align any stacked ND inspection bindings to the same trusted '
+        'ports. Keep RA Guard on the access ports - if hosts were living '
+        'on a rogue RA, remove the rogue device. Retest by capturing type '
+        '134 arriving at a host and a DHCPv6 Reply reaching the client.',
+    rule:
+        'RA Guard filters by port role, not by router identity. Prove where '
+        'the advertisement dies, hop by hop, before disabling a feature '
+        'whose job is stopping rogue gateways.',
+  ),
   // __END__
 ];

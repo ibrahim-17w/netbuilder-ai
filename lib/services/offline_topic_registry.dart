@@ -276,6 +276,54 @@ class OfflineTopicRegistry {
       expectedIntent: 'howto',
       mustMention: 'switchport private-vlan mapping',
     ),
+    OfflineTopic(
+      id: 'bgp-private-as-still-advertised',
+      area: 'faults',
+      question:
+          'bgp routes rejected because private as still in the advertised as path',
+      expectedIntent: 'howto',
+      mustMention: 'show ip bgp neighbors <peer> advertised-routes',
+    ),
+    OfflineTopic(
+      id: 'pppoe-discovery-failure',
+      area: 'faults',
+      question: 'pppoe session discovery timeout waiting for pado response',
+      expectedIntent: 'howto',
+      mustMention: 'show pppoe session',
+    ),
+    OfflineTopic(
+      id: 'ospf-authentication-mismatch',
+      area: 'faults',
+      question:
+          'ospf neighbor stuck in init authentication mismatch bad password',
+      expectedIntent: 'howto',
+      mustMention: 'show ip ospf interface <intf> | include Authentication',
+    ),
+    OfflineTopic(
+      id: 'stp-bpdu-filter-enabled',
+      area: 'faults',
+      question:
+          'spanning tree port forwards immediately because bpdu filter is enabled on the uplink',
+      expectedIntent: 'howto',
+      mustMention: 'show spanning-tree interface <intf> detail',
+    ),
+    OfflineTopic(
+      id: 'dot1x-guest-vlan-fallback-loop',
+      area: 'faults',
+      question:
+          '802.1x guest vlan fallback loop after mab authentication fails',
+      expectedIntent: 'howto',
+      mustMention: 'show authentication sessions interface <intf> details',
+    ),
+    OfflineTopic(
+      id: 'ra-guard-drops-legitimate-ra',
+      area: 'faults',
+      question:
+          'ipv6 hosts lose their default route after ra guard drops legitimate router advertisements',
+      expectedIntent: 'howto',
+      mustMention:
+          'show running-config interface <intf> | include raguard|dhcp guard',
+    ),
     // Design and comparison
     OfflineTopic(
       id: 'cable-choice',
