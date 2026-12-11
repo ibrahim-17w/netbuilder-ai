@@ -1,5 +1,48 @@
 # Changelog
 
+## 1.2.2 - 2026-12-11
+
+- **Bigger labs build offline.** The generation bound is now 120 devices
+  everywhere the canonical on-device builder is used (live GUI placement
+  still recommends 50 or fewer). Oversized plans offer a one-tap
+  "Make them 120 devices" trim instead of repeating a refusal, and
+  "make them N devices" now binds as a total with PC counts recomputed.
+- **Layout picker grouped and fast.** The 20 designs are grouped under
+  four families (hierarchical, flat & circular, fabric & WAN, places)
+  with a family filter; opening the picker no longer freezes on large
+  plans (labels off in tiles, deferred batch computation).
+- **Packet-Tracer-faithful cables.** Link rendering follows Packet
+  Tracer's per-kind colors and dash styles with orthogonal routing and
+  VLAN/site zone backgrounds; cable type (and serial clocking end) is
+  choosable per link in the topology preview.
+- **Arabic understanding.** Spelled, dual and compound counts expand to
+  digits in every view (raw = canonical = understood), raw-planner
+  compounds fixed, Arabic code requests decline in Arabic, lab lines
+  are fully Arabic, and definite-dual behavior is pinned by tests.
+- **Clarification that learns.** Answered slots are not re-asked,
+  stale pending questions no longer resurrect after reopening, and
+  clarification corrections write misparse-ledger rows so exports feed
+  the findings-to-fixtures factory.
+- **Knowledge depth.** Twelve new fault playbooks across two rounds
+  (BGP dampening, EtherChannel protocol mismatch, IP SLA tracking,
+  serial keepalives, storm control, PVLAN promiscuous ports, and
+  more), each with a routing-matrix contract.
+- **Safety nets.** Password-encrypted memory backup export, opt-in
+  (off by default) crash-report queue with redaction, fuzzy typo
+  reporting into the local diagnostics log, and schema-v16 hot indexes
+  with WAL tuning.
+- **Version contract.** `test/version_contract_test.dart` now also
+  covers this file, so pubspec, in-app changelog, and CHANGELOG.md
+  cannot drift apart again.
+
+## 1.2.1 - 2026-12-01
+
+- Offline networking chat handles more English typos, shorthand, and
+  follow-up questions for VLAN, DHCP, gateway, and OSPF troubleshooting.
+- Open `.pkt` files in the topology viewer, inspect and move devices,
+  and check likely ping paths from the saved configuration.
+- Chat and file analysis fit better on smaller screens.
+
 ## 1.2.0 build 4 - 2026-12-01
 
 - The Windows engine exits when the NetBuilder process that launched it closes.

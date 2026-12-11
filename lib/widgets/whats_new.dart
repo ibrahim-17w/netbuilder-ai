@@ -8,6 +8,25 @@ import '../services/settings_service.dart';
 const List<({String version, String date, List<String> changes})>
 kChangelogEntries = [
   (
+    version: '1.2.2',
+    date: 'December 2026',
+    changes: [
+      'Bigger labs build offline: up to 120 devices, with a one-tap trim '
+          'when a plan is over the limit instead of a dead end',
+      'Layout picker is grouped by family (hierarchical, flat, fabric, '
+          'places) and opens instantly - no more freeze',
+      'Cables are drawn Packet-Tracer style, and you can pick the cable '
+          'type (and serial clocking end) per link in the preview',
+      'Arabic understanding: spelled, dual and compound counts, code '
+          'requests declined in Arabic, and fully Arabic lab lines',
+      'Clarification remembers your corrections and does not re-ask '
+          'answered questions; "make them N devices" sets the total',
+      'Twelve new fault playbooks (BGP dampening, IP SLA tracking, '
+          'storm control, PVLAN, keepalives and more), password-'
+          'encrypted memory backups, and opt-in crash reports',
+    ],
+  ),
+  (
     version: '1.2.1',
     date: 'December 2026',
     changes: [

@@ -46,5 +46,19 @@ void main() {
     // release or a mismatch would only show up after packaging.
     expect(AppVersion.version, release);
     expect(pubspec, contains('package_info_plus:'));
+
+    // CHANGELOG.md's newest section must name the same release - it
+    // drifted to 1.2.0 while pubspec said 1.2.1, with nothing noticing.
+    final changelog = File('CHANGELOG.md').readAsStringSync();
+    final heading = RegExp(
+      r'^##\s+(.+)$',
+      multiLine: true,
+    ).firstMatch(changelog);
+    expect(heading, isNotNull, reason: 'CHANGELOG.md has no version section');
+    expect(
+      heading!.group(1),
+      startsWith(release),
+      reason: 'CHANGELOG.md newest section must name the pubspec release',
+    );
   });
 }
