@@ -420,6 +420,121 @@ void main() {
     );
   });
 
+  testWidgets('clarification answers write misparse ledger entries', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1500, 950);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final memory = await freshMemory(tester);
+    await tester.pumpWidget(chatApp(memory, providerEnabled: false));
+    await settle(tester);
+
+    await send(tester, '2 routers and 4 switches', memory);
+    await send(tester, '25', memory);
+    await send(tester, 'OSPF', memory);
+
+    // The ledger API the Memory screen and the findings export read: the
+    // scale answer and the routing answer each corrected the standing
+    // parse, so each left a row - previously only tap-to-fix chips did.
+    final entries = await tester.runAsync(memory.misparseLedger);
+    expect(entries, isNotNull);
+    final slots = entries!.map((e) => e.slot).toList();
+    expect(slots, containsAll(<String>['count:pc', 'routing']));
+
+    final scaleEntry = entries.firstWhere((e) => e.slot == 'count:pc');
+    expect(scaleEntry.original, contains('2 routers and 4 switches'));
+    expect(scaleEntry.corrected, contains('25 PCs'));
+    expect(scaleEntry.understood, isNot(scaleEntry.corrected));
+
+    final routingEntry = entries.firstWhere((e) => e.slot == 'routing');
+    expect(routingEntry.original, contains('2 routers and 4 switches'));
+    expect(routingEntry.corrected, contains('routing ospf'));
+    expect(routingEntry.corrected, contains('25 PCs'));
+  });
+
+  testWidgets(
+    'an arabic brief with explicit counts is not re-asked for devices',
+    (tester) async {
+      tester.view.physicalSize = const Size(1500, 950);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final memory = await freshMemory(tester);
+      await tester.pumpWidget(chatApp(memory, providerEnabled: false));
+      await settle(tester);
+
+      await send(
+        tester,
+        'ابن لي شبكة مكونة من 3 راوترات و2 سويتش و 20 حاسوب',
+        memory,
+      );
+      final afterBrief = await recordedState(tester, memory);
+      expect(afterBrief, isNotNull);
+      // The PCs were parsed and recorded, so scale is answered; only the
+      // never-stated routing question is legitimately open.
+      expect(afterBrief!.pendingQuestionIds, isNot(contains('scale')));
+      expect(afterBrief.pendingQuestionIds, contains('routing'));
+
+      await send(tester, 'OSPF', memory);
+      final afterAnswer = await recordedState(tester, memory);
+      expect(afterAnswer, isNotNull);
+      // Answering routing must not resurrect the device-count question.
+      expect(afterAnswer!.pendingQuestionIds, isEmpty);
+      final plan = await recordedPlan(tester, memory);
+      expect(plan, isNotNull);
+      expect(plan!.routing, 'ospf');
+      expect(plan.nodes.where((n) => n.type == 'pc'), hasLength(20));
+      expect(plan.nodes.where((n) => n.type == 'router'), hasLength(3));
+      expect(plan.nodes.where((n) => n.type == 'switch'), hasLength(2));
+
+      final entries = await tester.runAsync(memory.misparseLedger);
+      final routingEntry = entries!.firstWhere((e) => e.slot == 'routing');
+      expect(routingEntry.corrected, contains('routing ospf'));
+      expect(routingEntry.corrected, contains('20 PCs'));
+      expect(routingEntry.corrected, isNot(routingEntry.understood));
+    },
+  );
+
+  testWidgets('a bare total correction resizes PCs to the whole-plan total', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1500, 950);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final memory = await freshMemory(tester);
+    await tester.pumpWidget(chatApp(memory, providerEnabled: false));
+    await settle(tester);
+
+    await send(tester, '3 routers, 2 switches, 20 PCs', memory);
+    await send(tester, 'OSPF', memory);
+    final afterRouting = await recordedState(tester, memory);
+    expect(afterRouting!.pendingQuestionIds, isEmpty);
+
+    // No question is open now, but this is still a corrective answer to
+    // the standing lab: 40 devices TOTAL, not 40 PCs on top of the
+    // infrastructure.
+    await send(tester, 'make them 40 devices', memory);
+    expect(find.textContaining('40 devices total (35 PCs)'), findsWidgets);
+
+    final plan = await recordedPlan(tester, memory);
+    expect(plan, isNotNull);
+    expect(plan!.nodes, hasLength(40));
+    expect(plan.nodes.where((n) => n.type == 'pc'), hasLength(35));
+    expect(plan.nodes.where((n) => n.type == 'router'), hasLength(3));
+    expect(plan.nodes.where((n) => n.type == 'switch'), hasLength(2));
+    expect(plan.routing, 'ospf');
+
+    final entries = await tester.runAsync(memory.misparseLedger);
+    final scaleEntry = entries!.firstWhere((e) => e.slot == 'count:pc');
+    expect(scaleEntry.original, contains('3 routers 2 switches 20 PCs'));
+    expect(scaleEntry.understood, contains('20 PCs'));
+    expect(scaleEntry.corrected, contains('35 PCs'));
+    expect(scaleEntry.corrected, isNot(scaleEntry.understood));
+  });
+
   testWidgets('the saved drawing style reaches a new chat', (tester) async {
     tester.view.physicalSize = const Size(1500, 950);
     tester.view.devicePixelRatio = 1.0;

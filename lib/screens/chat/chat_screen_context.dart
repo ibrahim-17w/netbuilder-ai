@@ -507,6 +507,41 @@ extension _ChatScreenContext on _ChatScreenState {
       questions: questions,
       answerText: text,
     );
+    // A BARE TOTAL CORRECTION ("make them 50 devices then") is a scale
+    // answer to the standing lab even when no scale question is open - the
+    // pronoun refers to the plan on the table. Narrow on purpose: standing
+    // non-empty plan, short message, no specific-kind inventory counts (a
+    // fresh specification that names routers/switches/PCs keeps the generic
+    // parser), and only the total-phrased form - a plain number here is a
+    // new brief, not a clarification answer. Binding, confirmation and the
+    // ledger row then follow the ordinary clarification path below.
+    if (!questions.any((q) => q.id == DesignBrief.scale) &&
+        (_lastIntent?.nodes.isNotEmpty ?? false)) {
+      final trimmed = text.trim();
+      final wordCount = trimmed
+          .split(RegExp(r'\s+'))
+          .where((w) => w.isNotEmpty)
+          .length;
+      final hasSpecificKindCount = RegExp(
+        r'\b\d{1,4}\s*(?:routers?|switch(?:es)?|pcs?|computers?|servers?|'
+        r'laptops?|printers?|firewalls?|phones?|tablets?|clouds?|modems?|'
+        r'access\s+points?|aps?)\b',
+        caseSensitive: false,
+      ).hasMatch(trimmed);
+      if (wordCount <= 10 &&
+          wordCount > 0 &&
+          !trimmed.endsWith('?') &&
+          !hasSpecificKindCount) {
+        final fact = ClarificationService.resolveAnswer(
+          ClarificationService.scaleQuestion,
+          text,
+        );
+        if (fact != null && ClarificationService.isTotalScaleFact(fact)) {
+          questions.add(ClarificationService.scaleQuestion);
+          facts[DesignBrief.scale] = fact;
+        }
+      }
+    }
     return [
       for (final question in questions)
         if (facts[question.id] case final fact?)
@@ -529,6 +564,10 @@ extension _ChatScreenContext on _ChatScreenState {
         !identical(_state, baseState)) {
       return;
     }
+    // The brief in force BEFORE these answers: the ledger's "original" for
+    // any correction they make (the answer text itself is not it - the
+    // wording that was misread is).
+    final priorBriefText = _lastBrief;
     var candidatePlan = _lastIntent;
     var candidateBrief = _brief;
     final applied =
@@ -551,7 +590,15 @@ extension _ChatScreenContext on _ChatScreenState {
         answer.question.id,
         BriefFact(
           value: answer.fact.value,
-          display: answer.fact.display,
+          // A total-phrased scale answer ("make them 40 devices") is
+          // confirmed in total terms: the brief keeps the total the user
+          // asked for and names the PC count it was converted to.
+          display:
+              answer.question.id == DesignBrief.scale &&
+                  ClarificationService.isTotalScaleFact(answer.fact)
+              ? '${answer.fact.value} devices total '
+                    '(${reconciled.nodes.where((n) => n.type == 'pc').length} PCs)'
+              : answer.fact.display,
           source: 'your answer',
           origin: BriefSource.user,
           quantityKind: answer.fact.quantityKind,
@@ -581,17 +628,18 @@ extension _ChatScreenContext on _ChatScreenState {
       rememberedQuestionIds: const {},
       instruction: _lastBrief,
     );
-    final pendingIds =
-        <String>{
-          ..._state.pendingQuestionIds,
-          for (final question in unresolved) question.id,
-          ...clarifying.map((question) => question.id),
-        }..removeWhere(
-          (id) =>
-              applied.any((answer) => answer.question.id == id) &&
-              !unresolved.any((question) => question.id == id) &&
-              !clarifying.any((question) => question.id == id),
-        );
+    // [neededFor] is the authority on what is still open after these
+    // answers: a slot it no longer returns is answered - by an applied
+    // answer, by the brief, or by the plan itself (explicit PCs suppress
+    // the scale question, a named protocol the routing one, stated VLANs
+    // the segmentation one). Carrying the old pending ids forward would
+    // resurrect exactly those answered slots - e.g. a scale question
+    // saved by an earlier parse re-asked after the routing answer, even
+    // though the plan carried its PCs all along.
+    final pendingIds = <String>{
+      for (final question in clarifying) question.id,
+      for (final question in unresolved) question.id,
+    };
 
     final lastUser = _messages.where((message) => message.isUser).lastOrNull;
     final turnId =
@@ -608,7 +656,14 @@ extension _ChatScreenContext on _ChatScreenState {
           : answer.question.id == DesignBrief.segmentation
           ? 'segmentation'
           : answer.question.id;
-      final count = int.tryParse(answer.fact.value);
+      // A total-phrased scale answer was converted to a PC count by the
+      // reconciliation above; the requirement is over PCs (subject 'pc'
+      // below), so its value is that converted count, not the total.
+      final count =
+          property == 'device_count' &&
+              ClarificationService.isTotalScaleFact(answer.fact)
+          ? candidatePlan?.nodes.where((n) => n.type == 'pc').length
+          : int.tryParse(answer.fact.value);
       answerRequirements.add(
         Requirement(
           id: '$turnId-${answer.question.id}',
@@ -753,6 +808,34 @@ extension _ChatScreenContext on _ChatScreenState {
     _lastBrief = nextBriefText;
     _lastIntent = candidatePlan;
     _state = nextState;
+    // THE MISPARSE LEDGER, clarification side: an answer that changed a
+    // slot versus the pre-answer plan is a user-labelled correction of the
+    // parse that stood before it, exactly like a tap-to-fix on the
+    // Understood card (see _fixOutcome). Recorded through the same
+    // MemoryService API, after the commit above, and never allowed to fail
+    // the turn: the answer has already landed.
+    if (store != null && store.ready && candidatePlan != null) {
+      try {
+        for (final correction in ClarificationService.misparseCorrections(
+          priorBrief: priorBriefText,
+          basePlan: basePlan,
+          candidatePlan: candidatePlan,
+          appliedQuestionIds: [
+            for (final answer in applied) answer.question.id,
+          ],
+        )) {
+          try {
+            await store.recordMisparse(
+              original: correction.original,
+              understood: correction.understood,
+              corrected: correction.corrected,
+              slot: correction.slot,
+              source: correction.source,
+            );
+          } catch (_) {}
+        }
+      } catch (_) {}
+    }
     final ready = BuildReadiness.evaluate(
       plan: candidatePlan,
       target: _target,
@@ -767,7 +850,9 @@ extension _ChatScreenContext on _ChatScreenState {
             .map(
               (answer) =>
                   '- ${DesignBriefService.labelFor(answer.question.id)}: '
-                  '${answer.fact.display}',
+                  // A total scale answer is confirmed in the terms it was
+                  // asked in, with the PC count it converted to.
+                  '${answer.question.id == DesignBrief.scale && ClarificationService.isTotalScaleFact(answer.fact) ? '${answer.fact.value} devices total (${candidatePlan?.nodes.where((n) => n.type == 'pc').length ?? 0} PCs)' : answer.fact.display}',
             )
             .join('\n'),
       );

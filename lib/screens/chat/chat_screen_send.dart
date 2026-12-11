@@ -1000,7 +1000,11 @@ extension _ChatScreenSend on _ChatScreenState {
     // as a "split" column layout.
     final clarificationReply =
         campusBrief == null &&
-        _state.pendingQuestionIds.isNotEmpty &&
+        // A bare total-phrasing correction ("make them 50 devices then")
+        // resolves against the standing plan even with no question open;
+        // _resolvePendingClarification stays empty for anything else.
+        (_state.pendingQuestionIds.isNotEmpty ||
+            (_lastIntent?.nodes.isNotEmpty ?? false)) &&
         !NetworkingHelpReader.asksForExplanation(text) &&
         !ScopeGate.isOffTopic(text) &&
         !exploring &&
@@ -2291,7 +2295,8 @@ extension _ChatScreenSend on _ChatScreenState {
     // Deliberately BEFORE the help gate: a bare topic word ("OSPF") is
     // exactly the shape a typed or tapped answer has, and a resolver miss
     // falls through to the help branches untouched.
-    if (_state.pendingQuestionIds.isNotEmpty &&
+    if ((_state.pendingQuestionIds.isNotEmpty ||
+            (_lastIntent?.nodes.isNotEmpty ?? false)) &&
         !NetworkingHelpReader.asksForExplanation(text) &&
         !ScopeGate.isOffTopic(text)) {
       _bindLegacyPendingQuestionContexts();

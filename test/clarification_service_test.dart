@@ -113,6 +113,304 @@ void main() {
       expect(qs.first.id, 'scale');
       expect(qs.last.id, 'routing');
     });
+
+    test(
+      'explicit PC inventory in the parsed (Arabic) plan does not re-ask scale',
+      () {
+        const instruction =
+            'ابن لي شبكة مكونة من 3 راوترات و2 سويتش و 20 حاسوب';
+        final parsed = NetworkIntent.parseSimple('lab', instruction);
+        expect(parsed.nodes.where((n) => n.type == 'pc').length, 20);
+        final qs = ClarificationService.neededFor(
+          brief: const DesignBrief(),
+          plan: parsed,
+          rememberedQuestionIds: const {},
+          instruction: instruction,
+        );
+        expect(qs.map((q) => q.id), isNot(contains('scale')));
+        // Routing was never stated, so it is still legitimately open.
+        expect(qs.map((q) => q.id), contains('routing'));
+      },
+    );
+
+    test('explicit PC inventory on the plan alone does not re-ask scale', () {
+      // No instruction text at all: the plan carried in the session is
+      // the evidence, whatever language stated the inventory.
+      final parsed = NetworkIntent.parseSimple(
+        'lab',
+        '3 routers, 2 switches, 20 PCs',
+      );
+      final qs = ClarificationService.neededFor(
+        brief: const DesignBrief(),
+        plan: parsed,
+        rememberedQuestionIds: const {},
+      );
+      expect(qs.map((q) => q.id), isNot(contains('scale')));
+      expect(qs.map((q) => q.id), contains('routing'));
+
+      // Infrastructure alone does NOT settle scale: routers/switches
+      // describe the lab, not how many clients it must serve.
+      final infraOnly = NetworkIntent.parseSimple(
+        'lab',
+        '2 routers and 4 switches',
+      );
+      final infraQs = ClarificationService.neededFor(
+        brief: const DesignBrief(),
+        plan: infraOnly,
+        rememberedQuestionIds: const {},
+      );
+      expect(infraQs.map((q) => q.id), contains('scale'));
+    });
+
+    test('a plan carrying a dynamic protocol does not re-ask routing', () {
+      final planned = NetworkIntent(
+        projectName: 'lab',
+        nodes: const [
+          NetNode(name: 'R1', type: 'router'),
+          NetNode(name: 'R2', type: 'router'),
+        ],
+        routing: 'ospf',
+      );
+      final qs = ClarificationService.neededFor(
+        brief: const DesignBrief(),
+        plan: planned,
+        rememberedQuestionIds: const {},
+      );
+      expect(qs.map((q) => q.id), isNot(contains('routing')));
+    });
+
+    test('a plan that already has VLANs does not re-ask segmentation', () {
+      final planned = NetworkIntent(
+        projectName: 'lab',
+        nodes: const [
+          NetNode(name: 'SRV1', type: 'server'),
+          NetNode(name: 'SW1', type: 'switch'),
+        ],
+        vlans: const [10, 20],
+      );
+      final qs = ClarificationService.neededFor(
+        brief: const DesignBrief(),
+        plan: planned,
+        profile: const EnvironmentProfile(venue: 'office'),
+        rememberedQuestionIds: const {},
+      );
+      expect(qs.map((q) => q.id), isNot(contains('segmentation')));
+    });
+  });
+
+  group('total scale answers', () {
+    test('total phrasing is marked, plain device counts are not', () {
+      for (final value in [
+        'make them 40 devices',
+        'make them 50 devices then',
+        '40 devices total',
+        'make it 40 devices in total',
+        'a total of 40 devices',
+      ]) {
+        final fact = ClarificationService.resolveAnswer(
+          ClarificationService.scaleQuestion,
+          value,
+        );
+        expect(fact, isNotNull, reason: value);
+        expect(
+          ClarificationService.isTotalScaleFact(fact!),
+          isTrue,
+          reason: value,
+        );
+        expect(fact.display, contains('total'), reason: value);
+      }
+
+      final plain = ClarificationService.resolveAnswer(
+        ClarificationService.scaleQuestion,
+        '40 devices',
+      )!;
+      expect(ClarificationService.isTotalScaleFact(plain), isFalse);
+      expect(plain.display, '40 devices');
+    });
+
+    test('a total answer recomputes PCs so the whole plan hits the total', () {
+      const original = '3 routers, 2 switches, 20 PCs';
+      final base = NetworkIntent.parseSimple('office', original);
+      final fact = ClarificationService.resolveAnswer(
+        ClarificationService.scaleQuestion,
+        'make them 40 devices',
+      )!;
+      final resized = ClarificationService.reconcilePlanWithFact(
+        plan: base,
+        questionId: DesignBrief.scale,
+        fact: fact,
+        previousBrief: original,
+      );
+      expect(resized, isNotNull);
+      expect(resized!.nodes.length, 40);
+      expect(resized.nodes.where((n) => n.type == 'pc').length, 35);
+      expect(resized.nodes.where((n) => n.type == 'router').length, 3);
+      expect(resized.nodes.where((n) => n.type == 'switch').length, 2);
+    });
+
+    test('a plain scale answer keeps its PC-count semantics', () {
+      const original = '3 routers, 2 switches, 20 PCs';
+      final base = NetworkIntent.parseSimple('office', original);
+      final fact = ClarificationService.resolveAnswer(
+        ClarificationService.scaleQuestion,
+        '40 devices',
+      )!;
+      final resized = ClarificationService.reconcilePlanWithFact(
+        plan: base,
+        questionId: DesignBrief.scale,
+        fact: fact,
+        previousBrief: original,
+      );
+      expect(resized!.nodes.where((n) => n.type == 'pc').length, 40);
+      expect(resized.nodes.length, 45);
+    });
+
+    test('a total at or below the infrastructure count clamps PCs to zero', () {
+      const original = '3 routers, 2 switches, 20 PCs';
+      final base = NetworkIntent.parseSimple('office', original);
+      final fact = ClarificationService.resolveAnswer(
+        ClarificationService.scaleQuestion,
+        '5 devices total',
+      )!;
+      final resized = ClarificationService.reconcilePlanWithFact(
+        plan: base,
+        questionId: DesignBrief.scale,
+        fact: fact,
+        previousBrief: original,
+      );
+      expect(resized, isNotNull);
+      expect(resized!.nodes.where((n) => n.type == 'pc').length, 0);
+      expect(resized.nodes.where((n) => n.type == 'router').length, 3);
+      expect(resized.nodes.where((n) => n.type == 'switch').length, 2);
+    });
+  });
+
+  group('misparse ledger corrections', () {
+    test('a changed slot yields a readable ledger entry', () async {
+      const original = '3 routers, 2 switches, 20 PCs';
+      final base = NetworkIntent.parseSimple('office', original);
+      final fact = ClarificationService.resolveAnswer(
+        ClarificationService.scaleQuestion,
+        'make them 40 devices',
+      )!;
+      final candidate = ClarificationService.reconcilePlanWithFact(
+        plan: base,
+        questionId: DesignBrief.scale,
+        fact: fact,
+        previousBrief: original,
+      )!;
+      final corrections = ClarificationService.misparseCorrections(
+        priorBrief: original,
+        basePlan: base,
+        candidatePlan: candidate,
+        appliedQuestionIds: const ['scale'],
+      );
+      expect(corrections, hasLength(1));
+      expect(corrections.single.slot, 'count:pc');
+      expect(corrections.single.original, original);
+      expect(corrections.single.understood, contains('20 PCs'));
+      expect(corrections.single.corrected, contains('35 PCs'));
+
+      final mem = await fresh();
+      for (final correction in corrections) {
+        await mem.recordMisparse(
+          original: correction.original,
+          understood: correction.understood,
+          corrected: correction.corrected,
+          slot: correction.slot,
+          source: correction.source,
+        );
+      }
+      final entries = await mem.misparseLedger();
+      expect(entries, hasLength(1));
+      expect(entries.single.slot, 'count:pc');
+      expect(entries.single.original, original);
+      expect(entries.single.corrected, contains('35 PCs'));
+    });
+
+    test('an unchanged slot records nothing', () {
+      const original = '3 routers, 2 switches, 20 PCs';
+      final base = NetworkIntent.parseSimple('office', original);
+      final corrections = ClarificationService.misparseCorrections(
+        priorBrief: original,
+        basePlan: base,
+        candidatePlan: base,
+        appliedQuestionIds: const ['scale', 'routing', 'segmentation'],
+      );
+      expect(corrections, isEmpty);
+    });
+
+    test(
+      'one message answering several slots records one row per slot',
+      () async {
+        const original = '3 routers, 2 switches, 20 PCs';
+        final base = NetworkIntent.parseSimple('office', original);
+        var candidate = ClarificationService.reconcilePlanWithFact(
+          plan: base,
+          questionId: DesignBrief.scale,
+          fact: ClarificationService.resolveAnswer(
+            ClarificationService.scaleQuestion,
+            'make them 40 devices',
+          )!,
+          previousBrief: original,
+        )!;
+        candidate = ClarificationService.reconcilePlanWithFact(
+          plan: candidate,
+          questionId: DesignBrief.routing,
+          fact: ClarificationService.resolveAnswer(
+            ClarificationService.routingQuestion,
+            'OSPF',
+          )!,
+          previousBrief: original,
+        )!;
+        candidate = ClarificationService.reconcilePlanWithFact(
+          plan: candidate,
+          questionId: DesignBrief.segmentation,
+          fact: ClarificationService.resolveAnswer(
+            ClarificationService.segmentationQuestion,
+            'Split into VLANs',
+          )!,
+          previousBrief: original,
+        )!;
+        final corrections = ClarificationService.misparseCorrections(
+          priorBrief: original,
+          basePlan: base,
+          candidatePlan: candidate,
+          appliedQuestionIds: const ['scale', 'routing', 'segmentation'],
+        );
+        expect(corrections.map((c) => c.slot), [
+          'count:pc',
+          'routing',
+          'vlan:10',
+        ]);
+        // Each row's corrected brief carries ONLY its own slot's change,
+        // so recording them cannot collapse into a single ledger row.
+        final bySlot = {for (final c in corrections) c.slot: c};
+        expect(bySlot['count:pc']!.corrected, contains('35 PCs'));
+        expect(bySlot['count:pc']!.corrected, contains('routing static'));
+        expect(bySlot['routing']!.corrected, contains('routing ospf'));
+        expect(bySlot['routing']!.corrected, contains('20 PCs'));
+        expect(bySlot['vlan:10']!.corrected, contains('vlan 10'));
+        expect(bySlot['vlan:10']!.corrected, contains('20 PCs'));
+
+        final mem = await fresh();
+        for (final correction in corrections) {
+          await mem.recordMisparse(
+            original: correction.original,
+            understood: correction.understood,
+            corrected: correction.corrected,
+            slot: correction.slot,
+            source: correction.source,
+          );
+        }
+        final entries = await mem.misparseLedger();
+        expect(
+          entries.map((e) => e.slot),
+          containsAll(['count:pc', 'routing', 'vlan:10']),
+        );
+        expect(entries, hasLength(3));
+      },
+    );
   });
 
   group('resolveAnswer', () {

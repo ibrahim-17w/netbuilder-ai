@@ -2,6 +2,7 @@ import '../models/design_brief.dart';
 import '../models/environment_profile.dart';
 import '../models/network_intent.dart';
 import 'memory_service.dart';
+import 'misparse_ledger.dart';
 import 'nlu/parser.dart' show bridgeBriefWithMapping;
 
 /// One clarifying question the chat may ask before committing a plan.
@@ -178,24 +179,56 @@ class ClarificationService {
           r'laptops?|phones?|tablets?|clients?|end devices?)\b',
         ).hasMatch(text) ||
         RegExp(r'\bpc\d{1,2}\b').hasMatch(text);
+    // The parsed plan is language-independent evidence the inventory text
+    // check above cannot see (e.g. an Arabic brief naming its PCs): a plan
+    // that already carries end devices has answered the device-count
+    // question, whatever language stated them. Router/switch counts alone
+    // deliberately do NOT settle it - they describe infrastructure, not how
+    // many clients the lab must serve - and a user-load fact never does:
+    // "40 users" still needs a physical inventory (see the user-load
+    // tests). The same end-device set _applyClarificationAnswers reports.
+    const endDeviceTypes = {'pc', 'laptop', 'tablet', 'phone'};
+    final endDeviceCount =
+        plan?.nodes
+            .where((n) => endDeviceTypes.contains(n.type.toLowerCase()))
+            .length ??
+        0;
+    final scaleIsUserLoad =
+        brief.fact(DesignBrief.scale)?.quantityKind == QuantityKind.userLoad;
+    final planAnswersScale = endDeviceCount > 0 && !scaleIsUserLoad;
     consider(
       'scale',
-      !specifiedInventory ||
-          brief.fact(DesignBrief.scale)?.quantityKind == QuantityKind.userLoad,
+      (!specifiedInventory || scaleIsUserLoad) && !planAnswersScale,
       provisional: true,
     );
     // Routing only matters once there is more than one router to keep in
     // step - a single-router lab with a default route has nothing to ask.
     final routerCount =
         plan?.nodes.where((n) => n.type == 'router').length ?? 0;
-    consider('routing', routerCount >= 2);
+    // A named dynamic protocol on the plan can only have come from the
+    // user's words or an earlier answer (the parser's default is 'static',
+    // so "routing != none" would suppress every routing question, defaults
+    // included). An explicitly stated 'static' already arrives as a brief
+    // fact, which [consider] honours above.
+    final planRouting = plan?.routing.toLowerCase() ?? '';
+    final planAnswersRouting = const {
+      'ospf',
+      'eigrp',
+      'bgp',
+      'rip',
+    }.contains(planRouting);
+    consider('routing', routerCount >= 2 && !planAnswersRouting);
     // Segmentation earns a question only when something actually separates:
     // a server to protect, or a venue where separation is the norm.
     final hasServer = plan?.nodes.any((n) => n.type == 'server') ?? false;
     final venue = profile?.venue ?? brief.value(DesignBrief.venue);
+    // VLANs already on the plan were stated by somebody; asking again only
+    // re-asks an answered slot.
+    final planAnswersSegmentation = plan != null && plan.vlans.isNotEmpty;
     consider(
       'segmentation',
-      hasServer || venue == 'office' || venue == 'school',
+      (hasServer || venue == 'office' || venue == 'school') &&
+          !planAnswersSegmentation,
     );
     return out.take(2).toList();
   }
@@ -281,8 +314,18 @@ class ClarificationService {
       }
       if (questionId == DesignBrief.scale) {
         if (fact.quantityKind == QuantityKind.userLoad) return plan;
-        final wanted = int.tryParse(fact.value) ?? 0;
-        if (wanted <= 0 || wanted > 5000) return null;
+        final requested = int.tryParse(fact.value) ?? 0;
+        if (requested <= 0 || requested > 5000) return null;
+        // A total-phrased answer ("make them 40 devices", "40 devices
+        // total") counts the WHOLE plan, infrastructure included: the PC
+        // target is what remains once the standing non-PC devices are
+        // subtracted (clamped at zero - infrastructure is never deleted to
+        // chase a total). A plain number keeps the established semantics
+        // of a PC count.
+        final nonPcCount = plan.nodes.where((node) => node.type != 'pc').length;
+        final wanted = isTotalScaleFact(fact)
+            ? (requested - nonPcCount).clamp(0, 5000)
+            : requested;
         final pcs = plan.nodes.where((node) => node.type == 'pc').length;
         if (wanted == pcs) return plan;
 
@@ -331,7 +374,7 @@ class ClarificationService {
         final parts = <String>[
           for (final entry in beforeNonPc.entries)
             '${entry.value} ${_pluralKind(entry.key, entry.value)}',
-          '$wanted pcs',
+          if (wanted > 0) '$wanted pcs',
         ];
         final rebuilt = NetworkIntent.parseSimple(
           plan.projectName,
@@ -364,6 +407,109 @@ class ClarificationService {
       return null;
     }
     return null;
+  }
+
+  /// The misparse-ledger rows a set of applied clarification answers earns.
+  ///
+  /// One row per slot whose value actually changed versus the pre-answer
+  /// plan: the prior brief text as written, what it was understood to mean
+  /// (the canonical brief of the pre-answer plan), and the new brief (the
+  /// canonical brief of the corrected plan with ONLY that slot changed,
+  /// which parses back to it). Per-slot corrected briefs matter when one
+  /// message answers several questions ("25 and OSPF"): every row then
+  /// carries a different corrected brief, so the ledger's key+corrected
+  /// de-duplication keeps one row per slot instead of collapsing them all
+  /// into the first. Slots use the ledger's existing vocabulary -
+  /// `count:pc` for a scale change, `routing`, `vlan:<first vlan>` for a
+  /// segmentation onto VLANs, and `free` for a segmentation to one flat
+  /// network. An answer that changed nothing (a confirmed count, a
+  /// user-load note) records nothing.
+  static List<
+    ({
+      String original,
+      String understood,
+      String corrected,
+      String slot,
+      String source,
+    })
+  >
+  misparseCorrections({
+    required String priorBrief,
+    required NetworkIntent? basePlan,
+    required NetworkIntent? candidatePlan,
+    required List<String> appliedQuestionIds,
+  }) {
+    if (priorBrief.trim().isEmpty ||
+        basePlan == null ||
+        candidatePlan == null) {
+      return const [];
+    }
+    final understood = MisparseLedger.briefFromPlan(basePlan);
+    final corrected = MisparseLedger.briefFromPlan(candidatePlan);
+    if (understood.isEmpty || corrected.isEmpty || understood == corrected) {
+      return const [];
+    }
+    int pcCount(NetworkIntent plan) =>
+        plan.nodes.where((n) => n.type == 'pc').length;
+    bool sameVlans(List<int> a, List<int> b) =>
+        a.length == b.length &&
+        List.generate(a.length, (i) => a[i] == b[i]).every((e) => e);
+    final out =
+        <
+          ({
+            String original,
+            String understood,
+            String corrected,
+            String slot,
+            String source,
+          })
+        >[];
+    for (final id in appliedQuestionIds.toSet()) {
+      final String? slot = switch (id) {
+        DesignBrief.scale =>
+          pcCount(candidatePlan) != pcCount(basePlan) ? 'count:pc' : null,
+        DesignBrief.routing =>
+          candidatePlan.routing.toLowerCase() != basePlan.routing.toLowerCase()
+              ? 'routing'
+              : null,
+        DesignBrief.segmentation =>
+          sameVlans(candidatePlan.vlans, basePlan.vlans)
+              ? null
+              : candidatePlan.vlans.isNotEmpty
+              ? 'vlan:${candidatePlan.vlans.first}'
+              : 'free',
+        _ => null,
+      };
+      if (slot == null) continue;
+      // This slot's own correction only: the candidate plan with every
+      // OTHER answered dimension put back to its pre-answer value. With a
+      // single applied answer this is just [corrected].
+      final slotPlan = switch (id) {
+        DesignBrief.scale => candidatePlan.copyWith(
+          routing: basePlan.routing,
+          vlans: basePlan.vlans,
+        ),
+        DesignBrief.routing => candidatePlan.copyWith(
+          nodes: basePlan.nodes,
+          vlans: basePlan.vlans,
+        ),
+        DesignBrief.segmentation => candidatePlan.copyWith(
+          nodes: basePlan.nodes,
+          routing: basePlan.routing,
+        ),
+        _ => candidatePlan,
+      };
+      final slotCorrected = MisparseLedger.briefFromPlan(slotPlan);
+      if (slotCorrected.isEmpty || slotCorrected == understood) continue;
+      out.add((
+        original: priorBrief.trim(),
+        understood: understood,
+        corrected: slotCorrected,
+        slot: slot,
+        source: 'clarification',
+      ));
+    }
+    return out;
   }
 
   static BriefFact? _resolveScale(String t) {
@@ -415,14 +561,41 @@ class ClarificationService {
             NetworkIntent.ptSwitches.contains(number))) {
       return null;
     }
+    // Total phrasing: the number counts every device in the design, not
+    // just the PCs. Narrow on purpose - the generic devices noun plus an
+    // explicit total signal ("make them/it ...", "devices total/in total",
+    // "total (of) ..."). A bare "40 devices" answer to the scale question
+    // keeps its established PC-count meaning, and "40 PCs" is explicit
+    // either way.
+    final isDeviceNoun = RegExp(r'^devices?\b').hasMatch(afterNumber);
+    final prefix = clausePrefix.trimRight();
+    final totalPhrasing =
+        isDeviceNoun &&
+        (RegExp(r'\bmake\s+(?:them|it)\s*$').hasMatch(prefix) ||
+            RegExp(r'\btotal(?:\s+of)?\s*$').hasMatch(prefix) ||
+            RegExp(
+              r'^devices?\s+(?:in\s+total|in\s+all|total|altogether|overall)\b',
+            ).hasMatch(afterNumber));
     return BriefFact(
       value: '$n',
-      display: userLoad ? '$n users' : '$n devices',
+      display: userLoad
+          ? '$n users'
+          : totalPhrasing
+          ? '$n devices total'
+          : '$n devices',
       quantityKind: userLoad
           ? QuantityKind.userLoad
           : QuantityKind.deviceInventory,
     );
   }
+
+  /// Whether a scale [fact] was phrased as a whole-design total ("make them
+  /// 40 devices") rather than a PC count. [resolveAnswer] marks the form in
+  /// the display ('40 devices total'); reconciling and confirming a total
+  /// answer read the mark here, so the plain-number path is untouched.
+  static bool isTotalScaleFact(BriefFact fact) =>
+      fact.quantityKind == QuantityKind.deviceInventory &&
+      fact.display.toLowerCase().contains('total');
 
   static BriefFact? _resolveRouting(String t) {
     final replacement = RegExp(
