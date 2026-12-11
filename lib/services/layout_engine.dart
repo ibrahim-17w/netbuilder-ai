@@ -102,6 +102,81 @@ const Map<String, LayoutShape> kLayoutStyleShapes = <String, LayoutShape>{
   'rack': LayoutShape(0.9, 2),
 };
 
+/// One layout family: a main drawing idea and the placement variants under
+/// it. The style ids themselves are unchanged (they are persisted in plan
+/// notes and build payloads); this only groups them for the gallery.
+class LayoutFamily {
+  final String label;
+  final String blurb;
+  final List<String> styles;
+
+  const LayoutFamily(this.label, this.blurb, this.styles);
+}
+
+/// The 20 styles grouped into four families, every style in exactly one.
+/// Variants inside a family are spacing or reading-order choices of the same
+/// idea; the families are the drawings that read differently at a glance.
+const Map<String, LayoutFamily> kLayoutFamilies =
+    <String, LayoutFamily>{
+  'hierarchical': LayoutFamily(
+    'Hierarchical',
+    'The classic tiers - core, switches, endpoints stacked top to bottom',
+    <String>[
+      'tree',
+      'wide',
+      'compact',
+      'rows',
+      'grouped',
+      'layered',
+      'backbone',
+      'campus',
+    ],
+  ),
+  'flat-circular': LayoutFamily(
+    'Flat & circular',
+    'No tiers - devices spread round a centre or an even box',
+    <String>['star', 'radial', 'circle', 'ring', 'grid'],
+  ),
+  'fabric-wan': LayoutFamily(
+    'Fabric & WAN',
+    'A column per kind, data-centre fabrics, hub-and-spoke WANs, a meshed core',
+    <String>['split', 'spine-leaf', 'hub-spoke', 'mesh'],
+  ),
+  'places': LayoutFamily(
+    'Places',
+    'Security zones, sites and racks - where things live',
+    <String>['zones', 'site-blocks', 'rack'],
+  ),
+};
+
+/// The family a style belongs to. An unknown style falls back to the default
+/// drawing's family, matching the shape fallback in [computeLayoutSnapshot].
+String layoutFamilyOf(String style) {
+  for (final entry in kLayoutFamilies.entries) {
+    if (entry.value.styles.contains(style)) return entry.key;
+  }
+  return 'hierarchical';
+}
+
+/// Styles drawn in tier bands that get the tier-row snap in
+/// `computeLayoutSnapshot`. Mirrored in the sidecar's `TIER_SNAP_STYLES`.
+/// The Dart-only styles (`spine-leaf`, `hub-spoke`, `zones`, `mesh`,
+/// `site-blocks`, `rack`) are excluded: the sidecar has no algorithm for
+/// them to mirror, and their builds ride the resolved positions instead.
+const List<String> kTierSnapStyles = <String>[
+  'tree',
+  'wide',
+  'compact',
+  'rows',
+  'grouped',
+  'backbone',
+  'campus',
+];
+
+/// Column-based styles whose columns get the pitch-lattice X snap. Mirrored
+/// in the sidecar's `COLUMN_SNAP_STYLES`.
+const List<String> kColumnSnapStyles = <String>['layered', 'split'];
+
 /// Geometry constants copied from `pkt_builder.py`.
 const double kRowTop = 60;
 const double kBandStep = 190;
@@ -253,6 +328,81 @@ double _pyRound(double value) {
   if (diff > 0.5) return floor + 1;
   // Exactly .5: pick the even neighbour.
   return (floor % 2 == 0) ? floor : floor + 1;
+}
+
+/// Professional tier alignment, applied to the raw spots before whole-pixel
+/// rounding and collision resolution. Mirrored step for step by the sidecar's
+/// `_snap_tiers` in `pkt_builder.layout_positions` (same style sets, same
+/// lower-median definition, same `_pyRound`/`round` tie-breaking), so the
+/// preview and a sidecar-only build place devices identically.
+///
+/// Tier-band styles ([kTierSnapStyles]): a spot moves onto its tier's median
+/// Y (the lower of the two middle values for an even count, so the target is
+/// always a row the drawing already uses) when its X is free on that row.
+/// Wrapped rows share X positions with the row above, so those spots keep
+/// their sub-row instead of piling onto the median row and being shoved
+/// sideways by collision resolution; a short centred last row, whose X
+/// slots are free, does snap up and fills the gap. Parked `grouped` columns
+/// are the same case: every parked device shares one X, so only the device
+/// already on the median row stays put and the column keeps its stack.
+///
+/// Column-based styles ([kColumnSnapStyles]): X snaps to the nearest pitch
+/// multiple anchored at the leftmost X of the spot's tier group. Columns
+/// already share one exact X per tier in these drawings, so this is the
+/// identity there and only steadies a column a future geometry jitters.
+Map<String, List<double>> _snapTierRows(
+  Map<String, List<double>> spots,
+  Map<String, int> tier,
+  String style,
+  double pitch,
+) {
+  if (kTierSnapStyles.contains(style)) {
+    final byTier = <int, List<String>>{};
+    for (final name in spots.keys) {
+      byTier
+          .putIfAbsent(tier[name] ?? kTierHosts, () => <String>[])
+          .add(name);
+    }
+    for (final group in byTier.values) {
+      if (group.length < 2) continue;
+      final ys = <double>[for (final name in group) spots[name]![1]]..sort();
+      final medianY = ys[(ys.length - 1) ~/ 2];
+      final medianYInt = _pyRound(medianY).toInt();
+      final occupiedX = <int>{
+        for (final name in group)
+          if (_pyRound(spots[name]![1]).toInt() == medianYInt)
+            _pyRound(spots[name]![0]).toInt(),
+      };
+      for (final name in group) {
+        final spot = spots[name]!;
+        if (_pyRound(spot[1]).toInt() == medianYInt) continue;
+        final xInt = _pyRound(spot[0]).toInt();
+        if (occupiedX.contains(xInt)) continue;
+        spot[1] = medianY;
+        occupiedX.add(xInt);
+      }
+    }
+  }
+  if (kColumnSnapStyles.contains(style)) {
+    final byTier = <int, List<String>>{};
+    for (final name in spots.keys) {
+      byTier
+          .putIfAbsent(tier[name] ?? kTierHosts, () => <String>[])
+          .add(name);
+    }
+    for (final group in byTier.values) {
+      if (group.length < 2) continue;
+      var origin = double.infinity;
+      for (final name in group) {
+        origin = math.min(origin, spots[name]![0]);
+      }
+      for (final name in group) {
+        final spot = spots[name]!;
+        spot[0] = origin + _pyRound((spot[0] - origin) / pitch) * pitch;
+      }
+    }
+  }
+  return spots;
 }
 
 /// Compute a drawing for [intent], mirroring the sidecar's `layout_positions`.
@@ -546,6 +696,10 @@ LayoutSnapshot computeLayoutSnapshot(
       gap,
       rowStep,
     );
+  }
+
+  if (kTierSnapStyles.contains(style) || kColumnSnapStyles.contains(style)) {
+    spots = _snapTierRows(spots, tier, style, pitch);
   }
 
   final taken = <String>{};

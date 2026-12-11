@@ -130,7 +130,7 @@ def _tier_of(node_type: str) -> int:
 # an app can tell whether the engine answering on the port is the one it ships.
 # Bump it whenever the placement changes in a way a person would SEE - a stale
 # engine holding the port is why a layout fix can look like it never happened.
-LAYOUT_REVISION = 5
+LAYOUT_REVISION = 6
 
 ROW_TOP = 60
 BAND_STEP = 190
@@ -186,6 +186,13 @@ LAYOUT_STYLES = ("tree", "wide", "compact", "rows", "grouped", "layered",
 # nesting anything under an uplink.
 LAYOUT_FLAT_STYLES = ("radial", "ring", "star", "circle", "grid", "split",
                       "backbone", "campus")
+# Tier alignment snap, mirrored by the Dart engine's `kTierSnapStyles` /
+# `kColumnSnapStyles` in `computeLayoutSnapshot`. Only styles both engines
+# implement are listed: the Dart-only drawings have no algorithm here to
+# snap, and their builds ride the resolved positions instead.
+TIER_SNAP_STYLES = ("tree", "wide", "compact", "rows", "grouped",
+                    "backbone", "campus")
+COLUMN_SNAP_STYLES = ("layered", "split")
 # How many devices a band holds before it wraps in the `rows` style.
 ROWS_PER_ROW = 8
 # What each style changes about the geometry.  `spacing` from the plan scales
@@ -902,6 +909,59 @@ def layout_settings(raw=None) -> dict:
     }
 
 
+def _snap_tiers(spots: dict[str, tuple[float, float]], tier: dict[str, int],
+                style: str, pitch: float
+                ) -> dict[str, tuple[float, float]]:
+    """Professional tier alignment, mirrored step for step by the Dart
+    engine's `_snapTierRows` (same style sets, same lower-median definition,
+    Python's banker's `round` matching Dart's `_pyRound`), applied to the
+    raw spots before whole-pixel rounding and collision resolution.
+
+    Tier-band styles: a spot moves onto its tier's median Y when its X is
+    free on that row. Wrapped rows share X with the row above, so those
+    spots keep their sub-row rather than piling onto the median row; a short
+    centred last row, whose X slots are free, snaps up into the gap. Parked
+    `grouped` columns share one X, so the column keeps its stack.
+    Column-based styles: X snaps to the nearest pitch multiple anchored at
+    the tier group's leftmost X (the identity where a column already
+    shares one exact X, as these drawings construct it).
+    """
+    if style in TIER_SNAP_STYLES:
+        by_tier: dict[int, list[str]] = {}
+        for name in spots:
+            by_tier.setdefault(tier[name], []).append(name)
+        for group in by_tier.values():
+            if len(group) < 2:
+                continue
+            ys = sorted(spots[name][1] for name in group)
+            median_y = ys[(len(ys) - 1) // 2]
+            median_int = int(round(median_y))
+            occupied = {int(round(spots[name][0])) for name in group
+                        if int(round(spots[name][1])) == median_int}
+            for name in group:
+                x, y = spots[name]
+                if int(round(y)) == median_int:
+                    continue
+                x_int = int(round(x))
+                if x_int in occupied:
+                    continue
+                spots[name] = (x, median_y)
+                occupied.add(x_int)
+    if style in COLUMN_SNAP_STYLES:
+        by_tier = {}
+        for name in spots:
+            by_tier.setdefault(tier[name], []).append(name)
+        for group in by_tier.values():
+            if len(group) < 2:
+                continue
+            origin = min(spots[name][0] for name in group)
+            for name in group:
+                x, y = spots[name]
+                spots[name] = (
+                    origin + round((x - origin) / pitch) * pitch, y)
+    return spots
+
+
 def layout_positions(nodes: list[dict], links: list[dict] | None = None,
                      *, style: str = "", columns: int = 0,
                      spacing: float = 0.0, side: list[str] | None = None,
@@ -1088,6 +1148,9 @@ def layout_positions(nodes: list[dict], links: list[dict] | None = None,
     elif style == "grouped":
         spots = _grouped_positions(entries, tier, bands, spots, settings,
                                    pitch, gap, row_step)
+
+    if style in TIER_SNAP_STYLES or style in COLUMN_SNAP_STYLES:
+        spots = _snap_tiers(spots, tier, style, pitch)
 
     placed: dict[str, tuple[int, int]] = {}
     resolved = _resolved_positions(positions)

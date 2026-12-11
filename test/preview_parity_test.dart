@@ -188,4 +188,101 @@ void main() {
       }
     });
   });
+
+  group('layout families', () {
+    test('every style is in exactly one family', () {
+      final covered = <String>[];
+      for (final entry in kLayoutFamilies.entries) {
+        expect(entry.value.label, isNotEmpty, reason: entry.key);
+        expect(entry.value.blurb, isNotEmpty, reason: entry.key);
+        expect(entry.value.styles, isNotEmpty, reason: entry.key);
+        for (final style in entry.value.styles) {
+          expect(kLayoutStyles, contains(style), reason: entry.key);
+          expect(
+            layoutFamilyOf(style),
+            entry.key,
+            reason: '$style should resolve to ${entry.key}',
+          );
+        }
+        covered.addAll(entry.value.styles);
+      }
+      expect(covered.toSet(), kLayoutStyles.toSet());
+      expect(
+        covered.length,
+        kLayoutStyles.length,
+        reason: 'a style listed in two families would show twice',
+      );
+    });
+
+    test('an unknown style falls back to the default family', () {
+      expect(layoutFamilyOf('banana'), 'hierarchical');
+    });
+  });
+
+  group('tier snap', () {
+    test('tree-family styles put a short last host row on the tier row', () {
+      // Five hosts under one switch wrap 4 + 1: the centred remainder's X
+      // slot is free on the host tier's median row, so the snap lifts it
+      // there and every host shares one Y. The sidecar mirrors this.
+      final plan = _plan('1 router, 1 switch and 5 PCs');
+      for (final style in ['tree', 'wide', 'compact', 'rows']) {
+        final snap = computeLayoutSnapshot(plan, style: style);
+        final hostYs = {
+          for (final s in snap.spots)
+            if (s.tier == kTierHosts) s.y,
+        };
+        expect(hostYs.length, 1, reason: '$style hosts not on one row: $hostYs');
+      }
+    });
+
+    test('wrapped rows sharing X keep their sub-row, with no pile-up', () {
+      // Nine hosts wrap 4 + 4 + 1. The full rows share X slots, so they
+      // stay on their own rows; the lone remainder joins the median row.
+      final plan = _plan('1 router, 1 switch and 9 PCs');
+      final snap = computeLayoutSnapshot(plan, style: 'tree');
+      final hosts = [
+        for (final s in snap.spots)
+          if (s.tier == kTierHosts) s,
+      ];
+      expect(hosts.map((s) => s.y).toSet().length, 2);
+      expect(
+        {for (final s in snap.spots) '${s.x},${s.y}'}.length,
+        snap.spots.length,
+        reason: 'tier snap piled two devices on one point',
+      );
+    });
+
+    test('backbone and campus keep one row per tier', () {
+      final plan = _plan('2 routers, 2 switches, 2 servers and 6 PCs');
+      for (final style in ['backbone', 'campus']) {
+        final snap = computeLayoutSnapshot(plan, style: style);
+        final byTier = <int, Set<double>>{};
+        for (final s in snap.spots) {
+          byTier.putIfAbsent(s.tier, () => <double>{}).add(s.y);
+        }
+        for (final entry in byTier.entries) {
+          expect(
+            entry.value.length,
+            1,
+            reason: '$style tier ${entry.key} not aligned: ${entry.value}',
+          );
+        }
+      }
+    });
+
+    test('grouped keeps its parked column stacked', () {
+      // Parked devices share one X by design, so the snap must not lift
+      // them onto one row: the column is the drawing.
+      final plan = _plan('1 router, 1 switch, 2 servers and 4 PCs');
+      final side = resolveSideNames(plan, kinds: const ['server']);
+      expect(side.length, 2);
+      final snap = computeLayoutSnapshot(plan, style: 'grouped', side: side);
+      final servers = [
+        for (final s in snap.spots)
+          if (s.tier == kTierServices) s,
+      ];
+      expect(servers.map((s) => s.x).toSet().length, 1);
+      expect(servers.map((s) => s.y).toSet().length, 2);
+    });
+  });
 }

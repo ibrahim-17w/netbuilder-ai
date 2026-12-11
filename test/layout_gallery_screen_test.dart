@@ -32,9 +32,12 @@ void main() {
     await tester.pumpWidget(host(LayoutGalleryScreen(intent: intent)));
     await tester.pumpAndSettle();
 
+    // The gallery opens on the current style's family (tree: Hierarchical),
+    // so the batch reveal runs inside that family first.
+    final hierarchical = kLayoutFamilies['hierarchical']!.styles;
     expect(find.byType(TopologyThumbnail), findsNWidgets(3));
     expect(
-      find.text('3 of ${kLayoutStyles.length} designs shown'),
+      find.text('3 of ${hierarchical.length} designs shown'),
       findsOneWidget,
     );
     expect(find.text('Show more designs'), findsOneWidget);
@@ -44,10 +47,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(TopologyThumbnail), findsNWidgets(6));
     expect(
-      find.text('6 of ${kLayoutStyles.length} designs shown'),
+      find.text('6 of ${hierarchical.length} designs shown'),
       findsOneWidget,
     );
 
+    while (find.text('Show more designs').evaluate().isNotEmpty) {
+      await tester.tap(find.text('Show more designs'));
+      await tester.pumpAndSettle();
+    }
+    for (final style in hierarchical) {
+      expect(
+        find.text(layoutStyleLabel(style)),
+        findsOneWidget,
+        reason: 'style $style has no card',
+      );
+    }
+    for (final style in kLayoutStyles.where(
+      (s) => !hierarchical.contains(s),
+    )) {
+      expect(
+        find.text(layoutStyleLabel(style)),
+        findsNothing,
+        reason: 'style $style leaked into the Hierarchical family',
+      );
+    }
+    expect(find.byType(TopologyThumbnail), findsNWidgets(hierarchical.length));
+    expect(
+      find.text('All ${hierarchical.length} designs shown'),
+      findsOneWidget,
+    );
+
+    // All families together restart the batch reveal over every style.
+    await tester.tap(find.text('All'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TopologyThumbnail), findsNWidgets(3));
+    expect(
+      find.text('3 of ${kLayoutStyles.length} designs shown'),
+      findsOneWidget,
+    );
     while (find.text('Show more designs').evaluate().isNotEmpty) {
       await tester.tap(find.text('Show more designs'));
       await tester.pumpAndSettle();
@@ -65,6 +102,73 @@ void main() {
       find.text('All ${kLayoutStyles.length} designs shown'),
       findsOneWidget,
     );
+  });
+
+  testWidgets("family filter shows only that family's variants", (
+    tester,
+  ) async {
+    bigSurface(tester);
+    await tester.pumpWidget(
+      host(LayoutGalleryScreen(intent: intent, currentStyle: 'star')),
+    );
+    await tester.pumpAndSettle();
+
+    // star's family (Flat & circular) is preselected.
+    final flatChip = find.ancestor(
+      of: find.text('Flat & circular'),
+      matching: find.byType(ChoiceChip),
+    );
+    expect(tester.widget<ChoiceChip>(flatChip).selected, isTrue);
+    final allChip = find.ancestor(
+      of: find.text('All'),
+      matching: find.byType(ChoiceChip),
+    );
+    expect(tester.widget<ChoiceChip>(allChip).selected, isFalse);
+    expect(find.byType(TopologyThumbnail), findsNWidgets(3));
+    expect(find.text(layoutStyleLabel('star')), findsOneWidget);
+    expect(find.text(layoutStyleLabel('tree')), findsNothing);
+
+    await tester.tap(find.text('Hierarchical'));
+    await tester.pumpAndSettle();
+    final hierarchical = kLayoutFamilies['hierarchical']!.styles;
+    expect(
+      tester.widget<ChoiceChip>(flatChip).selected,
+      isFalse,
+      reason: 'the previous family chip should clear',
+    );
+    expect(find.byType(TopologyThumbnail), findsNWidgets(3));
+    expect(
+      find.text('3 of ${hierarchical.length} designs shown'),
+      findsOneWidget,
+    );
+    expect(find.text(layoutStyleLabel('tree')), findsOneWidget);
+    expect(find.text(layoutStyleLabel('star')), findsNothing);
+
+    while (find.text('Show more designs').evaluate().isNotEmpty) {
+      await tester.tap(find.text('Show more designs'));
+      await tester.pumpAndSettle();
+    }
+    expect(
+      find.text('All ${hierarchical.length} designs shown'),
+      findsOneWidget,
+    );
+    for (final style in hierarchical) {
+      expect(
+        find.text(layoutStyleLabel(style)),
+        findsOneWidget,
+        reason: 'style $style has no card in its family',
+      );
+    }
+    for (final entry in kLayoutFamilies.entries) {
+      if (entry.key == 'hierarchical') continue;
+      for (final style in entry.value.styles) {
+        expect(
+          find.text(layoutStyleLabel(style)),
+          findsNothing,
+          reason: 'style $style leaked into the Hierarchical family',
+        );
+      }
+    }
   });
 
   testWidgets('starts with the current design and loads large plans singly', (
@@ -89,8 +193,10 @@ void main() {
           .style,
       'compact',
     );
+    // compact opens on its Hierarchical family, revealed one at a time.
+    final hierarchical = kLayoutFamilies['hierarchical']!.styles;
     expect(
-      find.text('1 of ${kLayoutStyles.length} designs shown'),
+      find.text('1 of ${hierarchical.length} designs shown'),
       findsOneWidget,
     );
 
@@ -98,7 +204,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(TopologyThumbnail), findsNWidgets(2));
     expect(
-      find.text('2 of ${kLayoutStyles.length} designs shown'),
+      find.text('2 of ${hierarchical.length} designs shown'),
       findsOneWidget,
     );
   });
@@ -106,6 +212,7 @@ void main() {
   testWidgets('selecting a layout highlights it and returns it', (
     tester,
   ) async {
+    bigSurface(tester);
     String? result;
     await tester.pumpWidget(
       MaterialApp(
@@ -190,7 +297,9 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byType(TopologyThumbnail), findsNWidgets(3));
     expect(
-      find.text('3 of ${kLayoutStyles.length} designs shown'),
+      find.text(
+        '3 of ${kLayoutFamilies['hierarchical']!.styles.length} designs shown',
+      ),
       findsOneWidget,
     );
   });

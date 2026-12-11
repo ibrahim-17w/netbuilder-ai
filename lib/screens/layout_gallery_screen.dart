@@ -82,7 +82,16 @@ class _LayoutGalleryScreenState extends State<LayoutGalleryScreen> {
   late final int _batchSize;
   late int _visibleStyleCount;
   late String _selected;
+  late String _selectedFamily;
   String? _zoomed;
+
+  /// The styles the family filter lets through, in gallery order (the
+  /// selected style first, then plan order).
+  List<String> get _filteredStyles => _selectedFamily == 'all'
+      ? _orderedStyles
+      : _orderedStyles
+            .where((style) => layoutFamilyOf(style) == _selectedFamily)
+            .toList();
 
   @override
   void initState() {
@@ -90,6 +99,9 @@ class _LayoutGalleryScreenState extends State<LayoutGalleryScreen> {
     _selected = kLayoutStyles.contains(widget.currentStyle)
         ? widget.currentStyle
         : kLayoutStyles.first;
+    // The current style's family is the filter the gallery opens on, so the
+    // variants of the drawing already in use are the first thing on screen.
+    _selectedFamily = layoutFamilyOf(_selected);
     _orderedStyles = <String>[
       _selected,
       ...kLayoutStyles.where((style) => style != _selected),
@@ -100,8 +112,9 @@ class _LayoutGalleryScreenState extends State<LayoutGalleryScreen> {
         : widget.intent.nodes.length > _mediumPlanThreshold
         ? _mediumPlanBatchSize
         : _smallPlanBatchSize;
-    _visibleStyleCount = _orderedStyles.length < _batchSize
-        ? _orderedStyles.length
+    final filteredCount = _filteredStyles.length;
+    _visibleStyleCount = filteredCount < _batchSize
+        ? filteredCount
         : _batchSize;
   }
 
@@ -143,13 +156,25 @@ class _LayoutGalleryScreenState extends State<LayoutGalleryScreen> {
     return snapshot;
   }
 
+  /// Switch the family filter and restart the batch reveal inside the new
+  /// filtered list, exactly as the gallery opens.
+  void _selectFamily(String family) {
+    if (family == _selectedFamily) return;
+    setState(() {
+      _selectedFamily = family;
+      final filteredCount = _filteredStyles.length;
+      _visibleStyleCount = filteredCount < _batchSize
+          ? filteredCount
+          : _batchSize;
+    });
+  }
+
   void _showMoreStyles() {
+    final styles = _filteredStyles;
     final nextCount = _visibleStyleCount + _batchSize;
-    final targetCount = nextCount < _orderedStyles.length
-        ? nextCount
-        : _orderedStyles.length;
+    final targetCount = nextCount < styles.length ? nextCount : styles.length;
     if (targetCount <= _visibleStyleCount) return;
-    final newStyles = _orderedStyles.sublist(_visibleStyleCount, targetCount);
+    final newStyles = styles.sublist(_visibleStyleCount, targetCount);
     // Compute the new batch after the current frame instead of inside the
     // build that reveals it: the tap feedback paints first, and the grid
     // then finds cached snapshots instead of computing layouts mid-build.
@@ -191,6 +216,10 @@ class _LayoutGalleryScreenState extends State<LayoutGalleryScreen> {
     if (zoomed != null) {
       return _zoomedView(context, theme, intent, zoomed);
     }
+    final filteredStyles = _filteredStyles;
+    final visibleCount = _visibleStyleCount < filteredStyles.length
+        ? _visibleStyleCount
+        : filteredStyles.length;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Choose a layout'),
@@ -218,6 +247,31 @@ class _LayoutGalleryScreenState extends State<LayoutGalleryScreen> {
               ],
             ),
           ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              AppTheme.gutter(context),
+              AppTheme.s8,
+              AppTheme.gutter(context),
+              AppTheme.s8,
+            ),
+            child: Wrap(
+              spacing: AppTheme.s6,
+              runSpacing: AppTheme.s6,
+              children: [
+                ChoiceChip(
+                  label: const Text('All'),
+                  selected: _selectedFamily == 'all',
+                  onSelected: (_) => _selectFamily('all'),
+                ),
+                for (final entry in kLayoutFamilies.entries)
+                  ChoiceChip(
+                    label: Text(entry.value.label),
+                    selected: _selectedFamily == entry.key,
+                    onSelected: (_) => _selectFamily(entry.key),
+                  ),
+              ],
+            ),
+          ),
           Expanded(
             child: GridView.builder(
               padding: EdgeInsets.all(AppTheme.gutter(context)),
@@ -227,9 +281,9 @@ class _LayoutGalleryScreenState extends State<LayoutGalleryScreen> {
                 crossAxisSpacing: AppTheme.s12,
                 childAspectRatio: 1.25,
               ),
-              itemCount: _visibleStyleCount,
+              itemCount: visibleCount,
               itemBuilder: (context, index) {
-                final style = _orderedStyles[index];
+                final style = filteredStyles[index];
                 return _LayoutCard(
                   style: style,
                   snapshot: _layoutFor(style),
@@ -242,7 +296,7 @@ class _LayoutGalleryScreenState extends State<LayoutGalleryScreen> {
               },
             ),
           ),
-          if (_visibleStyleCount < _orderedStyles.length)
+          if (visibleCount < filteredStyles.length)
             Padding(
               padding: EdgeInsets.fromLTRB(
                 AppTheme.gutter(context),
@@ -257,7 +311,7 @@ class _LayoutGalleryScreenState extends State<LayoutGalleryScreen> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
-                    '$_visibleStyleCount of ${_orderedStyles.length} designs shown',
+                    '$visibleCount of ${filteredStyles.length} designs shown',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -281,7 +335,7 @@ class _LayoutGalleryScreenState extends State<LayoutGalleryScreen> {
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  'All ${_orderedStyles.length} designs shown',
+                  'All ${filteredStyles.length} designs shown',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),

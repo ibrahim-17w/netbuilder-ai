@@ -1044,8 +1044,10 @@ class TestBuild:
             assert abs(spots[switch][0] - router[0]) <= pkt_builder.DEVICE_PITCH
         # servers keep a band of their own, above the hosts
         assert spots["SRV1"][1] < spots["PC1"][1]
-        # hosts cluster under their own switch: never more than GRID_COLUMNS to
-        # a row inside one block, and never more than two columns off its axis
+        # hosts cluster under their own switch: never more than GRID_COLUMNS
+        # to a row inside one block, plus the one centred remainder the tier
+        # snap lifts onto the host tier's median row (its X slot there is
+        # free), and never more than two columns off its axis
         parent = {link["b"]: link["a"] for link in links
                   if link["b"].startswith(("PC", "SRV"))}
         per_row: dict[tuple, int] = {}
@@ -1055,9 +1057,42 @@ class TestBuild:
             assert abs(x - spots[switch][0]) \
                 <= (pkt_builder.GRID_COLUMNS / 2) * pkt_builder.DEVICE_PITCH
             per_row[(switch, y)] = per_row.get((switch, y), 0) + 1
-        assert max(per_row.values()) <= pkt_builder.GRID_COLUMNS
+        assert max(per_row.values()) <= pkt_builder.GRID_COLUMNS + 1
+        # the tier snap itself: PC9, alone on its switch's third wrapped
+        # row, shares the median host row with the row above it
+        assert spots["PC9"][1] == spots["PC5"][1] != spots["PC1"][1]
         # and the whole lab fits a couple of screens instead of one long line
         assert max(x for x, _ in spots.values()) < 3 * pkt_builder.CANVAS_WIDTH
+
+    def test_tier_snap_aligns_hosts_on_the_tier_median_row(self):
+        """Tier alignment: a short centred last row of hosts snaps up onto
+        the host tier's median Y (its X slots there are free), while full
+        wrapped rows sharing those X slots keep their own sub-row instead
+        of piling onto the median and being shoved sideways. Mirrors the
+        Dart engine's `_snapTierRows` step for step."""
+        def lab(pc_count):
+            nodes = [{"name": "R1", "type": "router"},
+                     {"name": "SW1", "type": "switch"}]
+            nodes += [{"name": f"PC{i}", "type": "pc"}
+                      for i in range(1, pc_count + 1)]
+            links = [{"a": "R1", "b": "SW1"}]
+            links += [{"a": "SW1", "b": f"PC{i}"}
+                      for i in range(1, pc_count + 1)]
+            return nodes, links
+
+        nodes, links = lab(5)
+        spots = pkt_builder.layout_positions(nodes, links)
+        assert len({spots[f"PC{i}"][1] for i in range(1, 6)}) == 1, spots
+        assert len(set(spots.values())) == len(spots)
+
+        nodes, links = lab(9)
+        spots = pkt_builder.layout_positions(nodes, links)
+        ys = sorted({spots[f"PC{i}"][1] for i in range(1, 10)})
+        # two wrapped rows survive; the lone third-row host joins the median
+        # row instead of sitting a row below it
+        assert len(ys) == 2, spots
+        assert spots["PC9"][1] == ys[1]
+        assert len(set(spots.values())) == len(spots)
 
     def test_layout_without_links_still_places_every_device(self):
         """A plan whose links never made it (an isolated lab, or a hand-made
