@@ -981,6 +981,19 @@ class _LanAddressedCheck extends LabCheck {
         'لا يحتوي الملف على أي راوتر.',
       );
     }
+    // A transit interface (the router-to-router cable) and a loopback are
+    // not LAN addresses: the rubric asks for a LAN interface besides the
+    // transit link, so a router addressed only on its transit (demo-lab's
+    // R2, whose sole address is its serial link to R1) must not earn this
+    // objective on the strength of that transit address alone.
+    final transitPorts = <String>{};
+    for (final link in evidence.links) {
+      final a = evidence.device(link.a);
+      final b = evidence.device(link.b);
+      if (a == null || b == null || !a.isRouter || !b.isRouter) continue;
+      transitPorts.add('${a.name}\n${canonicalInterface(link.aIf)}');
+      transitPorts.add('${b.name}\n${canonicalInterface(link.bIf)}');
+    }
     final linesEn = <String>[];
     final linesAr = <String>[];
     var unknown = false;
@@ -992,10 +1005,24 @@ class _LanAddressedCheck extends LabCheck {
         linesAr.add('${router.name}: الإعداد المحفوظ غير مقروء');
         continue;
       }
-      final addresses = router.addresses;
+      final addresses = [
+        for (final iface in router.parsed.interfaces.values)
+          if (iface.ipCidr case final cidr?)
+            if (!iface.name.toLowerCase().startsWith('loopback'))
+              if (!transitPorts.contains(
+                '${router.name}\n${canonicalInterface(iface.name)}',
+              ))
+                '${iface.name} $cidr',
+      ];
       if (addresses.isEmpty) {
-        linesEn.add('${router.name}: no interface has an IPv4 address');
-        linesAr.add('${router.name}: لا توجد واجهة تحمل عنوان IPv4');
+        linesEn.add(
+          '${router.name}: no LAN interface has an IPv4 address '
+          '(a transit or loopback address alone does not count)',
+        );
+        linesAr.add(
+          '${router.name}: لا توجد واجهة LAN تحمل عنوان IPv4 '
+          '(عنوان العبور أو الـ loopback وحده لا يُحسب)',
+        );
         continue;
       }
       addressed++;

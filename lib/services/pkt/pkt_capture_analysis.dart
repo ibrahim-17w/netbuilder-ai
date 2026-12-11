@@ -96,12 +96,29 @@ class PktCaptureAnalysis {
             : 'that file is ${_size(length)}, over the ${_size(maxBytes)} limit',
       );
     }
-    return OnDevicePktBuilder.auditReportInBackground(
+    final report = await OnDevicePktBuilder.auditReportInBackground(
       Uint8List.fromList(await file.readAsBytes()),
       path: path,
       project: project,
       includeConfigs: includeConfigs,
     );
+    _normalizeLinkCables(report);
+    return report;
+  }
+
+  /// A serial (or fibre) LINK carries no inner `<TYPE>` cable kind - only the
+  /// outer medium - so the builder leaves `cable` empty. The sidecar reports
+  /// the medium as the cable in that case; mirror it so the same file reads
+  /// the same on both paths (demo-lab.pkt's R1-R2 serial link).
+  static void _normalizeLinkCables(Map<String, dynamic> report) {
+    final links = report['links'];
+    if (links is! List) return;
+    for (final row in links) {
+      if (row is! Map) continue;
+      final cable = '${row['cable'] ?? ''}'.trim();
+      final medium = '${row['medium'] ?? ''}'.trim();
+      if (cable.isEmpty && medium.isNotEmpty) row['cable'] = medium;
+    }
   }
 
   static Map<String, dynamic> _notPkt(String kind, String message) => {

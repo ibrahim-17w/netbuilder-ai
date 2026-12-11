@@ -86,12 +86,42 @@ void main() {
     });
 
     test('an implicit all-VLAN trunk is equivalent and also earns 100', () {
+      // The rubric says so in terms: _trunkExpectedEn accepts "an implicit
+      // all-VLAN trunk", and the build's flexible list names it. The repair
+      // lab's flexible list accepts removing the allow-list as the fix.
       final grade = gradeFile(
         'test/fixtures/labs/trunk-implicit-all.pkt',
         build,
       );
       expect(grade.allPassed, isTrue, reason: _failures(grade));
       expect(grade.earned, 100);
+      expect(
+        grade.results.map((row) => row.objective.id),
+        ['vlan-10', 'vlan-20', 'staff-access', 'guest-access', 'trunk'],
+      );
+      final trunk = grade.results.firstWhere(
+        (row) => row.objective.id == 'trunk',
+      );
+      expect(trunk.observed, contains('carries all VLANs'));
+      expect(trunk.observed, isNot(contains('allowed 10')));
+      final repaired = gradeFile(
+        'test/fixtures/labs/trunk-implicit-all.pkt',
+        repair,
+      );
+      expect(repaired.allPassed, isTrue, reason: _failures(repaired));
+      expect(repaired.earned, 100);
+    });
+
+    test('the broken starter earns only the non-trunk points here', () {
+      final grade = gradeFile('assets/labs/starter-trunk-repair.pkt', build);
+      final failed = grade.results
+          .where((row) => row.status == LabObjectiveStatus.failed)
+          .map((row) => row.objective.id)
+          .toSet();
+      expect(failed, {'trunk'});
+      expect(grade.earned, 50);
+      expect(grade.assessed, 100);
+      expect(grade.pending, 0);
     });
 
     test('swapping the access VLANs fails only the access objectives', () {
@@ -248,6 +278,19 @@ void main() {
       final grade = gradeFile('test/fixtures/labs/dhcp-correct.pkt', dhcp);
       expect(grade.allPassed, isTrue, reason: _failures(grade));
       expect(grade.earned, 100);
+      expect(grade.results.map((row) => row.objective.id), [
+        'router-gateway',
+        'dhcp-pool',
+        'hosts-dhcp',
+        'hosts-path',
+      ]);
+      expect(
+        grade.results.every(
+          (row) => row.status == LabObjectiveStatus.passed,
+        ),
+        isTrue,
+        reason: _failures(grade),
+      );
       final pool = grade.results.firstWhere(
         (row) => row.objective.id == 'dhcp-pool',
       );
@@ -256,14 +299,33 @@ void main() {
     });
 
     test('a wrong gateway and a static PC fail their own objectives', () {
+      // Ground truth (sidecar decode of dhcp-incomplete.pkt): the pool's
+      // default-router is 192.168.60.1 instead of 192.168.50.1, and PC2 is
+      // static (192.168.50.77, DHCP off) while PC1 is automatic. The router
+      // gateway and both cable paths are correct, so exactly dhcp-pool and
+      // hosts-dhcp fail: 25 (gateway) + 20 (paths) = 45 earned.
       final grade = gradeFile('test/fixtures/labs/dhcp-incomplete.pkt', dhcp);
       final failed = grade.results
           .where((row) => row.status == LabObjectiveStatus.failed)
           .map((row) => row.objective.id)
           .toSet();
-      expect(failed, containsAll(['dhcp-pool', 'hosts-dhcp']));
-      expect(grade.earned, lessThan(100));
+      expect(failed, {'dhcp-pool', 'hosts-dhcp'});
+      final passed = grade.results
+          .where((row) => row.status == LabObjectiveStatus.passed)
+          .map((row) => row.objective.id)
+          .toSet();
+      expect(passed, {'router-gateway', 'hosts-path'});
+      expect(grade.earned, 45);
       expect(grade.assessed, 100);
+      expect(grade.pending, 0);
+      final pool = grade.results.firstWhere(
+        (row) => row.objective.id == 'dhcp-pool',
+      );
+      expect(pool.observed, contains('gateway 192.168.60.1'));
+      final hosts = grade.results.firstWhere(
+        (row) => row.objective.id == 'hosts-dhcp',
+      );
+      expect(hosts.observed, contains('PC2: a static address'));
     });
   });
 
@@ -283,6 +345,39 @@ void main() {
     test('the corrected file passes', () {
       final grade = gradeFile('test/fixtures/labs/ospf-correct.pkt', ospf);
       expect(grade.allPassed, isTrue, reason: _failures(grade));
+      expect(grade.results.map((row) => row.objective.id), [
+        'ospf-process',
+        'ospf-area-0',
+        'transit',
+        'lan-address',
+      ]);
+    });
+
+    test('demo-lab earns only the transit point against this rubric', () {
+      // Ground truth (sidecar decode of demo-lab.pkt): R2 has no OSPF
+      // process and no LAN interface - its only address is the serial
+      // transit to R1. So ospf-process, ospf-area-0 and lan-address fail,
+      // and only the shared /30 transit earns its 20 points. (A transit
+      // address alone must not pass lan-address: the rubric asks for a LAN
+      // interface besides the transit link.)
+      final grade = gradeFile('sidecar/demo-lab.pkt', ospf);
+      final failed = grade.results
+          .where((row) => row.status == LabObjectiveStatus.failed)
+          .map((row) => row.objective.id)
+          .toSet();
+      expect(failed, {'ospf-process', 'ospf-area-0', 'lan-address'});
+      final passed = grade.results
+          .where((row) => row.status == LabObjectiveStatus.passed)
+          .map((row) => row.objective.id)
+          .toSet();
+      expect(passed, {'transit'});
+      expect(grade.earned, 20);
+      expect(grade.assessed, 100);
+      expect(grade.pending, 0);
+      final process = grade.results.firstWhere(
+        (row) => row.objective.id == 'ospf-process',
+      );
+      expect(process.observed, contains('R2: no `router ospf` process'));
     });
   });
 

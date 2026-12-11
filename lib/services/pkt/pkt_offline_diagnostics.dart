@@ -61,6 +61,45 @@ class PktOfflineDiagnostics {
       );
     }
 
+    // Packet Tracer stores a device's VLAN database as attribute entries in
+    // its `<VLANS>` block: `<VLAN name="STAFF" number="10" rspan="0"/>`. The
+    // builder's vlan scan only recognises the synthetic
+    // `<VLAN><ID>10</ID></VLAN>` shape and `vlan 10` config lines, so a save
+    // whose database carries a VLAN its running-config does not spell out
+    // was read as having no such VLAN - and a rubric that accepts a database
+    // entry as creation evidence failed it. Fold the database entries into
+    // each device row here, where the raw blocks are already in hand. The
+    // reserved defaults every template carries (1 and 1002-1005) stay out,
+    // matching what the scan reported before.
+    const reservedVlans = {1, 1002, 1003, 1004, 1005};
+    for (final dev in devices) {
+      final name = '${dev['name'] ?? ''}'.trim();
+      if (name.isEmpty) continue;
+      final container = RegExp(
+        r'<VLANS(?:\s[^>]*)?>(.*?)</VLANS>',
+        dotAll: true,
+      ).firstMatch(blocksByDevice[name] ?? '');
+      if (container == null) continue;
+      final ids = <int>{
+        ...((dev['vlans'] as List?)?.whereType<num>().map((n) => n.toInt()) ??
+            const <int>[]),
+      };
+      var changed = false;
+      for (final match in RegExp(
+        r'<VLAN\b[^>]*\bnumber="(\d+)"',
+      ).allMatches(container.group(1)!)) {
+        final id = int.tryParse(match.group(1)!);
+        if (id != null &&
+            id >= 1 &&
+            id <= 4094 &&
+            !reservedVlans.contains(id) &&
+            ids.add(id)) {
+          changed = true;
+        }
+      }
+      if (changed) dev['vlans'] = ids.toList()..sort();
+    }
+
     // 1. Per-device service panel checks (DHCP / DNS enabled with empty data)
     for (final dev in devices) {
       final name = '${dev['name'] ?? ''}'.trim();
