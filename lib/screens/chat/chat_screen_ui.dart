@@ -16,14 +16,10 @@ extension _ChatScreenUi on _ChatScreenState {
             constraints.maxWidth >= _ChatScreenState.sidebarBreakpoint;
         final roomForInspector =
             constraints.maxWidth >= _ChatScreenState.inspectorBreakpoint;
-        if (roomForSidebar && !_sidebarAutoOpened) {
-          _sidebarAutoOpened = true;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && !_sidebarTouched) {
-              _setState(() => _sidebarOpen = true);
-            }
-          });
-        }
+        // The conversation list no longer auto-opens: on a wide window it
+        // used to steal a third of the transcript before the user asked.
+        // It starts closed (collapsed rail on wide windows) and opens from
+        // the Chats button or the rail.
         final chat = _chatColumn(roomForSidebar, constraints.maxHeight);
         final sidebar = ConversationSidebar(
           conversations: _conversations,
@@ -39,10 +35,7 @@ extension _ChatScreenUi on _ChatScreenState {
             _conversationQuery = query;
             _refreshConversations();
           },
-          onCollapse: () {
-            _sidebarTouched = true;
-            _setState(() => _sidebarOpen = false);
-          },
+          onCollapse: () => _setState(() => _sidebarOpen = false),
         );
 
         final body = Row(
@@ -50,10 +43,7 @@ extension _ChatScreenUi on _ChatScreenState {
             if (roomForSidebar && _sidebarOpen) sidebar,
             if (roomForSidebar && !_sidebarOpen)
               CollapsedConversationRail(
-                onExpand: () {
-                  _sidebarTouched = true;
-                  _setState(() => _sidebarOpen = true);
-                },
+                onExpand: () => _setState(() => _sidebarOpen = true),
                 onNewChat: _startNewChat,
               ),
             Expanded(child: chat),
@@ -514,10 +504,7 @@ extension _ChatScreenUi on _ChatScreenState {
                   icon: const Icon(Icons.view_sidebar_outlined, size: 18),
                   label: 'Chats',
                   showLabel: showLabels,
-                  onPressed: () {
-                    _sidebarTouched = true;
-                    _setState(() => _sidebarOpen = true);
-                  },
+                  onPressed: () => _setState(() => _sidebarOpen = true),
                 )
               else
                 Icon(
@@ -2456,7 +2443,7 @@ extension _ChatScreenUi on _ChatScreenState {
   );
 
   /// The network this conversation is standing on, in one quiet line above
-  /// the box: "Following: 2 routers · 4 switches · 10 PCs".
+  /// the box: "Following: 2 routers Â· 4 switches Â· 10 PCs".
   String _standingLabLine() {
     final plan = _lastIntent;
     if (plan == null || plan.nodes.isEmpty) return '';
@@ -2499,7 +2486,7 @@ extension _ChatScreenUi on _ChatScreenState {
           HumanLanguage.count(entry.value, entry.key),
     ];
     if (parts.isEmpty) return '';
-    return 'Current lab: ${parts.join(' · ')}';
+    return 'Current lab: ${parts.join(' Â· ')}';
   }
 
   Widget _composer({required bool compact, required double height}) {

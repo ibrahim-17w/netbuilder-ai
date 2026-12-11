@@ -41,16 +41,10 @@ class AppSidebar extends StatelessWidget {
     this.onOpenWorkspace,
   });
 
-  /// Which screens sit under each heading. Settings has one home in the app bar.
-  static const groups = <(String, List<AppDestination>)>[
-    ('Assistant', [AppDestination.chat]),
-    (
-      'Plan and verify',
-      [AppDestination.labs, AppDestination.analyze, AppDestination.execution],
-    ),
-    ('Files', [AppDestination.files, AppDestination.importPkts]),
-    ('Record', [AppDestination.history, AppDestination.memory]),
-  ];
+  // Five places, flat: talk, work on a network, find saved work, practise,
+  // and what the app learned. Live audit and the file screens are doors
+  // inside Network/Library (and in the action search), not rival
+  // destinations competing with them. Settings has one home in the app bar.
 
   @override
   Widget build(BuildContext context) {
@@ -86,34 +80,18 @@ class AppSidebar extends StatelessWidget {
                   AppTheme.s8,
                 ),
                 children: [
-                  for (final (label, destinations) in groups) ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(
-                        AppTheme.s8,
-                        AppTheme.s8,
-                        AppTheme.s8,
-                        AppTheme.s2,
-                      ),
-                      child: Text(
-                        label.toUpperCase(),
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: scheme.onSurfaceVariant.withValues(alpha: 0.8),
-                          letterSpacing: 1.0,
-                        ),
-                      ),
+                  const SizedBox(height: AppTheme.s8),
+                  for (final destination in AppDestination.primary)
+                    _SidebarTile(
+                      destination: destination,
+                      selected: destination == current.navDestination,
+                      // The workspace needs a build to open, and says so
+                      // instead of pretending to be available.
+                      enabled:
+                          destination != AppDestination.execution ||
+                          onOpenWorkspace != null,
+                      onTap: () => onSelect(destination),
                     ),
-                    for (final destination in destinations)
-                      _SidebarTile(
-                        destination: destination,
-                        selected: destination == current,
-                        // The workspace needs a build to open, and says so
-                        // instead of pretending to be available.
-                        enabled:
-                            destination != AppDestination.execution ||
-                            onOpenWorkspace != null,
-                        onTap: () => onSelect(destination),
-                      ),
-                  ],
                 ],
               ),
             ),
@@ -190,7 +168,7 @@ class _HubButton extends StatelessWidget {
               const SizedBox(width: AppTheme.s8),
               Expanded(
                 child: Text(
-                  'All features',
+                  'Search actions',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: scheme.onSurfaceVariant,
                   ),
@@ -525,7 +503,7 @@ class AppRail extends StatelessWidget {
                   const SizedBox(height: AppTheme.s8),
                   _RailAction(
                     icon: Icons.search,
-                    label: 'All features',
+                    label: 'Search actions',
                     onTap: onHub,
                   ),
                 ],
@@ -540,19 +518,14 @@ class AppRail extends StatelessWidget {
                 ),
                 child: Column(
                   children: [
-                    for (final destination in AppDestination.alwaysAvailable)
+                    for (final destination in AppDestination.primary.where(
+                      (d) => d != AppDestination.execution || hasPlan,
+                    ))
                       _RailAction(
                         icon: destination.icon,
                         label: destination.title,
-                        selected: destination == current,
+                        selected: destination == current.navDestination,
                         onTap: () => onSelect(destination),
-                      ),
-                    if (hasPlan)
-                      _RailAction(
-                        icon: AppDestination.execution.icon,
-                        label: AppDestination.execution.title,
-                        selected: current == AppDestination.execution,
-                        onTap: () => onSelect(AppDestination.execution),
                       ),
                   ],
                 ),
@@ -564,10 +537,15 @@ class AppRail extends StatelessWidget {
                 horizontal: AppTheme.s6,
                 vertical: AppTheme.s8,
               ),
-              child: _RailAction(
-                icon: Icons.calculate_outlined,
-                label: 'Network toolkit',
-                onTap: onToolkit,
+              child: Column(
+                children: [
+                  _RailAction(
+                    icon: Icons.calculate_outlined,
+                    label: 'Network toolkit',
+                    onTap: onToolkit,
+                  ),
+                  if (!SettingsService.isMobile) const _EngineDot(),
+                ],
               ),
             ),
           ],

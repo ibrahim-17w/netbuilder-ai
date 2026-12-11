@@ -49,12 +49,14 @@ void main() {
   ) async {
     await _desktop(tester);
 
-    // Each of these was a screen with no way in before the rail existed.
+    // The five primary places. Live audit and the file screens are doors
+    // inside Network/Library now (and in the action search), not rival
+    // destinations in the rail.
     for (final label in const [
       'Chat',
-      'Analyze and fix',
-      'Packet Tracer files',
+      'Plan workspace',
       'Saved networks',
+      'Practice labs',
       'Memory and learning',
     ]) {
       expect(
@@ -75,7 +77,7 @@ void main() {
     );
     // The brand lives once, on the rail.
     expect(find.text('NetBuilder'), findsOneWidget);
-    expect(find.text('All features'), findsOneWidget);
+    expect(find.text('Search actions'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -101,7 +103,7 @@ void main() {
   testWidgets('the hub opens from the app bar', (tester) async {
     await _desktop(tester);
 
-    await tester.tap(find.byTooltip('All features (Ctrl+K)'));
+    await tester.tap(find.byTooltip('Search actions (Ctrl+K)'));
     await tester.pumpAndSettle();
 
     expect(find.byType(ActionHubPanel), findsOneWidget);

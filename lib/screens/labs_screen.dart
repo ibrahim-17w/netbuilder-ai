@@ -43,9 +43,16 @@ class LabsScreen extends StatefulWidget {
   State<LabsScreen> createState() => _LabsScreenState();
 }
 
+/// Which part of Practice the user is in. The landing lists the four kinds
+/// of lab as cards; each kind then gets the screen the work deserves instead
+/// of one scroll holding five products. Nothing is removed - every section
+/// that used to be stacked here is one tap from the landing.
+enum _LabsView { home, breakFix, guidedTrouble, challenges, guidedPlans }
+
 class _LabsScreenState extends State<LabsScreen> {
   bool _busy = false;
   bool _arabic = false;
+  _LabsView _view = _LabsView.home;
   final Map<String, Map<String, dynamic>> _progress = {};
   List<GradedLab> _customLabs = const [];
   final Map<String, List<LabAttempt>> _attempts = {};
@@ -350,6 +357,7 @@ class _LabsScreenState extends State<LabsScreen> {
       children: [
         AppBanner(
           tone: AppTone.info,
+          dense: true,
           title: _t(
             'Graded from the file you submit',
             'التقييم من الملف الذي تسلّمه',
@@ -398,114 +406,198 @@ class _LabsScreenState extends State<LabsScreen> {
           ],
         ),
         const SizedBox(height: AppTheme.s16),
-        AppPanel(
-          icon: Icons.healing_outlined,
-          title: _t('Interactive break-fix labs', 'مختبرات الأعطال التفاعلية'),
-          subtitle: _t(
-            'Trace the broken packet hop-by-hop, inspect simulated CLI outputs, and repair live faults offline. $_breakFixPassed / ${BreakFixScenarios.all.length} passed',
-            'تتبع مسار الحزمة خطوة بخطوة، افحص مخرجات CLI، وأصلح الأعطال التفاعلية دون إنترنت. $_breakFixPassed / ${BreakFixScenarios.all.length} ناجح',
-          ),
-          children: [
-            if (widget.activePlan != null &&
-                widget.activePlan!.nodes.length >= 2)
-              Padding(
-                padding: const EdgeInsets.only(bottom: AppTheme.s8),
-                child: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: FilledButton.icon(
-                    onPressed: _practiceFault,
-                    icon: const Icon(Icons.bolt_outlined, size: 18),
-                    label: Text(
-                      _t(
-                        'Practice fault on active plan',
-                        'تدرب على عطل في خطتك النشطة',
+        if (_view == _LabsView.home) _labsLanding(challenges),
+        if (_view != _LabsView.home) _labsBack(),
+        if (_view == _LabsView.breakFix) ...[
+          AppPanel(
+            icon: Icons.healing_outlined,
+            title: _t(
+              'Interactive break-fix labs',
+              'مختبرات الأعطال التفاعلية',
+            ),
+            subtitle: _t(
+              'Trace the broken packet hop-by-hop, inspect simulated CLI outputs, and repair live faults offline. $_breakFixPassed / ${BreakFixScenarios.all.length} passed',
+              'تتبع مسار الحزمة خطوة بخطوة، افحص مخرجات CLI، وأصلح الأعطال التفاعلية دون إنترنت. $_breakFixPassed / ${BreakFixScenarios.all.length} ناجح',
+            ),
+            children: [
+              if (widget.activePlan != null &&
+                  widget.activePlan!.nodes.length >= 2)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: AppTheme.s8),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: FilledButton.icon(
+                      onPressed: _practiceFault,
+                      icon: const Icon(Icons.bolt_outlined, size: 18),
+                      label: Text(
+                        _t(
+                          'Practice fault on active plan',
+                          'تدرب على عطل في خطتك النشطة',
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            for (final scenario in BreakFixScenarios.all)
-              ListTile(
-                title: Text(_t(scenario.title, scenario.titleAr)),
-                subtitle: Text(_t(scenario.symptom, scenario.symptomAr)),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (((_progress['breakfix:${scenario.id}']?['passed']
-                                as num?) ??
-                            0) >
-                        0)
-                      const AppTag(label: 'Passed', tone: AppTone.success),
-                    const Icon(Icons.chevron_right),
-                  ],
+              for (final scenario in BreakFixScenarios.all)
+                ListTile(
+                  title: Text(_t(scenario.title, scenario.titleAr)),
+                  subtitle: Text(_t(scenario.symptom, scenario.symptomAr)),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (((_progress['breakfix:${scenario.id}']?['passed']
+                                  as num?) ??
+                              0) >
+                          0)
+                        const AppTag(label: 'Passed', tone: AppTone.success),
+                      const Icon(Icons.chevron_right),
+                    ],
+                  ),
+                  onTap: () => _openBreakFix(scenario),
                 ),
-                onTap: () => _openBreakFix(scenario),
-              ),
-          ],
-        ),
-        const SizedBox(height: AppTheme.s16),
-        AppPanel(
-          title: _t('Guided troubleshooting', 'استكشاف الأعطال الموجّه'),
-          subtitle: _t(
-            'Diagnose a fault, submit your repair, and verify the result in Packet Tracer.',
-            'شخّص عطلاً، وسلّم الإصلاح، ثم تحقّق من النتيجة داخل Packet Tracer.',
+            ],
           ),
-          children: [
-            for (final guide in LabTroubleshootingGuide.all)
-              ListTile(
-                title: Text(_t(guide.title, guide.titleAr)),
-                subtitle: Text(_t(guide.symptom, guide.symptomAr)),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => LabFileWorkspace(
-                      lab: guide.lab,
-                      guide: guide,
-                      arabic: _arabic,
+        ],
+        if (_view == _LabsView.guidedTrouble) ...[
+          AppPanel(
+            title: _t('Guided troubleshooting', 'استكشاف الأعطال الموجّه'),
+            subtitle: _t(
+              'Diagnose a fault, submit your repair, and verify the result in Packet Tracer.',
+              'شخّص عطلاً، وسلّم الإصلاح، ثم تحقّق من النتيجة داخل Packet Tracer.',
+            ),
+            children: [
+              for (final guide in LabTroubleshootingGuide.all)
+                ListTile(
+                  title: Text(_t(guide.title, guide.titleAr)),
+                  subtitle: Text(_t(guide.symptom, guide.symptomAr)),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => LabFileWorkspace(
+                        lab: guide.lab,
+                        guide: guide,
+                        arabic: _arabic,
+                      ),
                     ),
                   ),
                 ),
-              ),
-          ],
-        ),
-        const SizedBox(height: AppTheme.s16),
-        Text(
-          _t('Graded challenges', 'تمارين مُقيَّمة'),
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
-        const SizedBox(height: AppTheme.s6),
-        for (final lab in challenges)
-          Padding(
-            padding: const EdgeInsets.only(bottom: AppTheme.s10),
-            child: _challengeCard(lab),
+            ],
           ),
-        const SizedBox(height: AppTheme.s16),
-        Text(
-          _t('Guided plan labs', 'مختبرات الخطة الموجّهة'),
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
-        const SizedBox(height: AppTheme.s6),
-        AppBanner(
-          tone: AppTone.neutral,
-          dense: true,
-          message: _t(
-            'These older labs grade a saved PLAN and the configuration '
-                'NetBuilder would generate. Use a challenge above when the '
-                'evidence must be a submitted .pkt.',
-            'هذه المختبرات الأقدم تقيّم خطة محفوظة والإعداد الذي يولّده '
-                'NetBuilder. استخدم تمريناً أعلاه عندما يجب أن يكون الدليل ملف '
-                '.pkt مُسلَّماً.',
+        ],
+        if (_view == _LabsView.challenges) ...[
+          Text(
+            _t('Graded challenges', 'تمارين مُقيَّمة'),
+            style: Theme.of(context).textTheme.titleMedium,
           ),
-        ),
-        const SizedBox(height: AppTheme.s10),
-        for (final lab in _practiceLabs)
-          Padding(
-            padding: const EdgeInsets.only(bottom: AppTheme.s10),
-            child: _guidedCard(lab),
+          const SizedBox(height: AppTheme.s6),
+          for (final lab in challenges)
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppTheme.s10),
+              child: _challengeCard(lab),
+            ),
+        ],
+        if (_view == _LabsView.guidedPlans) ...[
+          Text(
+            _t('Guided plan labs', 'مختبرات الخطة الموجّهة'),
+            style: Theme.of(context).textTheme.titleMedium,
           ),
+          const SizedBox(height: AppTheme.s6),
+          AppBanner(
+            tone: AppTone.neutral,
+            dense: true,
+            message: _t(
+              'These older labs grade a saved PLAN and the configuration '
+                  'NetBuilder would generate. Use a challenge above when the '
+                  'evidence must be a submitted .pkt.',
+              'هذه المختبرات الأقدم تقيّم خطة محفوظة والإعداد الذي يولّده '
+                  'NetBuilder. استخدم تمريناً أعلاه عندما يجب أن يكون الدليل ملف '
+                  '.pkt مُسلَّماً.',
+            ),
+          ),
+          const SizedBox(height: AppTheme.s10),
+          for (final lab in _practiceLabs)
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppTheme.s10),
+              child: _guidedCard(lab),
+            ),
+        ],
       ],
     );
   }
+
+  /// The Practice landing: the four kinds of lab as four rows a person can
+  /// choose between, instead of one scroll holding all of them. The exam /
+  /// study / workspace / custom actions stay above in their own Wrap, and
+  /// every section below is still reached - one tap deeper, with room to
+  /// breathe.
+  Widget _labsLanding(List<GradedLab> challenges) {
+    Widget row(IconData icon, String title, String subtitle, _LabsView view) =>
+        AppRowTile(
+          icon: icon,
+          title: title,
+          subtitle: subtitle,
+          dense: true,
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => setState(() => _view = view),
+        );
+    return AppPanel(
+      icon: Icons.school_outlined,
+      title: _t('Choose a lab', 'اختر مختبراً'),
+      subtitle: _t(
+        'Four kinds of practice, each with its own screen.',
+        'أربعة أنواع من التدريب، لكل منها شاشته الخاصة.',
+      ),
+      children: [
+        row(
+          Icons.healing_outlined,
+          _t('Interactive break-fix labs', 'مختبرات الأعطال التفاعلية'),
+          _t(
+            'Trace the broken packet hop-by-hop and repair it offline. '
+                '$_breakFixPassed / ${BreakFixScenarios.all.length} passed',
+            'تتبع مسار الحزمة خطوة بخطوة وأصلح العطل دون إنترنت. '
+                '$_breakFixPassed / ${BreakFixScenarios.all.length} ناجح',
+          ),
+          _LabsView.breakFix,
+        ),
+        row(
+          Icons.troubleshoot_outlined,
+          _t('Guided troubleshooting', 'استكشاف الأعطال الموجّه'),
+          _t(
+            'Diagnose a fault, submit your repair, and verify it in Packet Tracer.',
+            'شخّص عطلاً، وسلّم الإصلاح، ثم تحقّق من النتيجة داخل Packet Tracer.',
+          ),
+          _LabsView.guidedTrouble,
+        ),
+        row(
+          Icons.fact_check_outlined,
+          _t('Graded challenges', 'تمارين مُقيَّمة'),
+          _t(
+            '${challenges.length} challenges, graded from the .pkt file you submit.',
+            '${challenges.length} تمريناً، يُقيَّم من ملف .pkt الذي تسلّمه.',
+          ),
+          _LabsView.challenges,
+        ),
+        row(
+          Icons.school_outlined,
+          _t('Guided plan labs', 'مختبرات الخطة الموجّهة'),
+          _t(
+            '${_practiceLabs.length} labs, graded from a saved plan in chat.',
+            '${_practiceLabs.length} مختبراً، يُقيَّم من خطة محفوظة في المحادثة.',
+          ),
+          _LabsView.guidedPlans,
+        ),
+      ],
+    );
+  }
+
+  Widget _labsBack() => Align(
+    alignment: AlignmentDirectional.centerStart,
+    child: TextButton.icon(
+      onPressed: () => setState(() => _view = _LabsView.home),
+      icon: const Icon(Icons.arrow_back),
+      label: Text(_t('All labs', 'كل المختبرات')),
+    ),
+  );
 
   Widget _challengeCard(GradedLab lab) {
     final attempts = _attempts[lab.id] ?? const <LabAttempt>[];

@@ -524,6 +524,18 @@ void _wide(WidgetTester tester) {
   addTearDown(tester.view.resetDevicePixelRatio);
 }
 
+/// The conversation list no longer auto-opens on a wide window; open it
+/// from the collapsed rail the way a person does.
+Future<void> _openSidebar(WidgetTester tester) async {
+  await tester.tap(
+    find.descendant(
+      of: find.byType(CollapsedConversationRail),
+      matching: find.byTooltip('Show the conversation list'),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
 void main() {
   testWidgets(
     'a gallery selection replaces old positions and survives reopening',
@@ -665,6 +677,7 @@ void main() {
       await tester.pumpWidget(_chat(_seeded()));
       await tester.pumpAndSettle();
 
+      await _openSidebar(tester);
       expect(find.byType(ConversationSidebar), findsOneWidget);
       // The list's own New chat and the header's are both present; what
       // matters is that a chat can be started from the list.
@@ -710,6 +723,7 @@ void main() {
       await tester.pumpWidget(_chat(_seeded()));
       await tester.pumpAndSettle();
 
+      await _openSidebar(tester);
       await tester.tap(find.text('Search'));
       await tester.pumpAndSettle();
       // The composer is also a TextField, so aim at the sidebar's own field.
@@ -731,6 +745,7 @@ void main() {
       await tester.pumpWidget(_chat(_seeded()));
       await tester.pumpAndSettle();
 
+      await _openSidebar(tester);
       await tester.tap(find.text('Trunk Problem'));
       await tester.pumpAndSettle();
       expect(
@@ -749,6 +764,7 @@ void main() {
       await tester.pumpWidget(_chat(_seeded()));
       await tester.pumpAndSettle();
 
+      await _openSidebar(tester);
       await tester.tap(find.byTooltip('Hide the conversation list'));
       await tester.pumpAndSettle();
       expect(find.byType(ConversationSidebar), findsNothing);
@@ -3112,6 +3128,7 @@ void main() {
       await tester.pumpWidget(_chat(store));
       await tester.pumpAndSettle();
 
+      await _openSidebar(tester);
       await tester.tap(find.text('Trunk Problem'));
       await tester.pumpAndSettle();
 
@@ -3938,6 +3955,7 @@ void main() {
       final store = _seeded();
       await tester.pumpWidget(_chat(store));
       await tester.pumpAndSettle();
+      await _openSidebar(tester);
       await tester.tap(find.text('Trunk Problem'));
       await tester.pumpAndSettle();
 
@@ -3977,6 +3995,7 @@ void main() {
       final store = _seeded();
       await tester.pumpWidget(_chat(store));
       await tester.pumpAndSettle();
+      await _openSidebar(tester);
       await tester.tap(find.text('Trunk Problem'));
       await tester.pumpAndSettle();
 
@@ -4037,6 +4056,7 @@ void main() {
       final store = _seeded();
       await tester.pumpWidget(_chat(store));
       await tester.pumpAndSettle();
+      await _openSidebar(tester);
       await tester.tap(find.text('Trunk Problem'));
       await tester.pumpAndSettle();
 

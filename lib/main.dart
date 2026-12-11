@@ -706,6 +706,8 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
       case AppDestination.history:
         return HomeScreen(
           onOpen: _openSavedBuild,
+          onOpenFiles: () => _go(AppDestination.files),
+          onInspectPkt: () => _go(AppDestination.importPkts),
           onNewBuild: () => _openChat(
             project: _activeProject,
             prefill: 'Describe the network you want to design and build.',
@@ -770,6 +772,8 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
             monitorSidecar: widget.monitorDetailSidecar,
             onIntentChanged: _onOpenIntentChanged,
             onReviewFailure: _reviewVerificationFailure,
+            onOpenChat: () => _openChat(project: _activeProject),
+            onOpenAnalyze: () => _go(AppDestination.analyze),
           );
         }
         return AppEmptyState(
@@ -791,6 +795,16 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
               onPressed: () => _go(AppDestination.history),
               icon: const Icon(Icons.history),
               label: const Text('Saved networks'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => _go(AppDestination.analyze),
+              icon: const Icon(Icons.troubleshoot),
+              label: const Text('Analyze and fix'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => _go(AppDestination.importPkts),
+              icon: const Icon(Icons.manage_search),
+              label: const Text('Open & inspect .pkt'),
             ),
           ],
         );
@@ -873,17 +887,15 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
                                   padding: EdgeInsets.only(right: AppTheme.s8),
                                   child: _AiPill(),
                                 ),
-                              if (!compact && !SettingsService.isMobile)
-                                const Padding(
-                                  padding: EdgeInsets.only(right: AppTheme.s8),
-                                  child: _EnginePill(),
-                                ),
+                              // Engine state lives in the sidebar/rail dot
+                              // (and the hub's engine actions), not as a
+                              // second pill competing with Assistant here.
                               Padding(
                                 padding: const EdgeInsets.only(
                                   right: AppTheme.s4,
                                 ),
                                 child: IconButton(
-                                  tooltip: 'All features (Ctrl+K)',
+                                  tooltip: 'Search actions (Ctrl+K)',
                                   icon: const Icon(Icons.grid_view_rounded),
                                   onPressed: _showHub,
                                 ),
@@ -994,21 +1006,17 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
     );
   }
 
-  /// The four places a phone needs in one tap. Everything else stays in the
-  /// hub, one tap away in the app bar. A destination reached from the hub is
-  /// appended, so the bar shows where the person actually is instead of
-  /// pretending they are still on Chat.
+  /// The five primary places, fixed. The bar used to append the current
+  /// destination as a fifth item, so its meaning rearranged itself under
+  /// the user's thumb. Secondary doors (live audit, file screens) belong
+  /// to Network/Library and highlight their primary place here.
   Widget _phoneNav() {
-    final items = <AppDestination>[
-      AppDestination.chat,
-      AppDestination.execution,
-      AppDestination.history,
-      AppDestination.analyze,
-    ];
-    if (!items.contains(_destination)) items.add(_destination);
+    final items = AppDestination.primary;
+    final nav = _destination.navDestination;
+    final selected = items.contains(nav) ? items.indexOf(nav) : 0;
     return NavigationBar(
       key: const ValueKey('phone-navigation'),
-      selectedIndex: items.indexOf(_destination),
+      selectedIndex: selected,
       onDestinationSelected: (index) => _go(items[index]),
       destinations: [
         for (final destination in items)
@@ -1032,29 +1040,13 @@ class _DestinationHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        // On a narrow window only the name fits; the promise is in the hub
-        // and in the screen's own header.
-        final showDescription = constraints.maxWidth >= 460;
-        return Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(destination.title),
-            if (showDescription)
-              Text(
-                destination.description,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-          ],
-        );
-      },
+    // Title only. The one-line promise used to repeat here what most
+    // screens say again in their own header - two rows of chrome saying
+    // the same thing on every screen.
+    return Text(
+      destination.title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
     );
   }
 }
@@ -1107,36 +1099,6 @@ class _AiPill extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       child: AppStatusPill(label: 'Assistant', detail: detail, tone: tone),
-    );
-  }
-}
-
-/// The engine's live state, in the top bar: one dot and one word, so "is
-/// Packet Tracer automation available?" is answered without opening
-/// anything. It reports only - starting and stopping the engine stays where
-/// the run is controlled, so this pill is not a second Start button.
-class _EnginePill extends StatelessWidget {
-  const _EnginePill();
-
-  @override
-  Widget build(BuildContext context) {
-    final engine = EngineStatus.instance;
-    return AnimatedBuilder(
-      animation: engine,
-      builder: (context, _) {
-        final phase = engine.phase;
-        return AppStatusPill(
-          label: 'Engine',
-          detail: switch (phase) {
-            EngineState.up => 'up',
-            EngineState.down => 'down',
-            EngineState.checking || EngineState.starting => 'checking',
-            EngineState.unknown => 'idle',
-          },
-          ok: phase == EngineState.up,
-          warn: phase == EngineState.down,
-        );
-      },
     );
   }
 }

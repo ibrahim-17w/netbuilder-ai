@@ -208,7 +208,7 @@ class _NetworkToolkitScreenState extends State<NetworkToolkitScreen> {
               // rail of bare labels made the blurb (and so the tool) invisible
               // until it had already been opened.
               Container(
-                width: 296,
+                width: 260,
                 decoration: BoxDecoration(
                   color: AppPalette.panel(theme.colorScheme),
                   border: Border(
@@ -238,13 +238,40 @@ class _NetworkToolkitScreenState extends State<NetworkToolkitScreen> {
                     for (final section in ToolkitSection.values)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 2),
-                        child: AppRowTile(
-                          icon: section.icon,
-                          title: section.title,
-                          subtitle: section.blurb,
-                          dense: true,
-                          selected: section == _section,
-                          onTap: () => setState(() => _section = section),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (section == ToolkitSection.subnet ||
+                                section == ToolkitSection.addressing ||
+                                section == ToolkitSection.exporters)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  AppTheme.s8,
+                                  AppTheme.s10,
+                                  AppTheme.s8,
+                                  AppTheme.s4,
+                                ),
+                                child: Text(
+                                  section == ToolkitSection.subnet
+                                      ? 'CALCULATE'
+                                      : section == ToolkitSection.addressing
+                                      ? 'CHECK'
+                                      : 'EXPORT',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                    letterSpacing: 1.1,
+                                  ),
+                                ),
+                              ),
+                            AppRowTile(
+                              icon: section.icon,
+                              title: section.title,
+                              subtitle: section.blurb,
+                              dense: true,
+                              selected: section == _section,
+                              onTap: () => setState(() => _section = section),
+                            ),
+                          ],
                         ),
                       ),
                   ],

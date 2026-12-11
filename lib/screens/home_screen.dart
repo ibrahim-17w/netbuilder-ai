@@ -34,7 +34,18 @@ class HomeScreen extends StatefulWidget {
   final void Function(BuildRecord) onOpen;
   final VoidCallback? onNewBuild;
 
-  const HomeScreen({super.key, required this.onOpen, this.onNewBuild});
+  /// Doors to the .pkt file screens, which live in the library now rather
+  /// than as rival destinations. Null in tests that mount the list alone.
+  final VoidCallback? onOpenFiles;
+  final VoidCallback? onInspectPkt;
+
+  const HomeScreen({
+    super.key,
+    required this.onOpen,
+    this.onNewBuild,
+    this.onOpenFiles,
+    this.onInspectPkt,
+  });
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -134,16 +145,87 @@ class _HomeScreenState extends State<HomeScreen> {
     widget.onOpen(record);
   }
 
-  Widget _importPackageButton() => OutlinedButton.icon(
-    onPressed: _importPackage,
-    icon: const Icon(Icons.file_open_outlined),
-    label: const Text('Import project'),
-  );
-
-  Widget _blueprintButton() => OutlinedButton.icon(
-    onPressed: _blueprints,
-    icon: const Icon(Icons.copy_all_outlined),
-    label: const Text('Your blueprints'),
+  /// Everything that is not filtering or comparing lives behind one
+  /// overflow menu, so the toolbar stays: search, status, refresh - and
+  /// nothing else competing with the list. Blueprints, package import and
+  /// sorting are all still here, one tap away.
+  Widget _moreMenu() => PopupMenuButton<String>(
+    tooltip: 'More actions',
+    icon: const Icon(Icons.more_vert),
+    onSelected: (value) {
+      switch (value) {
+        case 'files':
+          widget.onOpenFiles?.call();
+        case 'inspect':
+          widget.onInspectPkt?.call();
+        case 'blueprints':
+          _blueprints();
+        case 'import':
+          _importPackage();
+        case 'refresh':
+          _refresh();
+        default:
+          if (value.startsWith('sort:')) {
+            setState(
+              () => _sort = _HistorySort.values.byName(
+                value.substring('sort:'.length),
+              ),
+            );
+          }
+      }
+    },
+    itemBuilder: (context) => [
+      if (widget.onOpenFiles != null)
+        const PopupMenuItem(
+          value: 'files',
+          child: ListTile(
+            dense: true,
+            leading: Icon(Icons.folder_open_outlined),
+            title: Text('Packet Tracer files'),
+          ),
+        ),
+      if (widget.onInspectPkt != null)
+        const PopupMenuItem(
+          value: 'inspect',
+          child: ListTile(
+            dense: true,
+            leading: Icon(Icons.manage_search),
+            title: Text('Open & inspect .pkt'),
+          ),
+        ),
+      const PopupMenuItem(
+        value: 'blueprints',
+        child: ListTile(
+          dense: true,
+          leading: Icon(Icons.copy_all_outlined),
+          title: Text('Your blueprints'),
+        ),
+      ),
+      const PopupMenuItem(
+        value: 'import',
+        child: ListTile(
+          dense: true,
+          leading: Icon(Icons.file_open_outlined),
+          title: Text('Import project'),
+        ),
+      ),
+      const PopupMenuItem(
+        value: 'refresh',
+        child: ListTile(
+          dense: true,
+          leading: Icon(Icons.refresh),
+          title: Text('Refresh'),
+        ),
+      ),
+      const PopupMenuDivider(),
+      const PopupMenuItem(enabled: false, child: Text('Sort by')),
+      for (final option in _HistorySort.values)
+        CheckedPopupMenuItem<String>(
+          value: 'sort:${option.name}',
+          checked: _sort == option,
+          child: Text(option.label),
+        ),
+    ],
   );
 
   List<BuildRecord> get _visible {
@@ -228,9 +310,6 @@ class _HomeScreenState extends State<HomeScreen> {
       return AppPage(
         maxWidth: 1000,
         children: [
-          PktBuildHistoryPanel(onOpenPlan: widget.onOpen),
-          _blueprintButton(),
-          _importPackageButton(),
           AppEmptyState(
             icon: Icons.hub_outlined,
             title: 'No saved plans yet',
@@ -244,12 +323,26 @@ class _HomeScreenState extends State<HomeScreen> {
                   label: const Text('Plan in chat'),
                 ),
               OutlinedButton.icon(
+                onPressed: _blueprints,
+                icon: const Icon(Icons.copy_all_outlined),
+                label: const Text('Your blueprints'),
+              ),
+              OutlinedButton.icon(
+                onPressed: _importPackage,
+                icon: const Icon(Icons.file_open_outlined),
+                label: const Text('Import project'),
+              ),
+              OutlinedButton.icon(
                 onPressed: _refresh,
                 icon: const Icon(Icons.refresh),
                 label: const Text('Refresh'),
               ),
             ],
           ),
+          // Generated-file history sits below the empty state, not above it:
+          // a first-run user came here for saved plans, not job history.
+          // The panel hides itself when there is no job history.
+          PktBuildHistoryPanel(onOpenPlan: widget.onOpen),
         ],
       );
     }
@@ -266,8 +359,6 @@ class _HomeScreenState extends State<HomeScreen> {
             onChanged: (value) => setState(() => _query = value),
           ),
           filters: [
-            _blueprintButton(),
-            _importPackageButton(),
             _StatusFilter(
               value: _statusFilter,
               statuses: _statuses,
@@ -279,21 +370,12 @@ class _HomeScreenState extends State<HomeScreen> {
                 icon: const Icon(Icons.compare_arrows, size: 17),
                 label: const Text('Compare versions'),
               ),
-            PopupMenuButton<_HistorySort>(
-              tooltip: 'Sort',
-              initialValue: _sort,
-              onSelected: (value) => setState(() => _sort = value),
-              itemBuilder: (context) => [
-                for (final option in _HistorySort.values)
-                  PopupMenuItem(value: option, child: Text(option.label)),
-              ],
-              child: _MenuChip(icon: Icons.swap_vert, label: _sort.label),
-            ),
             IconButton(
               tooltip: 'Refresh',
               onPressed: _refresh,
               icon: const Icon(Icons.refresh),
             ),
+            _moreMenu(),
           ],
           count:
               '${visible.length} of ${HumanLanguage.count(_items.length, 'network')}',

@@ -44,6 +44,20 @@ import '../widgets/whats_new.dart';
 /// they had been added, with the key field first and the explanation last.
 /// Nothing was wrong with the controls; the order was. Every control is still
 /// here - it is just findable now.
+/// Which settings group is open. Settings used to be seven groups stacked
+/// in one scroll; it is now a short list of the questions a person is
+/// asking, each opening its own short page. Every panel is still here.
+enum _SettingsSection {
+  home,
+  model,
+  assistant,
+  targets,
+  drawing,
+  automation,
+  appearance,
+  about,
+}
+
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
   @override
@@ -81,6 +95,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// saved one.
   AppTone _statusTone = AppTone.info;
   bool _busy = false;
+  _SettingsSection _section = _SettingsSection.home;
 
   /// True while what is on screen differs from what is stored. Cleared by a
   /// successful save: the warning is a claim about the stored value, and a
@@ -416,7 +431,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ? (await s.getApiKey() ?? '')
         : _key.text.trim();
     if (!mounted) return;
-    await showGeminiModelPicker(context, apiKey: key, currentModel: s.model);
+    final chosen = await showGeminiModelPicker(
+      context,
+      apiKey: key,
+      currentModel: s.model,
+    );
+    // Browse used to discard the choice the picker returned, unlike the
+    // detect-and-choose icon beside the model dropdown. Both apply it now.
+    if (chosen == null || chosen.trim().isEmpty || !mounted) return;
+    await s.setModel(chosen.trim());
+    _say('Model set to ${chosen.trim()}.', tone: AppTone.success);
   }
 
   Future<void> _showChangelog() async {
@@ -493,6 +517,82 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  /// The settings landing: the questions, in order, one row each. Tapping a
+  /// row opens that group's page; nothing was removed, the seven groups are
+  /// just no longer one long scroll.
+  Widget _sectionList() {
+    Widget row(
+      IconData icon,
+      String title,
+      String subtitle,
+      _SettingsSection section,
+    ) => AppRowTile(
+      icon: icon,
+      title: title,
+      subtitle: subtitle,
+      dense: true,
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => setState(() => _section = section),
+    );
+    return AppPanel(
+      icon: Icons.tune,
+      title: 'Configure',
+      children: [
+        row(
+          Icons.smart_toy_outlined,
+          'AI provider and API key',
+          'Model, keys, context budget and the local model',
+          _SettingsSection.model,
+        ),
+        row(
+          Icons.format_align_left_outlined,
+          'Assistant style',
+          'Answer length and tone',
+          _SettingsSection.assistant,
+        ),
+        row(
+          Icons.place_outlined,
+          'Where builds go',
+          'Default target, engine address, output folder and GNS3',
+          _SettingsSection.targets,
+        ),
+        row(
+          Icons.dashboard_customize_outlined,
+          'Drawing style',
+          'The default layout for new networks',
+          _SettingsSection.drawing,
+        ),
+        row(
+          Icons.shield_outlined,
+          'Privacy and automation',
+          'Privacy mode, learning, crash reports and the semantic encoder',
+          _SettingsSection.automation,
+        ),
+        row(
+          Icons.palette_outlined,
+          'Appearance',
+          'System, light or dark theme',
+          _SettingsSection.appearance,
+        ),
+        row(
+          Icons.info_outline,
+          'About and requirements',
+          'Version, setup checklist and where your data lives',
+          _SettingsSection.about,
+        ),
+      ],
+    );
+  }
+
+  Widget _settingsBack() => Align(
+    alignment: AlignmentDirectional.centerStart,
+    child: TextButton.icon(
+      onPressed: () => setState(() => _section = _SettingsSection.home),
+      icon: const Icon(Icons.arrow_back),
+      label: const Text('All settings'),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final s = context.watch<SettingsService>();
@@ -513,13 +613,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
             icon: _statusTone == AppTone.info ? Icons.sync : null,
             message: _status,
           ),
-        _modelPanel(s),
-        _assistantStylePanel(),
-        _targetsPanel(s),
-        _drawingStylePanel(),
-        _automationPanel(s),
-        _appearancePanel(s),
-        _aboutPanel(s),
+        if (_section == _SettingsSection.home) _sectionList(),
+        if (_section != _SettingsSection.home) _settingsBack(),
+        if (_section == _SettingsSection.model) _modelPanel(s),
+        if (_section == _SettingsSection.assistant) _assistantStylePanel(),
+        if (_section == _SettingsSection.targets) _targetsPanel(s),
+        if (_section == _SettingsSection.drawing) _drawingStylePanel(),
+        if (_section == _SettingsSection.automation) _automationPanel(s),
+        if (_section == _SettingsSection.appearance) _appearancePanel(s),
+        if (_section == _SettingsSection.about) _aboutPanel(s),
       ],
     );
   }
@@ -539,8 +641,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       children: [
         AppPanel(
           icon: Icons.format_align_left_outlined,
-          title: 'Answer length',
+          title: 'Answer length and tone',
           children: [
+            Text(
+              'Answer length',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            const SizedBox(height: AppTheme.s8),
             SegmentedButton<String>(
               showSelectedIcon: false,
               segments: const [
@@ -568,12 +675,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onSelectionChanged: (values) =>
                   _setVoicePref(AssistantVoice.lengthKey, values.first),
             ),
-          ],
-        ),
-        AppPanel(
-          icon: Icons.record_voice_over_outlined,
-          title: 'Tone',
-          children: [
+            const SizedBox(height: AppTheme.s16),
+            Text('Tone', style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: AppTheme.s8),
             SegmentedButton<String>(
               showSelectedIcon: false,
               segments: const [

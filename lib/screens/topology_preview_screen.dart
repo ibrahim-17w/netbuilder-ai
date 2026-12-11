@@ -1473,20 +1473,41 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       : const Icon(Icons.save_outlined),
                   label: Text(_saving ? 'Saving' : 'Save'),
                 ),
-              IconButton(
-                tooltip: 'Simulate packet path',
-                onPressed: () => setState(() => _simOpen = !_simOpen),
-                icon: const Icon(Icons.route_outlined),
+              PopupMenuButton<String>(
+                tooltip: 'More actions',
+                onSelected: (value) {
+                  if (value == 'simulate') {
+                    setState(() => _simOpen = !_simOpen);
+                  } else if (value == 'export') {
+                    showEngineeringDocsDialog(
+                      context,
+                      EngineeringDocExportService.fromPlan(_intent),
+                    );
+                  }
+                },
+                itemBuilder: (context) => [
+                  PopupMenuItem(
+                    value: 'simulate',
+                    child: ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.route_outlined),
+                      title: Text(
+                        _simOpen
+                            ? 'Hide packet simulation'
+                            : 'Simulate packet path',
+                      ),
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'export',
+                    child: ListTile(
+                      dense: true,
+                      leading: Icon(Icons.description_outlined),
+                      title: Text('Export engineering docs'),
+                    ),
+                  ),
+                ],
               ),
-              IconButton(
-                tooltip: 'Export engineering docs',
-                onPressed: () => showEngineeringDocsDialog(
-                  context,
-                  EngineeringDocExportService.fromPlan(_intent),
-                ),
-                icon: const Icon(Icons.description_outlined),
-              ),
-              const SizedBox(width: AppTheme.s8),
             ],
           ),
           body: Column(
@@ -1497,28 +1518,13 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   runSpacing: AppTheme.s4,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    AppTag(
-                      label: '${_intent.nodes.length} devices',
-                      tone: AppTone.accent,
-                      icon: Icons.devices_other_outlined,
+                    Text(
+                      '${_intent.nodes.length} devices · '
+                      '${_intent.links.length} cables'
+                      '${_intent.routing.trim().isEmpty ? '' : ' · ${_intent.routing.toUpperCase()}'}'
+                      '${_intent.vlans.isEmpty ? '' : ' · ${_intent.vlans.length} VLANs'}',
+                      style: Theme.of(context).textTheme.labelLarge,
                     ),
-                    AppTag(
-                      label: '${_intent.links.length} cables',
-                      tone: AppTone.info,
-                      icon: Icons.cable_outlined,
-                    ),
-                    if (_intent.routing.trim().isNotEmpty)
-                      AppTag(
-                        label: _intent.routing.toUpperCase(),
-                        tone: AppTone.info,
-                        icon: Icons.alt_route_outlined,
-                      ),
-                    if (_intent.vlans.isNotEmpty)
-                      AppTag(
-                        label: '${_intent.vlans.length} VLANs',
-                        tone: AppTone.accent,
-                        icon: Icons.lan_outlined,
-                      ),
                     ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 280),
                       child: Text(
@@ -1683,6 +1689,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                                   value: 'devices',
                                   child: Text('Device list'),
                                 ),
+                                const PopupMenuDivider(),
                                 const PopupMenuItem(
                                   value: 'select',
                                   child: Text('Select a device group'),

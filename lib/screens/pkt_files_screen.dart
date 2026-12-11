@@ -146,7 +146,7 @@ class _PktFilesScreenState extends State<PktFilesScreen> {
     final path = _path.text.trim();
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => PktViewerScreen(filePath: path, intent: null),
+        builder: (_) => PktViewerScreen(filePath: path, intent: widget.intent),
       ),
     );
   }
@@ -676,12 +676,12 @@ class _PktFilesScreenState extends State<PktFilesScreen> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                FilledButton.icon(
+                OutlinedButton.icon(
                   onPressed: _busy ? null : _read,
                   icon: const Icon(Icons.description, size: 18),
                   label: const Text('Inspect .pkt'),
                 ),
-                FilledButton.icon(
+                OutlinedButton.icon(
                   onPressed: _busy ? null : _open,
                   icon: const Icon(Icons.folder_open, size: 18),
                   label: const Text('Open + backup'),
@@ -690,10 +690,6 @@ class _PktFilesScreenState extends State<PktFilesScreen> {
                   onPressed: _busy ? null : _openAndAnalyze,
                   icon: const Icon(Icons.analytics_outlined, size: 18),
                   label: const Text('Open + analyze'),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: Theme.of(context).colorScheme.tertiary,
-                    foregroundColor: Theme.of(context).colorScheme.onTertiary,
-                  ),
                 ),
                 OutlinedButton.icon(
                   onPressed: _busy ? null : _verify,
@@ -726,7 +722,7 @@ class _PktFilesScreenState extends State<PktFilesScreen> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                FilledButton.icon(
+                OutlinedButton.icon(
                   onPressed: _busy ? null : _saveAs,
                   icon: const Icon(Icons.save_as, size: 18),
                   label: const Text('Save current topology as new .pkt'),
@@ -770,25 +766,16 @@ class _PktFilesScreenState extends State<PktFilesScreen> {
         AppPanel(
           icon: Icons.fact_check_outlined,
           title: 'Next step',
-          subtitle: 'Hand the loaded topology to the read-only Analyze screen.',
+          subtitle:
+              'Hand the loaded topology to the read-only Analyze screen. '
+              'Stopping a running analysis is offered while it runs, above.',
           children: [
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: _stopping ? null : _stop,
-                  icon: const Icon(Icons.stop_circle, size: 18),
-                  label: const Text('Stop Packet Tracer file activity'),
-                ),
-                FilledButton.icon(
-                  onPressed: widget.onAnalyze == null || _busy
-                      ? null
-                      : () => widget.onAnalyze!(_project.text.trim()),
-                  icon: const Icon(Icons.fact_check, size: 18),
-                  label: const Text('Analyze loaded topology'),
-                ),
-              ],
+            FilledButton.icon(
+              onPressed: widget.onAnalyze == null || _busy
+                  ? null
+                  : () => widget.onAnalyze!(_project.text.trim()),
+              icon: const Icon(Icons.fact_check, size: 18),
+              label: const Text('Analyze loaded topology'),
             ),
           ],
         ),

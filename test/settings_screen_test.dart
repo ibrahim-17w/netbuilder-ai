@@ -30,14 +30,25 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Settings'), findsOneWidget);
+      // The landing lists the groups; each group is its own short page.
+      expect(find.text('AI provider and API key'), findsOneWidget);
+      expect(find.text('Where builds go'), findsOneWidget);
+      expect(find.text('Privacy and automation'), findsOneWidget);
+      expect(find.text('Appearance'), findsOneWidget);
+
+      await tester.tap(find.text('AI provider and API key'));
+      await tester.pumpAndSettle();
       expect(find.text('AI PROVIDER AND API KEY'), findsOneWidget);
-      expect(find.text('WHERE BUILDS GO'), findsOneWidget);
-      expect(find.text('PRIVACY AND AUTOMATION'), findsOneWidget);
-      expect(find.text('APPEARANCE'), findsOneWidget);
       expect(
         find.widgetWithText(FilledButton, 'Save + test provider'),
         findsOneWidget,
       );
+
+      await tester.tap(find.text('All settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Appearance'));
+      await tester.pumpAndSettle();
+      expect(find.text('APPEARANCE'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -48,6 +59,9 @@ void main() {
     await LayoutPreferenceService.rememberStyle('campus');
     final settings = SettingsService();
     await tester.pumpWidget(_settingsApp(settings));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Drawing style'));
     await tester.pumpAndSettle();
 
     final row = find.text('Saved drawing style');

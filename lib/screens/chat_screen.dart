@@ -414,13 +414,10 @@ class _ChatScreenState extends State<ChatScreen> {
   String _conversationQuery = '';
   bool _conversationNavigationStarted = false;
 
-  /// The list opens by itself the first time there is width for it, and never
-  /// squeezes the conversation on a narrow window (where it slides over the
-  /// chat instead). [_sidebarTouched] means the user has made a choice, which
-  /// is then never overridden.
+  /// The conversation list starts closed and opens from its button or the
+  /// collapsed rail; on a narrow window it slides over the chat instead of
+  /// squeezing it.
   bool _sidebarOpen = false;
-  bool _sidebarAutoOpened = false;
-  bool _sidebarTouched = false;
   bool _inspectorOpen = false;
 
   /// The exact change log for this conversation (what the inspector shows and

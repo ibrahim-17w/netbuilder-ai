@@ -1313,6 +1313,9 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        // Chips in a Wrap, deliberately: a segmented control of four
+        // labelled tools overflows a compact phone, where chips wrap to a
+        // second row and the diagram keeps the height.
         Wrap(
           spacing: 8,
           children: [

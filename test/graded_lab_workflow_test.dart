@@ -432,8 +432,15 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 600));
       });
       await tester.pump();
+      // The landing lists the lab kinds; the challenges themselves are one
+      // tap deeper, on their own screen.
       expect(find.text('Graded challenges'), findsOneWidget);
       expect(find.text('Guided plan labs'), findsOneWidget);
+      await tester.ensureVisible(find.text('Graded challenges'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Graded challenges'));
+      await tester.pumpAndSettle();
+      expect(find.text('Graded challenges'), findsOneWidget);
       expect(find.text(GradedLabCatalog.all.first.title), findsWidgets);
       expect(
         find.text('Open challenge'),

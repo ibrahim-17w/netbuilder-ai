@@ -30,10 +30,9 @@ import '../theme/app_theme.dart';
 import '../widgets/app_dialogs.dart';
 import '../widgets/pkt_verification_status.dart';
 import 'builder_detail_screen.dart';
-import 'chat_screen.dart';
 import 'layout_gallery_screen.dart';
 
-enum WorkspacePhase { thinking, execution, chat }
+enum WorkspacePhase { thinking, execution }
 
 String _chosenLayoutStyle(NetworkIntent intent) {
   for (final note in intent.notes) {
@@ -62,8 +61,9 @@ List<Requirement> _workspaceRequirements(BuildRecord record) =>
     const <Requirement>[];
 
 /// One screen for the whole build: the **thinking** (why the plan looks like
-/// this), the **execution** (running it and proving it on screen) and the
-/// **chat** (talking about it) live together instead of behind three tabs.
+/// this) and the **execution** (running it and proving it on screen) live
+/// together as a sequence. Talking about the plan goes to the chat
+/// destination (`onOpenChat`) - no second embedded copy of it here.
 class BuildWorkspaceScreen extends StatefulWidget {
   final BuildRecord record;
   final NetworkIntent intent;
@@ -75,6 +75,15 @@ class BuildWorkspaceScreen extends StatefulWidget {
   final ValueChanged<NetworkIntent>? onIntentChanged;
   final ValueChanged<Map<String, dynamic>>? onReviewFailure;
 
+  /// Open the chat destination for this plan. The workspace used to embed a
+  /// second copy of the chat screen as its third phase; talking about the
+  /// plan now goes to the one real chat, this plan's conversation.
+  final VoidCallback? onOpenChat;
+
+  /// Open the live audit for this plan (Analyze and fix), which is a door
+  /// inside Network now rather than a rival destination.
+  final VoidCallback? onOpenAnalyze;
+
   const BuildWorkspaceScreen({
     super.key,
     required this.record,
@@ -84,6 +93,8 @@ class BuildWorkspaceScreen extends StatefulWidget {
     this.brief = '',
     this.onIntentChanged,
     this.onReviewFailure,
+    this.onOpenChat,
+    this.onOpenAnalyze,
   });
 
   @override
@@ -183,11 +194,6 @@ class _BuildWorkspaceScreenState extends State<BuildWorkspaceScreen> {
                 ),
                 label: Text(_hasChosenDesign ? 'Build' : 'Design'),
               ),
-              ButtonSegment(
-                value: WorkspacePhase.chat,
-                icon: Icon(Icons.chat_bubble_outline, size: 16),
-                label: Text('Chat'),
-              ),
             ],
             selected: {_phase},
             onSelectionChanged: (s) => setState(() => _phase = s.first),
@@ -232,10 +238,16 @@ class _BuildWorkspaceScreenState extends State<BuildWorkspaceScreen> {
           '${HumanLanguage.count(warnings, 'warning')}  ·  '
           'for ${HumanLanguage.targetLabel(widget.record.target)}',
       actions: [
-        if (errors > 0)
+        if (errors > 0 && widget.onOpenChat != null)
           TextButton(
-            onPressed: () => setState(() => _phase = WorkspacePhase.chat),
+            onPressed: widget.onOpenChat,
             child: const Text('Ask about the findings'),
+          ),
+        if (widget.onOpenAnalyze != null)
+          TextButton.icon(
+            onPressed: widget.onOpenAnalyze,
+            icon: const Icon(Icons.troubleshoot, size: 16),
+            label: const Text('Analyze and fix'),
           ),
       ],
     );
@@ -272,15 +284,13 @@ class _BuildWorkspaceScreenState extends State<BuildWorkspaceScreen> {
           target: widget.record.target,
           onReviewFailure: widget.onReviewFailure,
         );
-      case WorkspacePhase.chat:
-        return ChatScreen(initialProject: widget.record.projectName);
       case WorkspacePhase.thinking:
         return _ThinkingPanel(
           record: widget.record,
           intent: _intent,
           hasChosenDesign: _hasChosenDesign,
           onExecute: () => setState(() => _phase = WorkspacePhase.execution),
-          onChat: () => setState(() => _phase = WorkspacePhase.chat),
+          onChat: widget.onOpenChat ?? () {},
         );
     }
   }

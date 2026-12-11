@@ -56,6 +56,18 @@ class _ImportScreenState extends State<ImportScreen> {
   double _parseProgress = 0;
 
   Future<void> _openViewer() async {
+    // If a file was already picked for audit/diff/grade, open that one:
+    // re-picking here used to discard the file the user was just looking
+    // at and ask for it again.
+    final known = _lastPath;
+    if (known != null && known.isNotEmpty) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => PktViewerScreen(filePath: known, intent: null),
+        ),
+      );
+      return;
+    }
     try {
       final file = await FileDialogs.instance.pickFile(
         type: FileType.custom,

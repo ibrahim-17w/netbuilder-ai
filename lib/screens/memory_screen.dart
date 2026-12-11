@@ -1106,7 +1106,8 @@ class _MemoryScreenState extends State<MemoryScreen> {
             'journal. Nothing is sent anywhere, and you can review or forget '
             'any of it here.',
         actions: [
-          OutlinedButton.icon(
+          IconButton(
+            tooltip: 'Refresh',
             onPressed: () {
               _refresh();
               _refreshLearning();
@@ -1114,72 +1115,70 @@ class _MemoryScreenState extends State<MemoryScreen> {
               _refreshMemoryHealth();
               _refreshMisparse();
             },
-            icon: const Icon(Icons.refresh, size: 18),
-            label: const Text('Refresh'),
+            icon: const Icon(Icons.refresh),
           ),
-          OutlinedButton.icon(
-            onPressed: () => _confirmClearAll(mem),
-            icon: const Icon(Icons.delete_outline, size: 18),
-            label: const Text('Clear all memory'),
-          ),
+          // Clear-all used to sit here beside Refresh, at the highest-
+          // visibility spot on the screen. It lives in Tools now, with the
+          // other destructive memory actions, behind the same confirm.
         ],
       ),
       children: [
         AppBanner(
           tone: AppTone.success,
+          dense: true,
           title: 'What it learns',
           message:
-              'The sidecar learns while it works: failed clicks and commands '
-              'are rejected for the current run, verified corrections are '
-              'reused immediately, and only safe successful strategies are '
-              'saved automatically. Risky network changes still require '
-              'approval.',
+              'Corrections, rules and the failure journal are stored on '
+              'this device only. Risky network changes still require approval.',
         ),
         _healthStrip(health, _misparseStats),
         const SizedBox(height: AppTheme.s14),
-        SegmentedButton<_MemoryTab>(
-          showSelectedIcon: false,
-          segments: [
-            _tabSegment(
-              _MemoryTab.rules,
-              Icons.rule_folder_outlined,
-              'Rules',
-              _rules.length,
-            ),
-            _tabSegment(
-              _MemoryTab.phrasings,
-              Icons.replay,
-              'Phrasings',
-              _phrasings.length,
-            ),
-            _tabSegment(
-              _MemoryTab.learned,
-              Icons.lightbulb_outline,
-              'Q&A',
-              _learnedAnswers.length,
-            ),
-            _tabSegment(
-              _MemoryTab.environment,
-              Icons.home_work_outlined,
-              'Environment',
-              _envProfile == null ? 0 : 1,
-            ),
-            _tabSegment(
-              _MemoryTab.learning,
-              Icons.psychology_outlined,
-              'Learning',
-              _suggestions.length,
-            ),
-            _tabSegment(
-              _MemoryTab.attempts,
-              Icons.history_toggle_off,
-              'Attempts',
-              _attempts.length,
-            ),
-            _tabSegment(_MemoryTab.tools, Icons.build_outlined, 'Tools', null),
-          ],
-          selected: {_tab},
-          onSelectionChanged: (values) => setState(() => _tab = values.first),
+        // Seven tabs cannot share a segmented control on a phone without
+        // squeezing labels to nothing, so they are a scrollable chip row:
+        // every tab reachable, none truncated, counts kept in the label.
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              _tabChip(
+                _MemoryTab.rules,
+                Icons.rule_folder_outlined,
+                'Rules',
+                _rules.length,
+              ),
+              _tabChip(
+                _MemoryTab.phrasings,
+                Icons.replay,
+                'Phrasings',
+                _phrasings.length,
+              ),
+              _tabChip(
+                _MemoryTab.learned,
+                Icons.lightbulb_outline,
+                'Q&A',
+                _learnedAnswers.length,
+              ),
+              _tabChip(
+                _MemoryTab.environment,
+                Icons.home_work_outlined,
+                'Environment',
+                _envProfile == null ? 0 : 1,
+              ),
+              _tabChip(
+                _MemoryTab.learning,
+                Icons.psychology_outlined,
+                'Learning',
+                _suggestions.length,
+              ),
+              _tabChip(
+                _MemoryTab.attempts,
+                Icons.history_toggle_off,
+                'Attempts',
+                _attempts.length,
+              ),
+              _tabChip(_MemoryTab.tools, Icons.build_outlined, 'Tools', null),
+            ],
+          ),
         ),
         const SizedBox(height: AppTheme.s16),
         if (_learnLoading) const LinearProgressIndicator(),
@@ -1204,16 +1203,15 @@ class _MemoryScreenState extends State<MemoryScreen> {
     );
   }
 
-  ButtonSegment<_MemoryTab> _tabSegment(
-    _MemoryTab tab,
-    IconData icon,
-    String label,
-    int? count,
-  ) {
-    return ButtonSegment(
-      value: tab,
-      icon: Icon(icon, size: 16),
-      label: Text(count == null ? label : '$label ($count)'),
+  Widget _tabChip(_MemoryTab tab, IconData icon, String label, int? count) {
+    return Padding(
+      padding: const EdgeInsets.only(right: AppTheme.s6),
+      child: ChoiceChip(
+        avatar: Icon(icon, size: 16),
+        label: Text(count == null ? label : '$label ($count)'),
+        selected: _tab == tab,
+        onSelected: (_) => setState(() => _tab = tab),
+      ),
     );
   }
 
@@ -1997,25 +1995,25 @@ class _MemoryScreenState extends State<MemoryScreen> {
               onChanged: (v) => setStateSafe(() => _conceptQuery = v),
             ),
           ),
-        if (_concepts.isNotEmpty)
-          Align(
-            alignment: Alignment.centerRight,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextButton.icon(
-                  onPressed: _addConcept,
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('Add your own'),
-                ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextButton.icon(
+                onPressed: _addConcept,
+                icon: const Icon(Icons.add, size: 18),
+                label: const Text('Add your own'),
+              ),
+              if (_concepts.isNotEmpty)
                 TextButton.icon(
                   onPressed: _clearConcepts,
                   icon: const Icon(Icons.delete_sweep_outlined, size: 18),
                   label: const Text('Clear all concepts'),
                 ),
-              ],
-            ),
+            ],
           ),
+        ),
         if (shown.isEmpty)
           Text(
             _concepts.isEmpty

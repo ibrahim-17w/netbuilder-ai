@@ -165,6 +165,8 @@ class ChatComposer extends StatelessWidget {
                       // the answer is "say \"use ospf\"" should make that a button, not
                       // a typing exercise.
                       if (skillMenu == null &&
+                          planPrompt == null &&
+                          pending.isEmpty &&
                           quickReplies.isNotEmpty &&
                           !busy &&
                           !((mobile && keyboardOpen) || shortScreen))

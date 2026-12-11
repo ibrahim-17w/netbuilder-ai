@@ -124,7 +124,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Simulate ping:'), findsNothing);
 
-      await tester.tap(find.byTooltip('Simulate packet path'));
+      await tester.tap(find.byTooltip('More actions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Simulate packet path'));
       await tester.pumpAndSettle();
       expect(find.text('Simulate ping:'), findsOneWidget);
 

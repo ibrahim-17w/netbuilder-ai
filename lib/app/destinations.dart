@@ -74,6 +74,29 @@ enum AppDestination {
     AppDestination.settings => Icons.tune,
   };
 
+  /// The primary destination this screen belongs to in the navigation.
+  /// Live audit belongs to the network being built/checked; the file
+  /// screens belong to the library of saved things. Navigation highlights
+  /// the primary place, never a secondary door.
+  AppDestination get navDestination => switch (this) {
+    AppDestination.analyze => AppDestination.execution,
+    AppDestination.files || AppDestination.importPkts => AppDestination.history,
+    _ => this,
+  };
+
+  /// The five places in the main navigation, in order: talk, work on a
+  /// network, find saved work, practise, and what the app learned. The
+  /// remaining destinations (live audit, file management, offline inspect)
+  /// are doors inside those places - reached from the open network and the
+  /// library - and from the action search. Settings keeps its app-bar gear.
+  static const primary = [
+    AppDestination.chat,
+    AppDestination.execution,
+    AppDestination.history,
+    AppDestination.labs,
+    AppDestination.memory,
+  ];
+
   /// Screens available from the main navigation. Settings has one app-bar
   /// entry; the plan workspace appears only when a plan is open.
   static const alwaysAvailable = [

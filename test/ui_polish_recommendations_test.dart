@@ -216,6 +216,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.tap(find.text('AI provider and API key'));
+      await tester.pumpAndSettle();
       await tester.enterText(
         find.byWidgetPredicate(
           (w) => w is TextField && w.decoration?.labelText == 'Gemini API key',

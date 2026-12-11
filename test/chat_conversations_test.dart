@@ -150,7 +150,15 @@ void main() {
     // lays its children out in order - so the surface has to be tall enough
     // to build the last one, or the rows below the fold would go unchecked.
     expect(find.text('Settings'), findsOneWidget);
+    // Sections are pages now: walk the ones this test has always covered.
+    await tester.tap(find.text('Privacy and automation'));
+    await tester.pumpAndSettle();
     expect(find.text('PRIVACY AND AUTOMATION'), findsOneWidget);
+
+    await tester.tap(find.text('All settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Where builds go'));
+    await tester.pumpAndSettle();
     expect(find.text('Generated .pkt files'), findsOneWidget);
     expect(
       find.text('Choose folder'),

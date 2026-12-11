@@ -187,6 +187,7 @@ class _BlueprintsScreenState extends State<BlueprintsScreen> {
               title: Text(row['name']),
               subtitle: Text('${row['description']}\n${row['tags']}'),
               isThreeLine: true,
+              onTap: busy ? null : () => _action(row, 'use'),
               trailing: PopupMenuButton<String>(
                 enabled: !busy,
                 onSelected: (v) => _action(row, v),

@@ -32,6 +32,11 @@ import '../theme/app_kit.dart';
 import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
 
+/// Build / Details / Advanced: the run and its proof, the generated
+/// artefacts, and the developer/sidecar tools - no longer one scroll where
+/// calibration sliders sat at the same weight as building the plan.
+enum _BuilderDetailTab { build, details, advanced }
+
 class BuilderDetailScreen extends StatefulWidget {
   final BuildRecord record;
   final NetworkIntent intent;
@@ -60,6 +65,7 @@ class BuilderDetailScreen extends StatefulWidget {
 }
 
 class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
+  _BuilderDetailTab _tab = _BuilderDetailTab.build;
   final _fix = TextEditingController();
   String _log = '';
   bool _busy = false;
@@ -2296,6 +2302,60 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
     );
   }
 
+  /// Pause / resume / emergency-stop for a live autopilot run, as one
+  /// compact bar. It replaces two full-width panels that were always on
+  /// screen - even idle - at the same visual weight as running the plan.
+  /// Shown in the Build tab only while a run is live or paused, and always
+  /// in Advanced, so the controls are never more than one tab away and
+  /// never shout when nothing is running.
+  Widget _runControlPanel() => AppPanel(
+    icon: _sidecarIsPaused
+        ? Icons.play_circle_outline
+        : Icons.pause_circle_outline,
+    title: _sidecarIsPaused
+        ? 'The run is paused at a safe boundary'
+        : 'Run control',
+    subtitle:
+        'Pause parks at the next safe boundary and keeps every step. '
+        'Stop cancels all autopilot work immediately.',
+    children: [
+      Wrap(
+        spacing: AppTheme.s8,
+        runSpacing: AppTheme.s8,
+        children: [
+          OutlinedButton.icon(
+            onPressed: _pausePending ? null : _ptPauseToggle,
+            icon: Icon(
+              _sidecarIsPaused ? Icons.play_circle : Icons.pause_circle,
+              size: 18,
+            ),
+            label: Text(
+              _sidecarIsPaused ? 'RESUME AUTOPILOT' : 'PAUSE AUTOPILOT',
+            ),
+          ),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
+            ),
+            onPressed: _stopPending ? null : _ptStop,
+            icon: const Icon(Icons.stop_circle, size: 18),
+            label: const Text('STOP AUTOPILOT'),
+          ),
+        ],
+      ),
+      const SizedBox(height: AppTheme.s8),
+      Text(
+        'Safety: press STOP to cancel all autopilot work. If needed, '
+        'move the mouse to a screen corner for the emergency failsafe.',
+        style: TextStyle(
+          fontSize: 12,
+          color: AppPalette.mutedText(Theme.of(context).colorScheme),
+        ),
+      ),
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
     final issues = ValidatorService.validate(
@@ -2325,17 +2385,6 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
         ],
       ),
       children: [
-        AppBanner(
-          tone: AppTone.accent,
-          title: 'Compiled locally',
-          icon: Icons.psychology_outlined,
-          message:
-              'The AI interpreted the request and the app compiled this output '
-              'locally. No external network or Packet Tracer change happens '
-              'until you choose an execution button. Execution results, '
-              'failures, and misclicks are saved as evidence.\n'
-              'Planning source: ${widget.intent.planningSource}',
-        ),
         if (widget.intent.questions.isNotEmpty)
           AppPanel(
             icon: Icons.help_outline,
@@ -2384,538 +2433,521 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
                 ),
             ],
           ),
-        AppPanel(
-          icon: Icons.play_circle_outline,
-          title: 'Run this plan',
-          subtitle:
-              'Each button starts one kind of run; nothing runs on its own.',
-          children: [
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                ElevatedButton.icon(
-                  onPressed: _busy ? null : _pushGns3,
-                  icon: const Icon(Icons.hub_outlined, size: 18),
-                  label: const Text('Push to GNS3'),
-                ),
-                ElevatedButton.icon(
-                  onPressed: _busy ? null : _ptAutopilot,
-                  icon: const Icon(Icons.smart_toy_outlined, size: 18),
-                  label: const Text('PT Autopilot Start'),
-                ),
-                ElevatedButton.icon(
-                  onPressed: _busy ? null : _ptCablesOnly,
-                  icon: const Icon(Icons.cable_outlined, size: 18),
-                  label: const Text('Cables + CLI only'),
-                ),
-                ElevatedButton.icon(
-                  onPressed: (_busy || _verifying) ? null : _generatePkt,
-                  icon: const Icon(Icons.save_outlined, size: 18),
-                  label: const Text('Generate .pkt (no PT)'),
-                ),
-                ElevatedButton.icon(
-                  onPressed: (_busy || _verifying) ? null : _verifyBuild,
-                  icon: const Icon(Icons.network_ping, size: 18),
-                  label: const Text('Verify network and services'),
-                ),
-              ],
-            ),
-          ],
-        ),
-        AppPanel(
-          icon: Icons.build_outlined,
-          title: 'Diagnostics',
-          subtitle: 'Read-only tools that inspect the app, the sidecar and PT.',
-          children: [
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: _busy ? null : _harvestModels,
-                  icon: const Icon(Icons.inventory_2_outlined, size: 18),
-                  label: const Text('Extend model library'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: _busy ? null : _checkSidecar,
-                  icon: const Icon(Icons.health_and_safety_outlined, size: 18),
-                  label: const Text('Check Sidecar'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: _busy ? null : _showInventory,
-                  icon: const Icon(Icons.devices_other_outlined, size: 18),
-                  label: const Text('Live Inventory'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: _busy ? null : _proveMove,
-                  icon: const Icon(Icons.mouse_outlined, size: 18),
-                  label: const Text('Test Mouse Move'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: _inspectPt,
-                  icon: const Icon(Icons.troubleshoot_outlined, size: 18),
-                  label: const Text('Inspect PT'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: _busy ? null : _pollLogs,
-                  icon: const Icon(Icons.article_outlined, size: 18),
-                  label: const Text('Logs'),
-                ),
-              ],
-            ),
-          ],
-        ),
-        AppPanel(
-          icon: Icons.travel_explore_outlined,
-          title: 'Search for a fix',
-          subtitle:
-              'Searches leave this machine only when you press the button.',
-          children: [
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: _busy ? null : _previewSearch,
-                  icon: const Icon(Icons.preview_outlined, size: 18),
-                  label: const Text('Preview Web Search'),
-                ),
-                ElevatedButton.icon(
-                  onPressed: _busy ? null : _runSearch,
-                  icon: const Icon(Icons.travel_explore_outlined, size: 18),
-                  label: const Text('Search Web For Fix'),
-                ),
-              ],
-            ),
-          ],
-        ),
-        AppBanner(
-          tone: _sidecarState.startsWith('Busy')
-              ? AppTone.warning
-              : _sidecarState.startsWith('Idle')
-              ? AppTone.success
-              : AppTone.info,
-          title: 'Sidecar live status',
-          icon: _sidecarState.startsWith('Busy')
-              ? Icons.hourglass_top
-              : _sidecarState.startsWith('Idle')
-              ? Icons.pause_circle_outline
-              : Icons.help_outline,
-          message: _sidecarState,
-          actions: [
-            TextButton.icon(
-              onPressed: _busy ? null : _checkSidecar,
-              icon: const Icon(Icons.refresh, size: 16),
-              label: const Text('Refresh'),
-            ),
-          ],
-        ),
-        AppPanel(
-          icon: Icons.description_outlined,
-          title: 'Deterministic config / export from this plan',
-          children: [
-            AppCodeBlock(
-              text: widget.configText,
-              title: 'Generated config',
-              maxHeight: 320,
-            ),
-          ],
-        ),
-        AppPanel(
-          icon: Icons.account_tree_outlined,
-          title: 'Topology',
-          subtitle:
-              '${HumanLanguage.count(widget.intent.nodes.length, 'device')}, '
-              '${HumanLanguage.count(widget.intent.links.length, 'link')}',
-          children: [
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final n in widget.intent.nodes)
-                  AppTag(
-                    label: '${n.name} · ${n.type}',
-                    tone: AppTone.accent,
-                    mono: true,
-                  ),
-              ],
-            ),
-            const SizedBox(height: AppTheme.s10),
-            AppCodeBlock(
-              text: widget.intent.links
-                  .map((l) => '${l.a}:${l.aIf}  <->  ${l.b}:${l.bIf}')
-                  .join('\n'),
-              title: 'Links',
-              maxHeight: 200,
-              compact: true,
-            ),
-          ],
-        ),
-        const AppBanner(
-          tone: AppTone.info,
-          icon: Icons.shield_outlined,
-          title: 'Repeat-run safety',
-          message:
-              'The autopilot checks each remembered canvas slot before acting. '
-              'A matching device skips placement, and an exact previously '
-              'verified router/switch configuration skips retyping. Recoverable '
-              'placement and command errors are retried and saved to learning '
-              'memory. If the screen is still uncertain, it stops that device '
-              'rather than stacking another one. Use "Cables + CLI only" for an '
-              'existing topology; the Fixes action intentionally re-applies '
-              'selected commands.',
-        ),
         if (_busy) const LinearProgressIndicator(),
-        AppPanel(
-          tone: _sidecarIsPaused ? AppTone.success : AppTone.warning,
-          filled: true,
-          icon: _sidecarIsPaused
-              ? Icons.play_circle_outline
-              : Icons.pause_circle_outline,
-          title: _sidecarIsPaused
-              ? 'The run is paused at a safe boundary'
-              : 'Pause the run',
-          subtitle: _sidecarIsPaused
-              ? 'All progress is kept. Resume to continue where it stopped.'
-              : 'A pause is non-destructive: it parks at the next safe '
-                    'boundary and keeps every step.',
-          children: [
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: _sidecarIsPaused
-                      ? AppPalette.success(Theme.of(context).colorScheme)
-                      : AppPalette.warning(Theme.of(context).colorScheme),
-                  side: BorderSide(
-                    color: _sidecarIsPaused
-                        ? AppPalette.success(Theme.of(context).colorScheme)
-                        : AppPalette.warning(Theme.of(context).colorScheme),
-                  ),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                ),
-                icon: Icon(
-                  _sidecarIsPaused ? Icons.play_circle : Icons.pause_circle,
-                  size: 28,
-                ),
-                label: Text(
-                  _sidecarIsPaused ? 'RESUME AUTOPILOT' : 'PAUSE AUTOPILOT',
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                onPressed: _pausePending ? null : _ptPauseToggle,
-              ),
+        SegmentedButton<_BuilderDetailTab>(
+          showSelectedIcon: false,
+          segments: const [
+            ButtonSegment(
+              value: _BuilderDetailTab.build,
+              icon: Icon(Icons.play_circle_outline, size: 16),
+              label: Text('Build'),
+            ),
+            ButtonSegment(
+              value: _BuilderDetailTab.details,
+              icon: Icon(Icons.description_outlined, size: 16),
+              label: Text('Details'),
+            ),
+            ButtonSegment(
+              value: _BuilderDetailTab.advanced,
+              icon: Icon(Icons.tune, size: 16),
+              label: Text('Advanced'),
             ),
           ],
+          selected: {_tab},
+          onSelectionChanged: (values) => setState(() => _tab = values.first),
         ),
-        AppPanel(
-          tone: AppTone.danger,
-          filled: true,
-          icon: Icons.stop_circle_outlined,
-          title: 'Emergency stop',
-          subtitle: 'Cancels all autopilot work immediately.',
-          children: [
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Theme.of(context).colorScheme.error,
-                  foregroundColor: Theme.of(context).colorScheme.onError,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                ),
-                icon: const Icon(Icons.stop_circle, size: 28),
-                label: const Text(
-                  'STOP AUTOPILOT',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                ),
-                onPressed: _stopPending ? null : _ptStop,
-              ),
-            ),
-            const SizedBox(height: AppTheme.s10),
-            Text(
-              'Safety: press STOP to cancel all autopilot work. If needed, '
-              'move the mouse to a screen corner for the emergency failsafe.',
-              style: TextStyle(
-                fontSize: 12,
-                color: AppPalette.mutedText(Theme.of(context).colorScheme),
-              ),
-            ),
-          ],
-        ),
-        AppPanel(
-          icon: Icons.fact_check_outlined,
-          title: 'Audit',
-          subtitle:
-              'Offline reads the .pkt without Packet Tracer; live opens each '
-              'device and checks the real network.',
-          children: [
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final offline = OutlinedButton.icon(
-                  onPressed: _busy || _auditing
-                      ? null
-                      : () => _runAudit(offline: true),
-                  icon: const Icon(Icons.description, size: 18),
-                  label: Text(
-                    _auditing
-                        ? 'Auditing offline...'
-                        : 'Audit .pkt (offline, no PT)',
+        const SizedBox(height: AppTheme.s12),
+        if (_tab == _BuilderDetailTab.build) ...[
+          AppPanel(
+            icon: Icons.play_circle_outline,
+            title: 'Run this plan',
+            subtitle:
+                'Each button starts one kind of run; nothing runs on its own.',
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _pushGns3,
+                    icon: const Icon(Icons.hub_outlined, size: 18),
+                    label: const Text('Push to GNS3'),
                   ),
-                );
-                final live = OutlinedButton.icon(
-                  onPressed: _busy || _auditing ? null : _runAudit,
-                  icon: const Icon(Icons.fact_check, size: 18),
-                  label: Text(
-                    _auditing
-                        ? 'Auditing network (opens each device)...'
-                        : 'Audit Network (live)',
+                  FilledButton.icon(
+                    onPressed: _busy ? null : _ptAutopilot,
+                    icon: const Icon(Icons.smart_toy_outlined, size: 18),
+                    label: const Text('PT Autopilot Start'),
                   ),
-                );
-                if (constraints.maxWidth < 620) {
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _ptCablesOnly,
+                    icon: const Icon(Icons.cable_outlined, size: 18),
+                    label: const Text('Cables + CLI only'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: (_busy || _verifying) ? null : _generatePkt,
+                    icon: const Icon(Icons.save_outlined, size: 18),
+                    label: const Text('Generate .pkt (no PT)'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: (_busy || _verifying) ? null : _verifyBuild,
+                    icon: const Icon(Icons.network_ping, size: 18),
+                    label: const Text('Verify network and services'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          if (_busy || _sidecarIsPaused || _sidecarState.startsWith('Busy'))
+            _runControlPanel(),
+          AppPanel(
+            icon: Icons.fact_check_outlined,
+            title: 'Audit',
+            subtitle:
+                'Offline reads the .pkt without Packet Tracer; live opens each '
+                'device and checks the real network.',
+            children: [
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final offline = OutlinedButton.icon(
+                    onPressed: _busy || _auditing
+                        ? null
+                        : () => _runAudit(offline: true),
+                    icon: const Icon(Icons.description, size: 18),
+                    label: Text(
+                      _auditing
+                          ? 'Auditing offline...'
+                          : 'Audit .pkt (offline, no PT)',
+                    ),
+                  );
+                  final live = OutlinedButton.icon(
+                    onPressed: _busy || _auditing ? null : _runAudit,
+                    icon: const Icon(Icons.fact_check, size: 18),
+                    label: Text(
+                      _auditing
+                          ? 'Auditing network (opens each device)...'
+                          : 'Audit Network (live)',
+                    ),
+                  );
+                  if (constraints.maxWidth < 620) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        offline,
+                        const SizedBox(height: AppTheme.s8),
+                        live,
+                      ],
+                    );
+                  }
+                  return Row(
                     children: [
-                      offline,
-                      const SizedBox(height: AppTheme.s8),
-                      live,
+                      Expanded(child: offline),
+                      const SizedBox(width: 8),
+                      Expanded(child: live),
                     ],
                   );
-                }
-                return Row(
-                  children: [
-                    Expanded(child: offline),
-                    const SizedBox(width: 8),
-                    Expanded(child: live),
-                  ],
-                );
-              },
-            ),
-          ],
-        ),
-        if (_audit != null) _buildAuditCard(),
-        const SizedBox(height: 8),
-        AppPanel(
-          icon: Icons.inventory_2_outlined,
-          title: 'Build evidence',
-          subtitle:
-              'File generation and read-back do not imply a native open or live connectivity pass.',
-          children: [
-            ListenableBuilder(
-              listenable: PktBuildJobService.instance,
-              builder: (context, _) {
-                final action = _currentAction;
-                final entry = PktBuildJobService.instance.history
-                    .where((entry) => entry.actionIdentity == action)
-                    .firstOrNull;
-                return PktVerificationStatus(
-                  verification: entry == null || entry.id == _verificationJobId
-                      ? _buildVerification ?? entry?.verification
-                      : entry.verification,
-                );
-              },
-            ),
-          ],
-        ),
-        VerificationReport(
-          report: _verifyReport,
-          busy: _verifying,
-          onRerun: (_busy || _verifying) ? null : _verifyBuild,
-          onReviewFailure: widget.onReviewFailure,
-        ),
-        // The run log is the only place a long build reports its own state,
-        // so a screen reader is told when it changes.
-        AppPanel(
-          icon: Icons.terminal_outlined,
-          title: 'Execution log',
-          subtitle: 'Everything this run has done, newest last.',
-          children: [
-            Semantics(
-              liveRegion: true,
-              label: 'Execution log',
-              child: AppCodeBlock(
-                text: _log,
-                title: 'Run log',
-                maxHeight: 280,
-                emptyText: 'Nothing has run yet.',
-                copyable: false,
+                },
               ),
-            ),
-          ],
-        ),
-        AppPanel(
-          icon: Icons.my_location_outlined,
-          title: 'PT click calibration',
-          subtitle: _calLoaded
-              ? 'x0=$_gridX0 step=$_gridStep y=$_gridY'
-              : 'Clicks land off? Load, adjust, then Save. Tap Load first.',
-          children: [
-            Row(
-              children: [
-                OutlinedButton(onPressed: _loadCal, child: const Text('Load')),
-                const SizedBox(width: 8),
-                ElevatedButton(
-                  onPressed: _busy ? null : _saveCal,
-                  child: const Text('Save'),
+            ],
+          ),
+          if (_audit != null) _buildAuditCard(),
+          const SizedBox(height: 8),
+          AppPanel(
+            icon: Icons.inventory_2_outlined,
+            title: 'Build evidence',
+            subtitle:
+                'File generation and read-back do not imply a native open or live connectivity pass.',
+            children: [
+              ListenableBuilder(
+                listenable: PktBuildJobService.instance,
+                builder: (context, _) {
+                  final action = _currentAction;
+                  final entry = PktBuildJobService.instance.history
+                      .where((entry) => entry.actionIdentity == action)
+                      .firstOrNull;
+                  return PktVerificationStatus(
+                    verification:
+                        entry == null || entry.id == _verificationJobId
+                        ? _buildVerification ?? entry?.verification
+                        : entry.verification,
+                  );
+                },
+              ),
+            ],
+          ),
+          VerificationReport(
+            report: _verifyReport,
+            busy: _verifying,
+            onRerun: (_busy || _verifying) ? null : _verifyBuild,
+            onReviewFailure: widget.onReviewFailure,
+          ),
+          // The run log is the only place a long build reports its own state,
+          // so a screen reader is told when it changes.
+          AppPanel(
+            icon: Icons.terminal_outlined,
+            title: 'Execution log',
+            subtitle: 'Everything this run has done, newest last.',
+            children: [
+              Semantics(
+                liveRegion: true,
+                label: 'Execution log',
+                child: AppCodeBlock(
+                  text: _log,
+                  title: 'Run log',
+                  maxHeight: 280,
+                  emptyText: 'Nothing has run yet.',
+                  copyable: false,
                 ),
-              ],
-            ),
-            _calSlider(
-              'Grid start X',
-              _gridX0,
-              0.05,
-              0.9,
-              (v) => setState(() => _gridX0 = v),
-            ),
-            _calSlider(
-              'Grid step',
-              _gridStep,
-              0.02,
-              0.3,
-              (v) => setState(() => _gridStep = v),
-            ),
-            _calSlider(
-              'Grid Y',
-              _gridY,
-              0.05,
-              0.9,
-              (v) => setState(() => _gridY = v),
-            ),
-            Wrap(
-              spacing: 8,
-              children: [
-                OutlinedButton(
-                  onPressed: () => _clickSlot(0),
-                  child: const Text('Test slot 0'),
-                ),
-                OutlinedButton(
-                  onPressed: () => _clickSlot(1),
-                  child: const Text('Test slot 1'),
-                ),
-                OutlinedButton(
-                  onPressed: () => _clickSlot(2),
-                  child: const Text('Test slot 2'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                OutlinedButton(
-                  onPressed: _showRemembered,
-                  child: const Text('Remembered spots'),
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton(
-                  onPressed: _forgetRemembered,
-                  child: const Text('Forget spots'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'One-time teach (fixes category-only clicks forever):',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-            ),
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                OutlinedButton(
-                  onPressed: () => _teach(
-                    'pal_router',
-                    'Routers CATEGORY icon (bottom bar)',
+              ),
+            ],
+          ),
+        ],
+        if (_tab == _BuilderDetailTab.details) ...[
+          AppBanner(
+            tone: AppTone.accent,
+            title: 'Compiled locally',
+            icon: Icons.psychology_outlined,
+            message:
+                'The AI interpreted the request and the app compiled this output '
+                'locally. No external network or Packet Tracer change happens '
+                'until you choose an execution button. Execution results, '
+                'failures, and misclicks are saved as evidence.\n'
+                'Planning source: ${widget.intent.planningSource}',
+          ),
+          AppPanel(
+            icon: Icons.description_outlined,
+            title: 'Deterministic config / export from this plan',
+            children: [
+              AppCodeBlock(
+                text: widget.configText,
+                title: 'Generated config',
+                maxHeight: 320,
+              ),
+            ],
+          ),
+          AppPanel(
+            icon: Icons.account_tree_outlined,
+            title: 'Topology',
+            subtitle:
+                '${HumanLanguage.count(widget.intent.nodes.length, 'device')}, '
+                '${HumanLanguage.count(widget.intent.links.length, 'link')}',
+            children: [
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final n in widget.intent.nodes)
+                    AppTag(
+                      label: '${n.name} · ${n.type}',
+                      tone: AppTone.accent,
+                      mono: true,
+                    ),
+                ],
+              ),
+              const SizedBox(height: AppTheme.s10),
+              AppCodeBlock(
+                text: widget.intent.links
+                    .map((l) => '${l.a}:${l.aIf}  <->  ${l.b}:${l.bIf}')
+                    .join('\n'),
+                title: 'Links',
+                maxHeight: 200,
+                compact: true,
+              ),
+            ],
+          ),
+          const AppBanner(
+            tone: AppTone.info,
+            icon: Icons.shield_outlined,
+            title: 'Repeat-run safety',
+            message:
+                'The autopilot checks each remembered canvas slot before acting. '
+                'A matching device skips placement, and an exact previously '
+                'verified router/switch configuration skips retyping. Recoverable '
+                'placement and command errors are retried and saved to learning '
+                'memory. If the screen is still uncertain, it stops that device '
+                'rather than stacking another one. Use "Cables + CLI only" for an '
+                'existing topology; the Fixes action intentionally re-applies '
+                'selected commands.',
+          ),
+        ],
+        if (_tab == _BuilderDetailTab.advanced) ...[
+          const AppBanner(
+            dense: true,
+            tone: AppTone.neutral,
+            icon: Icons.tune,
+            message:
+                'Developer and sidecar tools live here, out of the way of '
+                'building the plan. Nothing here changes the plan itself.',
+          ),
+          AppBanner(
+            tone: _sidecarState.startsWith('Busy')
+                ? AppTone.warning
+                : _sidecarState.startsWith('Idle')
+                ? AppTone.success
+                : AppTone.info,
+            title: 'Sidecar live status',
+            icon: _sidecarState.startsWith('Busy')
+                ? Icons.hourglass_top
+                : _sidecarState.startsWith('Idle')
+                ? Icons.pause_circle_outline
+                : Icons.help_outline,
+            message: _sidecarState,
+            actions: [
+              TextButton.icon(
+                onPressed: _busy ? null : _checkSidecar,
+                icon: const Icon(Icons.refresh, size: 16),
+                label: const Text('Refresh'),
+              ),
+            ],
+          ),
+          AppPanel(
+            icon: Icons.build_outlined,
+            title: 'Diagnostics',
+            subtitle:
+                'Read-only tools that inspect the app, the sidecar and PT.',
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _harvestModels,
+                    icon: const Icon(Icons.inventory_2_outlined, size: 18),
+                    label: const Text('Extend model library'),
                   ),
-                  child: const Text('Teach Router icon'),
-                ),
-                OutlinedButton(
-                  onPressed: () =>
-                      _teach('pal_switch', 'Switches CATEGORY icon'),
-                  child: const Text('Teach Switch icon'),
-                ),
-                OutlinedButton(
-                  onPressed: () =>
-                      _teach('model_col0', 'FIRST router MODEL thumbnail'),
-                  child: const Text('Teach Model'),
-                ),
-              ],
-            ),
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 8),
-              child: Text(
-                'Category-only bug = MODEL click lands on empty space so PT never arms placement. '
-                'Fix: Teach Router icon, Teach Switch icon, Teach Model once each '
-                '(hover exact spot within 3s, Logs to confirm, Load to refresh). '
-                'Then autopilot drops real devices. Shots in sidecar/shots/.',
-                style: TextStyle(fontSize: 12),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        // TEACHING-LOOP ALERTS: stale corrections (taught but no longer
-        // verifying) and rejected ones (a teach run disproved them) shown
-        // right where the user decides what to fix next.
-        CorrectionsCard(
-          snapshot: _corrections,
-          onRefresh: () => _refreshCorrections(force: true),
-          onTeach: _teachCorrection,
-        ),
-        // AI FIX SUGGESTIONS: uses the Gemini key from Settings. Proposals
-        // are evaluated by a second Gemini call; accepted ones only ever
-        // become `proposed` corrections - teach runs still verify them.
-        AppPanel(
-          icon: Icons.auto_awesome_outlined,
-          title: 'AI fix suggestions (selected model)',
-          subtitle:
-              'Proposes fixes for steps that keep failing, then judges each '
-              'proposal with a second AI pass. Accepted label/skip fixes are '
-              'saved as PROPOSED corrections - run Verify to prove one on '
-              'screen. Point/CLI suggestions stay as advice.',
-          children: [
-            Row(
-              children: [
-                ElevatedButton.icon(
-                  onPressed: (_busy || _aiSuggesting) ? null : _runAiSuggest,
-                  icon: const Icon(Icons.auto_fix_high, size: 18),
-                  label: Text(
-                    _aiSuggesting ? 'AI thinking...' : 'Suggest fixes with AI',
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _checkSidecar,
+                    icon: const Icon(
+                      Icons.health_and_safety_outlined,
+                      size: 18,
+                    ),
+                    label: const Text('Check Sidecar'),
                   ),
-                ),
-              ],
-            ),
-            if (_aiSuggest != null) ..._aiSuggestRows(),
-          ],
-        ),
-        AppPanel(
-          icon: Icons.school_outlined,
-          title: 'Teach a correction',
-          subtitle:
-              'The rule is saved to memory and reused for matching targets.',
-          children: [
-            TextField(
-              controller: _fix,
-              maxLines: 3,
-              decoration: const InputDecoration(
-                hintText:
-                    'e.g. always use OSPF area 0 with auth, VLAN 10 users',
-                border: OutlineInputBorder(),
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _showInventory,
+                    icon: const Icon(Icons.devices_other_outlined, size: 18),
+                    label: const Text('Live Inventory'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _proveMove,
+                    icon: const Icon(Icons.mouse_outlined, size: 18),
+                    label: const Text('Test Mouse Move'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _inspectPt,
+                    icon: const Icon(Icons.troubleshoot_outlined, size: 18),
+                    label: const Text('Inspect PT'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _pollLogs,
+                    icon: const Icon(Icons.article_outlined, size: 18),
+                    label: const Text('Logs'),
+                  ),
+                ],
               ),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                ElevatedButton.icon(
-                  onPressed: _saveCorrection,
-                  icon: const Icon(Icons.save_outlined, size: 18),
-                  label: const Text('Save correction as rule'),
+            ],
+          ),
+          AppPanel(
+            icon: Icons.travel_explore_outlined,
+            title: 'Search for a fix',
+            subtitle:
+                'Searches leave this machine only when you press the button.',
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _previewSearch,
+                    icon: const Icon(Icons.preview_outlined, size: 18),
+                    label: const Text('Preview Web Search'),
+                  ),
+                  ElevatedButton.icon(
+                    onPressed: _busy ? null : _runSearch,
+                    icon: const Icon(Icons.travel_explore_outlined, size: 18),
+                    label: const Text('Search Web For Fix'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          AppPanel(
+            icon: Icons.my_location_outlined,
+            title: 'PT click calibration',
+            subtitle: _calLoaded
+                ? 'x0=$_gridX0 step=$_gridStep y=$_gridY'
+                : 'Clicks land off? Load, adjust, then Save. Tap Load first.',
+            children: [
+              Row(
+                children: [
+                  OutlinedButton(
+                    onPressed: _loadCal,
+                    child: const Text('Load'),
+                  ),
+                  const SizedBox(width: 8),
+                  ElevatedButton(
+                    onPressed: _busy ? null : _saveCal,
+                    child: const Text('Save'),
+                  ),
+                ],
+              ),
+              _calSlider(
+                'Grid start X',
+                _gridX0,
+                0.05,
+                0.9,
+                (v) => setState(() => _gridX0 = v),
+              ),
+              _calSlider(
+                'Grid step',
+                _gridStep,
+                0.02,
+                0.3,
+                (v) => setState(() => _gridStep = v),
+              ),
+              _calSlider(
+                'Grid Y',
+                _gridY,
+                0.05,
+                0.9,
+                (v) => setState(() => _gridY = v),
+              ),
+              Wrap(
+                spacing: 8,
+                children: [
+                  OutlinedButton(
+                    onPressed: () => _clickSlot(0),
+                    child: const Text('Test slot 0'),
+                  ),
+                  OutlinedButton(
+                    onPressed: () => _clickSlot(1),
+                    child: const Text('Test slot 1'),
+                  ),
+                  OutlinedButton(
+                    onPressed: () => _clickSlot(2),
+                    child: const Text('Test slot 2'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  OutlinedButton(
+                    onPressed: _showRemembered,
+                    child: const Text('Remembered spots'),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    onPressed: _forgetRemembered,
+                    child: const Text('Forget spots'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'One-time teach (fixes category-only clicks forever):',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  OutlinedButton(
+                    onPressed: () => _teach(
+                      'pal_router',
+                      'Routers CATEGORY icon (bottom bar)',
+                    ),
+                    child: const Text('Teach Router icon'),
+                  ),
+                  OutlinedButton(
+                    onPressed: () =>
+                        _teach('pal_switch', 'Switches CATEGORY icon'),
+                    child: const Text('Teach Switch icon'),
+                  ),
+                  OutlinedButton(
+                    onPressed: () =>
+                        _teach('model_col0', 'FIRST router MODEL thumbnail'),
+                    child: const Text('Teach Model'),
+                  ),
+                ],
+              ),
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  'Category-only bug = MODEL click lands on empty space so PT never arms placement. '
+                  'Fix: Teach Router icon, Teach Switch icon, Teach Model once each '
+                  '(hover exact spot within 3s, Logs to confirm, Load to refresh). '
+                  'Then autopilot drops real devices. Shots in sidecar/shots/.',
+                  style: TextStyle(fontSize: 12),
                 ),
-              ],
-            ),
-          ],
-        ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          // TEACHING-LOOP ALERTS: stale corrections (taught but no longer
+          // verifying) and rejected ones (a teach run disproved them) shown
+          // right where the user decides what to fix next.
+          CorrectionsCard(
+            snapshot: _corrections,
+            onRefresh: () => _refreshCorrections(force: true),
+            onTeach: _teachCorrection,
+          ),
+          // AI FIX SUGGESTIONS: uses the Gemini key from Settings. Proposals
+          // are evaluated by a second Gemini call; accepted ones only ever
+          // become `proposed` corrections - teach runs still verify them.
+          AppPanel(
+            icon: Icons.auto_awesome_outlined,
+            title: 'AI fix suggestions (selected model)',
+            subtitle:
+                'Proposes fixes for steps that keep failing, then judges each '
+                'proposal with a second AI pass. Accepted label/skip fixes are '
+                'saved as PROPOSED corrections - run Verify to prove one on '
+                'screen. Point/CLI suggestions stay as advice.',
+            children: [
+              Row(
+                children: [
+                  ElevatedButton.icon(
+                    onPressed: (_busy || _aiSuggesting) ? null : _runAiSuggest,
+                    icon: const Icon(Icons.auto_fix_high, size: 18),
+                    label: Text(
+                      _aiSuggesting
+                          ? 'AI thinking...'
+                          : 'Suggest fixes with AI',
+                    ),
+                  ),
+                ],
+              ),
+              if (_aiSuggest != null) ..._aiSuggestRows(),
+            ],
+          ),
+          AppPanel(
+            icon: Icons.school_outlined,
+            title: 'Teach a correction',
+            subtitle:
+                'The rule is saved to memory and reused for matching targets.',
+            children: [
+              TextField(
+                controller: _fix,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  hintText:
+                      'e.g. always use OSPF area 0 with auth, VLAN 10 users',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  ElevatedButton.icon(
+                    onPressed: _saveCorrection,
+                    icon: const Icon(Icons.save_outlined, size: 18),
+                    label: const Text('Save correction as rule'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          _runControlPanel(),
+        ],
       ],
     );
   }

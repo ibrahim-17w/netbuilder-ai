@@ -429,6 +429,15 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
                 icon: const Icon(Icons.stop_circle_outlined),
                 label: const Text('Stop analysis'),
               ),
+            OutlinedButton.icon(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const NetworkEvidenceReviewScreen(),
+                ),
+              ),
+              icon: const Icon(Icons.description_outlined),
+              label: const Text('Review configuration or command output'),
+            ),
             FilledButton.icon(
               onPressed: _busy ? null : _analyze,
               icon: Icon(
@@ -458,24 +467,6 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
                     'indicators, or reviews pasted IOS command output with '
                     'explicit approval before any fix. For offline .pkt file '
                     'audits/diffs without Packet Tracer, use Open & inspect .pkt.',
-              ),
-              Padding(
-                padding: const EdgeInsets.only(
-                  top: AppTheme.s12,
-                  bottom: AppTheme.s16,
-                ),
-                child: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: OutlinedButton.icon(
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const NetworkEvidenceReviewScreen(),
-                      ),
-                    ),
-                    icon: const Icon(Icons.description_outlined),
-                    label: const Text('Review configuration or command output'),
-                  ),
-                ),
               ),
               // A screen reader has to be told when a multi-minute analysis
               // starts and finishes: this line is the only place the state is
