@@ -151,7 +151,7 @@ void main() {
         'recommendations ?',
       );
       turn(
-        "two physical sites and like 50 PCs and i don't know how many phones",
+        "two physical sites and like 150 PCs and i don't know how many phones",
       );
       turn('what about the routers and switches and servers?');
       turn(
@@ -165,7 +165,7 @@ void main() {
         plan: plan,
       );
       expect(reply.intent, 'confirm');
-      expect(reply.text, contains('50 PC'));
+      expect(reply.text, contains('150 PC'));
       expect(
         reply.text,
         isNot(contains('1 router, 1 switch')),
@@ -179,13 +179,14 @@ void main() {
         reply.quickReplies,
         isNot(contains('Build the .pkt')),
         reason:
-            'a 50-PC plan is refused by the validator, so its build must '
+            'a 150-PC plan is refused by the validator (over the '
+            '120-device offline generation bound), so its build must '
             'not be advertised as ready',
       );
       expect(reply.text, contains("can't build this yet"));
       expect(
         reply.text,
-        contains('more than 50 devices'),
+        contains('more than 120 devices'),
         reason: 'the blocker is named, not just counted',
       );
     });

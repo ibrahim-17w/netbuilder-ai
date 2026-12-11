@@ -2410,12 +2410,36 @@ void main() {
       tester,
     ) async {
       _wide(tester);
-      final plan = basePlan(project: 'P1');
+      // Infrastructure-only plan: scale is genuinely unanswered (no end
+      // devices stated or planned), so it must survive the routing answer
+      // and resume after reopening - unlike a brief that stated PCs,
+      // whose scale slot the planner now treats as already answered.
+      final full = basePlan(project: 'P1');
+      final infraNames = {
+        for (final n in full.nodes)
+          if (n.type != 'pc') n.name.toLowerCase(),
+      };
+      final plan = full.copyWith(
+        nodes: [
+          for (final n in full.nodes)
+            if (n.type != 'pc') n,
+        ],
+        links: [
+          for (final l in full.links)
+            if (infraNames.contains(l.a.toLowerCase()) &&
+                infraNames.contains(l.b.toLowerCase()))
+              l,
+        ],
+        addressing: [
+          for (final a in full.addressing)
+            if (infraNames.contains(a.node.toLowerCase())) a,
+        ],
+      );
       final saved =
           SessionState(
             project: 'P1',
             intentJson: jsonEncode(plan.toJson(includeSecrets: false)),
-            lastBrief: '2 routers, 2 switches, 10 PCs',
+            lastBrief: '2 routers, 2 switches, 2 servers',
           )..setPendingQuestions([
             for (final id in ['scale', 'routing'])
               PendingQuestionContext(
