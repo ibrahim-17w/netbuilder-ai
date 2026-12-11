@@ -647,6 +647,20 @@ class ScopeGate {
     r'stackoverflow|excel|vba|spreadsheet|matlab)\b',
   );
 
+  /// Arabic code asks: a writing/programming verb followed within ~60
+  /// chars by a code-only object. The object list deliberately contains no
+  /// networking term (شبكة، راوتر، سويتش), so "اعمل لي شبكة..." cannot match on
+  /// the verb alone; [isOffTopic]'s isNetworking early-return is the second
+  /// line of defence when a message also names a device or topic. `\b` is
+  /// ASCII-only, so the verb is anchored by a non-Arabic-letter boundary.
+  static final RegExp _arabicCodeAsk = RegExp(
+    r'(?:^|[^\u0621-\u064a])'
+    r'(اكتب|اعمل|عملي|سوّي|سوي|سّوي|برمج)'
+    r'[^\n.?!\u061F]{0,60}'
+    r'(بايثون|جافا|كود|سكريبت|اسكربت|برمجة|برمجه|تابع|دالة|داله|دوال)'
+    r'(?:$|[^\u0621-\u064a])',
+  );
+
   /// Writing and schoolwork.
   static final RegExp _writingAsk = RegExp(
     r'\b(essay|homework|coursework|assignment|thesis|dissertation|'
@@ -934,6 +948,7 @@ class ScopeGate {
     if (isNetworking(t)) return false;
     return _codeAsk.hasMatch(t) ||
         _codeTools.hasMatch(t) ||
+        _arabicCodeAsk.hasMatch(t) ||
         _writingAsk.hasMatch(t) ||
         _generalAsk.hasMatch(t) ||
         _roleplay.hasMatch(t);
@@ -949,7 +964,7 @@ class ScopeGate {
     if (RegExp(r'[\u0621-\u064a]').hasMatch(text)) {
       return 'سؤال خارج ملعبي المعتاد، لكن الشبكات هي تخصصي.\n\n$declineAr';
     }
-    return '${_openerFor(t)}\n\n$decline';
+    return '${_openerFor(t)}\n\n$declineShort';
   }
 
   static const String declineAr =
@@ -996,6 +1011,15 @@ class ScopeGate {
     }
     return pool[seed % pool.length];
   }
+
+  /// Shorter body used after a witty opener in [declineFor]: the
+  /// networking-side sentence plus the example line, without the middle
+  /// capability list of [decline] (which stays unchanged for other callers).
+  static const String declineShort =
+      'I\'m the networking side of NetBuilder AI: I focus on network '
+      'planning, Cisco configuration, subnet math and troubleshooting. '
+      'Ask me a networking question, or describe the network you want - for '
+      'example "10 employees on two floors, build the network".';
 
   static const String decline =
       'I\'m the networking side of NetBuilder AI: I focus on network '
