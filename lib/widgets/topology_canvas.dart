@@ -178,25 +178,30 @@ const Color kWorkspaceSerial = Color(0xFFC62828);
 const Color kWorkspaceLabel = Color(0xFF263238);
 
 /// The single colour source for every cable kind, keyed by the Packet
-/// Tracer catalog id. Values follow Packet Tracer conventions: copper
-/// straight-through is the dark solid default, crossover is red-brown,
-/// fiber is blue, serial is dark (its dashes and clock tick, not a red
-/// warning colour, carry the meaning), console is light blue.
+/// Tracer catalog id. Values follow the Packet Tracer connections
+/// toolbar icons: copper straight-through and crossover are the dark
+/// solid/dashed defaults, fiber (S and M) is orange, serial is a blue
+/// zigzag with the DCE/DTE variants in red (DCE also carries the clock
+/// tick), console is the pale blue curve, coaxial is black dotted,
+/// USB is green, phone line is olive, octal is purple.
 Color ptCableColor(String? cable) =>
     switch (PacketTracerCatalog.instance.cable(cable)?.id) {
-      'console' => const Color(0xFF4A90D9),
-      'fiber' || 'fiber-single' || 'fiber-multi' => const Color(0xFF1976D2),
-      'serial' || 'serial-dce' || 'serial-dte' => kWorkspaceLabel,
-      'phone' => const Color(0xFF4B7D3A),
-      'coaxial' => const Color(0xFF395CB2),
+      'console' => const Color(0xFF2FA8D8),
+      'fiber' || 'fiber-single' => const Color(0xFFE8912A),
+      'fiber-multi' => const Color(0xFFC96A16),
+      'serial' => const Color(0xFF1E7FD9),
+      'serial-dce' || 'serial-dte' => const Color(0xFFD32F2F),
+      'phone' => const Color(0xFF76712A),
+      'coaxial' => kWorkspaceInk,
       'octal' => const Color(0xFF9463A7),
       'ioe' => const Color(0xFF90653F),
-      'copper-cross' => const Color(0xFFA64B2A),
+      'usb' => const Color(0xFF43A047),
       _ => kWorkspaceInk,
     };
 
 /// How one cable kind is stroked: width, optional dash pattern
-/// (`[on, off]`, null = solid) and whether a serial clock tick is drawn at
+/// (`[on, off]`, null = solid), the serial zigzag stroke Packet Tracer
+/// draws for serial cables, and whether a serial clock tick is drawn at
 /// the DCE end. The colour never lives here; it always comes from
 /// [ptCableColor].
 @immutable
@@ -205,6 +210,7 @@ class PtCableStyle {
   final Color color;
   final double width;
   final List<double>? dash;
+  final bool zigzag;
   final bool serialClock;
 
   const PtCableStyle({
@@ -212,31 +218,36 @@ class PtCableStyle {
     required this.color,
     required this.width,
     this.dash,
+    this.zigzag = false,
     this.serialClock = false,
   });
 }
 
-/// The dash/width table, keyed by catalog cable id. Packet Tracer draws
-/// copper straight-through solid, crossover and fiber as dashes, serial as
-/// a dashed run with a clock symbol at the DCE end, and console as a thin
-/// solid light-blue line.
+/// The dash/width table, keyed by catalog cable id, following the Packet
+/// Tracer connections toolbar: copper straight-through solid, crossover
+/// black dashes, fiber orange dashes (S/M), coaxial black dots, serial
+/// zigzags (blue generic, red DCE/DTE — DCE also carries the clock tick),
+/// and console as a thin solid light-blue line.
 @visibleForTesting
-const Map<String, ({double width, List<double>? dash, bool serialClock})>
+const Map<
+  String,
+  ({double width, List<double>? dash, bool zigzag, bool serialClock})
+>
 ptCableStyles = {
-  'copper': (width: 1.4, dash: null, serialClock: false),
-  'copper-cross': (width: 1.4, dash: [4, 3], serialClock: false),
-  'console': (width: 1.0, dash: null, serialClock: false),
-  'fiber': (width: 1.6, dash: [7, 4], serialClock: false),
-  'fiber-single': (width: 1.6, dash: [7, 4], serialClock: false),
-  'fiber-multi': (width: 1.6, dash: [7, 4], serialClock: false),
-  'serial': (width: 1.6, dash: [5, 3], serialClock: true),
-  'serial-dce': (width: 1.6, dash: [5, 3], serialClock: true),
-  'serial-dte': (width: 1.6, dash: [5, 3], serialClock: true),
-  'phone': (width: 1.3, dash: null, serialClock: false),
-  'coaxial': (width: 1.4, dash: null, serialClock: false),
-  'octal': (width: 1.3, dash: null, serialClock: false),
-  'ioe': (width: 1.3, dash: null, serialClock: false),
-  'usb': (width: 1.2, dash: null, serialClock: false),
+  'copper': (width: 1.4, dash: null, zigzag: false, serialClock: false),
+  'copper-cross': (width: 1.4, dash: [4, 3], zigzag: false, serialClock: false),
+  'console': (width: 1.0, dash: null, zigzag: false, serialClock: false),
+  'fiber': (width: 1.6, dash: [7, 4], zigzag: false, serialClock: false),
+  'fiber-single': (width: 1.6, dash: [7, 4], zigzag: false, serialClock: false),
+  'fiber-multi': (width: 1.6, dash: [7, 4], zigzag: false, serialClock: false),
+  'serial': (width: 1.6, dash: null, zigzag: true, serialClock: false),
+  'serial-dce': (width: 1.6, dash: null, zigzag: true, serialClock: true),
+  'serial-dte': (width: 1.6, dash: null, zigzag: true, serialClock: false),
+  'phone': (width: 1.3, dash: null, zigzag: false, serialClock: false),
+  'coaxial': (width: 1.6, dash: [1.6, 3], zigzag: false, serialClock: false),
+  'octal': (width: 1.3, dash: null, zigzag: false, serialClock: false),
+  'ioe': (width: 1.3, dash: null, zigzag: false, serialClock: false),
+  'usb': (width: 1.2, dash: null, zigzag: false, serialClock: false),
 };
 
 /// Resolves [cable] (a raw cable name, alias or catalog id) to its Packet
@@ -245,12 +256,14 @@ ptCableStyles = {
 PtCableStyle ptCableStyle(String? cable) {
   final id = PacketTracerCatalog.instance.cable(cable)?.id ?? 'copper';
   final spec =
-      ptCableStyles[id] ?? (width: 1.4, dash: null, serialClock: false);
+      ptCableStyles[id] ??
+      (width: 1.4, dash: null, zigzag: false, serialClock: false);
   return PtCableStyle(
     id: id,
     color: ptCableColor(cable),
     width: spec.width,
     dash: spec.dash,
+    zigzag: spec.zigzag,
     serialClock: spec.serialClock,
   );
 }
@@ -2150,6 +2163,7 @@ class TopologyLegend extends StatelessWidget {
                     painter: _KeyPainter(
                       dash: ptCableStyle('serial').dash,
                       color: ptCableColor('serial'),
+                      zigzag: ptCableStyle('serial').zigzag,
                     ),
                   ),
                 ),
@@ -2182,8 +2196,13 @@ class TopologyLegend extends StatelessWidget {
 class _KeyPainter extends CustomPainter {
   final List<double>? dash;
   final Color color;
+  final bool zigzag;
 
-  const _KeyPainter({required this.dash, required this.color});
+  const _KeyPainter({
+    required this.dash,
+    required this.color,
+    this.zigzag = false,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -2192,6 +2211,16 @@ class _KeyPainter extends CustomPainter {
       ..color = color
       ..strokeCap = StrokeCap.round;
     final y = size.height / 2;
+    if (zigzag) {
+      final path = Path()..moveTo(0, y);
+      var side = 1.0;
+      for (var x = 3.0; x < size.width; x += 3, side = -side) {
+        path.lineTo(x, y + 2 * side);
+      }
+      path.lineTo(size.width, y);
+      canvas.drawPath(path, paint);
+      return;
+    }
     if (dash == null) {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
       return;
@@ -2215,7 +2244,9 @@ class _KeyPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _KeyPainter old) =>
-      !identical(old.dash, dash) && old.dash != dash || old.color != color;
+      !identical(old.dash, dash) && old.dash != dash ||
+      old.color != color ||
+      old.zigzag != zigzag;
 }
 
 /// Bounds in network coordinates. Only uniform scaling and translation are
@@ -2547,6 +2578,28 @@ class TopologyDiagramPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
+    if (style.zigzag) {
+      // Packet Tracer's serial stroke: a lightning zigzag along the run.
+      // Sample every 7px with the offset alternating sides of each
+      // segment; vertices themselves stay exact so elbows stay sharp.
+      final path = Path()..moveTo(points.first.dx, points.first.dy);
+      var side = 1.0;
+      for (var i = 1; i < points.length; i++) {
+        final start = points[i - 1];
+        final segment = points[i] - start;
+        final segmentLength = segment.distance;
+        if (segmentLength == 0) continue;
+        final unit = segment / segmentLength;
+        final perp = Offset(-unit.dy, unit.dx);
+        for (var d = 7.0; d < segmentLength; d += 7, side = -side) {
+          final point = start + unit * d + perp * (3 * side);
+          path.lineTo(point.dx, point.dy);
+        }
+        path.lineTo(points[i].dx, points[i].dy);
+      }
+      canvas.drawPath(path, paint);
+      return;
+    }
     final dash = style.dash;
     if (dash == null || dash.isEmpty) {
       _strokeElbow(canvas, points, paint);

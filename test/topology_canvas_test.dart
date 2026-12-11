@@ -270,29 +270,32 @@ void main() {
       expect(ptCableColor('no-such-cable'), kWorkspaceInk);
     });
 
-    test('copper crossover is dashed red-brown', () {
-      expect(ptCableColor('copper-cross'), const Color(0xFFA64B2A));
-      expect(ptCableColor('cross-over'), const Color(0xFFA64B2A));
+    test('copper crossover is the same dark as straight-through', () {
+      // Packet Tracer's toolbar icon is a black dashed diagonal; the dash,
+      // not a hue change, carries the crossover meaning.
+      expect(ptCableColor('copper-cross'), kWorkspaceInk);
+      expect(ptCableColor('cross-over'), kWorkspaceInk);
     });
 
-    test('all fiber kinds share the Packet Tracer blue', () {
-      for (final kind in ['fiber', 'fiber-single', 'fiber-multi']) {
-        expect(ptCableColor(kind), const Color(0xFF1976D2), reason: kind);
-      }
+    test('fiber kinds are Packet Tracer orange (S lighter, M darker)', () {
+      expect(ptCableColor('fiber'), const Color(0xFFE8912A));
+      expect(ptCableColor('fiber-single'), const Color(0xFFE8912A));
+      expect(ptCableColor('fiber-multi'), const Color(0xFFC96A16));
     });
 
-    test('serial kinds are dark, console is light blue', () {
-      for (final kind in ['serial', 'serial-dce', 'serial-dte']) {
-        expect(ptCableColor(kind), kWorkspaceLabel, reason: kind);
-      }
-      expect(ptCableColor('console'), const Color(0xFF4A90D9));
+    test('serial is blue, DCE/DTE are red, console is pale blue', () {
+      expect(ptCableColor('serial'), const Color(0xFF1E7FD9));
+      expect(ptCableColor('serial-dce'), const Color(0xFFD32F2F));
+      expect(ptCableColor('serial-dte'), const Color(0xFFD32F2F));
+      expect(ptCableColor('console'), const Color(0xFF2FA8D8));
     });
 
-    test('phone, coaxial, octal and ioe keep their solid hues', () {
-      expect(ptCableColor('phone'), const Color(0xFF4B7D3A));
-      expect(ptCableColor('coaxial'), const Color(0xFF395CB2));
+    test('phone is olive, coaxial is black, octal/ioe/usb keep hues', () {
+      expect(ptCableColor('phone'), const Color(0xFF76712A));
+      expect(ptCableColor('coaxial'), kWorkspaceInk);
       expect(ptCableColor('octal'), const Color(0xFF9463A7));
       expect(ptCableColor('ioe'), const Color(0xFF90653F));
+      expect(ptCableColor('usb'), const Color(0xFF43A047));
     });
   });
 
@@ -302,24 +305,32 @@ void main() {
         'copper',
         'console',
         'phone',
-        'coaxial',
         'octal',
         'ioe',
+        'usb',
       ]) {
         expect(ptCableStyle(kind).dash, isNull, reason: kind);
+        expect(ptCableStyle(kind).zigzag, isFalse, reason: kind);
         expect(ptCableStyle(kind).serialClock, isFalse, reason: kind);
       }
     });
 
-    test('crossover, fiber and serial dash patterns differ', () {
+    test('crossover, fiber, coaxial and serial patterns differ', () {
       expect(ptCableStyle('copper-cross').dash, [4.0, 3.0]);
+      expect(ptCableStyle('coaxial').dash, [1.6, 3.0]);
       for (final kind in ['fiber', 'fiber-single', 'fiber-multi']) {
         expect(ptCableStyle(kind).dash, [7.0, 4.0], reason: kind);
+        expect(ptCableStyle(kind).zigzag, isFalse, reason: kind);
       }
+      // Serial kinds zigzag (Packet Tracer's lightning stroke); only the
+      // DCE variant carries the clock tick.
       for (final kind in ['serial', 'serial-dce', 'serial-dte']) {
-        expect(ptCableStyle(kind).dash, [5.0, 3.0], reason: kind);
-        expect(ptCableStyle(kind).serialClock, isTrue, reason: kind);
+        expect(ptCableStyle(kind).dash, isNull, reason: kind);
+        expect(ptCableStyle(kind).zigzag, isTrue, reason: kind);
       }
+      expect(ptCableStyle('serial').serialClock, isFalse);
+      expect(ptCableStyle('serial-dce').serialClock, isTrue);
+      expect(ptCableStyle('serial-dte').serialClock, isFalse);
     });
 
     test(
