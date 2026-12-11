@@ -178,24 +178,23 @@ const Color kWorkspaceSerial = Color(0xFFC62828);
 const Color kWorkspaceLabel = Color(0xFF263238);
 
 /// The single colour source for every cable kind, keyed by the Packet
-/// Tracer catalog id. Values follow the Packet Tracer connections
-/// toolbar icons: copper straight-through and crossover are the dark
-/// solid/dashed defaults, fiber (S and M) is orange, serial is a blue
-/// zigzag with the DCE/DTE variants in red (DCE also carries the clock
-/// tick), console is the pale blue curve, coaxial is black dotted,
-/// USB is green, phone line is olive, octal is purple.
+/// Tracer catalog id. Values follow the official Packet Tracer
+/// connections table icons: console is the pale blue curve, copper
+/// straight-through solid dark, crossover dark dashed, fiber (S and M)
+/// orange, phone black dotted, coaxial the blue zigzag, serial DCE/DTE
+/// red zigzags (DCE also carries the clock tick), octal green, IoE
+/// olive, USB purple.
 Color ptCableColor(String? cable) =>
     switch (PacketTracerCatalog.instance.cable(cable)?.id) {
       'console' => const Color(0xFF2FA8D8),
       'fiber' || 'fiber-single' => const Color(0xFFE8912A),
       'fiber-multi' => const Color(0xFFC96A16),
-      'serial' => const Color(0xFF1E7FD9),
-      'serial-dce' || 'serial-dte' => const Color(0xFFD32F2F),
-      'phone' => const Color(0xFF76712A),
-      'coaxial' => kWorkspaceInk,
-      'octal' => const Color(0xFF9463A7),
-      'ioe' => const Color(0xFF90653F),
-      'usb' => const Color(0xFF43A047),
+      'serial' || 'serial-dce' || 'serial-dte' => const Color(0xFFD32F2F),
+      'phone' => kWorkspaceInk,
+      'coaxial' => const Color(0xFF1E7FD9),
+      'octal' => const Color(0xFF43A047),
+      'ioe' => const Color(0xFF7D742A),
+      'usb' => const Color(0xFF9463A7),
       _ => kWorkspaceInk,
     };
 
@@ -225,8 +224,8 @@ class PtCableStyle {
 
 /// The dash/width table, keyed by catalog cable id, following the Packet
 /// Tracer connections toolbar: copper straight-through solid, crossover
-/// black dashes, fiber orange dashes (S/M), coaxial black dots, serial
-/// zigzags (blue generic, red DCE/DTE — DCE also carries the clock tick),
+/// black dashes, fiber orange dashes (S/M), phone black dots, coaxial
+/// blue zigzag, serial red zigzags (DCE also carries the clock tick),
 /// and console as a thin solid light-blue line.
 @visibleForTesting
 const Map<
@@ -240,11 +239,11 @@ ptCableStyles = {
   'fiber': (width: 1.6, dash: [7, 4], zigzag: false, serialClock: false),
   'fiber-single': (width: 1.6, dash: [7, 4], zigzag: false, serialClock: false),
   'fiber-multi': (width: 1.6, dash: [7, 4], zigzag: false, serialClock: false),
-  'serial': (width: 1.6, dash: null, zigzag: true, serialClock: false),
+  'serial': (width: 1.6, dash: null, zigzag: true, serialClock: true),
   'serial-dce': (width: 1.6, dash: null, zigzag: true, serialClock: true),
   'serial-dte': (width: 1.6, dash: null, zigzag: true, serialClock: false),
-  'phone': (width: 1.3, dash: null, zigzag: false, serialClock: false),
-  'coaxial': (width: 1.6, dash: [1.6, 3], zigzag: false, serialClock: false),
+  'phone': (width: 1.4, dash: [1.6, 3], zigzag: false, serialClock: false),
+  'coaxial': (width: 1.6, dash: null, zigzag: true, serialClock: false),
   'octal': (width: 1.3, dash: null, zigzag: false, serialClock: false),
   'ioe': (width: 1.3, dash: null, zigzag: false, serialClock: false),
   'usb': (width: 1.2, dash: null, zigzag: false, serialClock: false),
@@ -2421,10 +2420,32 @@ class TopologyDiagramPainter extends CustomPainter {
           style.color,
         );
       }
-      // These mark physical cable ends, not simulated link status.
+      // Packet Tracer marks cable ends with small triangles pointing at
+      // the devices (the link-state lights sit at the same spots); these
+      // mark physical cable ends, not simulated link status.
       final mark = Paint()..color = style.color;
-      canvas.drawCircle(points.first, 2.2, mark);
-      canvas.drawCircle(points.last, 2.2, mark);
+      void drawEnd(Offset anchor, Offset neighbour) {
+        final into = neighbour - anchor;
+        final len = into.distance;
+        if (len < 2) return;
+        final unit = into / len;
+        final perp = Offset(-unit.dy, unit.dx);
+        final tip = anchor - unit * 2.5;
+        final base = anchor + unit * 6.5;
+        canvas.drawPath(
+          Path()
+            ..moveTo(tip.dx, tip.dy)
+            ..lineTo(base.dx + perp.dx * 3.6, base.dy + perp.dy * 3.6)
+            ..lineTo(base.dx - perp.dx * 3.6, base.dy - perp.dy * 3.6)
+            ..close(),
+          mark,
+        );
+      }
+
+      if (points.length > 1) {
+        drawEnd(points.first, points[1]);
+        drawEnd(points.last, points[points.length - 2]);
+      }
       if (showLabels && length > 125) {
         final total = _pathLength(points);
         if (total > 40) {
