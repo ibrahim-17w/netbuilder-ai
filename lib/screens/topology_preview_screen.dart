@@ -624,6 +624,307 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     );
   }
 
+  /// A tapped canvas cable can be a [NetworkIntent.wiredLinks] copy rather
+  /// than the stored object, so a cable edit matches by endpoints/ports as
+  /// well as by identity. Replacing only the first match keeps a duplicated
+  /// link from being rewritten twice.
+  bool _sameLink(NetLink a, NetLink b) =>
+      identical(a, b) ||
+      (a.a == b.a && a.aIf == b.aIf && a.b == b.b && a.bIf == b.bIf);
+
+  NetNode? _nodeNamed(String name) =>
+      _firstOrNull(_intent.nodes, (n) => n.name == name);
+
+  /// Catalog ports for one endpoint, using the same variant/module rules as
+  /// the connection editor ([PtHardwareCheck.variantsForNode]).
+  List<PtPort> _catalogPortsFor(NetNode? node) {
+    if (node == null) return const [];
+    final byName = <String, PtPort>{};
+    for (final variant in PtHardwareCheck.variantsForNode(node)) {
+      for (final port in variant.ports) {
+        byName.putIfAbsent(ptPortName(port.name), () => port);
+      }
+    }
+    return byName.values.toList();
+  }
+
+  bool _cableFits(
+    PtCable cable,
+    List<PtPort> aPorts,
+    List<PtPort> bPorts,
+    Iterable<String> modulesA,
+    Iterable<String> modulesB,
+  ) => aPorts.any(
+    (a) => bPorts.any(
+      (b) =>
+          cable.mismatch(a, b, modulesA: modulesA, modulesB: modulesB) == null,
+    ),
+  );
+
+  /// The cable this link effectively carries today: its explicit kind when
+  /// the catalog knows it, otherwise the kind [NetworkIntent.wiredLinks]
+  /// would build (serial interfaces, then the crossover rule, then copper).
+  /// Null means the stored kind is unknown, so no chip starts selected and
+  /// the user must pick a known one, mirroring the connection editor.
+  String? _effectiveCableId(NetLink link) {
+    final catalog = PacketTracerCatalog.instance;
+    final raw = link.cable?.trim() ?? '';
+    if (raw.isNotEmpty) return catalog.cable(raw)?.id;
+    if (link.isSerial) {
+      return _firstOrNull(catalog.cables, (c) => c.id == 'serial')?.id;
+    }
+    final typeA = _nodeNamed(link.a)?.type ?? '';
+    final typeB = _nodeNamed(link.b)?.type ?? '';
+    return NetLink.pairNeedsCrossover(typeA, typeB) ? 'copper-cross' : 'copper';
+  }
+
+  /// Cable kinds the two endpoints can actually take, in catalog order.
+  ///
+  /// Reuses [PtCable.accepts]/[PtCable.mismatch] exactly as the connection
+  /// editor does: serial kinds need serial ports at both ends, fiber kinds
+  /// need fiber ports (and matching single-/multi-mode modules), console
+  /// needs one RS232 and one Console end, and so on. The link's current kind
+  /// is always offered so the default selection is visible even when the
+  /// stored link is itself incompatible - the hardware check in the toolbar
+  /// then surfaces that error instead of the picker hiding the cable. When
+  /// either device has no catalog ports at all (unknown model), every catalog
+  /// kind is offered and the existing validators surface any mismatch.
+  List<PtCable> _cableChoicesFor(NetLink link) {
+    final catalog = PacketTracerCatalog.instance;
+    final aPorts = _catalogPortsFor(_nodeNamed(link.a));
+    final bPorts = _catalogPortsFor(_nodeNamed(link.b));
+    if (aPorts.isEmpty || bPorts.isEmpty) return catalog.cables;
+    final currentId = _effectiveCableId(link);
+    final nodeA = _nodeNamed(link.a);
+    final nodeB = _nodeNamed(link.b);
+    final modulesA = nodeA == null
+        ? const <String>[]
+        : PtHardwareCheck.installedModules(nodeA);
+    final modulesB = nodeB == null
+        ? const <String>[]
+        : PtHardwareCheck.installedModules(nodeB);
+    return [
+      for (final cable in catalog.cables)
+        if (cable.id == currentId ||
+            _cableFits(cable, aPorts, bPorts, modulesA, modulesB))
+          cable,
+    ];
+  }
+
+  /// Ports to store with [cable]: the link's own ports when they still fit,
+  /// otherwise the first free compatible pair (the connection editor's
+  /// `_defaults` behaviour), otherwise the originals so the validator can
+  /// report the mismatch instead of the picker silently inventing a port.
+  ({String aIf, String bIf}) _portsForChosenCable(NetLink link, PtCable cable) {
+    final nodeA = _nodeNamed(link.a);
+    final nodeB = _nodeNamed(link.b);
+    final aPorts = _catalogPortsFor(nodeA);
+    final bPorts = _catalogPortsFor(nodeB);
+    final modulesA = nodeA == null
+        ? const <String>[]
+        : PtHardwareCheck.installedModules(nodeA);
+    final modulesB = nodeB == null
+        ? const <String>[]
+        : PtHardwareCheck.installedModules(nodeB);
+    final currentA = _firstOrNull(
+      aPorts,
+      (p) => ptPortName(p.name) == ptPortName(link.aIf),
+    );
+    final currentB = _firstOrNull(
+      bPorts,
+      (p) => ptPortName(p.name) == ptPortName(link.bIf),
+    );
+    if (currentA != null &&
+        currentB != null &&
+        cable.mismatch(
+              currentA,
+              currentB,
+              modulesA: modulesA,
+              modulesB: modulesB,
+            ) ==
+            null) {
+      return (aIf: link.aIf, bIf: link.bIf);
+    }
+    bool occupied(String name, String port) => _intent.links
+        .where((l) => !_sameLink(l, link))
+        .any(
+          (l) =>
+              (l.a == name && ptPortName(l.aIf) == ptPortName(port)) ||
+              (l.b == name && ptPortName(l.bIf) == ptPortName(port)),
+        );
+    for (final a in aPorts) {
+      if (!cable.accepts(a) || occupied(link.a, a.name)) continue;
+      for (final b in bPorts) {
+        if (!cable.accepts(b) || occupied(link.b, b.name)) continue;
+        if (cable.mismatch(a, b, modulesA: modulesA, modulesB: modulesB) ==
+            null) {
+          return (aIf: a.name, bIf: b.name);
+        }
+      }
+    }
+    return (aIf: link.aIf, bIf: link.bIf);
+  }
+
+  /// First-class cable-type choice for one existing link: catalog kinds that
+  /// fit both endpoints as chips (default = the link's current cable), plus
+  /// an explicit DCE-end choice for serial kinds. Applying rewrites the
+  /// stored link through [_change], with `exactPorts` set like the
+  /// connection editor does, so [NetworkIntent.wiredLinks] - and therefore
+  /// the build payload's `cable`/`dce` fields - carry the chosen kind
+  /// verbatim instead of re-deriving a copper kind.
+  Future<void> _changeCableType(NetLink link) async {
+    final catalog = PacketTracerCatalog.instance;
+    final choices = _cableChoicesFor(link);
+    var selectedId = _effectiveCableId(link);
+    if (selectedId != null && !choices.any((c) => c.id == selectedId)) {
+      selectedId = _firstOrNull(choices, (_) => true)?.id;
+    }
+    var dce = link.dceEnd;
+    var dceTouched = false;
+    final result = await showModalBottomSheet<({String cableId, String dce})>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, refresh) {
+          final selected = selectedId == null
+              ? null
+              : catalog.cable(selectedId);
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                4,
+                20,
+                20 + MediaQuery.viewInsetsOf(context).bottom,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '${link.a} ${link.aIf} → ${link.b} ${link.bIf}',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Choose the cable type for this connection. Ports that '
+                    'no longer fit move to the first free compatible port; '
+                    'use “Edit ports or cable type” afterwards to adjust them.',
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Cable type',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final cable in choices)
+                        ChoiceChip(
+                          label: Text(cable.label),
+                          selected: selectedId == cable.id,
+                          onSelected: (_) => refresh(() {
+                            selectedId = cable.id;
+                            // Until the user picks an end themselves, a
+                            // serial kind implies its clocking end the way
+                            // the connection editor derives it: DTE puts
+                            // the DCE at the far (B) end, the rest at A.
+                            if (!dceTouched) {
+                              dce = cable.id == 'serial-dte' ? 'b' : 'a';
+                            }
+                          }),
+                        ),
+                    ],
+                  ),
+                  if (selected != null && !selected.templateAvailable) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      '${selected.label} is understood, but building it '
+                      'requires desktop Packet Tracer support.',
+                    ),
+                  ],
+                  if (selectedId != null &&
+                      selectedId!.startsWith('serial')) ...[
+                    const SizedBox(height: 16),
+                    Text(
+                      'DCE end (clocking)',
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    const SizedBox(height: 8),
+                    SegmentedButton<String>(
+                      segments: [
+                        ButtonSegment(
+                          value: 'a',
+                          label: Text('A side — ${link.a}'),
+                        ),
+                        ButtonSegment(
+                          value: 'b',
+                          label: Text('B side — ${link.b}'),
+                        ),
+                      ],
+                      selected: {dce},
+                      onSelectionChanged: (values) => refresh(() {
+                        dce = values.first;
+                        dceTouched = true;
+                      }),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '${dce == 'a' ? link.a : link.b} supplies the serial clock.',
+                    ),
+                  ],
+                  const SizedBox(height: 20),
+                  FilledButton.icon(
+                    onPressed: selectedId == null
+                        ? null
+                        : () => Navigator.pop(sheetContext, (
+                            cableId: selectedId!,
+                            dce: dce,
+                          )),
+                    icon: const Icon(Icons.check),
+                    label: const Text('Apply cable type'),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.pop(sheetContext),
+                    child: const Text('Cancel'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (result == null || !mounted) return;
+    final cable = catalog.cable(result.cableId);
+    if (cable == null) return;
+    final ports = _portsForChosenCable(link, cable);
+    final updated = NetLink(
+      a: link.a,
+      aIf: ports.aIf,
+      b: link.b,
+      bIf: ports.bIf,
+      cable: cable.id,
+      exactPorts: true,
+      dce: cable.id.startsWith('serial') ? result.dce : null,
+    );
+    final links = <NetLink>[];
+    var replaced = false;
+    for (final old in _intent.links) {
+      if (!replaced && _sameLink(old, link)) {
+        links.add(updated);
+        replaced = true;
+      } else {
+        links.add(old);
+      }
+    }
+    if (replaced) _change(_intent.copyWith(links: links));
+  }
+
   Future<void> _manageCables() async {
     await showModalBottomSheet(
       context: context,
@@ -660,6 +961,8 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                             leading: const Icon(Icons.cable),
                             title: Text(
                               '${link.a} ${link.aIf} → ${link.b} ${link.bIf}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
                             subtitle: Text(
                               PacketTracerCatalog.instance
@@ -675,19 +978,32 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                               );
                               if (context.mounted) refresh(() {});
                             },
-                            trailing: IconButton(
-                              tooltip: 'Remove connection',
-                              icon: const Icon(Icons.link_off),
-                              onPressed: () {
-                                _change(
-                                  _intent.copyWith(
-                                    links: _intent.links
-                                        .where((l) => !identical(l, link))
-                                        .toList(),
-                                  ),
-                                );
-                                refresh(() {});
-                              },
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: 'Change cable type',
+                                  icon: const Icon(Icons.swap_horiz),
+                                  onPressed: () async {
+                                    await _changeCableType(link);
+                                    if (context.mounted) refresh(() {});
+                                  },
+                                ),
+                                IconButton(
+                                  tooltip: 'Remove connection',
+                                  icon: const Icon(Icons.link_off),
+                                  onPressed: () {
+                                    _change(
+                                      _intent.copyWith(
+                                        links: _intent.links
+                                            .where((l) => !identical(l, link))
+                                            .toList(),
+                                      ),
+                                    );
+                                    refresh(() {});
+                                  },
+                                ),
+                              ],
                             ),
                           );
                         },
@@ -978,6 +1294,11 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
               onTap: () => Navigator.pop(sheetContext, 'edit'),
             ),
             ListTile(
+              leading: const Icon(Icons.swap_horiz),
+              title: const Text('Change cable type'),
+              onTap: () => Navigator.pop(sheetContext, 'cable'),
+            ),
+            ListTile(
               leading: const Icon(Icons.link_off),
               title: const Text('Remove this connection'),
               onTap: () => Navigator.pop(sheetContext, 'remove'),
@@ -990,6 +1311,8 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     if (!mounted || action == null) return;
     if (action == 'edit') {
       await _connectDevices(link.a, link.b, existing: link);
+    } else if (action == 'cable') {
+      await _changeCableType(link);
     } else if (action == 'remove') {
       _change(
         _intent.copyWith(
