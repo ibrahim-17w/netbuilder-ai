@@ -434,6 +434,7 @@ void main() {
       await tester.pump();
       // The landing lists the lab kinds; the challenges themselves are one
       // tap deeper, on their own screen.
+      expect(find.text('Your progress'), findsOneWidget);
       expect(find.text('Graded challenges'), findsOneWidget);
       expect(find.text('Guided plan labs'), findsOneWidget);
       await tester.ensureVisible(find.text('Graded challenges'));

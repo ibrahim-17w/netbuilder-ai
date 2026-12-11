@@ -3,19 +3,23 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../services/file_dialogs.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../app/destinations.dart' show l10nOf;
 import '../models/build_attempt.dart';
 import '../models/build_record.dart';
 import '../models/environment_profile.dart';
+import '../services/app_diagnostics.dart';
 import '../services/app_version.dart';
 import '../services/autopilot_service.dart';
 import '../services/concept_knowledge.dart';
 import '../services/coverage_report.dart';
 import '../services/engine_status.dart';
+import '../services/fuzzy_hit_promotion.dart';
 import '../services/encrypted_backup_service.dart';
 import '../services/human_language.dart';
 import '../services/knowledge_pack_service.dart';
@@ -127,6 +131,8 @@ class _MemoryScreenState extends State<MemoryScreen> {
   bool _restoreGuardAvailable = false;
   String? _diagnosticsPath;
   _MemoryTab _tab = _MemoryTab.rules;
+  FuzzyHitReport _fuzzyReport = FuzzyHitReport.empty;
+  bool _fuzzyLoaded = false;
   MemoryService? _memoryRef;
   bool _memoryReadyHandled = false;
 
@@ -145,6 +151,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
     _refreshCorrections();
     _refreshMemoryHealth();
     _refreshMisparse();
+    _refreshFuzzy();
     _refreshRestoreGuard();
     _learningTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       // `mounted` alone is not enough: the Navigator keeps a covered page in
@@ -1094,26 +1101,24 @@ class _MemoryScreenState extends State<MemoryScreen> {
   Widget build(BuildContext context) {
     final mem = context.read<MemoryService>();
     final health = _health;
+    final l = l10nOf(context);
     return AppPage(
       maxWidth: 1000,
       header: AppPageHeader(
         hideHeadingInAppBar: true,
-        eyebrow: 'Learn',
-        title: 'Memory and learning',
-        description:
-            'The app gets better at your networks on this device only: '
-            'corrections, learned rules, replayable phrasings and the failure '
-            'journal. Nothing is sent anywhere, and you can review or forget '
-            'any of it here.',
+        eyebrow: l.memoryEyebrow,
+        title: l.destMemoryTitle,
+        description: l.memoryDescription,
         actions: [
           IconButton(
-            tooltip: 'Refresh',
+            tooltip: l.memoryRefreshTooltip,
             onPressed: () {
               _refresh();
               _refreshLearning();
               _refreshCorrections();
               _refreshMemoryHealth();
               _refreshMisparse();
+              _refreshFuzzy();
             },
             icon: const Icon(Icons.refresh),
           ),
@@ -1126,10 +1131,8 @@ class _MemoryScreenState extends State<MemoryScreen> {
         AppBanner(
           tone: AppTone.success,
           dense: true,
-          title: 'What it learns',
-          message:
-              'Corrections, rules and the failure journal are stored on '
-              'this device only. Risky network changes still require approval.',
+          title: l.memoryBannerTitle,
+          message: l.memoryBannerMessage,
         ),
         _healthStrip(health, _misparseStats),
         const SizedBox(height: AppTheme.s14),
@@ -1143,40 +1146,45 @@ class _MemoryScreenState extends State<MemoryScreen> {
               _tabChip(
                 _MemoryTab.rules,
                 Icons.rule_folder_outlined,
-                'Rules',
+                l.memoryTabRules,
                 _rules.length,
               ),
               _tabChip(
                 _MemoryTab.phrasings,
                 Icons.replay,
-                'Phrasings',
+                l.memoryTabPhrasings,
                 _phrasings.length,
               ),
               _tabChip(
                 _MemoryTab.learned,
                 Icons.lightbulb_outline,
-                'Q&A',
+                l.memoryTabQa,
                 _learnedAnswers.length,
               ),
               _tabChip(
                 _MemoryTab.environment,
                 Icons.home_work_outlined,
-                'Environment',
+                l.memoryTabEnvironment,
                 _envProfile == null ? 0 : 1,
               ),
               _tabChip(
                 _MemoryTab.learning,
                 Icons.psychology_outlined,
-                'Learning',
+                l.memoryTabLearning,
                 _suggestions.length,
               ),
               _tabChip(
                 _MemoryTab.attempts,
                 Icons.history_toggle_off,
-                'Attempts',
+                l.memoryTabAttempts,
                 _attempts.length,
               ),
-              _tabChip(_MemoryTab.tools, Icons.build_outlined, 'Tools', null),
+              _tabChip(
+                _MemoryTab.tools,
+                Icons.build_outlined,
+                l.memoryTabTools,
+                null,
+              ),
             ],
           ),
         ),
@@ -2683,6 +2691,82 @@ class _MemoryScreenState extends State<MemoryScreen> {
     );
   }
 
+  /// Mine the local diagnostics log for repeated fuzzy spelling fixes.
+  /// The same ranking `tool/fuzzy_hit_report.py` prints offline; in-app so
+  /// a tester can review and copy the safe entries without exporting logs.
+  Future<void> _refreshFuzzy() async {
+    try {
+      final text = await AppDiagnostics.instance.exportText();
+      final report = parseFuzzyHits(text);
+      if (mounted) {
+        setState(() {
+          _fuzzyReport = report;
+          _fuzzyLoaded = true;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _fuzzyLoaded = true);
+    }
+  }
+
+  Widget _fuzzyPanel() {
+    final report = _fuzzyReport;
+    return AppPanel(
+      icon: Icons.spellcheck_outlined,
+      title: 'Spelling corrections mined from this device',
+      subtitle:
+          'Repeated fuzzy fixes in the local diagnostics log. Consistent '
+          'ones (over 80%) are safe typo-table entries; mixed ones need a '
+          'human look before anyone freezes a guess.',
+      children: [
+        if (!_fuzzyLoaded)
+          const Text('Mining the local diagnostics log...')
+        else if (report.candidates.isEmpty)
+          Text(
+            'No repeated fuzzy corrections yet '
+            '(${report.turns} turns mined).',
+          )
+        else ...[
+          for (final c in report.candidates)
+            AppRowTile(
+              dense: true,
+              icon: Icons.spellcheck_outlined,
+              title: '${c.from} -> ${c.to}',
+              subtitle:
+                  '${c.count} sightings in ${c.turns} turns · '
+                  '${(c.consistency * 100).round()}% consistent',
+              badges: [
+                AppTag(
+                  label: c.safeToAdd ? 'safe to add' : 'review',
+                  tone: c.safeToAdd ? AppTone.success : AppTone.warning,
+                ),
+              ],
+            ),
+          if (report.safe.isNotEmpty) ...[
+            const SizedBox(height: AppTheme.s8),
+            OutlinedButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(
+                  ClipboardData(text: report.dartSnippet),
+                );
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      'Copied ${report.safe.length} safe typo entries',
+                    ),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.copy_all_outlined, size: 18),
+              label: const Text('Copy Dart snippet'),
+            ),
+          ],
+        ],
+      ],
+    );
+  }
+
   Widget _learningTab() {
     final theme = Theme.of(context);
     final kinds = (_stats?['kinds'] as Map? ?? {}).map(
@@ -2817,6 +2901,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
             dense: true,
             message: _correctionsNote!,
           ),
+        _fuzzyPanel(),
         for (final s in _suggestions)
           AppBanner(
             tone: AppTone.warning,

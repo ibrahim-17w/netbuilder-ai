@@ -207,3 +207,26 @@ Still open:
 - Exact-coordinate cross-language golden for snap-moved wrapped rows (parity currently via mirrored property tests).
 - Serial→non-serial `dce` clearing lacks a widget-level pin (code-evident).
 - P0 pilot/T15, l10n next surfaces, Python diagnostics/journal seam (unchanged).
+
+### 2026-12-11: round six (post-redesign improvements)
+
+Done (working tree, on top of the redesign checkpoint `4550229`):
+- **Arabic l10n surface migration**: app-locale setting (`system/en/ar`, mirroring themeMode) wired into MaterialApp with delegates; destination titles/short titles, AppBar tooltips, Memory header/banner/tabs, Settings section list/headers and a Language picker in Appearance now come from ARB (`flutter gen-l10n` output committed). Remaining surfaces (Settings panel subtitles, destination descriptions, AiPill) still English by design of the phased migration. Note: picking Arabic flips the app to RTL; bare-mounted test harnesses fall back to English via `l10nOf`.
+- **Learner progress dashboard** on the Practice landing: guided (best attempt, not latest), break-fix, graded challenges, practice-exam history (folded in via `PracticeExamStore.history()`) and total attempts, with a next-action recommendation (continue guided lab → exam-recommended lab → weakest challenge → next break-fix). No new storage.
+- **Fuzzy-hit promotion in-app**: `lib/services/fuzzy_hit_promotion.dart` mirrors `tool/fuzzy_hit_report.py` (same thresholds); Memory → Learning lists candidates mined from the local diagnostics log with safe (>80% consistent) vs review badges and a copyable Dart snippet. Nothing writes the typo table at runtime.
+- **HTML engineering report**: 6th bundle format (standalone printable file with inline SVG topology + inventory/IPAM/cabling tables, secret-redacted), in the docs dialog and as a Toolkit exporter tile. PDF deliberately not added (needs a binary pipeline + dependency).
+- **APK signing guard**: `packaging/verify_apk_signing.ps1` fails debug-signed APKs (verified against dist/: both local builds are in fact debug-signed); tagged CI now verifies the signer DN is not the debug cert before upload. The keystore material itself is still the owner's to provision — Gradle/CI wiring already existed.
+- **Dead code removed**: `ActivityTodoBar` (defined + tested, never instantiated; the in-transcript ActivityPanel is the deliberate replacement) and its test.
+- **Python seam extracted**: the journal aggregate/rows/rotate/experience/diagnostics cluster (~430 lines) moved from `pt_autopilot.py` to `sidecar/journal_store.py` behind call-time-global thin wrappers (tests that monkeypatch `pt.JOURNAL_FILE`/`_journal_rows` still bind). New `test_journal_store.py` pins incremental == rebuilt aggregate. Full sidecar suite: 657 passed, 7 skipped. Two `test_auto_learning` failures appear only when `test_learning_loop.py` runs first — verified identical on the unmodified tree (pre-existing order dependence, not the extraction). The blockers cluster remains as the follow-up slice.
+- **T15 protocol documented**: `docs/runtime-checks-t15.md` scripts the AAA / inter-VLAN / serial-clocking runtime checks and the live-provider smoke that headless work cannot perform.
+
+Checked and deliberately not done:
+- Template harvest: all 11 in-repo `.pkt` samples contain only copper/serial links - no wireless/coax candidate exists in-tree; a new link template needs a PT-authored save from outside the repo.
+- Live PT runtime checks and the people pilot: Packet Tracer 9.0.0 is installed on this machine, but GUI runtime proofs and recruited pilot sessions are human-in-the-loop by nature; the protocol above makes them one sitting.
+
+Still open:
+- Provision the release keystore + GitHub secrets (four `ANDROID_*` secrets); local builds stay debug-signed until then.
+- P0 pilot with real people; mine their export into misparse fixtures when one exists.
+- l10n: remaining Settings panel subtitles and destination descriptions (registry refactor), AiPill.
+- Python seams: blockers cluster (`_compute_blockers` etc.) is the next journal slice; LLM/CLI-compile clusters after that.
+- Exact-coordinate cross-language golden for snap-moved wrapped rows; serial→non-serial `dce` widget pin.

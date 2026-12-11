@@ -232,7 +232,7 @@ class _SidebarTile extends StatelessWidget {
                 const SizedBox(width: AppTheme.s10),
                 Expanded(
                   child: Text(
-                    destination.title,
+                    destination.titleFor(l10nOf(context)),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodyMedium?.copyWith(
@@ -523,7 +523,7 @@ class AppRail extends StatelessWidget {
                     ))
                       _RailAction(
                         icon: destination.icon,
-                        label: destination.title,
+                        label: destination.titleFor(l10nOf(context)),
                         selected: destination == current.navDestination,
                         onTap: () => onSelect(destination),
                       ),

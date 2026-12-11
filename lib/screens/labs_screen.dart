@@ -13,6 +13,7 @@ import '../services/labs/custom_assignment.dart';
 import '../services/labs/dynamic_break_fix_generator.dart';
 import '../services/labs/graded_lab_catalog.dart';
 import '../services/labs/lab_attempt_store.dart';
+import '../services/labs/practice_exam.dart';
 import '../services/memory_service.dart';
 import '../theme/app_kit.dart';
 import '../theme/app_palette.dart';
@@ -56,6 +57,7 @@ class _LabsScreenState extends State<LabsScreen> {
   final Map<String, Map<String, dynamic>> _progress = {};
   List<GradedLab> _customLabs = const [];
   final Map<String, List<LabAttempt>> _attempts = {};
+  List<PracticeExamAttempt> _examHistory = const [];
 
   @override
   void initState() {
@@ -63,6 +65,18 @@ class _LabsScreenState extends State<LabsScreen> {
     _loadPreferences();
     _reloadProgress();
     _reloadChallenges();
+    _reloadExams();
+  }
+
+  Future<void> _reloadExams() async {
+    try {
+      final history = await PracticeExamStore(
+        context.read<MemoryService>(),
+      ).history();
+      if (mounted) setState(() => _examHistory = history);
+    } catch (_) {
+      // Exam history is a dashboard extra; the labs themselves still load.
+    }
   }
 
   Future<void> _loadPreferences() async {
@@ -181,8 +195,8 @@ class _LabsScreenState extends State<LabsScreen> {
     );
   }
 
-  void _openPracticeExam() {
-    Navigator.of(context).push<void>(
+  Future<void> _openPracticeExam() async {
+    await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => PracticeExamScreen(
           arabic: _arabic,
@@ -193,6 +207,7 @@ class _LabsScreenState extends State<LabsScreen> {
         ),
       ),
     );
+    await _reloadExams();
   }
 
   Future<void> _openCustom() async {
@@ -406,7 +421,11 @@ class _LabsScreenState extends State<LabsScreen> {
           ],
         ),
         const SizedBox(height: AppTheme.s16),
-        if (_view == _LabsView.home) _labsLanding(challenges),
+        if (_view == _LabsView.home) ...[
+          _progressDashboard(challenges),
+          const SizedBox(height: AppTheme.s12),
+          _labsLanding(challenges),
+        ],
         if (_view != _LabsView.home) _labsBack(),
         if (_view == _LabsView.breakFix) ...[
           AppPanel(
@@ -521,6 +540,162 @@ class _LabsScreenState extends State<LabsScreen> {
               child: _guidedCard(lab),
             ),
         ],
+      ],
+    );
+  }
+
+  /// Where the learner stands across every lab kind, from the progress and
+  /// attempts already loaded for the cards below - no new storage. The
+  /// recommendation is the next useful action: finish a started guided lab,
+  /// retry the weakest challenge, then work through what is untouched.
+  Widget _progressDashboard(List<GradedLab> challenges) {
+    bool guidedDone(GuidedLab lab) {
+      final p = _progress[lab.id];
+      if (p == null) return false;
+      // Best attempt wins, not the latest: top-level passed/total is the
+      // most recent attempt, so it can go backwards after a worse retry.
+      final attempts = p['attempts'] as List? ?? const [];
+      for (final row in attempts) {
+        if (row is! Map) continue;
+        final passed = (row['passed'] as num?)?.toInt() ?? 0;
+        final total = (row['total'] as num?)?.toInt() ?? 0;
+        if (total > 0 && passed >= total) return true;
+      }
+      final passed = (p['passed'] as num?)?.toInt() ?? 0;
+      final total = (p['total'] as num?)?.toInt() ?? 0;
+      return total > 0 && passed >= total;
+    }
+
+    final guidedStarted = _practiceLabs
+        .where((lab) => _progress.containsKey(lab.id))
+        .length;
+    final guidedPassed = _practiceLabs.where(guidedDone).length;
+    final guidedContinue = _practiceLabs
+        .where((lab) => _progress.containsKey(lab.id) && !guidedDone(lab))
+        .firstOrNull;
+
+    var challengeAttempted = 0;
+    var challengePassed = 0;
+    var totalAttempts = 0;
+    GradedLab? weakest;
+    var weakestRatio = 2.0;
+    for (final lab in challenges) {
+      final attempts = _attempts[lab.id] ?? const <LabAttempt>[];
+      totalAttempts += attempts.length;
+      if (attempts.isEmpty) continue;
+      challengeAttempted++;
+      final best = LabAttemptStore(
+        context.read<MemoryService>(),
+      ).best(attempts);
+      if (best == null) continue;
+      if (best.grade.allPassed) {
+        challengePassed++;
+      } else if (best.grade.totalPoints > 0) {
+        final ratio = best.grade.earned / best.grade.totalPoints;
+        if (ratio < weakestRatio) {
+          weakestRatio = ratio;
+          weakest = lab;
+        }
+      }
+    }
+
+    final finishedExams = _examHistory.where((a) => a.finished).toList();
+    final latestExam = finishedExams.firstOrNull;
+    final examRecommended = latestExam == null
+        ? const <GradedLab>[]
+        : PracticeExam.recommendedLabs(latestExam);
+    final examBest = finishedExams.fold<double>(0, (best, a) {
+      final total = a.form.questions.length;
+      if (total == 0) return best;
+      final score = a.correct / total;
+      return score > best ? score : best;
+    });
+
+    final String recommendation;
+    final VoidCallback recommendationAction;
+    if (guidedContinue != null) {
+      recommendation = _t(
+        'Continue ${guidedContinue.title}',
+        'أكمل ${guidedContinue.title}',
+      );
+      recommendationAction = () => _continue(guidedContinue);
+    } else if (examRecommended.isNotEmpty) {
+      final lab = examRecommended.first;
+      recommendation = _t(
+        'From your last exam: ${_arabic ? lab.titleAr : lab.title}',
+        'من آخر اختبار: ${_arabic ? lab.titleAr : lab.title}',
+      );
+      recommendationAction = () => _openChallenge(lab);
+    } else if (weakest != null) {
+      final w = weakest;
+      recommendation = _t(
+        'Retry ${_arabic ? w.titleAr : w.title}',
+        'أعد محاولة ${_arabic ? w.titleAr : w.title}',
+      );
+      recommendationAction = () => setState(() => _view = _LabsView.challenges);
+    } else if (_breakFixPassed < BreakFixScenarios.all.length) {
+      recommendation = _t('Next break-fix lab', 'مختبر الأعطال التالي');
+      recommendationAction = () => setState(() => _view = _LabsView.breakFix);
+    } else {
+      recommendation = _t('Start a graded challenge', 'ابدأ تمريناً مُقيَّماً');
+      recommendationAction = () => setState(() => _view = _LabsView.challenges);
+    }
+
+    return AppPanel(
+      icon: Icons.insights_outlined,
+      title: _t('Your progress', 'تقدّمك'),
+      children: [
+        AppMetricGrid(
+          metrics: [
+            AppMetric(
+              label: _t('Guided labs', 'مختبرات موجّهة'),
+              value: '$guidedPassed/${_practiceLabs.length}',
+              hint: _t('$guidedStarted started', 'بدأت $guidedStarted'),
+              icon: Icons.school_outlined,
+            ),
+            AppMetric(
+              label: _t('Break-fix', 'الأعطال'),
+              value: '$_breakFixPassed/${BreakFixScenarios.all.length}',
+              hint: _t('scenarios passed', 'سيناريوهات ناجحة'),
+              icon: Icons.healing_outlined,
+            ),
+            AppMetric(
+              label: _t('Challenges', 'التمارين المُقيَّمة'),
+              value: '$challengePassed/${challenges.length}',
+              hint: _t(
+                '$challengeAttempted attempted',
+                'حاولت $challengeAttempted',
+              ),
+              icon: Icons.fact_check_outlined,
+            ),
+            AppMetric(
+              label: _t('Practice exams', 'اختبارات تدريبية'),
+              value: '${finishedExams.length}',
+              hint: finishedExams.isEmpty
+                  ? _t('none taken yet', 'لم تُجرَ بعد')
+                  : _t(
+                      'best ${(examBest * 100).round()}%',
+                      'الأفضل ${(examBest * 100).round()}٪',
+                    ),
+              icon: Icons.timer_outlined,
+            ),
+            AppMetric(
+              label: _t('Attempts', 'المحاولات'),
+              value: '$totalAttempts',
+              hint: _t('saved submissions', 'عمليات تسليم محفوظة'),
+              icon: Icons.history,
+            ),
+          ],
+        ),
+        const SizedBox(height: AppTheme.s12),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: FilledButton.icon(
+            onPressed: recommendationAction,
+            icon: const Icon(Icons.arrow_forward, size: 18),
+            label: Text(recommendation),
+          ),
+        ),
       ],
     );
   }

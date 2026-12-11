@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import 'app/destinations.dart';
+import 'l10n/app_localizations.dart';
 import 'models/build_record.dart';
 import 'models/network_intent.dart';
 import 'screens/build_workspace_screen.dart';
@@ -818,6 +819,16 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
         _ => ThemeMode.system,
       };
 
+  /// Null for 'system', so the device locale decides - the same shape as
+  /// [_themeMode]. The watched settings above rebuild the app when the
+  /// language picker changes it, exactly like a theme change.
+  Locale? _localeOf(SettingsService? settings) =>
+      switch (settings?.localeCode) {
+        'en' => const Locale('en'),
+        'ar' => const Locale('ar'),
+        _ => null,
+      };
+
   @override
   Widget build(BuildContext context) {
     SettingsService? settings;
@@ -833,6 +844,9 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
       themeMode: _themeMode(settings),
+      locale: _localeOf(settings),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
       scaffoldMessengerKey: _messengerKey,
       home: CallbackShortcuts(
         bindings: <ShortcutActivator, VoidCallback>{
@@ -895,7 +909,9 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
                                   right: AppTheme.s4,
                                 ),
                                 child: IconButton(
-                                  tooltip: 'Search actions (Ctrl+K)',
+                                  tooltip: l10nOf(
+                                    context,
+                                  ).appBarSearchActionsTooltip,
                                   icon: const Icon(Icons.grid_view_rounded),
                                   onPressed: _showHub,
                                 ),
@@ -905,7 +921,7 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
                                   right: AppTheme.s8,
                                 ),
                                 child: IconButton(
-                                  tooltip: 'Settings',
+                                  tooltip: l10nOf(context).destSettingsTitle,
                                   icon: const Icon(Icons.settings_outlined),
                                   onPressed: () => _go(AppDestination.settings),
                                 ),
@@ -996,7 +1012,7 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
                   // Portrait phones get the bar. Landscape phones (700-1000)
                   // get the compact rail below instead, so navigation never
                   // costs the transcript its height.
-                  bottomNavigationBar: width < 700 ? _phoneNav() : null,
+                  bottomNavigationBar: width < 700 ? _phoneNav(context) : null,
                 ),
               );
             },
@@ -1010,7 +1026,7 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
   /// destination as a fifth item, so its meaning rearranged itself under
   /// the user's thumb. Secondary doors (live audit, file screens) belong
   /// to Network/Library and highlight their primary place here.
-  Widget _phoneNav() {
+  Widget _phoneNav(BuildContext context) {
     final items = AppDestination.primary;
     final nav = _destination.navDestination;
     final selected = items.contains(nav) ? items.indexOf(nav) : 0;
@@ -1023,7 +1039,7 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
           NavigationDestination(
             icon: Icon(destination.icon),
             selectedIcon: Icon(destination.icon),
-            label: destination.shortTitle,
+            label: destination.shortTitleFor(l10nOf(context)),
           ),
       ],
     );
@@ -1044,7 +1060,7 @@ class _DestinationHeader extends StatelessWidget {
     // screens say again in their own header - two rows of chrome saying
     // the same thing on every screen.
     return Text(
-      destination.title,
+      destination.titleFor(l10nOf(context)),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     );

@@ -16,6 +16,11 @@ class EngineeringDocBundle {
   final String mermaidDiagram;
   final String svgDiagram;
 
+  /// A standalone, printable HTML report: topology diagram, device
+  /// inventory, IPAM and cabling tables in one self-contained file that
+  /// opens in any browser and prints cleanly - no external assets.
+  final String htmlReport;
+
   const EngineeringDocBundle({
     required this.projectName,
     required this.ipamCsv,
@@ -23,6 +28,7 @@ class EngineeringDocBundle {
     required this.hldLldMarkdown,
     required this.mermaidDiagram,
     required this.svgDiagram,
+    required this.htmlReport,
   });
 }
 
@@ -232,6 +238,16 @@ class EngineeringDocExportService {
       mermaid: mermaid,
     );
 
+    final html = _buildHtml(
+      title: title,
+      routingSummary: routingSummary,
+      vlans: vlans,
+      nodes: nodes,
+      links: links,
+      ipam: ipam,
+      svg: svg,
+    );
+
     return EngineeringDocBundle(
       projectName: title,
       ipamCsv: NetworkIntent.redactSecrets(ipamCsv),
@@ -239,7 +255,77 @@ class EngineeringDocExportService {
       hldLldMarkdown: NetworkIntent.redactSecrets(md),
       mermaidDiagram: NetworkIntent.redactSecrets(mermaid),
       svgDiagram: NetworkIntent.redactSecrets(svg),
+      htmlReport: NetworkIntent.redactSecrets(html),
     );
+  }
+
+  /// The printable report: every dynamic value goes through [_xml], the
+  /// topology SVG is embedded inline, and there are no external assets -
+  /// the file works offline and prints as-is.
+  static String _buildHtml({
+    required String title,
+    required String routingSummary,
+    required List<int> vlans,
+    required List<_DocNode> nodes,
+    required List<_DocLink> links,
+    required List<_IpamEntry> ipam,
+    required String svg,
+  }) {
+    String row(List<String> cells) =>
+        '<tr>${cells.map((c) => '<td>${_xml(c)}</td>').join()}</tr>';
+    final b = StringBuffer()
+      ..writeln('<!DOCTYPE html>')
+      ..writeln('<html lang="en"><head><meta charset="utf-8">')
+      ..writeln('<title>${_xml(title)} — Network Engineering Report</title>')
+      ..writeln(
+        '<style>'
+        'body{font-family:system-ui,sans-serif;margin:2rem;color:#111}'
+        'table{border-collapse:collapse;margin:0.5rem 0 1.5rem}'
+        'th,td{border:1px solid #999;padding:0.3rem 0.6rem;text-align:left}'
+        'th{background:#eee}svg{max-width:100%;height:auto}'
+        '@media print{body{margin:1rem}}'
+        '</style></head><body>',
+      )
+      ..writeln('<h1>${_xml(title)} — Network Engineering Report</h1>')
+      ..writeln(
+        '<p>${nodes.length} devices · ${links.length} links · '
+        'Routing: ${_xml(routingSummary)} · '
+        'VLANs: ${_xml(vlans.isEmpty ? 'None / Flat' : vlans.join(', '))}</p>',
+      )
+      ..writeln('<h2>Topology</h2>')
+      ..writeln(svg)
+      ..writeln('<h2>Device inventory</h2><table>')
+      ..writeln('<tr><th>Device</th><th>Type</th><th>Primary address</th></tr>')
+      ..writeln(nodes.map((n) => row([n.name, n.type, n.subtitle])).join('\n'))
+      ..writeln('</table><h2>IPAM</h2><table>')
+      ..writeln(
+        '<tr><th>Device</th><th>Interface</th><th>IPv4</th>'
+        '<th>IPv6</th><th>VLAN</th><th>Role</th></tr>',
+      )
+      ..writeln(
+        ipam
+            .map(
+              (r) => row([r.device, r.iface, r.ipv4, r.ipv6, r.vlan, r.role]),
+            )
+            .join('\n'),
+      )
+      ..writeln('</table><h2>Cabling</h2><table>')
+      ..writeln(
+        '<tr><th>Link</th><th>Side A</th><th>Side B</th><th>Medium</th></tr>',
+      )
+      ..writeln(
+        [
+          for (var i = 0; i < links.length; i++)
+            row([
+              'L${i + 1}',
+              '${links[i].a}:${links[i].aIf}',
+              '${links[i].b}:${links[i].bIf}',
+              links[i].medium,
+            ]),
+        ].join('\n'),
+      )
+      ..writeln('</table></body></html>');
+    return b.toString().trimRight();
   }
 
   static String _buildIpamCsv(List<_IpamEntry> ipam) {

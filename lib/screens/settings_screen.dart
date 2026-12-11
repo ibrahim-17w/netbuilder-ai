@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../app/destinations.dart' show l10nOf;
 import '../services/file_dialogs.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -521,6 +522,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// row opens that group's page; nothing was removed, the seven groups are
   /// just no longer one long scroll.
   Widget _sectionList() {
+    final l = l10nOf(context);
     Widget row(
       IconData icon,
       String title,
@@ -536,48 +538,48 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
     return AppPanel(
       icon: Icons.tune,
-      title: 'Configure',
+      title: l10nOf(context).settingsConfigure,
       children: [
         row(
           Icons.smart_toy_outlined,
-          'AI provider and API key',
-          'Model, keys, context budget and the local model',
+          l.settingsSectionModelTitle,
+          l.settingsSectionModelSubtitle,
           _SettingsSection.model,
         ),
         row(
           Icons.format_align_left_outlined,
-          'Assistant style',
-          'Answer length and tone',
+          l.settingsSectionAssistantTitle,
+          l.settingsSectionAssistantSubtitle,
           _SettingsSection.assistant,
         ),
         row(
           Icons.place_outlined,
-          'Where builds go',
-          'Default target, engine address, output folder and GNS3',
+          l.settingsSectionTargetsTitle,
+          l.settingsSectionTargetsSubtitle,
           _SettingsSection.targets,
         ),
         row(
           Icons.dashboard_customize_outlined,
-          'Drawing style',
-          'The default layout for new networks',
+          l.settingsSectionDrawingTitle,
+          l.settingsSectionDrawingSubtitle,
           _SettingsSection.drawing,
         ),
         row(
           Icons.shield_outlined,
-          'Privacy and automation',
-          'Privacy mode, learning, crash reports and the semantic encoder',
+          l.settingsSectionAutomationTitle,
+          l.settingsSectionAutomationSubtitle,
           _SettingsSection.automation,
         ),
         row(
           Icons.palette_outlined,
-          'Appearance',
-          'System, light or dark theme',
+          l.settingsSectionAppearanceTitle,
+          l.settingsSectionAppearanceSubtitle,
           _SettingsSection.appearance,
         ),
         row(
           Icons.info_outline,
-          'About and requirements',
-          'Version, setup checklist and where your data lives',
+          l.settingsSectionAboutTitle,
+          l.settingsSectionAboutSubtitle,
           _SettingsSection.about,
         ),
       ],
@@ -589,22 +591,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
     child: TextButton.icon(
       onPressed: () => setState(() => _section = _SettingsSection.home),
       icon: const Icon(Icons.arrow_back),
-      label: const Text('All settings'),
+      label: Text(l10nOf(context).settingsAll),
     ),
   );
 
   @override
   Widget build(BuildContext context) {
     final s = context.watch<SettingsService>();
+    final l = l10nOf(context);
     return AppPage(
       maxWidth: 900,
       header: AppPageHeader(
         hideHeadingInAppBar: true,
-        eyebrow: 'Configure',
-        title: 'Settings',
-        description:
-            'Switches, style, and theme choices save automatically. Provider '
-            'credentials and text fields use their own Save button.',
+        eyebrow: l.settingsConfigure,
+        title: l.destSettingsTitle,
+        description: l.settingsDescription,
       ),
       children: [
         if (_status.trim().isNotEmpty)
@@ -635,9 +636,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// this panel always read one stored value.
   Widget _assistantStylePanel() {
     return AppSection(
-      title: 'Assistant style',
-      subtitle:
-          'How the assistant writes. Saves automatically and applies to every new answer.',
+      title: l10nOf(context).settingsSectionAssistantTitle,
+      subtitle: l10nOf(context).settingsPanelAssistantSubtitle,
       children: [
         AppPanel(
           icon: Icons.format_align_left_outlined,
@@ -725,7 +725,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final saved = LayoutPreferenceService.preferredStyle;
     final hasSaved = saved.isNotEmpty;
     return AppSection(
-      title: 'Drawing style',
+      title: l10nOf(context).settingsSectionDrawingTitle,
       subtitle:
           'How new networks are drawn. This is a default: a plan that already '
           'has a drawing keeps it.',
@@ -806,7 +806,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final hasKey =
         _key.text.trim().isNotEmpty || _openAiKey.text.trim().isNotEmpty;
     return AppSection(
-      title: 'AI provider and API key',
+      title: l10nOf(context).settingsSectionModelTitle,
       subtitle: 'Optional. Keys are stored in the OS keychain, never logged.',
       children: [
         AppPanel(
@@ -1128,7 +1128,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _targetsPanel(SettingsService s) {
     final scheme = Theme.of(context).colorScheme;
     return AppSection(
-      title: 'Where builds go',
+      title: l10nOf(context).settingsSectionTargetsTitle,
       subtitle: 'Choose the builder and compatibility reference used by plans.',
       children: [
         AppPanel(
@@ -1487,7 +1487,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _automationPanel(SettingsService s) {
     return AppSection(
-      title: 'Privacy and automation',
+      title: l10nOf(context).settingsSectionAutomationTitle,
       subtitle:
           'What the app may do without being asked. Switches save immediately.',
       children: [
@@ -1659,31 +1659,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
   // --- appearance ----------------------------------------------------------
 
   Widget _appearancePanel(SettingsService s) {
+    final l = l10nOf(context);
     return AppSection(
-      title: 'Appearance',
-      subtitle: 'Theme changes save and apply immediately.',
+      title: l.settingsSectionAppearanceTitle,
+      subtitle: l.settingsPanelAppearanceSubtitle,
       children: [
         AppPanel(
           icon: Icons.palette_outlined,
-          title: 'Theme',
+          title: l.settingsTheme,
           children: [
             SegmentedButton<String>(
               showSelectedIcon: false,
-              segments: const [
+              segments: [
                 ButtonSegment(
                   value: 'system',
-                  icon: Icon(Icons.brightness_auto_outlined, size: 16),
-                  label: Text('System'),
+                  icon: const Icon(Icons.brightness_auto_outlined, size: 16),
+                  label: Text(l.commonSystem),
                 ),
                 ButtonSegment(
                   value: 'light',
-                  icon: Icon(Icons.light_mode_outlined, size: 16),
-                  label: Text('Light'),
+                  icon: const Icon(Icons.light_mode_outlined, size: 16),
+                  label: Text(l.commonLight),
                 ),
                 ButtonSegment(
                   value: 'dark',
-                  icon: Icon(Icons.dark_mode_outlined, size: 16),
-                  label: Text('Dark'),
+                  icon: const Icon(Icons.dark_mode_outlined, size: 16),
+                  label: Text(l.commonDark),
                 ),
               ],
               selected: {
@@ -1692,6 +1693,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     : 'system',
               },
               onSelectionChanged: (values) => s.setThemeMode(values.first),
+            ),
+          ],
+        ),
+        AppPanel(
+          icon: Icons.language_outlined,
+          title: l.settingsLanguage,
+          children: [
+            SegmentedButton<String>(
+              showSelectedIcon: false,
+              segments: [
+                ButtonSegment(
+                  value: 'system',
+                  icon: const Icon(Icons.phone_android_outlined, size: 16),
+                  label: Text(l.commonSystem),
+                ),
+                const ButtonSegment(value: 'en', label: Text('English')),
+                const ButtonSegment(value: 'ar', label: Text('العربية')),
+              ],
+              selected: {
+                const ['system', 'en', 'ar'].contains(s.localeCode)
+                    ? s.localeCode
+                    : 'system',
+              },
+              onSelectionChanged: (values) => s.setLocaleCode(values.first),
             ),
           ],
         ),
@@ -1705,7 +1730,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final scheme = Theme.of(context).colorScheme;
     if (SettingsService.isMobile) {
       return AppSection(
-        title: 'About and requirements',
+        title: l10nOf(context).settingsSectionAboutTitle,
         subtitle: 'Tools that run here, and what needs a computer.',
         children: [
           AppPanel(
@@ -1761,7 +1786,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
     }
     return AppSection(
-      title: 'About and requirements',
+      title: l10nOf(context).settingsSectionAboutTitle,
       subtitle: 'Packet Tracer automation needs a specific setup.',
       children: [
         AppPanel(

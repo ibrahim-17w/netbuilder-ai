@@ -31,4 +31,173 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get customLabType => 'Device type';
+
+  @override
+  String get destChatTitle => 'Chat';
+
+  @override
+  String get destHistoryTitle => 'Saved networks';
+
+  @override
+  String get destExecutionTitle => 'Plan workspace';
+
+  @override
+  String get destAnalyzeTitle => 'Analyze and fix';
+
+  @override
+  String get destMemoryTitle => 'Memory and learning';
+
+  @override
+  String get destFilesTitle => 'Packet Tracer files';
+
+  @override
+  String get destImportTitle => 'Open & inspect .pkt';
+
+  @override
+  String get destLabsTitle => 'Practice labs';
+
+  @override
+  String get destSettingsTitle => 'Settings';
+
+  @override
+  String get destHistoryShort => 'Saved';
+
+  @override
+  String get destExecutionShort => 'Plan';
+
+  @override
+  String get destAnalyzeShort => 'Fix';
+
+  @override
+  String get destMemoryShort => 'Memory';
+
+  @override
+  String get destFilesShort => 'Files';
+
+  @override
+  String get destImportShort => 'Inspect';
+
+  @override
+  String get destLabsShort => 'Labs';
+
+  @override
+  String get appBarSearchActionsTooltip => 'Search actions (Ctrl+K)';
+
+  @override
+  String get commonSystem => 'System';
+
+  @override
+  String get commonLight => 'Light';
+
+  @override
+  String get commonDark => 'Dark';
+
+  @override
+  String get settingsConfigure => 'Configure';
+
+  @override
+  String get settingsDescription =>
+      'Switches, style, and theme choices save automatically. Provider credentials and text fields use their own Save button.';
+
+  @override
+  String get settingsAll => 'All settings';
+
+  @override
+  String get settingsLanguage => 'Language';
+
+  @override
+  String get settingsTheme => 'Theme';
+
+  @override
+  String get settingsSectionModelTitle => 'AI provider and API key';
+
+  @override
+  String get settingsSectionAssistantTitle => 'Assistant style';
+
+  @override
+  String get settingsSectionTargetsTitle => 'Where builds go';
+
+  @override
+  String get settingsSectionDrawingTitle => 'Drawing style';
+
+  @override
+  String get settingsSectionAutomationTitle => 'Privacy and automation';
+
+  @override
+  String get settingsSectionAppearanceTitle => 'Appearance';
+
+  @override
+  String get settingsSectionAboutTitle => 'About and requirements';
+
+  @override
+  String get settingsSectionModelSubtitle =>
+      'Model, keys, context budget and the local model';
+
+  @override
+  String get settingsSectionAssistantSubtitle => 'Answer length and tone';
+
+  @override
+  String get settingsSectionTargetsSubtitle =>
+      'Default target, engine address, output folder and GNS3';
+
+  @override
+  String get settingsSectionDrawingSubtitle =>
+      'The default layout for new networks';
+
+  @override
+  String get settingsSectionAutomationSubtitle =>
+      'Privacy mode, learning, crash reports and the semantic encoder';
+
+  @override
+  String get settingsSectionAppearanceSubtitle => 'System, light or dark theme';
+
+  @override
+  String get settingsSectionAboutSubtitle =>
+      'Version, setup checklist and where your data lives';
+
+  @override
+  String get settingsPanelAssistantSubtitle =>
+      'How the assistant writes. Saves automatically and applies to every new answer.';
+
+  @override
+  String get settingsPanelAppearanceSubtitle =>
+      'Theme and language save and apply immediately.';
+
+  @override
+  String get memoryEyebrow => 'Learn';
+
+  @override
+  String get memoryDescription =>
+      'The app gets better at your networks on this device only: corrections, learned rules, replayable phrasings and the failure journal. Nothing is sent anywhere, and you can review or forget any of it here.';
+
+  @override
+  String get memoryBannerTitle => 'What it learns';
+
+  @override
+  String get memoryBannerMessage =>
+      'Corrections, rules and the failure journal are stored on this device only. Risky network changes still require approval.';
+
+  @override
+  String get memoryTabRules => 'Rules';
+
+  @override
+  String get memoryTabPhrasings => 'Phrasings';
+
+  @override
+  String get memoryTabQa => 'Q&A';
+
+  @override
+  String get memoryTabEnvironment => 'Environment';
+
+  @override
+  String get memoryTabLearning => 'Learning';
+
+  @override
+  String get memoryTabAttempts => 'Attempts';
+
+  @override
+  String get memoryTabTools => 'Tools';
+
+  @override
+  String get memoryRefreshTooltip => 'Refresh';
 }

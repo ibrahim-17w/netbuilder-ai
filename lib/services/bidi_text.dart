@@ -1,7 +1,7 @@
 /// Which paragraph direction a message should be laid out in.
 ///
-/// The app's chrome is English, so the app locale stays LTR; each message is
-/// laid out in the direction of its own first strong character. That is the
+/// Each message is laid out in the direction of its own first strong
+/// character, whatever the app locale is. That is the
 /// Unicode bidi rule browsers and chat apps use, and it keeps an Arabic
 /// sentence right-to-left while the IP addresses, CLI commands and file names
 /// inside it stay left-to-right.

@@ -53,8 +53,28 @@ void main() {
       expect(parsedSvg.rootElement.name.local, 'svg');
       expect(bundle.svgDiagram, contains('R1'));
       expect(bundle.svgDiagram, contains('192.168.10.1/24'));
+
+      // The HTML report is one standalone printable file: doctype, the
+      // topology inline, and the same tables as the other formats.
+      expect(bundle.htmlReport, startsWith('<!DOCTYPE html>'));
+      expect(bundle.htmlReport, contains('<svg'));
+      expect(bundle.htmlReport, contains('192.168.10.1/24'));
+      expect(bundle.htmlReport, contains('SW1:Fa0/1'));
+      expect(bundle.htmlReport, contains('</html>'));
     },
   );
+
+  test('HTML report escapes markup in names', () {
+    const plan = NetworkIntent(
+      projectName: 'A<B>&C',
+      nodes: [NetNode(name: 'R<1>', type: 'router')],
+      links: [],
+    );
+    final html = EngineeringDocExportService.fromPlan(plan).htmlReport;
+    expect(html, contains('A&lt;B&gt;&amp;C'));
+    expect(html, contains('R&lt;1&gt;'));
+    expect(html, isNot(contains('<B>')));
+  });
 
   test(
     'EngineeringDocExportService.fromPktInspection exports tables and SVG from LabFileInspection',

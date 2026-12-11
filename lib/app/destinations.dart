@@ -1,5 +1,14 @@
 import 'package:flutter/material.dart';
 
+import '../l10n/app_localizations.dart';
+
+/// The app's localizations for [context], falling back to English when the
+/// context sits above MaterialApp or in a bare test harness with no
+/// delegates mounted. Call sites that migrated to ARB strings use this so
+/// they keep working in both worlds.
+AppLocalizations l10nOf(BuildContext context) =>
+    AppLocalizations.of(context) ?? lookupAppLocalizations(const Locale('en'));
+
 /// Every screen the shell can show, named.
 ///
 /// Named destinations make the app's navigation explicit. New designs start
@@ -15,31 +24,39 @@ enum AppDestination {
   labs,
   settings;
 
-  String get title => switch (this) {
-    AppDestination.chat => 'Chat',
-    AppDestination.history => 'Saved networks',
-    AppDestination.execution => 'Plan workspace',
-    AppDestination.analyze => 'Analyze and fix',
-    AppDestination.memory => 'Memory and learning',
-    AppDestination.files => 'Packet Tracer files',
-    AppDestination.importPkts => 'Open & inspect .pkt',
-    AppDestination.labs => 'Practice labs',
-    AppDestination.settings => 'Settings',
+  /// English title, for callers outside a localized context (the capability
+  /// registry's static action list, test failure reasons). UI call sites
+  /// should use [titleFor] with `l10nOf(context)`.
+  String get title => titleFor(lookupAppLocalizations(const Locale('en')));
+
+  String titleFor(AppLocalizations l) => switch (this) {
+    AppDestination.chat => l.destChatTitle,
+    AppDestination.history => l.destHistoryTitle,
+    AppDestination.execution => l.destExecutionTitle,
+    AppDestination.analyze => l.destAnalyzeTitle,
+    AppDestination.memory => l.destMemoryTitle,
+    AppDestination.files => l.destFilesTitle,
+    AppDestination.importPkts => l.destImportTitle,
+    AppDestination.labs => l.destLabsTitle,
+    AppDestination.settings => l.destSettingsTitle,
   };
 
   /// The name that fits a phone's bottom navigation. The full [title] is
   /// what the app bar and the hub use; this is deliberately shorter, because
   /// a nav label that ellipsizes is worse than a shorter true word.
-  String get shortTitle => switch (this) {
-    AppDestination.chat => 'Chat',
-    AppDestination.history => 'Saved',
-    AppDestination.execution => 'Plan',
-    AppDestination.analyze => 'Fix',
-    AppDestination.memory => 'Memory',
-    AppDestination.files => 'Files',
-    AppDestination.importPkts => 'Inspect',
-    AppDestination.labs => 'Labs',
-    AppDestination.settings => 'Settings',
+  String get shortTitle =>
+      shortTitleFor(lookupAppLocalizations(const Locale('en')));
+
+  String shortTitleFor(AppLocalizations l) => switch (this) {
+    AppDestination.chat => l.destChatTitle,
+    AppDestination.history => l.destHistoryShort,
+    AppDestination.execution => l.destExecutionShort,
+    AppDestination.analyze => l.destAnalyzeShort,
+    AppDestination.memory => l.destMemoryShort,
+    AppDestination.files => l.destFilesShort,
+    AppDestination.importPkts => l.destImportShort,
+    AppDestination.labs => l.destLabsShort,
+    AppDestination.settings => l.destSettingsTitle,
   };
 
   String get description => switch (this) {

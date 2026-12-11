@@ -170,6 +170,11 @@ except ImportError:  # pragma: no cover - package import fallback
                             pkt_write_manifest as _pkt_write_manifest,
                             resolve_pkt_path as _pkt_path)
 
+try:
+    import journal_store
+except ImportError:  # pragma: no cover - package import fallback
+    from . import journal_store
+
 HOST = "127.0.0.1"
 PORT = 5005
 
@@ -3078,139 +3083,41 @@ JOURNAL_AGG: dict = {"events": 0, "kinds": {}, "signatures": {}}
 
 def _journal_source_stamp():
     """(mtime_ns, size) of the journal, or None when it does not exist."""
-    try:
-        stat = os.stat(JOURNAL_FILE)
-        return [stat.st_mtime_ns, stat.st_size]
-    except Exception:
-        return None
+    return journal_store.journal_source_stamp(JOURNAL_FILE)
 
 
 def _journal_agg_load():
     """Load the persisted aggregate, or start one that forces a rebuild."""
     global JOURNAL_AGG
-    try:
-        with open(JOURNAL_AGG_FILE, encoding="utf-8") as stream:
-            data = json.load(stream)
-        if (isinstance(data, dict) and isinstance(data.get("kinds"), dict)
-                and isinstance(data.get("signatures"), dict)):
-            JOURNAL_AGG = data
-            return
-    except Exception:
-        pass
-    # `events` = -1 marks an aggregate that has never been built, so the
-    # first read rebuilds from the journal instead of reporting zero.
-    JOURNAL_AGG = {"events": -1, "kinds": {}, "signatures": {}}
+    JOURNAL_AGG = journal_store.load_agg(JOURNAL_AGG_FILE)
 
 
 def _journal_agg_trim_locked():
-    """Bound the signature table so the aggregate cannot grow without limit.
-
-    The most-seen signatures are kept; a signature that has fallen out is
-    simply re-learned from the journal on the next full rebuild, so trimming
-    only ever costs a re-read, never correctness.
-    """
-    sigs = JOURNAL_AGG.get("signatures") or {}
-    excess = len(sigs) - JOURNAL_AGG_MAX_SIGNATURES
-    if excess <= 0:
-        return
-    ordered = sorted(sigs.items(), key=lambda kv: kv[1].get("count", 0))
-    for key, _ in ordered[:excess]:
-        sigs.pop(key, None)
+    journal_store.trim_agg_locked(JOURNAL_AGG, JOURNAL_AGG_MAX_SIGNATURES)
 
 
 def _journal_agg_save_locked():
-    """Persist the aggregate (best-effort; a miss just forces a rebuild)."""
-    try:
-        temp = path_guard.ensure_no_traversal(JOURNAL_AGG_FILE) + ".tmp"
-        with path_guard.open_state(temp, "w", encoding="utf-8") as stream:
-            json.dump(JOURNAL_AGG, stream, separators=(",", ":"))
-        os.replace(temp, JOURNAL_AGG_FILE)
-    except Exception:
-        pass
+    journal_store.save_agg_locked(JOURNAL_AGG, JOURNAL_AGG_FILE)
 
 
 def _journal_agg_add(evt: dict):
     """Fold one newly recorded event into the aggregate. Never raises."""
-    try:
-        kind = str(evt.get("kind", "?") or "?")
-        recovered = evt.get("recovered")
-        with LOCK:
-            if JOURNAL_AGG.get("events", -1) < 0:
-                return          # not built yet; the next read rebuilds
-            JOURNAL_AGG["events"] = int(JOURNAL_AGG.get("events", 0)) + 1
-            agg = JOURNAL_AGG["kinds"].setdefault(
-                kind, {"count": 0, "recovered": 0})
-            agg["count"] = int(agg.get("count", 0)) + 1
-            if recovered:
-                agg["recovered"] = int(agg.get("recovered", 0)) + 1
-            sig = _journal_signature(evt)
-            s = JOURNAL_AGG["signatures"].setdefault(
-                sig, {"kind": kind, "count": 0, "recovered": 0,
-                      "last": "", "detail": str(evt.get("detail", ""))[:70]})
-            s["count"] = int(s.get("count", 0)) + 1
-            if recovered:
-                s["recovered"] = int(s.get("recovered", 0)) + 1
-            s["last"] = evt.get("ts", "")
-            _journal_agg_trim_locked()
-            # Record the journal's new stamp so this incremental fold is not
-            # immediately judged stale by the next read.
-            JOURNAL_AGG["source"] = _journal_source_stamp()
-            _journal_agg_save_locked()
-    except Exception:
-        # A failed fold only means the next read rebuilds - never fatal.
-        try:
-            with LOCK:
-                JOURNAL_AGG["events"] = -1
-        except Exception:
-            pass
+    journal_store.agg_add(evt, JOURNAL_AGG, JOURNAL_FILE, JOURNAL_AGG_FILE,
+                          LOCK, JOURNAL_AGG_MAX_SIGNATURES)
 
 
 def _journal_agg_rebuild() -> dict:
     """Recompute the aggregate from the journal, once, under the lock."""
-    global JOURNAL_AGG
-    rows = _journal_rows()
-    kinds: dict = {}
-    sigs: dict = {}
-    for e in rows:
-        if not isinstance(e, dict):
-            continue
-        k = str(e.get("kind", "?") or "?")
-        rec = e.get("recovered")
-        agg = kinds.setdefault(k, {"count": 0, "recovered": 0})
-        agg["count"] += 1
-        if rec:
-            agg["recovered"] += 1
-        sig = _journal_signature(e)
-        s = sigs.setdefault(sig, {"kind": k, "count": 0, "recovered": 0,
-                                  "last": "",
-                                  "detail": str(e.get("detail", ""))[:70]})
-        s["count"] += 1
-        if rec:
-            s["recovered"] += 1
-        s["last"] = e.get("ts", "")
-    agg_data = {"events": len(rows), "kinds": kinds, "signatures": sigs,
-                "source": _journal_source_stamp()}
-    with LOCK:
-        JOURNAL_AGG = agg_data
-        _journal_agg_trim_locked()
-        _journal_agg_save_locked()
-    return agg_data
+    return journal_store.rebuild_agg(
+        _journal_rows(), JOURNAL_FILE, JOURNAL_AGG, JOURNAL_AGG_FILE, LOCK,
+        JOURNAL_AGG_MAX_SIGNATURES)
 
 
 def journal_aggregate() -> dict:
-    """The journal aggregate, rebuilt when it is missing OR the journal moved.
-
-    The source stamp makes an external write (a test, a manual edit, a rotate)
-    visible: an aggregate whose stamp no longer matches the journal is rebuilt
-    rather than served stale.
-    """
-    stamp = _journal_source_stamp()
-    with LOCK:
-        built = JOURNAL_AGG.get("events", -1) >= 0
-        same = JOURNAL_AGG.get("source") == stamp
-        if built and same:
-            return json.loads(json.dumps(JOURNAL_AGG))
-    return _journal_agg_rebuild()
+    """The journal aggregate, rebuilt when it is missing OR the journal moved."""
+    return journal_store.aggregate(
+        JOURNAL_FILE, JOURNAL_AGG, JOURNAL_AGG_FILE, _JSONL_CACHE, LOCK,
+        JOURNAL_AGG_MAX_SIGNATURES)
 
 
 # FAILURE JOURNAL -------------------------------------------------------
@@ -3234,31 +3141,8 @@ RUN: dict = {}
 
 def _rotate_jsonl(path: str, max_bytes: int = JOURNAL_MAX_BYTES) -> bool:
     """Archive a journal once it passes the cap. Never raises."""
-    try:
-        if os.path.getsize(path) < max_bytes:
-            return False
-        archive = path + ".1"
-        try:
-            if os.path.exists(archive):
-                os.remove(archive)
-        except Exception:
-            pass
-        os.replace(path, archive)
-        with LOCK:
-            _JSONL_CACHE.pop(path, None)
-        # The aggregate described the file that was just archived; force a
-        # rebuild from the fresh journal rather than serving stale counts.
-        if path == JOURNAL_FILE:
-            try:
-                with LOCK:
-                    JOURNAL_AGG["events"] = -1
-            except Exception:
-                pass
-        log(f"journal rotated: {os.path.basename(path)} archived to "
-            f"{os.path.basename(archive)}")
-        return True
-    except Exception:
-        return False
+    return journal_store.rotate_jsonl(
+        path, max_bytes, _JSONL_CACHE, LOCK, JOURNAL_FILE, JOURNAL_AGG, log)
 
 # PERFORMANCE COUNTERS --------------------------------------------------
 # A build run is dominated by terminal reads (each one screenshots the
@@ -3330,29 +3214,8 @@ def perf_summary_line() -> str:
 
 def _write_experience(evt: dict):
     """Persist a compact, reusable learning record for meaningful events."""
-    kind = evt.get("kind", "")
-    if evt.get("recovered") is None or kind in {
-            "phase_state", "inventory_done", "audit_done", "run_finished"}:
-        return
-    extra = evt.get("extra") or {}
-    row = {
-        "schema": 1,
-        "ts": evt.get("ts", ""),
-        "kind": kind,
-        "device": evt.get("device", ""),
-        "expected": extra.get("expected", ""),
-        "observed": extra.get("observed", "") or extra.get("ocr", ""),
-        "correction": extra.get("fallback", "")
-        or extra.get("correction", ""),
-        "result": "recovered" if evt.get("recovered") else "failed",
-        "detail": evt.get("detail", "")[:240],
-    }
-    try:
-        with open(EXPERIENCE_FILE, "a", encoding="utf-8") as f:
-            f.write(json.dumps(row) + "\n")
-        _trim_experience_entries()
-    except Exception as e:
-        log(f"experience memory write failed: {e}")
+    journal_store.write_experience(
+        evt, EXPERIENCE_FILE, LOCK, _JSONL_CACHE, log, EXPERIENCE_MAX_ENTRIES)
 
 
 # The journal is byte-capped (16 MB) which is roughly 60k events, but at
@@ -3363,25 +3226,9 @@ EXPERIENCE_MAX_ENTRIES = 4000
 
 
 def _trim_experience_entries():
-    """Keep only the newest EXPERIENCE_MAX_ENTRIES rows.  Never raises.
-
-    Checked by cheap line count first - the file is append-only text, so a
-    count is far cheaper than a parse - and only rewritten when it is over.
-    """
-    try:
-        with open(EXPERIENCE_FILE, encoding="utf-8") as f:
-            lines = f.readlines()
-        if len(lines) <= EXPERIENCE_MAX_ENTRIES:
-            return
-        keep = lines[-EXPERIENCE_MAX_ENTRIES:]
-        temp = path_guard.ensure_no_traversal(EXPERIENCE_FILE) + ".tmp"
-        with path_guard.open_state(temp, "w", encoding="utf-8") as f:
-            f.writelines(keep)
-        os.replace(temp, EXPERIENCE_FILE)
-        with LOCK:
-            _JSONL_CACHE.pop(EXPERIENCE_FILE, None)
-    except Exception:
-        pass
+    """Keep only the newest EXPERIENCE_MAX_ENTRIES rows.  Never raises."""
+    journal_store.trim_experience(
+        EXPERIENCE_FILE, EXPERIENCE_MAX_ENTRIES, LOCK, _JSONL_CACHE)
 
 
 def _run_reset():
@@ -3548,31 +3395,16 @@ _BLOCKERS_CACHE: dict = {}
 
 def _jsonl_cached(path: str) -> list:
     """Parse a JSONL file, re-reading only when it actually changed."""
-    try:
-        stat = os.stat(path)
-        stamp = (stat.st_mtime_ns, stat.st_size)
-    except Exception:
-        return []
-    with LOCK:
-        hit = _JSONL_CACHE.get(path)
-        if hit and hit[0] == stamp:
-            return hit[1]
-    try:
-        with open(path, encoding="utf-8") as f:
-            rows = [json.loads(l) for l in f if l.strip()]
-    except Exception:
-        rows = []
-    with LOCK:
-        _JSONL_CACHE[path] = (stamp, rows)
-    return rows
+    return journal_store.jsonl_cached(path, _JSONL_CACHE, LOCK)
 
 
 def _journal_rows(limit: int = 3000) -> list:
-    return _jsonl_cached(JOURNAL_FILE)[-limit:]
+    return journal_store.journal_rows(JOURNAL_FILE, _JSONL_CACHE, LOCK, limit)
 
 
 def _experience_rows(limit: int = 200) -> list:
-    return _jsonl_cached(EXPERIENCE_FILE)[-max(1, min(1000, limit)):]
+    return journal_store.experience_rows(
+        EXPERIENCE_FILE, _JSONL_CACHE, LOCK, limit)
 
 
 # BLOCKERS: the cross-run loop-closer -----------------------------------
@@ -3594,8 +3426,7 @@ RESOLVED_ACTION_STATUSES = {"verified", "reused", "skipped", "recovered",
 
 def _journal_signature(event: dict) -> str:
     """Stable 'the same mistake' identity: kind + normalized detail."""
-    return (str(event.get("kind", "?"))
-            + ":" + str(event.get("detail", "") or "").strip().lower()[:70])
+    return journal_store.journal_signature(event)
 
 
 def _unverified_actions() -> list:
@@ -3750,210 +3581,43 @@ DIAGNOSTICS_DIR = os.path.join(os.path.dirname(__file__), "diagnostics")
 
 def _diagnostics_redact(value) -> str:
     """Remove obvious credentials before a tester export is created."""
-    return redact_credentials(value)[:500]
+    return journal_store.diagnostics_redact(value)
 
 
 def _diagnostics_event(row: dict) -> dict:
     """Keep diagnostics useful without exporting raw command/config text."""
-    return {
-        "ts": row.get("ts", ""),
-        "kind": row.get("kind", ""),
-        "device": row.get("device", ""),
-        "recovered": row.get("recovered"),
-        "detail": _diagnostics_redact(row.get("detail", "")),
-    }
+    return journal_store.diagnostics_event(row)
 
 
 def _diagnostics_experience(row: dict) -> dict:
-    return {
-        "ts": row.get("ts", ""),
-        "kind": row.get("kind", ""),
-        "device": row.get("device", ""),
-        "result": row.get("result", ""),
-        "detail": _diagnostics_redact(row.get("detail", "")),
-    }
+    return journal_store.diagnostics_experience(row)
 
 
 def diagnostics_export(include_screenshots: bool = False,
                        app_log: str = "") -> dict:
     """Create an opt-in, redacted tester bundle without raw configs."""
-    os.makedirs(DIAGNOSTICS_DIR, exist_ok=True)
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    path = os.path.join(DIAGNOSTICS_DIR, f"netbuilder-diagnostics-{stamp}.zip")
-    rows = _journal_rows(500)
-    safe_run = {
-        key: RUN.get(key)
-        for key in ("sessionId", "phase", "devices_done", "devices_skipped",
-                    "errors_recovered", "errors_unrecovered", "links_red",
-                    "configs_verified", "links_failed", "security_failed",
-                    "srv_rules_unverified", "srv_rules_verified",
-                    "cli_mode_repairs", "cli_context_blocks",
-                    "learning")
-        if key in RUN
-    }
-    payload = {
-        "schema": 1,
-        "created": time.strftime("%Y-%m-%d %H:%M:%S"),
-        "sidecarVersion": VERSION,
-        "rpa": bool(HAS_RPA),
-        "ocr": bool(TESSERACT_CMD),
-        "includeScreenshots": bool(include_screenshots),
-        "run": safe_run,
-        "journal": [_diagnostics_event(row) for row in rows],
-        "experiences": [_diagnostics_experience(row)
-                        for row in _experience_rows(300)],
-        "learning": LEARNING.summary(),
-        "deviceMemory": DEV_MEM,
-        "serviceResults": RUN.get("service_results", []),
-    }
-    files = ["diagnostics.json"]
-    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr(
-            "diagnostics.json",
-            redact_credentials(json.dumps(payload, indent=2)),
-        )
-        # The app already redacts its log before sending it. Run it through
-        # the same choke point again in case a future caller sends raw text.
-        if app_log:
-            archive.writestr(
-                "app.log",
-                redact_credentials(str(app_log)[:300 * 1024]),
-            )
-            files.append("app.log")
-        if include_screenshots and os.path.isdir(SHOTS):
-            shot_paths = sorted(
-                (os.path.join(SHOTS, name) for name in os.listdir(SHOTS)),
-                key=lambda item: os.path.getmtime(item), reverse=True)
-            total = 0
-            for shot_path in shot_paths[:30]:
-                if not os.path.isfile(shot_path):
-                    continue
-                size = os.path.getsize(shot_path)
-                if total + size > 50 * 1024 * 1024:
-                    continue
-                archive.write(shot_path, os.path.join("shots",
-                                                       os.path.basename(shot_path)))
-                files.append(os.path.join("shots", os.path.basename(shot_path)))
-                total += size
-    return {"path": path, "files": files,
-            "includeScreenshots": bool(include_screenshots)}
+    return journal_store.diagnostics_export(
+        include_screenshots, app_log,
+        diagnostics_dir=DIAGNOSTICS_DIR,
+        journal_rows_fn=_journal_rows,
+        experience_rows_fn=_experience_rows,
+        run=RUN,
+        learning_summary=LEARNING.summary(),
+        dev_mem=DEV_MEM,
+        version=VERSION,
+        has_rpa=HAS_RPA,
+        tesseract_cmd=TESSERACT_CMD,
+        shots_dir=SHOTS)
 
 
 def journal_stats() -> dict:
-    """Aggregate the journal: per-kind and per-signature hit/miss counts.
-
-    A signature is kind + normalized detail - 'the same mistake' across
-    runs (e.g. model click missed, same CLI line erroring).  Served from the
-    incrementally maintained aggregate, which is rebuilt once from the journal
-    if it is missing.
-    """
-    agg = journal_aggregate()
-    sigs = agg.get("signatures") or {}
-    return {"total": int(agg.get("events", 0)),
-            "kinds": agg.get("kinds") or {},
-            "signatures": sorted(sigs.items(),
-                                 key=lambda kv: -kv[1].get("count", 0))[:40]}
+    """Aggregate the journal: per-kind and per-signature hit/miss counts."""
+    return journal_store.journal_stats(journal_aggregate())
 
 
 def journal_suggestions() -> list:
-    """Turn recurring failure patterns into concrete suggested rules.
-
-    This is the 'notices the model click missed 3 runs in a row' layer:
-    signature counts from real runs become one-click savable rules.
-    """
-    st = journal_stats()
-    out = []
-    kinds = st["kinds"]
-    if kinds.get("placement_failed", {}).get("count", 0) >= 2:
-        out.append("Placement keeps failing - run 'Teach Model' once, or "
-                   "let the auto-tuner re-scan the model thumbnail strip.")
-    if kinds.get("model_autotuned", {}).get("count", 0) >= 2:
-        out.append("Model strip drifts often - check display scaling is "
-                   "100% and PT is maximized before builds.")
-    if kinds.get("link_red", {}).get("count", 0) >= 1:
-        out.append("Links end up red after builds - verify router "
-                   "interfaces get 'no shutdown' and cables land on the "
-                   "configured ports.")
-    if kinds.get("ping_test", {}).get("count", 0) >= 1:
-        pt = kinds.get("ping_test", {})
-        fails = int(pt.get("count", 0)) - int(pt.get("recovered", 0))
-        if fails > 0:
-            out.append("Ping tests failed - check PC IPs (Desktop > IP "
-                       "Configuration) and that OSPF is advertised for "
-                       "both LANs.")
-    if kinds.get("pc_config_failed", {}).get("count", 0) >= 2:
-        out.append("PC Desktop IP configuration keeps failing - teach "
-                   "the IP Configuration tile or configure PCs manually.")
-    if kinds.get("srv_service", {}).get("count", 0) >= 2:
-        out.append("Server Services flows keep failing - the service "
-                   "panels vary by PT version; open Services once "
-                   "manually and compare the field labels with the "
-                   "sidecar log's 'service field' lines.")
-    if kinds.get("srv_save_failed", {}).get("count", 0) >= 2:
-        out.append("Service values type in but the pool table never "
-                   "updates - the Add/Save click lands wrong. Learned "
-                   "button spots are evicted automatically; re-run once "
-                   "so it re-learns the button, and keep PT maximized.")
-    if kinds.get("srv_fill_mismatch", {}).get("count", 0) >= 3:
-        out.append("Service-panel rows keep failing read-back - check "
-                   "display scaling is 100%, PT is maximized and not "
-                   "covered; wrong octet rows are reported in "
-                   "failures.jsonl ('srv_fill_mismatch') with what the "
-                   "row actually showed.")
-    if kinds.get("srv_field_missing", {}).get("count", 0) >= 3:
-        out.append("Service field labels are not being read - OCR "
-                   "quality issue. Make sure PT is the front window "
-                   "during runs; the autopilot refuses to blind-type "
-                   "when it cannot see the box (this is intentional).")
-    if kinds.get("srv_record_missing", {}).get("count", 0) >= 2:
-        out.append("DNS records type in but never appear in the record "
-                   "table - the Add click lands wrong. Check shots/"
-                   "*_dns_fail.png; re-run once so the Add spot "
-                   "re-learns.")
-    if kinds.get("srv_plan_suspicious", {}).get("count", 0) >= 1:
-        out.append("The plan's own values look inconsistent (start IP "
-                   "outside the gateway/mask subnet, or bad max-users) "
-                   "- the pools were typed anyway but will misbehave; "
-                   "regenerate the plan.")
-    if kinds.get("pc_wrong_panel", {}).get("count", 0) >= 1:
-        out.append("Wrong Desktop app opened on a PC click - the "
-                   "autopilot now verifies panel titles, closes wrong "
-                   "panels and auto-learns the correct tile spots; "
-                   "re-run to reinforce them.")
-    if kinds.get("save_retried", {}).get("count", 0) >= 2:
-        out.append("'write memory' keeps getting eaten after long output "
-                   "- keep the post-'show' settle delay enabled.")
-    if kinds.get("repair_pass_incomplete", {}).get("count", 0) >= 2:
-        out.append("Auto-repair passes keep failing on the same actions - "
-                   "the retry cap stops runaway loops, but teach the "
-                   "offending panel/model spot once and the next run "
-                   "should verify first try.")
-    if kinds.get("repair_exhausted", {}).get("count", 0) >= 1:
-        out.append("Some actions stayed unverified even after all "
-                   "auto-repair passes - check shots/before.png vs "
-                   "after.png and the failed items in /run_summary.")
-    if kinds.get("window_not_found", {}).get("count", 0) >= 2:
-        out.append("Device double-clicks miss canvas slots - re-place "
-                   "devices or re-check remembered spots.")
-    if kinds.get("setup_unresolvable", {}).get("count", 0) >= 2:
-        out.append("Setup dialog keeps resisting 'no' - re-run the "
-                   "affected device (Cables + CLI only) and keep PT "
-                   "focused; the boot dialog needs the console awake.")
-    for sig, s in st["signatures"]:
-        if s["count"] >= 2 and not s["recovered"]:
-            out.append(f"Recurring UNRECOVERED failure ({s['count']}x): "
-                       f"{sig} - needs a new fallback or manual fix.")
-        elif s["count"] >= 3 and s["recovered"] == s["count"]:
-            out.append(f"'{sig.split(':', 1)[-1]}' errors but the fallback "
-                       f"recovers it every time ({s['count']}x) - keep "
-                       f"one-shot retries enabled.")
-    seen = set()
-    uniq = []
-    for t in out:
-        if t not in seen:
-            seen.add(t)
-            uniq.append(t)
-    return uniq[:12]
+    """Turn recurring failure patterns into concrete suggested rules."""
+    return journal_store.journal_suggestions(journal_stats())
 
 
 def _bounded_call(fn, timeout_s: float, label: str):

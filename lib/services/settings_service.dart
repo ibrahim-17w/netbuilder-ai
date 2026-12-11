@@ -47,6 +47,7 @@ class SettingsService extends ChangeNotifier {
   static const _kLiveContext = 'live_context';
   static const _kPreferOnDevicePkt = 'prefer_on_device_pkt';
   static const _kThemeMode = 'theme_mode';
+  static const _kLocale = 'app_locale';
   static const _kTourDone = 'first_run_tour_done';
   static const _kReadinessDismissed = 'first_run_readiness_dismissed';
   static const _kSeenChangelog = 'seen_changelog_version';
@@ -91,6 +92,11 @@ class SettingsService extends ChangeNotifier {
   /// app is read for hours, and which theme is comfortable is not something
   /// the operating system should decide for everyone.
   String _themeMode = 'system';
+
+  /// 'system' | 'en' | 'ar'. Mirrors [_themeMode]: a preference, not a
+  /// constant - 'system' follows the device locale, and the chrome strings
+  /// migrate to [AppLocalizations] surface by surface.
+  String _localeCode = 'system';
   String _gns3Endpoint = defaultGns3Endpoint();
   String _gns3User = 'admin';
   String _gns3Pass = '';
@@ -394,6 +400,17 @@ class SettingsService extends ChangeNotifier {
   }
 
   String get themeMode => _themeMode;
+
+  /// The chosen app locale code: 'system', 'en' or 'ar'.
+  String get localeCode => _localeCode;
+  Future<void> setLocaleCode(String value) async {
+    _localeCode = const ['system', 'en', 'ar'].contains(value)
+        ? value
+        : 'system';
+    await _prefs?.setString(_kLocale, _localeCode);
+    notifyListeners();
+  }
+
   Future<void> setThemeMode(String value) async {
     _themeMode = const ['system', 'light', 'dark'].contains(value)
         ? value
@@ -567,6 +584,7 @@ class SettingsService extends ChangeNotifier {
         ? true
         : (_prefs!.getBool(_kPreferOnDevicePkt) ?? false);
     _themeMode = _prefs!.getString(_kThemeMode) ?? _themeMode;
+    _localeCode = _prefs!.getString(_kLocale) ?? _localeCode;
     _gns3Endpoint = _prefs!.getString(_kGns3) ?? _gns3Endpoint;
     // Migrate older plaintext GNS3 credentials into secure storage.
     //

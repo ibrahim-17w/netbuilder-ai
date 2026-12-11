@@ -2189,6 +2189,13 @@ class _ExporterTool extends StatelessWidget {
             icon: Icons.account_tree_outlined,
             render: () => EngineeringDocExportService.fromPlan(plan).svgDiagram,
           ),
+          _ExportTile(
+            title: 'Engineering report (HTML)',
+            description:
+                'One printable file: topology, inventory, IPAM and cabling tables. Opens in any browser, works offline.',
+            icon: Icons.print_outlined,
+            render: () => EngineeringDocExportService.fromPlan(plan).htmlReport,
+          ),
         ],
       ],
     );

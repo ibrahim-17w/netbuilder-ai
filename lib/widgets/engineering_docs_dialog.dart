@@ -14,7 +14,8 @@ enum _DocFormat {
   ipamCsv('IPAM CSV', 'csv'),
   cablingCsv('Cabling CSV', 'csv'),
   mermaid('Mermaid Diagram', 'mmd'),
-  svg('SVG Topology', 'svg');
+  svg('SVG Topology', 'svg'),
+  html('HTML Report', 'html');
 
   final String label;
   final String ext;
@@ -48,6 +49,7 @@ class _EngineeringDocsDialogState extends State<_EngineeringDocsDialog> {
     _DocFormat.cablingCsv => widget.bundle.cablingCsv,
     _DocFormat.mermaid => widget.bundle.mermaidDiagram,
     _DocFormat.svg => widget.bundle.svgDiagram,
+    _DocFormat.html => widget.bundle.htmlReport,
   };
 
   Future<void> _saveToFile() async {
