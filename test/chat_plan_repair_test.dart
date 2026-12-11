@@ -22,7 +22,10 @@ NetworkIntent _plan(String brief, [String project = 'repair']) =>
     NetworkIntent.parseSimple(project, CasualEnglish.normalize(brief));
 
 NetworkIntent _oversizedPrinterPlan({
-  int count = 60,
+  // Past the 120-device offline generation bound. (60 devices used to
+  // be the oversized fixture when the generation bound was the live
+  // placement bound of 50; generation now goes to 120.)
+  int count = 130,
   bool missingAaa = false,
 }) => NetworkIntent(
   projectName: 'oversized-printers',
@@ -418,6 +421,28 @@ void main() {
       );
     });
 
+    test('a 60-device plan is buildable offline (the raised bound)', () {
+      final plan60 = _oversizedPrinterPlan(count: 60);
+      // The generation bound, as the build card validates it.
+      final findings = ValidatorService.validate(
+        plan60,
+        target: 'packet-tracer',
+        offlineBuild: true,
+      ).where((i) => i.blocks).toList();
+      expect(
+        findings.any((issue) => issue.message.contains('more than')),
+        isFalse,
+        reason:
+            '60 devices is within the 120-device generation bound; '
+            'the 50 bound is live-placement guidance only',
+      );
+      final reply = OfflineAssistantService.explainPlanRepair(
+        plan: plan60,
+        target: 'packet-tracer',
+      );
+      expect(reply.text, isNot(contains('limited to')));
+    });
+
     test('the harvested printer template is no longer a blocker', () {
       final findings = _blocking(plan);
       expect(
@@ -465,7 +490,7 @@ void main() {
       );
       expect(reply.text, contains('Fixed 1 issue'));
       expect(reply.text, contains('placeholder account admin'));
-      expect(reply.text, contains('Packet Tracer build limit'));
+      expect(reply.text, contains('offline build limit'));
       expect(reply.repairedPlan?.security.aaaAccountPassword, 'cisco123');
     });
 
@@ -475,9 +500,9 @@ void main() {
         target: 'packet-tracer',
       );
       expect(reply.text, contains('left this plan unchanged'));
-      expect(reply.text, contains('50-device Packet Tracer build limit'));
-      expect(reply.text, contains('60 device'));
-      expect(reply.text, contains('50'));
+      expect(reply.text, contains('120-device offline build limit'));
+      expect(reply.text, contains('130 device'));
+      expect(reply.text, contains('120'));
       expect(reply.text, isNot(contains('Fixed ')));
     });
 
@@ -486,12 +511,12 @@ void main() {
         plan: plan,
         target: 'packet-tracer',
       );
-      expect(reply.text, contains('This plan has 60 devices'));
-      expect(reply.text, contains('Packet Tracer builder is limited to 50'));
-      expect(reply.text, contains('60 device'));
-      expect(reply.text, contains('50'));
+      expect(reply.text, contains('This plan has 130 devices'));
+      expect(reply.text, contains('limited to 120'));
+      expect(reply.text, contains('130 device'));
+      expect(reply.text, contains('120'));
       expect(reply.repairedPlan, isNull);
-      expect(reply.quickReplies, isEmpty);
+      expect(reply.quickReplies, contains('Make them 120 devices'));
     });
 
     test('oversized advice exposes Fix only when a local repair will run', () {
@@ -522,11 +547,11 @@ void main() {
         );
         expect(
           reply.text,
-          contains('Your brief says 28 devices but this plan has 60.'),
+          contains('Your brief says 28 devices but this plan has 130.'),
         );
-        expect(reply.text, contains('60 printers'));
+        expect(reply.text, contains('130 printers'));
         expect(reply.text.length, lessThan(5000));
-        expect(reply.text, isNot(contains('PRINTER60')));
+        expect(reply.text, isNot(contains('PRINTER130')));
       },
     );
   });

@@ -147,7 +147,7 @@ class PlanRepairService {
     // blocker. Restrict oversized plans to local credential completion.
     final overLimit =
         ValidatorService.isPacketTracerTarget(target) &&
-        intent.nodes.length > ValidatorService.packetTracerMaxDevices;
+        intent.nodes.length > ValidatorService.packetTracerOfflineMaxDevices;
     if (overLimit) {
       final changes = <String>[];
       final fixes = <RepairFix>[];

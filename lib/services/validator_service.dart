@@ -26,7 +26,13 @@ class ValidationIssue {
 }
 
 class ValidatorService {
-  /// Live placement remains bounded separately from offline file generation.
+  /// Live GUI placement is bounded separately from offline file
+  /// generation: driving Packet Tracer by clicks past ~50 devices is
+  /// slow and fragile, so live runs keep the tighter bound. File
+  /// generation (the canonical on-device builder) goes to 120 - a
+  /// 112-device stress lab opens in Packet Tracer itself, so 120 is a
+  /// practical app ceiling, not a format limit. Repair/advice answers
+  /// must gate on the offline bound; only live dispatch uses the 50.
   static const int packetTracerMaxDevices = 50;
   static const int packetTracerOfflineMaxDevices = 120;
 
@@ -253,7 +259,7 @@ class ValidatorService {
         missingAddressNodes.add(node.name);
       }
     }
-    if (intent.nodes.length > packetTracerMaxDevices &&
+    if (intent.nodes.length > packetTracerOfflineMaxDevices &&
         missingAddressNodes.isNotEmpty) {
       final examples = missingAddressNodes.take(4).join(', ');
       final rest = missingAddressNodes.length > 4

@@ -144,10 +144,10 @@ class BriefCardWidget extends StatelessWidget {
           'separately.';
     }
     if (count > ValidatorService.packetTracerMaxDevices) {
-      return 'Enough detail for the planner, but $count devices is over the '
-          '${ValidatorService.packetTracerMaxDevices}-device live Packet '
-          'Tracer limit. The offline .pkt build allows '
-          '${ValidatorService.packetTracerOfflineMaxDevices}.';
+      return 'Enough to build offline - $count devices is within the '
+          '${ValidatorService.packetTracerOfflineMaxDevices}-device offline '
+          '.pkt builder. Live placement in Packet Tracer is recommended '
+          'at ${ValidatorService.packetTracerMaxDevices} or fewer.';
     }
     return brief.ready
         ? 'Enough to build - the planner has safe defaults for the rest. Say '
