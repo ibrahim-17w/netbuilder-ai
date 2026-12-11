@@ -71,8 +71,10 @@ class _LayoutGalleryScreenState extends State<LayoutGalleryScreen> {
   static const int _smallPlanBatchSize = 3;
   static const int _mediumPlanBatchSize = 2;
   static const int _largePlanBatchSize = 1;
-  static const int _largePlanThreshold = 200;
-  static const int _mediumPlanThreshold = 50;
+  // Kept low: every visible tile computes and paints a full layout, so a
+  // large plan must start with a single tile instead of freezing on open.
+  static const int _largePlanThreshold = 40;
+  static const int _mediumPlanThreshold = 15;
   static const int _maxSharedLayouts = 24;
   final Map<String, LayoutSnapshot> _layouts = {};
   late final List<String> _orderedStyles;
@@ -142,11 +144,21 @@ class _LayoutGalleryScreenState extends State<LayoutGalleryScreen> {
   }
 
   void _showMoreStyles() {
-    setState(() {
-      final nextCount = _visibleStyleCount + _batchSize;
-      _visibleStyleCount = nextCount < _orderedStyles.length
-          ? nextCount
-          : _orderedStyles.length;
+    final nextCount = _visibleStyleCount + _batchSize;
+    final targetCount = nextCount < _orderedStyles.length
+        ? nextCount
+        : _orderedStyles.length;
+    if (targetCount <= _visibleStyleCount) return;
+    final newStyles = _orderedStyles.sublist(_visibleStyleCount, targetCount);
+    // Compute the new batch after the current frame instead of inside the
+    // build that reveals it: the tap feedback paints first, and the grid
+    // then finds cached snapshots instead of computing layouts mid-build.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      for (final style in newStyles) {
+        _layoutFor(style);
+      }
+      setState(() => _visibleStyleCount = targetCount);
     });
   }
 
@@ -385,52 +397,56 @@ class _LayoutCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: Container(
-                      color: scheme.surfaceContainerHighest.withValues(
-                        alpha: 0.35,
-                      ),
-                      child: TopologyThumbnail(
-                        intent: intent,
-                        snapshot: snapshot,
-                        showLabels: true,
+              // Isolate each thumbnail's layer so a selection tap repaints
+              // only the tapped card, not every visible tile.
+              child: RepaintBoundary(
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: Container(
+                        color: scheme.surfaceContainerHighest.withValues(
+                          alpha: 0.35,
+                        ),
+                        child: TopologyThumbnail(
+                          intent: intent,
+                          snapshot: snapshot,
+                          showLabels: false,
+                        ),
                       ),
                     ),
-                  ),
-                  Positioned(
-                    top: 6,
-                    right: 6,
-                    child: Row(
-                      children: [
-                        if (isCurrent)
-                          _Pill(
-                            text: 'current',
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        if (selected) ...[
-                          const SizedBox(width: 4),
-                          Icon(
-                            Icons.check_circle,
-                            size: 20,
-                            color: scheme.primary,
-                          ),
+                    Positioned(
+                      top: 6,
+                      right: 6,
+                      child: Row(
+                        children: [
+                          if (isCurrent)
+                            _Pill(
+                              text: 'current',
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          if (selected) ...[
+                            const SizedBox(width: 4),
+                            Icon(
+                              Icons.check_circle,
+                              size: 20,
+                              color: scheme.primary,
+                            ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
-                  ),
-                  Positioned(
-                    bottom: 4,
-                    right: 4,
-                    child: IconButton(
-                      tooltip: 'Enlarge',
-                      iconSize: 18,
-                      onPressed: onZoom,
-                      icon: const Icon(Icons.zoom_in),
+                    Positioned(
+                      bottom: 4,
+                      right: 4,
+                      child: IconButton(
+                        tooltip: 'Enlarge',
+                        iconSize: 18,
+                        onPressed: onZoom,
+                        icon: const Icon(Icons.zoom_in),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
             Padding(
