@@ -191,3 +191,19 @@ From a real user export (7 conversations, Android):
 Still open:
 - Version bump for distribution (1.2.2+6 proposed) + release signing key for in-place updates.
 - P0 pilot/T15, l10n next surfaces, Python diagnostics/journal seam (unchanged).
+
+### 2026-12-11: round five (designs, cables, knowledge, pkt accuracy)
+
+- **Canvas is Packet-Tracer-faithful now:** table-driven cable styles (fiber PT blue dashed, serial dark dashed + DCE clock tick, crossover red-brown dashed, console thin light-blue) over orthogonal elbow routing with edge anchors; highlight/trace share the same geometry; tap hit-testing follows the elbows. VLAN and site zones render as labeled translucent regions (subnet suffix only when unambiguous).
+- **Layout families:** the 20 styles are grouped under Hierarchical / Flat & circular / Fabric & WAN / Places with a gallery filter; style ids unchanged (notes/build compatible). Conditional tier-snap (median-row lift when the slot is free, column snap for layered/split) mirrored Dart↔Python with `LAYOUT_REVISION` 6; pinned fixtures unchanged, snap-moving cases pinned by mirrored property tests.
+- **Cable choice in preview:** per-link cable-type picker (catalog-valid kinds per endpoint pair) + serial DCE end choice, persisted through the intent plumbing into the build payload (widget tests assert the payload step).
+- **`.pkt` reading/grading accuracy:** Dart↔sidecar parity pinned on all 11 fixtures (devices/links/configs). Fixed: serial cable-kind fallback (medium), VLAN-database attribute form folding (sidecar `vlans()` is blind to it — pre-existing, Dart now correct), and `_LanAddressedCheck` counting transit-only addresses (demo-lab correctly grades 20/100). Grading verdicts pinned exactly per fixture (dhcp-incomplete 45 {dhcp-pool, hosts-dhcp}; trunk-implicit-all 100 by rubric intent).
+- **Knowledge depth round two:** six more playbooks (BGP private-AS advertised, PPPoE discovery, OSPF authentication mismatch, STP BPDU filter, 802.1X guest-VLAN fallback loop, RA Guard dropping legitimate RAs) with registry contracts; candidates already covered were verified and left alone.
+- **Release 1.2.2+6:** version bumped across pubspec, fallbacks, Windows resource, in-app changelog; CHANGELOG backfilled for 1.2.1 and the version-contract test now covers CHANGELOG.md.
+- Three independent validators (canvas/layout/preview, pkt/grading, understanding sweep) all SHIP; pin gaps they found (firmware/could direct pins, pipeline-understood traps) closed.
+
+Still open:
+- Release signing key for in-place APK updates (local builds stay debug-signed).
+- Exact-coordinate cross-language golden for snap-moved wrapped rows (parity currently via mirrored property tests).
+- Serial→non-serial `dce` clearing lacks a widget-level pin (code-evident).
+- P0 pilot/T15, l10n next surfaces, Python diagnostics/journal seam (unchanged).
