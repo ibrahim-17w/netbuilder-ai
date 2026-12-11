@@ -176,3 +176,18 @@ Still open:
 - l10n next surfaces (Memory backup panel proposed).
 - Next monolith seam: Python diagnostics/journal cluster.
 - Run `tool/fuzzy_hit_report.py` on a real diagnostics export once one exists.
+
+### 2026-12-10: round four (user export fixes + limit raise + APK)
+
+From a real user export (7 conversations, Android):
+- Layout selector freeze fixed: grid thumbnails paint label-free inside RepaintBoundaries, batch thresholds lowered (58-device plans open with one tile), batch reveals compute after the tap-feedback frame.
+- `floors -> flood` false positive stoplisted (`floor`/`floors` in `FuzzyMatch._realWords`, protecting all three fuzzy stages); `foz -> fix` added to the curated typo table. The promotion tool was verified against this export's log (2 hits, both the historical pair).
+- Arabic code asks (بايثون/تابع/dialects) now decline with the Arabic opener instead of falling into the brief clarifier; English decline body shortened after the opener.
+- Lab lines localized: `_withLabLine` and the continuity opening take the Arabic lead on Arabic turns; vague Arabic builds (`ابني لي شبكة افتراضية`) enter clarification instead of the VLAN lecture.
+- Clarification: answered slots (counts/routing/VLANs from the parsed plan) are no longer re-asked and stale pending ids no longer resurrect; "make them N devices" binds as a TOTAL with PCs recomputed (including bare totals against a standing plan); clarification corrections now write misparse-ledger rows (the export's ledger was empty, starving the findings factory).
+- Device limits: generation bound unified at 120 (offline canonical builder; 112-device precedent opens in PT). The 50 bound remains only as live-placement guidance. Repair answers and `_blocking` validate on the offline path; oversized replies offer a "Make them 120 devices" trim chip instead of repeating a refusal. This kills the 58-device dead-end loop from the export.
+- APK: release build fixed (Gradle caches poisoned by concurrent runs; `builtInKotlin=false` pinned with reason documented - `flutter_secure_storage` 11.2.0 breaks under built-in Kotlin/AGP 9). Built `dist/NetBuilderAI-Android-1.2.1+5-release.apk` (176 MB, debug-signed locally - no release keystore on this machine).
+
+Still open:
+- Version bump for distribution (1.2.2+6 proposed) + release signing key for in-place updates.
+- P0 pilot/T15, l10n next surfaces, Python diagnostics/journal seam (unchanged).
