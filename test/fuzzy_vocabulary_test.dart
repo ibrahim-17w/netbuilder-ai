@@ -52,7 +52,15 @@ void main() {
 
   test('the guarded FuzzyMatch backs the planner-stage fallback', () {
     // Real words at the planner stage: none of these may become devices.
-    for (final word in ['model', 'models', 'route', 'routes', 'print']) {
+    for (final word in [
+      'model',
+      'models',
+      'route',
+      'routes',
+      'print',
+      'firmware',
+      'could',
+    ]) {
       expect(FuzzyMatch.correct(word), isNull, reason: word);
     }
     // An unseen typo neither table knows still corrects at brief level.
@@ -75,6 +83,36 @@ void main() {
     final normalized = CasualEnglish.normalize('foz the issues');
     expect(normalized, contains('fix'));
     expect(normalized, isNot(contains('foz')));
+  });
+
+  test('the pipeline understood stage keeps the trap words too', () {
+    // Validators found these only pinned at canonical/planner level; the
+    // KnowledgeIndex stage (understood) must keep them verbatim as well.
+    final cases = <String, String>{
+      'nobody can print since this morning': 'print',
+      'add two static routes to r1': 'routes',
+      'network for 10 employees on two floors': 'floors',
+      'ever since the firmware upgrade the phones will not register':
+          'firmware',
+    };
+    cases.forEach((input, word) {
+      final understood = TextNormalizationPipeline.run(
+        input,
+      ).understood.toLowerCase();
+      expect(understood, contains(word), reason: '$input -> $understood');
+    });
+    expect(
+      TextNormalizationPipeline.run(
+        'network for 10 employees on two floors',
+      ).understood.toLowerCase(),
+      isNot(contains('flood')),
+    );
+    expect(
+      TextNormalizationPipeline.run(
+        'ever since the firmware upgrade the phones will not register',
+      ).understood.toLowerCase(),
+      isNot(contains('firewall')),
+    );
   });
 
   test('inventory words survive the planner stage untouched', () {
