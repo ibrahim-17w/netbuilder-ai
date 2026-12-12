@@ -60,5 +60,24 @@
   "memoryTabLearning": "Learning",
   "memoryTabAttempts": "Attempts",
   "memoryTabTools": "Tools",
-  "memoryRefreshTooltip": "Refresh"
+  "memoryRefreshTooltip": "Refresh",
+  "settingsPanelModelSubtitle": "Optional. Keys are stored in the OS keychain, never logged.",
+  "settingsPanelTargetsSubtitle": "Choose the builder and compatibility reference used by plans.",
+  "settingsPanelDrawingSubtitle": "How new networks are drawn. This is a default: a plan that already has a drawing keeps it.",
+  "settingsPanelAutomationSubtitle": "What the app may do without being asked. Switches save immediately.",
+  "settingsPanelAboutMobileSubtitle": "Tools that run here, and what needs a computer.",
+  "settingsPanelAboutDesktopSubtitle": "Packet Tracer automation needs a specific setup.",
+  "aiStatusLabel": "Assistant",
+  "aiStatusOnline": "online",
+  "aiStatusOfflinePrivate": "offline (private)",
+  "aiStatusOffline": "offline",
+  "aiPillPrivatePausedKeyTooltip": "Private mode is on — using the offline assistant (your saved API key is paused and never called).",
+  "aiPillPrivateOnlyTooltip": "Private mode is on — using the offline assistant only.",
+  "aiPillOnlineTooltip": "Online model active ({provider}) — falls back to offline tools when needed.",
+  "@aiPillOnlineTooltip": {
+    "placeholders": {
+      "provider": {"type": "String"}
+    }
+  },
+  "aiPillOfflineTooltip": "Offline assistant active — planning, troubleshooting, and .pkt tools run locally. Add an API key in Settings for online model answers."
 }

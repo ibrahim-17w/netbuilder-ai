@@ -111,6 +111,21 @@ canvas/catalog/reasoner (no new engine):
   the existing dynamic break-fix generator on the current plan.
 - **Glyphs** extended: laptop, printer, phone, hub/bridge.
 
+## Workspace parity II (2026-12-12)
+
+- **Palette drag-and-drop**: device tiles drag onto the canvas and land
+  where dropped; cable tiles dragged onto a device start the connection
+  from there with that kind pending. Tap-to-place/tap-to-connect remain.
+- **Note and rectangle tools**: tap-to-pin notes and two-tap labelled
+  rectangles, painter-rendered, persisted as `pt-note:`/`pt-rect:` plan
+  notes.
+- **Live mirror**: overflow sheet polling the sidecar every 3s - latest
+  run screenshot, phase, current action, devices done, inventory counts.
+- **Build coach**: workspace strip tracking Design → Checks → Built →
+  Verified from readiness, record status and build-job history.
+- **Runtime-proof guidance**: Project Checks previews now name the live
+  evidence to capture (DHCP lease, OSPF adjacency, HTTP service).
+
 ## Verified
 
 `flutter analyze` clean; the full widget/unit suite passes, including new

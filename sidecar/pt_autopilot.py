@@ -3411,17 +3411,15 @@ def _experience_rows(limit: int = 200) -> list:
 # A blocker is a recurring UNRECOVERED failure signature.  The kinds below
 # are run bookkeeping rather than mistakes: every run emits them and none of
 # them says anything a later run could act on, so including them would bury
-# the real ones in noise.
-JOURNAL_NOISE_KINDS = {
-    "phase_state", "inventory_done", "audit_done", "run_finished",
-    "cli_transition_skipped", "cli_plan_compiled", "run_started",
-}
-JOURNAL_BLOCKER_MIN_COUNT = 2
-JOURNAL_BLOCKER_LIMIT = 12
-BLOCKER_TTL_S = 20.0
-# Actions that finished in a state nobody has to retry.
-RESOLVED_ACTION_STATUSES = {"verified", "reused", "skipped", "recovered",
-                           "cached", "done"}
+# the real ones in noise.  The constants live in journal_store (extracted
+# unchanged) and are re-exported here so existing call sites and tests keep
+# reading pt.JOURNAL_BLOCKER_LIMIT etc.; the wrappers below pass the pt
+# globals they resolve at call time, so a rebound pt global is honoured.
+JOURNAL_NOISE_KINDS = journal_store.JOURNAL_NOISE_KINDS
+JOURNAL_BLOCKER_MIN_COUNT = journal_store.JOURNAL_BLOCKER_MIN_COUNT
+JOURNAL_BLOCKER_LIMIT = journal_store.JOURNAL_BLOCKER_LIMIT
+BLOCKER_TTL_S = journal_store.BLOCKER_TTL_S
+RESOLVED_ACTION_STATUSES = journal_store.RESOLVED_ACTION_STATUSES
 
 
 def _journal_signature(event: dict) -> str:
@@ -3436,20 +3434,9 @@ def _unverified_actions() -> list:
     screen actually showed so a repeat offender is matched on evidence
     rather than on a status word.
     """
-    out = []
-    for row in (RUN.get("action_results") or {}).values():
-        if not isinstance(row, dict):
-            continue
-        status = str(row.get("status", ""))
-        if status in RESOLVED_ACTION_STATUSES:
-            continue
-        out.append({
-            "action": str(row.get("action", "")),
-            "device": str(row.get("device", "")),
-            "reason": str(row.get("observed") or status or "unrecorded"),
-        })
-    out.sort(key=lambda item: (item["action"], item["device"]))
-    return out
+    return journal_store.unverified_actions(
+        RUN.get("action_results"),
+        resolved_statuses=RESOLVED_ACTION_STATUSES)
 
 
 def _compute_blockers(project: str = "",
@@ -3461,67 +3448,25 @@ def _compute_blockers(project: str = "",
     prompt consume, so a step the engine already knows is bad stops being
     regenerated on the next run.
     """
-    agg: dict = {}
-    for event in _journal_rows():
-        kind = str(event.get("kind", "?") or "?")
-        if kind in JOURNAL_NOISE_KINDS:
-            continue
-        sig = _journal_signature(event)
-        row = agg.setdefault(sig, {
-            "kind": kind,
-            "pattern": str(event.get("detail", "") or "")[:70].strip().lower(),
-            "count": 0, "recovered": 0, "last": "", "reason": "",
-            "devices": [], "repeat": False,
-        })
-        row["count"] += 1
-        if event.get("recovered"):
-            row["recovered"] += 1
-        stamp = str(event.get("ts", ""))
-        if stamp >= row["last"]:
-            row["last"] = stamp
-            row["reason"] = str(event.get("detail", ""))[:200]
-        device = str(event.get("device", "") or "").strip()
-        if device and device not in row["devices"] and len(row["devices"]) < 6:
-            row["devices"].append(device)
-    out = [row for row in agg.values()
-           if row["count"] >= JOURNAL_BLOCKER_MIN_COUNT
-           and row["recovered"] == 0]
-    out.sort(key=lambda row: (row["count"], row["last"]), reverse=True)
-    out = out[:limit]
-
-    # REPEAT OFFENDERS: the ledger knows *where* the last run stopped, which
-    # the journal cannot (it has no project).  These are the steps that have
-    # now failed the same way in consecutive runs - the exact complaint this
-    # layer exists to answer.
-    if project:
-        previous = RUN_LEDGER.previous(project)
-        for item in RUN_LEDGER.repeat_offenders(project)[:limit]:
-            out.append({
-                "kind": "repeat_offender",
-                "pattern": f"{item.get('action')} on {item.get('device')}",
-                "count": int(item.get("runs", 0)),
-                "recovered": 0,
-                "last": str(previous.get("ts", "")),
-                "reason": str(item.get("reason", "")),
-                "devices": [item["device"]] if item.get("device") else [],
-                "repeat": True,
-            })
-    return out
+    return journal_store.compute_blockers(
+        project, limit,
+        journal_rows_fn=_journal_rows,
+        ledger=RUN_LEDGER,
+        noise_kinds=JOURNAL_NOISE_KINDS,
+        min_count=JOURNAL_BLOCKER_MIN_COUNT)
 
 
 def known_blockers(project: str = "", limit: int = JOURNAL_BLOCKER_LIMIT,
                    ttl: float = BLOCKER_TTL_S) -> list:
     """[_compute_blockers] behind a short TTL memo (called per LLM ask)."""
-    key = f"{project or ''}|{int(limit)}"
-    now = time.time()
-    with LOCK:
-        hit = _BLOCKERS_CACHE.get(key)
-        if hit and now - hit[0] < ttl:
-            return [dict(row) for row in hit[1]]
-    rows = _compute_blockers(project, limit)
-    with LOCK:
-        _BLOCKERS_CACHE[key] = (now, [dict(row) for row in rows])
-    return rows
+    return journal_store.known_blockers(
+        project, limit, ttl,
+        journal_rows_fn=_journal_rows,
+        ledger=RUN_LEDGER,
+        cache=_BLOCKERS_CACHE,
+        lock=LOCK,
+        noise_kinds=JOURNAL_NOISE_KINDS,
+        min_count=JOURNAL_BLOCKER_MIN_COUNT)
 
 
 def excluded_actions(project: str = "") -> list:
@@ -3534,46 +3479,13 @@ def excluded_actions(project: str = "") -> list:
     regenerated byte-for-byte and fail a third time.  A skip here is never
     silent: `blockerLines` names it in the run report.
     """
-    out = []
-    if not project:
-        return out
-    try:
-        offenders = RUN_LEDGER.repeat_offenders(project, minimum=2)
-    except Exception:
-        return out
-    for item in offenders:
-        action = str(item.get("action", "") or "").strip()
-        device = str(item.get("device", "") or "").strip()
-        if not action:
-            continue
-        out.append({
-            "action": action,
-            "device": device,
-            "reason": str(item.get("reason", "") or "")[:160],
-            "runs": int(item.get("runs", 0) or 0),
-        })
-    out.sort(key=lambda row: (-row["runs"], row["action"], row["device"]))
-    return out
+    return journal_store.excluded_actions(project, ledger=RUN_LEDGER)
 
 
 def blocker_lines(project: str = "",
                   limit: int = JOURNAL_BLOCKER_LIMIT) -> list:
     """Blockers rendered as prompt-ready one-liners."""
-    out = []
-    for row in known_blockers(project, limit):
-        where = ", ".join(row.get("devices") or [])
-        if row.get("repeat"):
-            # Name the step first: "config_servers on SRV1" is what the
-            # planner and the user need to recognise, not the OCR text.
-            out.append(f"- [repeat_offender] {row.get('pattern')} - "
-                       f"{row.get('reason')} (failed the same way in "
-                       f"{row.get('count')} consecutive runs)")
-            continue
-        out.append(f"- [{row.get('kind')}] "
-                   f"{row.get('reason') or row.get('pattern')} "
-                   f"(seen {row.get('count')}x, never recovered"
-                   f"{'; devices: ' + where if where else ''})")
-    return out
+    return journal_store.blocker_lines(known_blockers(project, limit))
 
 
 DIAGNOSTICS_DIR = os.path.join(os.path.dirname(__file__), "diagnostics")

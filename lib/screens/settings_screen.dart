@@ -726,9 +726,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final hasSaved = saved.isNotEmpty;
     return AppSection(
       title: l10nOf(context).settingsSectionDrawingTitle,
-      subtitle:
-          'How new networks are drawn. This is a default: a plan that already '
-          'has a drawing keeps it.',
+      subtitle: l10nOf(context).settingsPanelDrawingSubtitle,
       children: [
         AppPanel(
           icon: Icons.hub_outlined,
@@ -807,7 +805,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _key.text.trim().isNotEmpty || _openAiKey.text.trim().isNotEmpty;
     return AppSection(
       title: l10nOf(context).settingsSectionModelTitle,
-      subtitle: 'Optional. Keys are stored in the OS keychain, never logged.',
+      subtitle: l10nOf(context).settingsPanelModelSubtitle,
       children: [
         AppPanel(
           icon: Icons.smart_toy_outlined,
@@ -1129,7 +1127,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final scheme = Theme.of(context).colorScheme;
     return AppSection(
       title: l10nOf(context).settingsSectionTargetsTitle,
-      subtitle: 'Choose the builder and compatibility reference used by plans.',
+      subtitle: l10nOf(context).settingsPanelTargetsSubtitle,
       children: [
         AppPanel(
           icon: Icons.memory_outlined,
@@ -1488,8 +1486,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _automationPanel(SettingsService s) {
     return AppSection(
       title: l10nOf(context).settingsSectionAutomationTitle,
-      subtitle:
-          'What the app may do without being asked. Switches save immediately.',
+      subtitle: l10nOf(context).settingsPanelAutomationSubtitle,
       children: [
         AppPanel(
           icon: Icons.lock_outline,
@@ -1731,7 +1728,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (SettingsService.isMobile) {
       return AppSection(
         title: l10nOf(context).settingsSectionAboutTitle,
-        subtitle: 'Tools that run here, and what needs a computer.',
+        subtitle: l10nOf(context).settingsPanelAboutMobileSubtitle,
         children: [
           AppPanel(
             icon: Icons.phone_android_outlined,
@@ -1787,7 +1784,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     return AppSection(
       title: l10nOf(context).settingsSectionAboutTitle,
-      subtitle: 'Packet Tracer automation needs a specific setup.',
+      subtitle: l10nOf(context).settingsPanelAboutDesktopSubtitle,
       children: [
         AppPanel(
           title: 'NetBuilder AI',

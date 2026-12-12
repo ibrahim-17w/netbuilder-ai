@@ -463,6 +463,90 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Refresh'**
   String get memoryRefreshTooltip;
+
+  /// No description provided for @settingsPanelModelSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Optional. Keys are stored in the OS keychain, never logged.'**
+  String get settingsPanelModelSubtitle;
+
+  /// No description provided for @settingsPanelTargetsSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose the builder and compatibility reference used by plans.'**
+  String get settingsPanelTargetsSubtitle;
+
+  /// No description provided for @settingsPanelDrawingSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'How new networks are drawn. This is a default: a plan that already has a drawing keeps it.'**
+  String get settingsPanelDrawingSubtitle;
+
+  /// No description provided for @settingsPanelAutomationSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'What the app may do without being asked. Switches save immediately.'**
+  String get settingsPanelAutomationSubtitle;
+
+  /// No description provided for @settingsPanelAboutMobileSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Tools that run here, and what needs a computer.'**
+  String get settingsPanelAboutMobileSubtitle;
+
+  /// No description provided for @settingsPanelAboutDesktopSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Packet Tracer automation needs a specific setup.'**
+  String get settingsPanelAboutDesktopSubtitle;
+
+  /// No description provided for @aiStatusLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Assistant'**
+  String get aiStatusLabel;
+
+  /// No description provided for @aiStatusOnline.
+  ///
+  /// In en, this message translates to:
+  /// **'online'**
+  String get aiStatusOnline;
+
+  /// No description provided for @aiStatusOfflinePrivate.
+  ///
+  /// In en, this message translates to:
+  /// **'offline (private)'**
+  String get aiStatusOfflinePrivate;
+
+  /// No description provided for @aiStatusOffline.
+  ///
+  /// In en, this message translates to:
+  /// **'offline'**
+  String get aiStatusOffline;
+
+  /// No description provided for @aiPillPrivatePausedKeyTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Private mode is on — using the offline assistant (your saved API key is paused and never called).'**
+  String get aiPillPrivatePausedKeyTooltip;
+
+  /// No description provided for @aiPillPrivateOnlyTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Private mode is on — using the offline assistant only.'**
+  String get aiPillPrivateOnlyTooltip;
+
+  /// No description provided for @aiPillOnlineTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Online model active ({provider}) — falls back to offline tools when needed.'**
+  String aiPillOnlineTooltip(String provider);
+
+  /// No description provided for @aiPillOfflineTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline assistant active — planning, troubleshooting, and .pkt tools run locally. Add an API key in Settings for online model answers.'**
+  String get aiPillOfflineTooltip;
 }
 
 class _AppLocalizationsDelegate

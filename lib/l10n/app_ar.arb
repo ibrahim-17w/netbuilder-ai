@@ -60,5 +60,19 @@
   "memoryTabLearning": "التعلّم",
   "memoryTabAttempts": "المحاولات",
   "memoryTabTools": "الأدوات",
-  "memoryRefreshTooltip": "تحديث"
+  "memoryRefreshTooltip": "تحديث",
+  "settingsPanelModelSubtitle": "اختياري. تُخزَّن المفاتيح في سلسلة مفاتيح نظام التشغيل ولا تُسجَّل أبداً.",
+  "settingsPanelTargetsSubtitle": "اختر أداة البناء ومرجع التوافق اللذين تستخدمهما الخطط.",
+  "settingsPanelDrawingSubtitle": "كيف تُرسم الشبكات الجديدة. هذا الإعداد افتراضي: تحتفظ الخطة التي لها رسم بالفعل بالرسم الخاص بها.",
+  "settingsPanelAutomationSubtitle": "ما يمكن للتطبيق فعله دون أن يُطلب منه. تُحفظ المفاتيح فوراً.",
+  "settingsPanelAboutMobileSubtitle": "الأدوات التي تعمل هنا، وما يحتاج إلى حاسوب.",
+  "settingsPanelAboutDesktopSubtitle": "تحتاج أتمتة Packet Tracer إلى إعداد محدد.",
+  "aiStatusLabel": "المساعد",
+  "aiStatusOnline": "متصل",
+  "aiStatusOfflinePrivate": "غير متصل (خاص)",
+  "aiStatusOffline": "غير متصل",
+  "aiPillPrivatePausedKeyTooltip": "وضع الخصوصية مفعّل — يُستخدم المساعد دون اتصال (مفتاح API المحفوظ موقوف مؤقتاً ولا يُستدعى أبداً).",
+  "aiPillPrivateOnlyTooltip": "وضع الخصوصية مفعّل — يُستخدم المساعد دون اتصال فقط.",
+  "aiPillOnlineTooltip": "النموذج المتصل نشط ({provider}) — يعود إلى الأدوات دون اتصال عند الحاجة.",
+  "aiPillOfflineTooltip": "المساعد دون اتصال نشط — يعمل التخطيط واستكشاف الأخطاء وأدوات .pkt محلياً. أضف مفتاح API في الإعدادات للحصول على إجابات النموذج عبر الإنترنت."
 }

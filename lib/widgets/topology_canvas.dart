@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 
@@ -1308,6 +1309,23 @@ class TopologyCanvas extends StatefulWidget {
   final ({String a, String b})? packetLink;
   final double? packetProgress;
 
+  /// Free-text notes pinned to the workspace, in plan layout coordinates.
+  /// Packet Tracer's Draw Note tool; persisted by the preview screen as
+  /// `pt-note:` entries in the plan's notes.
+  final List<({String text, Offset pos})> canvasNotes;
+
+  /// Labelled rectangles around device groups, in plan layout coordinates
+  /// (Packet Tracer's rectangle tool). Persisted as `pt-rect:` notes.
+  final List<({Rect rect, String label})> canvasRects;
+
+  /// A palette device (data `device:<type>`) dropped on the workspace:
+  /// type key + layout position to place it at.
+  final void Function(String deviceType, Offset layoutPosition)?
+  onDeviceDropped;
+
+  /// A palette cable (data `cable:<id>`) dropped onto a device node.
+  final void Function(String cableId, String nodeName)? onCableDroppedOnNode;
+
   /// Round dragged devices to the workspace dot grid.
   final bool snapToGrid;
   final double gridSize;
@@ -1348,6 +1366,10 @@ class TopologyCanvas extends StatefulWidget {
     this.downIfaces = const {},
     this.packetLink,
     this.packetProgress,
+    this.canvasNotes = const [],
+    this.canvasRects = const [],
+    this.onDeviceDropped,
+    this.onCableDroppedOnNode,
     this.snapToGrid = false,
     this.gridSize = 24,
     this.marqueeSelection = false,
@@ -1364,6 +1386,7 @@ class TopologyCanvas extends StatefulWidget {
 
 class _TopologyCanvasState extends State<TopologyCanvas> {
   final _view = TransformationController();
+  final _canvasKey = GlobalKey();
   Map<String, Offset> _positions = {};
   TopologyFrame? _frame;
   Size _lastSize = Size.zero;
@@ -1495,12 +1518,56 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
       );
   }
 
+  /// A palette item dropped on the workspace: devices land at the drop
+  /// point, cables bind to the nearest device (within one glyph width).
+  void _onPaletteDrop(DragTargetDetails<String> details) {
+    final box = _canvasKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.attached) return;
+    final scene = _view.toScene(box.globalToLocal(details.offset));
+    final origin = _frame?.origin ?? Offset.zero;
+    final data = details.data;
+    if (data.startsWith('device:')) {
+      widget.onDeviceDropped?.call(
+        data.substring('device:'.length),
+        scene + origin,
+      );
+      return;
+    }
+    if (data.startsWith('cable:')) {
+      String? nearest;
+      var best = 1e9;
+      for (final e in _positions.entries) {
+        final d = (e.value - origin - scene).distance;
+        if (d < best) {
+          best = d;
+          nearest = e.key;
+        }
+      }
+      if (nearest != null && best <= 48) {
+        widget.onCableDroppedOnNode?.call(
+          data.substring('cable:'.length),
+          nearest,
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final canvas = LayoutBuilder(builder: _canvas);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(child: LayoutBuilder(builder: _canvas)),
+        Expanded(
+          child:
+              widget.onDeviceDropped == null &&
+                  widget.onCableDroppedOnNode == null
+              ? canvas
+              : DragTarget<String>(
+                  onAcceptWithDetails: _onPaletteDrop,
+                  builder: (context, candidates, rejects) => canvas,
+                ),
+        ),
         TopologyLegend(
           vlans: _vlansFor(widget.intent),
           issues: widget.nodeIssues ?? const {},
@@ -1540,6 +1607,7 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
     };
 
     return Semantics(
+      key: _canvasKey,
       label: _summaryLabel(_positions, vlans, issues),
       container: true,
       child: ClipRect(
@@ -1589,6 +1657,20 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                                     downIfaces: widget.downIfaces,
                                     packetLink: widget.packetLink,
                                     packetProgress: widget.packetProgress,
+                                    canvasNotes: [
+                                      for (final n in widget.canvasNotes)
+                                        (
+                                          text: n.text,
+                                          pos: n.pos - frame.origin,
+                                        ),
+                                    ],
+                                    canvasRects: [
+                                      for (final r in widget.canvasRects)
+                                        (
+                                          rect: r.rect.shift(-frame.origin),
+                                          label: r.label,
+                                        ),
+                                    ],
                                     showLabels: widget.showLabels,
                                     showGrid: widget.showGrid,
                                   ),
@@ -2545,6 +2627,8 @@ class TopologyDiagramPainter extends CustomPainter {
   final Set<(String, String)> downIfaces;
   final ({String a, String b})? packetLink;
   final double? packetProgress;
+  final List<({String text, Offset pos})> canvasNotes;
+  final List<({Rect rect, String label})> canvasRects;
   final Map<String, int>? vlanIds;
   final Rect? visibleRect;
   final bool showLabels;
@@ -2564,6 +2648,8 @@ class TopologyDiagramPainter extends CustomPainter {
     this.downIfaces = const {},
     this.packetLink,
     this.packetProgress,
+    this.canvasNotes = const [],
+    this.canvasRects = const [],
     this.vlanIds,
     this.visibleRect,
     this.showLabels = true,
@@ -2607,6 +2693,31 @@ class TopologyDiagramPainter extends CustomPainter {
           10,
           kWorkspaceLabel,
           maxWidth: math.max(40, zone.rect.width - 16),
+          fontWeight: FontWeight.w700,
+        );
+      }
+    }
+    // Manual rectangles (Packet Tracer's rectangle tool): outline + label
+    // behind everything else, like the auto zones but user-drawn.
+    for (final r in canvasRects) {
+      if (visibleRect != null && !r.rect.overlaps(visibleRect!)) continue;
+      final rr = RRect.fromRectAndRadius(r.rect, const Radius.circular(8));
+      canvas.drawRRect(rr, Paint()..color = const Color(0x143378B0));
+      canvas.drawRRect(
+        rr,
+        Paint()
+          ..color = kWorkspaceInk
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.3,
+      );
+      if (showLabels && r.label.isNotEmpty) {
+        drawHaloText(
+          canvas,
+          r.label,
+          Offset(r.rect.center.dx, r.rect.top + 11),
+          10,
+          kWorkspaceLabel,
+          maxWidth: math.max(40, r.rect.width - 16),
           fontWeight: FontWeight.w700,
         );
       }
@@ -2901,6 +3012,46 @@ class TopologyDiagramPainter extends CustomPainter {
         }
       }
     }
+    // Draw-notes: a little paper slip at the pinned point, text beside it.
+    for (final n in canvasNotes) {
+      if (visibleRect != null &&
+          !Rect.fromCenter(
+            center: n.pos,
+            width: 180,
+            height: 36,
+          ).overlaps(visibleRect!)) {
+        continue;
+      }
+      final paper = Rect.fromCenter(center: n.pos, width: 18, height: 14);
+      final rr = RRect.fromRectAndRadius(paper, const Radius.circular(2));
+      canvas.drawRRect(rr, Paint()..color = Colors.white);
+      canvas.drawRRect(
+        rr,
+        Paint()
+          ..color = kWorkspaceInk
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.1,
+      );
+      for (final dy in const [5.0, 9.0]) {
+        canvas.drawLine(
+          Offset(paper.left + 3, paper.top + dy),
+          Offset(paper.right - 3, paper.top + dy),
+          Paint()
+            ..color = kWorkspaceInk
+            ..strokeWidth = 1.1,
+        );
+      }
+      if (showLabels && n.text.isNotEmpty) {
+        drawHaloText(
+          canvas,
+          n.text,
+          n.pos + const Offset(74, 0),
+          9.5,
+          kWorkspaceLabel,
+          maxWidth: 130,
+        );
+      }
+    }
   }
 
   /// Strokes the whole elbow [points] with rounded joins, so highlighted
@@ -3020,6 +3171,8 @@ class TopologyDiagramPainter extends CustomPainter {
       old.traceFailedAtActive != traceFailedAtActive ||
       old.packetLink != packetLink ||
       old.packetProgress != packetProgress ||
+      !listEquals(old.canvasNotes, canvasNotes) ||
+      !listEquals(old.canvasRects, canvasRects) ||
       old.downIfaces.length != downIfaces.length ||
       !old.downIfaces.containsAll(downIfaces) ||
       old.intent != intent ||

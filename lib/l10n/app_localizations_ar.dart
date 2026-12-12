@@ -201,4 +201,57 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get memoryRefreshTooltip => 'تحديث';
+
+  @override
+  String get settingsPanelModelSubtitle =>
+      'اختياري. تُخزَّن المفاتيح في سلسلة مفاتيح نظام التشغيل ولا تُسجَّل أبداً.';
+
+  @override
+  String get settingsPanelTargetsSubtitle =>
+      'اختر أداة البناء ومرجع التوافق اللذين تستخدمهما الخطط.';
+
+  @override
+  String get settingsPanelDrawingSubtitle =>
+      'كيف تُرسم الشبكات الجديدة. هذا الإعداد افتراضي: تحتفظ الخطة التي لها رسم بالفعل بالرسم الخاص بها.';
+
+  @override
+  String get settingsPanelAutomationSubtitle =>
+      'ما يمكن للتطبيق فعله دون أن يُطلب منه. تُحفظ المفاتيح فوراً.';
+
+  @override
+  String get settingsPanelAboutMobileSubtitle =>
+      'الأدوات التي تعمل هنا، وما يحتاج إلى حاسوب.';
+
+  @override
+  String get settingsPanelAboutDesktopSubtitle =>
+      'تحتاج أتمتة Packet Tracer إلى إعداد محدد.';
+
+  @override
+  String get aiStatusLabel => 'المساعد';
+
+  @override
+  String get aiStatusOnline => 'متصل';
+
+  @override
+  String get aiStatusOfflinePrivate => 'غير متصل (خاص)';
+
+  @override
+  String get aiStatusOffline => 'غير متصل';
+
+  @override
+  String get aiPillPrivatePausedKeyTooltip =>
+      'وضع الخصوصية مفعّل — يُستخدم المساعد دون اتصال (مفتاح API المحفوظ موقوف مؤقتاً ولا يُستدعى أبداً).';
+
+  @override
+  String get aiPillPrivateOnlyTooltip =>
+      'وضع الخصوصية مفعّل — يُستخدم المساعد دون اتصال فقط.';
+
+  @override
+  String aiPillOnlineTooltip(String provider) {
+    return 'النموذج المتصل نشط ($provider) — يعود إلى الأدوات دون اتصال عند الحاجة.';
+  }
+
+  @override
+  String get aiPillOfflineTooltip =>
+      'المساعد دون اتصال نشط — يعمل التخطيط واستكشاف الأخطاء وأدوات .pkt محلياً. أضف مفتاح API في الإعدادات للحصول على إجابات النموذج عبر الإنترنت.';
 }

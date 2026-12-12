@@ -200,4 +200,57 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get memoryRefreshTooltip => 'Refresh';
+
+  @override
+  String get settingsPanelModelSubtitle =>
+      'Optional. Keys are stored in the OS keychain, never logged.';
+
+  @override
+  String get settingsPanelTargetsSubtitle =>
+      'Choose the builder and compatibility reference used by plans.';
+
+  @override
+  String get settingsPanelDrawingSubtitle =>
+      'How new networks are drawn. This is a default: a plan that already has a drawing keeps it.';
+
+  @override
+  String get settingsPanelAutomationSubtitle =>
+      'What the app may do without being asked. Switches save immediately.';
+
+  @override
+  String get settingsPanelAboutMobileSubtitle =>
+      'Tools that run here, and what needs a computer.';
+
+  @override
+  String get settingsPanelAboutDesktopSubtitle =>
+      'Packet Tracer automation needs a specific setup.';
+
+  @override
+  String get aiStatusLabel => 'Assistant';
+
+  @override
+  String get aiStatusOnline => 'online';
+
+  @override
+  String get aiStatusOfflinePrivate => 'offline (private)';
+
+  @override
+  String get aiStatusOffline => 'offline';
+
+  @override
+  String get aiPillPrivatePausedKeyTooltip =>
+      'Private mode is on — using the offline assistant (your saved API key is paused and never called).';
+
+  @override
+  String get aiPillPrivateOnlyTooltip =>
+      'Private mode is on — using the offline assistant only.';
+
+  @override
+  String aiPillOnlineTooltip(String provider) {
+    return 'Online model active ($provider) — falls back to offline tools when needed.';
+  }
+
+  @override
+  String get aiPillOfflineTooltip =>
+      'Offline assistant active — planning, troubleshooting, and .pkt tools run locally. Add an API key in Settings for online model answers.';
 }

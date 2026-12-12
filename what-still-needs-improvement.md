@@ -247,3 +247,21 @@ Still open:
 - Drag-and-drop from the palette (tap-to-place only; phone-first), PT note/rectangle tools, live-PT mirror panel, per-step build coach on canvas.
 - Device panel Ask opens chat by project name (not the originating conversation key); fault practice launches English (no arabic flag in preview).
 - The rest of round six's still-open list (pilot, signing material, runtime proofs, remaining l10n, Python blockers seam).
+
+### 2026-12-12: round eight (workspace parity II + remaining surfaces)
+
+Done (working tree):
+- **Palette drag-and-drop**: device tiles drag onto the canvas (placement at the drop point, same path as tap-to-place); cable tiles dragged onto a device enter connect-from-there with that kind pending (DragTarget inside `TopologyCanvas`, coordinates converted via the view transform + frame origin).
+- **Note + rectangle tools**: `_PreviewMode.note/.rect` - tap to pin a note (tap near it to remove), two-tap rectangle with label (tap inside to remove). Both painter-rendered and persisted into the plan's notes as `pt-note:`/`pt-rect:` entries, synced on every `_change`.
+- **Live Packet Tracer mirror**: preview overflow opens a sheet polling `statusDetails`/`runSummary`/`shots`/`inventory` every 3s - latest run screenshot (`Image.memory` from the base64 shot), phase, current action (latest `action_results`), devices done, inventory match counts. Graceful unavailable states.
+- **Guided-build coach**: workspace strip (Design chosen → Checks pass → Built .pkt → Verified live) derived from readiness, record status and build-job history, live via `ListenableBuilder`.
+- **Runtime-proof preview lines**: `ProjectChecks.preview` now appends the live evidence a tester should capture (DHCP lease via offering server, OSPF adjacency, HTTP service) when the plan carries those services - describing proof, never claiming it offline.
+- **l10n finished for Settings subtitles + AiPill** (subagent): 14 keys, EN byte-identical (online tooltip via a `{provider}` placeholder reproduced exactly), Arabic translations, `test/app_l10n_test.dart` extended.
+- **Python blockers seam** (subagent): blockers cluster extracted into `journal_store.py` behind call-time-global wrappers (constants re-exported, cache identity preserved); `test_journal_blockers_store.py` (10 tests). Full sidecar suite 667 passed, 7 skipped; the 2 order-dependent `test_auto_learning` failures reproduce on the unmodified tree.
+- **Test pins** (subagent): serial→copper cable-type change clears `dce` (saved link + build payload); exact-coordinate tier-snap golden (`test/layout_snap_golden_test.dart`, derivation from the layout algorithm cross-checked against the pinned tree reference).
+
+Still open:
+- Pilot with people + T15 runtime proofs (protocol in `docs/runtime-checks-t15.md`); release keystore provisioning.
+- l10n: destination descriptions (capability-registry refactor) are the last surface.
+- Python seams: LLM/CLI-compile clusters after the blockers slice.
+- Device panel Ask opens chat by project name (not the originating conversation key); fault practice launches English (no arabic flag in preview); palette cable drag binds to nearest device within 48px only.

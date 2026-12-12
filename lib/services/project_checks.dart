@@ -91,8 +91,43 @@ class ProjectChecks {
     );
   }
 
-  static String preview(ProjectCheck check, NetworkIntent plan) =>
-      'Offline design assessment only; live result remains unverified.\n${TopologyReasoner.explain(plan: plan, from: check.source, to: check.destination, target: check.label).toText()}';
+  static String preview(ProjectCheck check, NetworkIntent plan) {
+    final base =
+        'Offline design assessment only; live result remains unverified.\n${TopologyReasoner.explain(plan: plan, from: check.source, to: check.destination, target: check.label).toText()}';
+    // What live proof would look like for this plan's services, so a tester
+    // knows which show/ipconfig evidence to capture in Packet Tracer.
+    // These lines describe the proof; they never claim it was collected.
+    final lines = <String>[];
+    final dhcpServers = [
+      for (final n in plan.nodes)
+        if (n.type == 'server' && n.services.contains('dhcp')) n.name,
+    ];
+    if (dhcpServers.isNotEmpty) {
+      lines.add(
+        'DHCP proof: ${check.source} should hold a lease after release/renew '
+        '(ipconfig on the host); the offering server is ${dhcpServers.join(', ')}.',
+      );
+    }
+    if (plan.routing.toLowerCase() == 'ospf') {
+      lines.add(
+        'OSPF proof: show ip ospf neighbor on both routers should show '
+        'FULL/BDR adjacency in the same area.',
+      );
+    }
+    final dest = plan.nodes
+        .where((n) => n.name == check.destination)
+        .firstOrNull;
+    if (dest != null &&
+        dest.type == 'server' &&
+        (dest.services.contains('http') || dest.services.contains('https'))) {
+      lines.add(
+        'Service proof: ${check.destination} should answer on its HTTP(S) '
+        'service from ${check.source} (browser or curl inside Packet Tracer).',
+      );
+    }
+    return lines.isEmpty ? base : '$base\n${lines.join('\n')}';
+  }
+
   static Map<String, dynamic> request(
     NetworkIntent plan,
     List<ProjectCheck> checks,

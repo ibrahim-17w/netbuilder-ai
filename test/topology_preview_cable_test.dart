@@ -188,4 +188,90 @@ void main() {
       expect(payloadLink['dce'], 'a');
     },
   );
+
+  testWidgets(
+    'changing a serial link with a persisted DCE end to copper clears the DCE end',
+    (tester) async {
+      NetworkIntent? saved;
+      // The exact link the serial DCE test above persists: a serial kind
+      // with the clocking end recorded on the link itself.
+      const plan = NetworkIntent(
+        projectName: 'Serial To Copper Lab',
+        nodes: [
+          NetNode(name: 'R1', type: 'router', model: '2911'),
+          NetNode(name: 'R2', type: 'router', model: '2911'),
+        ],
+        links: [
+          NetLink(
+            a: 'R1',
+            aIf: 's0/0/0',
+            b: 'R2',
+            bIf: 's0/0/0',
+            cable: 'serial-dte',
+            exactPorts: true,
+            dce: 'a',
+          ),
+        ],
+      );
+      expect(
+        plan.links.single.dce,
+        anyOf('a', 'b'),
+        reason: 'fixture must start from a link with a persisted DCE end',
+      );
+      await _pumpPreview(tester, plan, (intent) => saved = intent);
+
+      // Same picker flow as the manage-cables test above: Edit -> More ->
+      // Manage connections -> the link's cable-type choice.
+      await tester.tap(find.text('Edit'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('More'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Manage connections'));
+      await tester.pumpAndSettle();
+
+      // Scoped to the list tile: the canvas legend names the cable too.
+      expect(
+        find.widgetWithText(ListTile, 'Serial DTE'),
+        findsOneWidget,
+        reason: 'manage sheet must show the persisted serial kind',
+      );
+      await tester.tap(find.byTooltip('Change cable type'));
+      await tester.pumpAndSettle();
+
+      // Default selection is the link's current (serial) cable.
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Serial DTE'))
+            .selected,
+        isTrue,
+      );
+
+      await tester.tap(find.text('Copper crossover'));
+      await tester.pump();
+      await tester.tap(find.text('Apply cable type'));
+      await tester.pumpAndSettle();
+
+      // The manage sheet reflects the chosen cable immediately.
+      expect(find.widgetWithText(ListTile, 'Copper crossover'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Close connections'));
+      await tester.pumpAndSettle();
+      await _save(tester);
+
+      expect(tester.takeException(), isNull);
+      expect(saved, isNotNull);
+      expect(saved!.links, hasLength(1));
+      expect(saved!.links.single.cable, 'copper-cross');
+      expect(
+        saved!.links.single.dce,
+        isNull,
+        reason: 'a non-serial cable has no DCE (clocking) end to persist',
+      );
+      expect(saved!.links.single.exactPorts, isTrue);
+      // One step on: the build payload carries the copper kind and no DCE end.
+      final payloadLink = _planLinks(saved!).single;
+      expect(payloadLink['cable'], 'copper-cross');
+      expect(payloadLink['dce'], isNull);
+    },
+  );
 }

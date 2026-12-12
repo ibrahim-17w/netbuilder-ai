@@ -489,3 +489,192 @@ def journal_suggestions(stats: dict) -> list:
             seen.add(t)
             uniq.append(t)
     return uniq[:12]
+
+
+# BLOCKERS: the cross-run loop-closer -----------------------------------
+# A blocker is a recurring UNRECOVERED failure signature.  The kinds below
+# are run bookkeeping rather than mistakes: every run emits them and none of
+# them says anything a later run could act on, so including them would bury
+# the real ones in noise.
+JOURNAL_NOISE_KINDS = {
+    "phase_state", "inventory_done", "audit_done", "run_finished",
+    "cli_transition_skipped", "cli_plan_compiled", "run_started",
+}
+JOURNAL_BLOCKER_MIN_COUNT = 2
+JOURNAL_BLOCKER_LIMIT = 12
+BLOCKER_TTL_S = 20.0
+# Actions that finished in a state nobody has to retry.
+RESOLVED_ACTION_STATUSES = {"verified", "reused", "skipped", "recovered",
+                            "cached", "done"}
+
+
+def unverified_actions(action_results, resolved_statuses=None) -> list:
+    """Every action result that did not end resolved.
+
+    `action_results` is the engine's RUN["action_results"] snapshot (a dict
+    of key -> result row) or a callable returning it; the caller resolves
+    its current global at call time and passes the result in.  Shape
+    matches the ledger's `stillFailed` rows.  `reason` prefers what the
+    screen actually showed so a repeat offender is matched on evidence
+    rather than on a status word.
+    """
+    if callable(action_results):
+        action_results = action_results()
+    resolved = (RESOLVED_ACTION_STATUSES if resolved_statuses is None
+                else resolved_statuses)
+    out = []
+    for row in (action_results or {}).values():
+        if not isinstance(row, dict):
+            continue
+        status = str(row.get("status", ""))
+        if status in resolved:
+            continue
+        out.append({
+            "action": str(row.get("action", "")),
+            "device": str(row.get("device", "")),
+            "reason": str(row.get("observed") or status or "unrecorded"),
+        })
+    out.sort(key=lambda item: (item["action"], item["device"]))
+    return out
+
+
+def compute_blockers(project: str = "",
+                     limit: int = JOURNAL_BLOCKER_LIMIT, *,
+                     journal_rows_fn, ledger,
+                     noise_kinds=None, min_count=None) -> list:
+    """Recurring unrecovered failures, plus this project's repeat offenders.
+
+    `journal_suggestions()` turns the same data into advice for a human;
+    this is the machine-readable form the planner and the in-run Gemini
+    prompt consume, so a step the engine already knows is bad stops being
+    regenerated on the next run.  `journal_rows_fn` and `ledger` are the
+    caller's current journal reader and run ledger, passed in explicitly
+    because the engine (and its tests) can relocate or rebind them.
+    """
+    noise = JOURNAL_NOISE_KINDS if noise_kinds is None else noise_kinds
+    minimum = (JOURNAL_BLOCKER_MIN_COUNT if min_count is None
+               else min_count)
+    agg: dict = {}
+    for event in journal_rows_fn():
+        kind = str(event.get("kind", "?") or "?")
+        if kind in noise:
+            continue
+        sig = journal_signature(event)
+        row = agg.setdefault(sig, {
+            "kind": kind,
+            "pattern": str(event.get("detail", "") or "")[:70].strip().lower(),
+            "count": 0, "recovered": 0, "last": "", "reason": "",
+            "devices": [], "repeat": False,
+        })
+        row["count"] += 1
+        if event.get("recovered"):
+            row["recovered"] += 1
+        stamp = str(event.get("ts", ""))
+        if stamp >= row["last"]:
+            row["last"] = stamp
+            row["reason"] = str(event.get("detail", ""))[:200]
+        device = str(event.get("device", "") or "").strip()
+        if device and device not in row["devices"] and len(row["devices"]) < 6:
+            row["devices"].append(device)
+    out = [row for row in agg.values()
+           if row["count"] >= minimum
+           and row["recovered"] == 0]
+    out.sort(key=lambda row: (row["count"], row["last"]), reverse=True)
+    out = out[:limit]
+
+    # REPEAT OFFENDERS: the ledger knows *where* the last run stopped, which
+    # the journal cannot (it has no project).  These are the steps that have
+    # now failed the same way in consecutive runs - the exact complaint this
+    # layer exists to answer.
+    if project and ledger is not None:
+        previous = ledger.previous(project)
+        for item in ledger.repeat_offenders(project)[:limit]:
+            out.append({
+                "kind": "repeat_offender",
+                "pattern": f"{item.get('action')} on {item.get('device')}",
+                "count": int(item.get("runs", 0)),
+                "recovered": 0,
+                "last": str(previous.get("ts", "")),
+                "reason": str(item.get("reason", "")),
+                "devices": [item["device"]] if item.get("device") else [],
+                "repeat": True,
+            })
+    return out
+
+
+def known_blockers(project: str = "", limit: int = JOURNAL_BLOCKER_LIMIT,
+                   ttl: float = BLOCKER_TTL_S, *,
+                   journal_rows_fn, ledger, cache, lock,
+                   noise_kinds=None, min_count=None) -> list:
+    """[compute_blockers] behind a short TTL memo (called per LLM ask).
+
+    `cache` is the caller's blockers cache dict, mutated in place (never
+    rebound) so its identity is stable; `lock` guards it.
+    """
+    key = f"{project or ''}|{int(limit)}"
+    now = time.time()
+    with lock:
+        hit = cache.get(key)
+        if hit and now - hit[0] < ttl:
+            return [dict(row) for row in hit[1]]
+    rows = compute_blockers(
+        project, limit, journal_rows_fn=journal_rows_fn, ledger=ledger,
+        noise_kinds=noise_kinds, min_count=min_count)
+    with lock:
+        cache[key] = (now, [dict(row) for row in rows])
+    return rows
+
+
+def excluded_actions(project: str = "", *, ledger) -> list:
+    """Steps the planner must NOT re-emit verbatim for this project.
+
+    `known_blockers` is advisory; this is the enforcement form.  A
+    `repeat_offender` is a (action, device) pair that failed the same way in
+    consecutive runs - the exact complaint this whole layer exists to answer.
+    The planner consumes this list so a twice-failed step cannot be
+    regenerated byte-for-byte and fail a third time.  A skip here is never
+    silent: `blocker_lines` names it in the run report.
+    """
+    out = []
+    if not project:
+        return out
+    try:
+        offenders = ledger.repeat_offenders(project, minimum=2)
+    except Exception:
+        return out
+    for item in offenders:
+        action = str(item.get("action", "") or "").strip()
+        device = str(item.get("device", "") or "").strip()
+        if not action:
+            continue
+        out.append({
+            "action": action,
+            "device": device,
+            "reason": str(item.get("reason", "") or "")[:160],
+            "runs": int(item.get("runs", 0) or 0),
+        })
+    out.sort(key=lambda row: (-row["runs"], row["action"], row["device"]))
+    return out
+
+
+def blocker_lines(blockers) -> list:
+    """Blockers rendered as prompt-ready one-liners.
+
+    Takes the rows from `known_blockers`/`compute_blockers` (already
+    resolved by the caller) and only formats them.
+    """
+    out = []
+    for row in blockers or []:
+        where = ", ".join(row.get("devices") or [])
+        if row.get("repeat"):
+            # Name the step first: "config_servers on SRV1" is what the
+            # planner and the user need to recognise, not the OCR text.
+            out.append(f"- [repeat_offender] {row.get('pattern')} - "
+                       f"{row.get('reason')} (failed the same way in "
+                       f"{row.get('count')} consecutive runs)")
+            continue
+        out.append(f"- [{row.get('kind')}] "
+                   f"{row.get('reason') or row.get('pattern')} "
+                   f"(seen {row.get('count')}x, never recovered"
+                   f"{'; devices: ' + where if where else ''})")
+    return out

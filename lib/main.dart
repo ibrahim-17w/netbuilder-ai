@@ -1087,34 +1087,39 @@ class _AiPill extends StatelessWidget {
     } catch (_) {
       return const SizedBox.shrink();
     }
+    final l = l10nOf(context);
     final (detail, tone, tooltip) = switch ((
       settings.privateMode,
       settings.aiKeyPresent,
     )) {
       (true, true) => (
-        'offline (private)',
+        l.aiStatusOfflinePrivate,
         AppTone.info,
-        'Private mode is on — using the offline assistant (your saved API key is paused and never called).',
+        l.aiPillPrivatePausedKeyTooltip,
       ),
       (true, false) => (
-        'offline (private)',
+        l.aiStatusOfflinePrivate,
         AppTone.info,
-        'Private mode is on — using the offline assistant only.',
+        l.aiPillPrivateOnlyTooltip,
       ),
       (false, true) => (
-        'online',
+        l.aiStatusOnline,
         AppTone.success,
-        'Online model active (${settings.providerName == 'openai' ? 'OpenAI-compatible' : 'Google Gemini'}) — falls back to offline tools when needed.',
+        l.aiPillOnlineTooltip(
+          settings.providerName == 'openai'
+              ? 'OpenAI-compatible'
+              : 'Google Gemini',
+        ),
       ),
       (false, false) => (
-        'offline',
+        l.aiStatusOffline,
         AppTone.neutral,
-        'Offline assistant active — planning, troubleshooting, and .pkt tools run locally. Add an API key in Settings for online model answers.',
+        l.aiPillOfflineTooltip,
       ),
     };
     return Tooltip(
       message: tooltip,
-      child: AppStatusPill(label: 'Assistant', detail: detail, tone: tone),
+      child: AppStatusPill(label: l.aiStatusLabel, detail: detail, tone: tone),
     );
   }
 }

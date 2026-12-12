@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../models/build_record.dart';
+import '../models/pkt_verification.dart';
 import '../models/network_intent.dart';
 import '../services/adapters/packet_tracer_adapter.dart';
 import '../services/build_artifact_service.dart';
@@ -126,6 +127,7 @@ class _BuildWorkspaceScreenState extends State<BuildWorkspaceScreen> {
       children: [
         _phaseBar(),
         _statusStrip(),
+        _coachStrip(),
         const Divider(height: 1),
         Expanded(child: _body()),
       ],
@@ -200,6 +202,83 @@ class _BuildWorkspaceScreenState extends State<BuildWorkspaceScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  /// The guided-build coach: where this plan stands on the path
+  /// design → checks → built → verified, derived live from the readiness
+  /// evaluation, the saved record and the build-job history. Pure
+  /// presentation - every step already has a home screen behind it.
+  Widget _coachStrip() {
+    return ListenableBuilder(
+      listenable: PktBuildJobService.instance,
+      builder: (context, _) {
+        final readiness = _workspaceReadiness(_intent, widget.record);
+        final entry = PktBuildJobService.instance.history
+            .where((e) => e.sourceRecordId == widget.record.id)
+            .firstOrNull;
+        final built =
+            entry != null &&
+            (entry.status == PktBuildJobStatus.ready ||
+                entry.status == PktBuildJobStatus.saved);
+        final verified =
+            widget.record.status == 'verified' ||
+            entry?.verification?.connectivityState ==
+                PktVerificationCheckState.passed;
+        final steps = <({String label, bool done})>[
+          (label: 'Design chosen', done: _hasChosenDesign),
+          (label: 'Checks pass', done: readiness.canBuild),
+          (label: 'Built .pkt', done: built),
+          (label: 'Verified live', done: verified),
+        ];
+        final scheme = Theme.of(context).colorScheme;
+        return Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: AppTheme.gutter(context),
+            vertical: AppTheme.s8,
+          ),
+          child: Row(
+            children: [
+              for (var i = 0; i < steps.length; i++) ...[
+                if (i > 0) const SizedBox(width: AppTheme.s4),
+                Expanded(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        steps[i].done
+                            ? Icons.check_circle
+                            : Icons.radio_button_unchecked,
+                        size: 16,
+                        color: steps[i].done
+                            ? AppPalette.success(scheme)
+                            : scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: AppTheme.s4),
+                      Flexible(
+                        child: Text(
+                          steps[i].label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelMedium
+                              ?.copyWith(
+                                fontWeight: steps[i].done
+                                    ? FontWeight.w600
+                                    : FontWeight.normal,
+                                color: steps[i].done
+                                    ? null
+                                    : scheme.onSurfaceVariant,
+                              ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 
