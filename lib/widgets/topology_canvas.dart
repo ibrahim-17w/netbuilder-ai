@@ -388,6 +388,10 @@ enum PtGlyphKind {
   cloud,
   wirelessAp,
   wirelessRouter,
+  laptop,
+  printer,
+  phone,
+  hub,
   box,
 }
 
@@ -395,11 +399,17 @@ enum PtGlyphKind {
 /// back to a plain labelled box, the same shape they always drew.
 PtGlyphKind ptGlyphKind(String type) => switch (type.trim().toLowerCase()) {
   'router' => PtGlyphKind.router,
-  'switch' ||
-  'multilayer switch' ||
-  'hub' ||
-  'bridge' => PtGlyphKind.switchGlyph,
-  'pc' || 'laptop' => PtGlyphKind.pc,
+  'switch' || 'multilayer switch' => PtGlyphKind.switchGlyph,
+  'hub' || 'bridge' => PtGlyphKind.hub,
+  'pc' => PtGlyphKind.pc,
+  'laptop' || 'tablet' => PtGlyphKind.laptop,
+  'printer' => PtGlyphKind.printer,
+  'phone' ||
+  'ip phone' ||
+  'ip-phone' ||
+  'voip phone' ||
+  'analog phone' ||
+  'desk phone' => PtGlyphKind.phone,
   'server' => PtGlyphKind.server,
   'firewall' => PtGlyphKind.firewall,
   'cloud' => PtGlyphKind.cloud,
@@ -410,6 +420,67 @@ PtGlyphKind ptGlyphKind(String type) => switch (type.trim().toLowerCase()) {
   'wireless-router' => PtGlyphKind.wirelessRouter,
   _ => PtGlyphKind.box,
 };
+
+/// One link end's expected state, the way Packet Tracer's link lights read:
+/// green dot (up), red triangle (down), or no claim (unknown - a switch
+/// access port with no IP is normal Layer-2, a PC may be on DHCP).
+enum PtLinkEndState { up, down, unknown }
+
+/// Canonical short form for interface matching (`GigabitEthernet0/1`,
+/// `Gi0/1` and `gigabitethernet0/1` are the same port): lowercase, common
+/// IOS prefixes shortened, punctuation dropped.
+String ptCanonIface(String raw) {
+  var s = raw.trim().toLowerCase().replaceAll(' ', '');
+  const prefixes = {
+    'tengigabitethernet': 'te',
+    'gigabitethernet': 'gi',
+    'fastethernet': 'fa',
+    'ethernet': 'eth',
+    'serial': 'se',
+    'loopback': 'lo',
+    'port-channel': 'po',
+  };
+  for (final e in prefixes.entries) {
+    if (s.startsWith(e.key)) {
+      s = e.value + s.substring(e.key.length);
+      break;
+    }
+  }
+  return s.replaceAll(RegExp(r'[^a-z0-9]'), '');
+}
+
+/// Expected state of one end of [link] in [intent].
+///
+/// [downIfaces] carries observed shutdown interfaces as `(node, iface)`
+/// pairs (the .pkt viewer computes them from the decoded file; a plan has
+/// no shutdown concept, so preview passes none). Rules, deliberately
+/// conservative: a router/firewall end with no planned address cannot
+/// forward (down); an addressed end is up; anything else makes no claim.
+PtLinkEndState ptLinkEndState({
+  required NetworkIntent intent,
+  required NetLink link,
+  required bool isA,
+  Set<(String, String)> downIfaces = const {},
+}) {
+  final nodeName = isA ? link.a : link.b;
+  final canon = ptCanonIface(isA ? link.aIf : link.bIf);
+  if (downIfaces.any((e) => e.$1 == nodeName && ptCanonIface(e.$2) == canon)) {
+    return PtLinkEndState.down;
+  }
+  final node = intent.nodes.where((n) => n.name == nodeName).firstOrNull;
+  final type = (node?.type ?? '').toLowerCase();
+  final addressed = intent.addressing.any(
+    (a) =>
+        a.node == nodeName &&
+        ptCanonIface(a.iface) == canon &&
+        a.ipCidr.trim().isNotEmpty,
+  );
+  if (addressed) return PtLinkEndState.up;
+  return switch (type) {
+    'router' || 'firewall' || 'wireless-router' => PtLinkEndState.down,
+    _ => PtLinkEndState.unknown,
+  };
+}
 
 /// Paints one Packet Tracer-style device glyph inside a box.
 ///
@@ -456,6 +527,14 @@ class PtGlyphPainter extends CustomPainter {
         _wirelessAp(canvas, box, ink);
       case PtGlyphKind.wirelessRouter:
         _wirelessRouter(canvas, box, ink);
+      case PtGlyphKind.laptop:
+        _laptop(canvas, box, ink);
+      case PtGlyphKind.printer:
+        _printer(canvas, box, ink);
+      case PtGlyphKind.phone:
+        _phone(canvas, box, ink);
+      case PtGlyphKind.hub:
+        _hub(canvas, box, ink);
       case PtGlyphKind.box:
         _box(canvas, box, ink);
     }
@@ -763,6 +842,166 @@ class PtGlyphPainter extends CustomPainter {
     canvas.drawArc(arcRect, math.pi * 1.25, math.pi * 0.5, false, ink.stroke);
   }
 
+  /// Laptop: a thin screen on a wide keyboard base - the open-lid slab
+  /// Packet Tracer draws, distinct from the CRT PC.
+  static void _laptop(Canvas canvas, Rect box, _GlyphInk ink) {
+    final screen = Rect.fromLTWH(
+      box.left + box.width * 0.16,
+      box.top,
+      box.width * 0.68,
+      box.height * 0.62,
+    );
+    final rrect = RRect.fromRectAndRadius(screen, const Radius.circular(2));
+    canvas.drawRRect(rrect, ink.fill);
+    canvas.drawRRect(rrect, ink.stroke);
+    canvas.drawRect(
+      screen.deflate(3),
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF4F84AD), Color(0xFFB9E2EF)],
+        ).createShader(screen),
+    );
+    final base = Path()
+      ..moveTo(box.left + box.width * 0.06, box.bottom - box.height * 0.18)
+      ..lineTo(box.right - box.width * 0.06, box.bottom - box.height * 0.18)
+      ..lineTo(box.right, box.bottom)
+      ..lineTo(box.left, box.bottom)
+      ..close();
+    canvas.drawPath(base, ink.fill);
+    canvas.drawPath(base, ink.stroke);
+  }
+
+  /// Printer: a body with a sheet of paper sticking out of the top and an
+  /// output slot across the front.
+  static void _printer(Canvas canvas, Rect box, _GlyphInk ink) {
+    final paper = Rect.fromLTWH(
+      box.left + box.width * 0.22,
+      box.top,
+      box.width * 0.56,
+      box.height * 0.42,
+    );
+    canvas.drawRect(paper, ink.fill);
+    canvas.drawRect(paper, ink.stroke);
+    final body = Rect.fromLTWH(
+      box.left + box.width * 0.08,
+      box.top + box.height * 0.34,
+      box.width * 0.84,
+      box.height * 0.66,
+    );
+    final rrect = RRect.fromRectAndRadius(body, const Radius.circular(3));
+    canvas.drawRRect(rrect, ink.fill);
+    canvas.drawRRect(rrect, ink.stroke);
+    final slotTop = body.top + body.height * 0.42;
+    canvas.drawLine(
+      Offset(body.left + body.width * 0.14, slotTop),
+      Offset(body.right - body.width * 0.14, slotTop),
+      ink.stroke,
+    );
+    canvas.drawCircle(
+      Offset(body.right - body.width * 0.14, body.top + body.height * 0.18),
+      math.min(1.5, body.height * 0.08),
+      ink.mark,
+    );
+  }
+
+  /// Desk phone: handset resting across the top of a base with a small
+  /// screen and keypad dots.
+  static void _phone(Canvas canvas, Rect box, _GlyphInk ink) {
+    final base = Rect.fromLTWH(
+      box.left + box.width * 0.14,
+      box.top + box.height * 0.36,
+      box.width * 0.72,
+      box.height * 0.64,
+    );
+    final rrect = RRect.fromRectAndRadius(base, const Radius.circular(4));
+    canvas.drawRRect(rrect, ink.fill);
+    canvas.drawRRect(rrect, ink.stroke);
+    // Handset: a thick arc (the receiver bar) over two end blocks.
+    final handsetTop = box.top + box.height * 0.06;
+    final arc = Rect.fromLTWH(
+      box.left + box.width * 0.10,
+      handsetTop,
+      box.width * 0.80,
+      box.height * 0.52,
+    );
+    canvas.drawArc(arc, math.pi * 1.08, math.pi * 0.84, false, ink.stroke);
+    for (final f in const [0.10, 0.90]) {
+      final end = Rect.fromLTWH(
+        box.left + box.width * f - box.width * 0.07,
+        box.top + box.height * 0.24,
+        box.width * 0.14,
+        box.height * 0.20,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(end, const Radius.circular(3)),
+        ink.fill,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(end, const Radius.circular(3)),
+        ink.stroke,
+      );
+    }
+    final screen = Rect.fromLTWH(
+      base.left + base.width * 0.16,
+      base.top + base.height * 0.14,
+      base.width * 0.68,
+      base.height * 0.22,
+    );
+    canvas.drawRect(screen, ink.stroke);
+    for (var r = 0; r < 2; r++) {
+      for (var c = 0; c < 3; c++) {
+        canvas.drawCircle(
+          Offset(
+            base.left + base.width * (0.28 + c * 0.22),
+            base.top + base.height * (0.52 + r * 0.22),
+          ),
+          math.min(1.3, base.width * 0.035),
+          ink.mark,
+        );
+      }
+    }
+  }
+
+  /// Hub/bridge: a plain flat chassis with a row of ports and LEDs - no
+  /// switching arrows, because a hub only repeats.
+  static void _hub(Canvas canvas, Rect box, _GlyphInk ink) {
+    final body = Rect.fromLTWH(
+      box.left + box.width * 0.06,
+      box.top + box.height * 0.22,
+      box.width * 0.88,
+      box.height * 0.56,
+    );
+    final rrect = RRect.fromRectAndRadius(body, const Radius.circular(3));
+    canvas.drawRRect(rrect, ink.fill);
+    canvas.drawRRect(rrect, ink.stroke);
+    final front = Rect.fromLTWH(
+      body.left,
+      body.bottom - body.height * 0.34,
+      body.width,
+      body.height * 0.34,
+    );
+    canvas.drawRect(front, Paint()..color = const Color(0xFF538AA9));
+    canvas.drawRect(front, ink.stroke);
+    for (var i = 0; i < 6; i++) {
+      canvas.drawRect(
+        Rect.fromLTWH(
+          front.left + 4 + i * (front.width - 8) / 6,
+          front.top + 2.5,
+          3,
+          3,
+        ),
+        ink.mark,
+      );
+    }
+    canvas.drawCircle(
+      Offset(body.right - body.width * 0.10, body.top + body.height * 0.22),
+      math.min(1.4, body.height * 0.09),
+      ink.mark,
+    );
+  }
+
   /// Fallback for unknown types: a plain rounded box (the name under it does
   /// the labelling).
   static void _box(Canvas canvas, Rect box, _GlyphInk ink) {
@@ -1060,6 +1299,15 @@ class TopologyCanvas extends StatefulWidget {
   final int? activeTraceIndex;
   final bool traceFailedAtActive;
 
+  /// Observed-down interfaces as `(node, iface)` pairs (decoded .pkt
+  /// shutdowns), for the link-state lights. Plans pass none.
+  final Set<(String, String)> downIfaces;
+
+  /// The simulated packet's current hop and 0..1 progress along it, drawn
+  /// as an envelope travelling the cable. Null hides it.
+  final ({String a, String b})? packetLink;
+  final double? packetProgress;
+
   /// Round dragged devices to the workspace dot grid.
   final bool snapToGrid;
   final double gridSize;
@@ -1097,6 +1345,9 @@ class TopologyCanvas extends StatefulWidget {
     this.traceNodes = const <String>[],
     this.activeTraceIndex,
     this.traceFailedAtActive = false,
+    this.downIfaces = const {},
+    this.packetLink,
+    this.packetProgress,
     this.snapToGrid = false,
     this.gridSize = 24,
     this.marqueeSelection = false,
@@ -1335,6 +1586,9 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                                     activeTraceIndex: widget.activeTraceIndex,
                                     traceFailedAtActive:
                                         widget.traceFailedAtActive,
+                                    downIfaces: widget.downIfaces,
+                                    packetLink: widget.packetLink,
+                                    packetProgress: widget.packetProgress,
                                     showLabels: widget.showLabels,
                                     showGrid: widget.showGrid,
                                   ),
@@ -2288,6 +2542,9 @@ class TopologyDiagramPainter extends CustomPainter {
   final List<String> traceNodes;
   final int? activeTraceIndex;
   final bool traceFailedAtActive;
+  final Set<(String, String)> downIfaces;
+  final ({String a, String b})? packetLink;
+  final double? packetProgress;
   final Map<String, int>? vlanIds;
   final Rect? visibleRect;
   final bool showLabels;
@@ -2304,6 +2561,9 @@ class TopologyDiagramPainter extends CustomPainter {
     this.traceNodes = const <String>[],
     this.activeTraceIndex,
     this.traceFailedAtActive = false,
+    this.downIfaces = const {},
+    this.packetLink,
+    this.packetProgress,
     this.vlanIds,
     this.visibleRect,
     this.showLabels = true,
@@ -2420,15 +2680,31 @@ class TopologyDiagramPainter extends CustomPainter {
           style.color,
         );
       }
-      // Packet Tracer marks cable ends with small triangles pointing at
-      // the devices (the link-state lights sit at the same spots); these
-      // mark physical cable ends, not simulated link status.
-      final mark = Paint()..color = style.color;
-      void drawEnd(Offset anchor, Offset neighbour) {
+      // Link-state lights at the cable ends, Packet Tracer's way: green
+      // dot = up, red triangle = down, and the plain cable-colour triangle
+      // when no claim can be made (unaddressed Layer-2 / host end).
+      void drawEndMark(Offset anchor, Offset neighbour, PtLinkEndState state) {
         final into = neighbour - anchor;
         final len = into.distance;
         if (len < 2) return;
         final unit = into / len;
+        if (state == PtLinkEndState.up) {
+          final centre = anchor + unit * 7;
+          canvas.drawCircle(
+            centre,
+            3.4,
+            Paint()..color = const Color(0xFF2EAB66),
+          );
+          canvas.drawCircle(
+            centre,
+            3.4,
+            Paint()
+              ..color = Colors.white
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.1,
+          );
+          return;
+        }
         final perp = Offset(-unit.dy, unit.dx);
         final tip = anchor - unit * 2.5;
         final base = anchor + unit * 6.5;
@@ -2438,13 +2714,34 @@ class TopologyDiagramPainter extends CustomPainter {
             ..lineTo(base.dx + perp.dx * 3.6, base.dy + perp.dy * 3.6)
             ..lineTo(base.dx - perp.dx * 3.6, base.dy - perp.dy * 3.6)
             ..close(),
-          mark,
+          Paint()
+            ..color = state == PtLinkEndState.down
+                ? const Color(0xFFD32F2F)
+                : style.color,
         );
       }
 
       if (points.length > 1) {
-        drawEnd(points.first, points[1]);
-        drawEnd(points.last, points[points.length - 2]);
+        drawEndMark(
+          points.first,
+          points[1],
+          ptLinkEndState(
+            intent: intent,
+            link: link,
+            isA: true,
+            downIfaces: downIfaces,
+          ),
+        );
+        drawEndMark(
+          points.last,
+          points[points.length - 2],
+          ptLinkEndState(
+            intent: intent,
+            link: link,
+            isA: false,
+            downIfaces: downIfaces,
+          ),
+        );
       }
       if (showLabels && length > 125) {
         final total = _pathLength(points);
@@ -2499,7 +2796,9 @@ class TopologyDiagramPainter extends CustomPainter {
         PtGlyphKind.wirelessAp ||
         PtGlyphKind.wirelessRouter => const Color(0xFF9AC8DF),
         PtGlyphKind.firewall => const Color(0xFFE4B18E),
-        PtGlyphKind.pc || PtGlyphKind.server => const Color(0xFFD1DCE2),
+        PtGlyphKind.pc ||
+        PtGlyphKind.server ||
+        PtGlyphKind.laptop => const Color(0xFFD1DCE2),
         _ => kWorkspaceGlyphFill,
       };
       PtGlyphPainter.paintGlyph(
@@ -2570,6 +2869,36 @@ class TopologyDiagramPainter extends CustomPainter {
           maxWidth: 16,
           fontWeight: FontWeight.w700,
         );
+      }
+    }
+    // The simulated packet: a white envelope travelling the active hop's
+    // elbow, Packet Tracer's PDU in simulation mode. Drawn last so it
+    // rides over cables and device edges alike.
+    final packet = packetLink;
+    final progress = packetProgress;
+    if (packet != null && progress != null) {
+      final a = positions[packet.a];
+      final b = positions[packet.b];
+      if (a != null && b != null) {
+        final points = ptLinkPath(a, b);
+        final total = _pathLength(points);
+        if (total > 1) {
+          final at = _pointAlongPath(points, progress.clamp(0.0, 1.0) * total);
+          canvas.drawCircle(at.point, 6, Paint()..color = Colors.white);
+          canvas.drawCircle(
+            at.point,
+            6,
+            Paint()
+              ..color = const Color(0xFF2178B0)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.6,
+          );
+          canvas.drawCircle(
+            at.point,
+            2.2,
+            Paint()..color = const Color(0xFF2178B0),
+          );
+        }
       }
     }
   }
@@ -2689,6 +3018,10 @@ class TopologyDiagramPainter extends CustomPainter {
       old.traceNodes != traceNodes ||
       old.activeTraceIndex != activeTraceIndex ||
       old.traceFailedAtActive != traceFailedAtActive ||
+      old.packetLink != packetLink ||
+      old.packetProgress != packetProgress ||
+      old.downIfaces.length != downIfaces.length ||
+      !old.downIfaces.containsAll(downIfaces) ||
       old.intent != intent ||
       old.dragging != dragging ||
       old.selected != selected ||

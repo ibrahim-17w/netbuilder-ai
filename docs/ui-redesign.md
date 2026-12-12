@@ -90,9 +90,31 @@ banner shortened; Home's Sort chip became a checked item in the overflow
 menu; topology stat tags merged into one line; PktFiles' second Stop
 button removed (the contextual Stop analysis remains).
 
+## Packet Tracer workspace pass (2026-12-12)
+
+The preview now behaves like Packet Tracer's workspace, on the existing
+canvas/catalog/reasoner (no new engine):
+
+- **Link-state lights** at every cable end (green dot / red triangle /
+  neutral), computed by `ptLinkEndState` from addressing plus observed
+  shutdowns in the viewer.
+- **Device panel on tap** (view and edit mode): interfaces with states,
+  generated CLI with a plain-English explanation, endpoint IP settings for
+  hosts, and Ask NetBuilder quick actions into a prefilled chat. The
+  viewer sheet gained the same configuration explanation.
+- **Bottom palette** in edit mode: Auto-Connect + cable-kind toolbar in
+  workspace colours (direct wiring when a free compatible pair exists,
+  editor otherwise) and device-category tiles with tap-to-place.
+- **Simulation**: animated packet envelope along the active hop and a
+  Simulation events list in the trace bar.
+- **Practice a fault on this network** from the preview overflow, using
+  the existing dynamic break-fix generator on the current plan.
+- **Glyphs** extended: laptop, printer, phone, hub/bridge.
+
 ## Verified
 
 `flutter analyze` clean; the full widget/unit suite passes, including new
-coverage in `test/ui_redesign_test.dart` for the navigation contract.
+coverage in `test/ui_redesign_test.dart` for the navigation contract and
+`test/pt_link_state_test.dart` for link-state rules.
 RTL, phone-width and 1.6x text-scale widget tests pass on the redesigned
 screens.

@@ -230,3 +230,20 @@ Still open:
 - l10n: remaining Settings panel subtitles and destination descriptions (registry refactor), AiPill.
 - Python seams: blockers cluster (`_compute_blockers` etc.) is the next journal slice; LLM/CLI-compile clusters after that.
 - Exact-coordinate cross-language golden for snap-moved wrapped rows; serial→non-serial `dce` widget pin.
+
+### 2026-12-12: round seven (Packet Tracer workspace pass)
+
+Goal: make the preview behave like Packet Tracer's workspace (the long-term target is a PT-class workspace on the phone with the chat assistant attached), reusing the existing canvas/catalog/reasoner rather than rebuilding them.
+
+Done (working tree):
+- **Link-state lights**: `ptLinkEndState` computes per-end up/down/unknown from addressing (router/firewall end unaddressed = down; switch/host ends make no claim, DHCP hosts stay neutral) plus an observed-shutdown set; painter draws green dot / red triangle at the cable-end spots in both preview and viewer. Viewer passes decoded `isShutdown` interfaces (canonicalised). `test/pt_link_state_test.dart` pins the rules.
+- **Unified device panel**: tapping a device in preview view mode now opens the same kind of panel as the viewer sheet - glyph header, interfaces with link states, generated CLI (`PacketTracerAdapter.deviceConfigs`) with a ConfigExplainer "explain this configuration" section (hosts show endpoint IP settings instead), Edit/Tace actions, and Ask NetBuilder quick-action chips (viewer role actions ported) that push a prefilled chat. Viewer sheet gained the same explain tile for saved configs.
+- **Bottom PT palette** (edit mode): connections toolbar (Auto-Connect bolt + every template-available cable kind drawn in its workspace colour) and device-category tiles with real glyphs. Picking a cable enters connect mode with that kind pending: the next two taps wire directly via `_tryDirectConnect` when a free compatible pair exists (editor opens only when none fits - existing flows/tests unchanged). Picking a device arms tap-to-place (`_PreviewMode.place`, workspace tap seeds the node at the snapped position, stays armed until Done/Esc).
+- **Simulation mode**: the packet envelope now flies the active hop's elbow at 50ms ticks (~700ms/hop, pause freezes mid-hop) via new `packetLink`/`packetProgress` painter params; trace bar gained a Simulation events list (every reasoner check, active highlighted).
+- **Practice a fault on this network**: preview overflow launches `DynamicBreakFixGenerator.fromPlan` for the current (layout-aware) plan into the break-fix lab.
+- **Glyphs**: laptop, printer, phone, and hub/bridge kinds added to `PtGlyphPainter` + `ptGlyphKind` mapping (laptop no longer draws as a CRT PC).
+
+Still open:
+- Drag-and-drop from the palette (tap-to-place only; phone-first), PT note/rectangle tools, live-PT mirror panel, per-step build coach on canvas.
+- Device panel Ask opens chat by project name (not the originating conversation key); fault practice launches English (no arabic flag in preview).
+- The rest of round six's still-open list (pilot, signing material, runtime proofs, remaining l10n, Python blockers seam).

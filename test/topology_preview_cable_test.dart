@@ -98,8 +98,9 @@ void main() {
         isTrue,
       );
       // A serial cable cannot land on this router/switch pair: neither
-      // endpoint pair offers a serial-to-serial fit, so it is not offered.
-      expect(find.text('Serial'), findsNothing);
+      // endpoint pair offers a serial-to-serial fit, so it is not offered
+      // as a picker chip (the bottom palette labels its tiles separately).
+      expect(find.widgetWithText(ChoiceChip, 'Serial'), findsNothing);
 
       await tester.tap(find.text('Copper crossover'));
       await tester.pump();

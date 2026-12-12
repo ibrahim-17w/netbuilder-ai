@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../models/network_intent.dart';
 import '../services/config_auditor_service.dart';
+import '../services/config_explainer.dart';
 import '../services/engineering_doc_export_service.dart';
 import '../services/labs/lab_compatibility.dart';
 import '../services/labs/lab_evidence.dart';
@@ -1271,6 +1272,23 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                   const SizedBox(height: AppTheme.s8),
                   ExpansionTile(
                     tilePadding: EdgeInsets.zero,
+                    title: const Text('Explain this configuration'),
+                    children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: SelectableText(
+                          ConfigExplainer.explain(
+                            device.config,
+                            device: device.name,
+                          ).toMarkdown(readOnly: true),
+                          style: const TextStyle(fontSize: 12.5, height: 1.45),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppTheme.s8),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
                     title: const Text('Saved configuration'),
                     children: [
                       Align(
@@ -1748,6 +1766,13 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
             _destination!.device,
         },
         nodeIssues: result == null ? null : issues,
+        downIfaces: {
+          if (result != null)
+            for (final dev in result.file.evidence.devices)
+              for (final iface in dev.parsed.interfaces.values)
+                if (iface.isShutdown)
+                  (dev.name, canonicalInterface(iface.name)),
+        },
         selectedNode: _selectedNode,
         traceNodes: path,
         activeTraceIndex: _traceStep >= 0
