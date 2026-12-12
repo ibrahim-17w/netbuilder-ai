@@ -265,3 +265,20 @@ Still open:
 - l10n: destination descriptions (capability-registry refactor) are the last surface.
 - Python seams: LLM/CLI-compile clusters after the blockers slice.
 - Device panel Ask opens chat by project name (not the originating conversation key); fault practice launches English (no arabic flag in preview); palette cable drag binds to nearest device within 48px only.
+
+### 2026-12-12: round nine (device CLI/GUI windows, protocol state, palette v2, 1.3.0)
+
+Done (working tree):
+- **Interactive device CLI** (`device_cli_simulator.dart`, subagent + central wiring): hosts answer `ipconfig`/`ping`; routers/switches answer `show ip interface brief`, `show ip route`, `show vlan brief`, `show ospf neighbor`, `show running-config`, `show arp`, `ping` from the plan via TopologyReasoner verdicts in PT formats; `enable`/`configure terminal`/`interface`/`ip address`/`no ip address` mode ladder applies addressing edits back through the preview's `_change` flow. Dark terminal widget in the preview device panel; viewer panel gets a read-only evidence terminal (`show` from decoded config, no invented live state).
+- **Protocol state** (`protocol_state.dart`, subagent + central wiring): STP roles per L2 component (BFS tree, redundant ends alternate), OSPF adjacency (same-subnet addressed router pairs; DR/BDR by highest router-id), power-off notes (`pt-power-off:` persisted with plan notes). Painter precedence: powered-off > shutdown > STP alternate (orange diamond) > OSPF down > addressing rules. Power toggle in device panel header and node menu.
+- **Palette v2**: category tabs + specific-model tiles (tap arms that model, drag drops that model via `onModelDropped`), cable tiles drawn as real mini-cables (`_CableSwatchPainter` using `ptCableStyle` dash/zigzag).
+- **Immersive workspace**: overflow toggle hides toolbar/warnings/edit wrap/palette/trace bar; slim Ask + Exit row floats over the canvas; Esc exits.
+- **Simulation OSI layers**: events list rows prefixed with their layer (L1 Physical / L3 Network) from the check name.
+- **Wireless associations**: painter draws dashed arcs from each wireless client to its nearest AP within 420 units (`ptWirelessAssociations`, tested); documented heuristic - plans carry no per-client SSID binding.
+- **Release 1.3.0+7**: version bumped across pubspec, fallbacks, Windows resource, in-app changelog and CHANGELOG.md (version-contract test covers all); Android APK built as dist/NetBuilderAI-Android-1.3.0+7-release.apk (locally debug-signed - no keystore on this machine, verifier script flags it honestly; versionCode 7 installs over 1.2.2+6 builds).
+
+Still open:
+- Pilot with people + T15 runtime proofs; release keystore provisioning (four `ANDROID_*` secrets).
+- l10n: destination descriptions (capability-registry refactor).
+- Python seams: LLM/CLI-compile clusters.
+- Device panel Ask conversation key; fault practice Arabic flag; wireless association is proximity-based until plans carry SSID bindings; CLI `conf t` editing is `ip address`-only (no VLAN/OSPF config-mode edits).

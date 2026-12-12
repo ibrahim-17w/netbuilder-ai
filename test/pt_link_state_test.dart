@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/models/network_intent.dart';
+import 'package:net_builder/services/protocol_state.dart';
 import 'package:net_builder/widgets/topology_canvas.dart';
 
 void main() {
@@ -71,6 +72,66 @@ void main() {
     expect(
       ptLinkEndState(intent: plan, link: links[2], isA: false),
       PtLinkEndState.unknown,
+    );
+  });
+
+  test('STP alternate reads blocked; power and OSPF-down override', () {
+    expect(
+      ptLinkEndState(
+        intent: plan,
+        link: routerLink,
+        isA: true,
+        stpRoles: {('R1', 'Gi0/0'): StpPortRole.alternate},
+      ),
+      PtLinkEndState.blocked,
+    );
+    expect(
+      ptLinkEndState(
+        intent: plan,
+        link: routerLink,
+        isA: true,
+        poweredOffNodes: {'R1'},
+        stpRoles: {('R1', 'Gi0/0'): StpPortRole.alternate},
+      ),
+      PtLinkEndState.down,
+    );
+    expect(
+      ptLinkEndState(
+        intent: plan,
+        link: routerLink,
+        isA: true,
+        ospfAdjacency: {('R1', 'Gi0/0'): OspfAdjacency.down},
+      ),
+      PtLinkEndState.down,
+    );
+  });
+
+  test('wireless clients associate with the nearest AP only', () {
+    const wireless = NetworkIntent(
+      projectName: 'wifi',
+      nodes: [
+        NetNode(name: 'AP1', type: 'wireless'),
+        NetNode(name: 'PC1', type: 'pc'),
+        NetNode(name: 'PC2', type: 'pc'),
+        NetNode(name: 'SW1', type: 'switch'),
+      ],
+    );
+    final positions = {
+      'AP1': const Offset(0, 0),
+      'PC1': const Offset(100, 0),
+      'PC2': const Offset(900, 0),
+      'SW1': const Offset(40, 0),
+    };
+    expect(ptWirelessAssociations(wireless, positions), [('AP1', 'PC1')]);
+    expect(
+      ptWirelessAssociations(plan, const {
+        'R1': Offset.zero,
+        'SW1': Offset(50, 0),
+        'PC1': Offset(90, 0),
+        'SRV1': Offset(130, 0),
+      }),
+      isEmpty,
+      reason: 'no AP in the lab, no associations',
     );
   });
 

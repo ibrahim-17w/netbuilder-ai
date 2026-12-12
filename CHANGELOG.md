@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.3.0 - 2026-12-12
+
+- **A Packet Tracer workspace, not just a preview.** The topology canvas
+  became a workspace: tap a device for its panel (interfaces with live
+  link-state lights, generated CLI explained in plain English, hosts'
+  IP settings, Ask NetBuilder quick actions), pick cables from a toolbar
+  drawn Packet-Tracer style (Auto-Connect wires the first free
+  compatible pair), drag devices and cables from the palette, pin
+  notes and rectangles, and go immersive full-screen with Ask one tap
+  away.
+- **Type at the devices.** Router/switch/firewall CLI tabs answer
+  `show ip interface brief`, `show ip route`, `show vlan brief`,
+  `show ospf neighbor`, `show running-config` and `ping` from the plan
+  (Packet-Tracer-formatted output, reachability from the same reasoner
+  the simulator uses); `ip address` in config mode actually changes
+  the plan. Hosts answer `ipconfig` and `ping` from their Desktop
+  state. The file viewer gets the same terminal over saved evidence.
+- **Protocol state on the canvas.** Link lights now reflect powered-off
+  devices (toggle in the panel or device menu, persisted with the
+  plan), STP port roles on switch-to-switch links (alternate ports read
+  blocked), and OSPF adjacency (down where subnets mismatch); wireless
+  clients associate to their nearest AP with dashed arcs.
+- **Simulation you can watch.** The packet envelope flies each hop,
+  the trace bar lists every check as a PT-style events pane with OSI
+  layers, and "Practice a fault on this network" drops a generated
+  break-fix scenario onto your current plan.
+- **Arabic interface.** App language (system/English/Arabic) now covers
+  the shell, Memory, and Settings chrome, with RTL when Arabic is
+  selected.
+- **Learner progress dashboard, printable reports, self-mined spelling
+  fixes.** Practice opens with progress across guided labs, break-fix,
+  challenges and exams plus a recommended next step; engineering docs
+  gain a standalone printable HTML report; Memory's Learning tab mines
+  the local diagnostics log for repeated spelling corrections that are
+  consistent enough to become typo-table entries, with a copyable
+  snippet.
+
 ## 1.2.2 - 2026-12-11
 
 - **Bigger labs build offline.** The generation bound is now 120 devices

@@ -8,6 +8,27 @@ import '../services/settings_service.dart';
 const List<({String version, String date, List<String> changes})>
 kChangelogEntries = [
   (
+    version: '1.3.0',
+    date: 'December 2026',
+    changes: [
+      'The preview is a Packet Tracer workspace: tap a device for its '
+          'panel (interfaces, generated CLI with plain-English guide, '
+          'Ask NetBuilder), link-state lights on every cable, and a '
+          'bottom palette with device categories, specific models and '
+          'the cable toolbar',
+      'Type at the devices: routers and switches answer show/ping '
+          'commands from the plan, hosts answer ipconfig and ping - '
+          'and ip address changes in the CLI update the plan',
+      'Simulation flies a packet along each hop with a PT-style events '
+          'list; add notes and rectangles to the canvas, drag devices '
+          'and cables from the palette, practise a fault on your own '
+          'network, and watch Packet Tracer live in the mirror panel',
+      'Arabic interface language for the shell, Memory and Settings, '
+          'a progress dashboard across all your labs and exams, a printable '
+          'HTML engineering report, and spelling fixes mined on-device',
+    ],
+  ),
+  (
     version: '1.2.2',
     date: 'December 2026',
     changes: [

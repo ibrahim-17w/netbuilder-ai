@@ -8,6 +8,7 @@ import '../models/network_intent.dart';
 import '../services/adapters/packet_tracer_adapter.dart';
 import '../services/human_language.dart';
 import '../services/packet_tracer/catalog.dart';
+import '../services/protocol_state.dart';
 import '../services/topology_layout_tools.dart';
 import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
@@ -423,9 +424,10 @@ PtGlyphKind ptGlyphKind(String type) => switch (type.trim().toLowerCase()) {
 };
 
 /// One link end's expected state, the way Packet Tracer's link lights read:
-/// green dot (up), red triangle (down), or no claim (unknown - a switch
-/// access port with no IP is normal Layer-2, a PC may be on DHCP).
-enum PtLinkEndState { up, down, unknown }
+/// green dot (up), red triangle (down), orange diamond (STP alternate/
+/// blocking), or no claim (unknown - a switch access port with no IP is
+/// normal Layer-2, a PC may be on DHCP).
+enum PtLinkEndState { up, down, blocked, unknown }
 
 /// Canonical short form for interface matching (`GigabitEthernet0/1`,
 /// `Gi0/1` and `gigabitethernet0/1` are the same port): lowercase, common
@@ -462,12 +464,31 @@ PtLinkEndState ptLinkEndState({
   required NetLink link,
   required bool isA,
   Set<(String, String)> downIfaces = const {},
+  Set<String> poweredOffNodes = const {},
+  Map<(String, String), StpPortRole> stpRoles = const {},
+  Map<(String, String), OspfAdjacency> ospfAdjacency = const {},
 }) {
   final nodeName = isA ? link.a : link.b;
-  final canon = ptCanonIface(isA ? link.aIf : link.bIf);
+  final ifaceRaw = isA ? link.aIf : link.bIf;
+  final canon = ptCanonIface(ifaceRaw);
+  if (poweredOffNodes.contains(nodeName)) return PtLinkEndState.down;
   if (downIfaces.any((e) => e.$1 == nodeName && ptCanonIface(e.$2) == canon)) {
     return PtLinkEndState.down;
   }
+  final stp =
+      stpRoles[(nodeName, ifaceRaw)] ??
+      stpRoles.entries
+          .where((e) => e.key.$1 == nodeName && ptCanonIface(e.key.$2) == canon)
+          .map((e) => e.value)
+          .firstOrNull;
+  if (stp == StpPortRole.alternate) return PtLinkEndState.blocked;
+  final ospf =
+      ospfAdjacency[(nodeName, ifaceRaw)] ??
+      ospfAdjacency.entries
+          .where((e) => e.key.$1 == nodeName && ptCanonIface(e.key.$2) == canon)
+          .map((e) => e.value)
+          .firstOrNull;
+  if (ospf == OspfAdjacency.down) return PtLinkEndState.down;
   final node = intent.nodes.where((n) => n.name == nodeName).firstOrNull;
   final type = (node?.type ?? '').toLowerCase();
   final addressed = intent.addressing.any(
@@ -481,6 +502,51 @@ PtLinkEndState ptLinkEndState({
     'router' || 'firewall' || 'wireless-router' => PtLinkEndState.down,
     _ => PtLinkEndState.unknown,
   };
+}
+
+/// Wireless associations the painter draws as dashed arcs: each wireless
+/// client associates with its nearest access point within 420 layout
+/// units. Heuristic by design - the plan model carries no per-client SSID
+/// binding, so nearest-AP is the documented approximation (Packet Tracer's
+/// own association is by configured SSID, which plans here do not model).
+@visibleForTesting
+List<(String ap, String client)> ptWirelessAssociations(
+  NetworkIntent intent,
+  Map<String, Offset> positions,
+) {
+  final aps = [
+    for (final n in intent.nodes)
+      if (positions.containsKey(n.name) &&
+          (ptGlyphKind(n.type) == PtGlyphKind.wirelessAp ||
+              ptGlyphKind(n.type) == PtGlyphKind.wirelessRouter))
+        n.name,
+  ];
+  if (aps.isEmpty) return const [];
+  const clientTypes = {
+    'pc',
+    'laptop',
+    'phone',
+    'tablet',
+    'printer',
+    'smartphone',
+  };
+  final out = <(String, String)>[];
+  for (final n in intent.nodes) {
+    if (!clientTypes.contains(n.type.toLowerCase())) continue;
+    final p = positions[n.name];
+    if (p == null) continue;
+    String? best;
+    var bestDistance = 420.0;
+    for (final ap in aps) {
+      final d = (positions[ap]! - p).distance;
+      if (d < bestDistance) {
+        bestDistance = d;
+        best = ap;
+      }
+    }
+    if (best != null) out.add((best, n.name));
+  }
+  return out;
 }
 
 /// Paints one Packet Tracer-style device glyph inside a box.
@@ -1304,6 +1370,13 @@ class TopologyCanvas extends StatefulWidget {
   /// shutdowns), for the link-state lights. Plans pass none.
   final Set<(String, String)> downIfaces;
 
+  /// Protocol-derived realtime state (see protocol_state.dart): powered-off
+  /// devices (all their link ends read down), STP port roles (alternate
+  /// ports read blocked), and OSPF adjacency (down reads down).
+  final Set<String> poweredOffNodes;
+  final Map<(String, String), StpPortRole> stpRoles;
+  final Map<(String, String), OspfAdjacency> ospfAdjacency;
+
   /// The simulated packet's current hop and 0..1 progress along it, drawn
   /// as an envelope travelling the cable. Null hides it.
   final ({String a, String b})? packetLink;
@@ -1325,6 +1398,10 @@ class TopologyCanvas extends StatefulWidget {
 
   /// A palette cable (data `cable:<id>`) dropped onto a device node.
   final void Function(String cableId, String nodeName)? onCableDroppedOnNode;
+
+  /// A specific catalog model (data `model:<model>`) dropped on the
+  /// workspace - palette v2's model-level drag-and-drop.
+  final void Function(String model, Offset layoutPosition)? onModelDropped;
 
   /// Round dragged devices to the workspace dot grid.
   final bool snapToGrid;
@@ -1364,12 +1441,16 @@ class TopologyCanvas extends StatefulWidget {
     this.activeTraceIndex,
     this.traceFailedAtActive = false,
     this.downIfaces = const {},
+    this.poweredOffNodes = const {},
+    this.stpRoles = const {},
+    this.ospfAdjacency = const {},
     this.packetLink,
     this.packetProgress,
     this.canvasNotes = const [],
     this.canvasRects = const [],
     this.onDeviceDropped,
     this.onCableDroppedOnNode,
+    this.onModelDropped,
     this.snapToGrid = false,
     this.gridSize = 24,
     this.marqueeSelection = false,
@@ -1526,6 +1607,13 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
     final scene = _view.toScene(box.globalToLocal(details.offset));
     final origin = _frame?.origin ?? Offset.zero;
     final data = details.data;
+    if (data.startsWith('model:')) {
+      widget.onModelDropped?.call(
+        data.substring('model:'.length),
+        scene + origin,
+      );
+      return;
+    }
     if (data.startsWith('device:')) {
       widget.onDeviceDropped?.call(
         data.substring('device:'.length),
@@ -1561,7 +1649,8 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
         Expanded(
           child:
               widget.onDeviceDropped == null &&
-                  widget.onCableDroppedOnNode == null
+                  widget.onCableDroppedOnNode == null &&
+                  widget.onModelDropped == null
               ? canvas
               : DragTarget<String>(
                   onAcceptWithDetails: _onPaletteDrop,
@@ -1655,6 +1744,9 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                                     traceFailedAtActive:
                                         widget.traceFailedAtActive,
                                     downIfaces: widget.downIfaces,
+                                    poweredOffNodes: widget.poweredOffNodes,
+                                    stpRoles: widget.stpRoles,
+                                    ospfAdjacency: widget.ospfAdjacency,
                                     packetLink: widget.packetLink,
                                     packetProgress: widget.packetProgress,
                                     canvasNotes: [
@@ -2625,6 +2717,9 @@ class TopologyDiagramPainter extends CustomPainter {
   final int? activeTraceIndex;
   final bool traceFailedAtActive;
   final Set<(String, String)> downIfaces;
+  final Set<String> poweredOffNodes;
+  final Map<(String, String), StpPortRole> stpRoles;
+  final Map<(String, String), OspfAdjacency> ospfAdjacency;
   final ({String a, String b})? packetLink;
   final double? packetProgress;
   final List<({String text, Offset pos})> canvasNotes;
@@ -2646,6 +2741,9 @@ class TopologyDiagramPainter extends CustomPainter {
     this.activeTraceIndex,
     this.traceFailedAtActive = false,
     this.downIfaces = const {},
+    this.poweredOffNodes = const {},
+    this.stpRoles = const {},
+    this.ospfAdjacency = const {},
     this.packetLink,
     this.packetProgress,
     this.canvasNotes = const [],
@@ -2720,6 +2818,33 @@ class TopologyDiagramPainter extends CustomPainter {
           maxWidth: math.max(40, r.rect.width - 16),
           fontWeight: FontWeight.w700,
         );
+      }
+    }
+    // Wireless associations: dashed arcs from each AP to its clients,
+    // under the wired cables (they are radio, not copper).
+    for (final (ap, client) in ptWirelessAssociations(intent, positions)) {
+      final a = positions[ap];
+      final b = positions[client];
+      if (a == null || b == null) continue;
+      if (visibleRect != null &&
+          !Rect.fromPoints(a, b).inflate(48).overlaps(visibleRect!)) {
+        continue;
+      }
+      final delta = b - a;
+      final len = delta.distance;
+      if (len < 2) continue;
+      final perp = Offset(-delta.dy, delta.dx) / len * 28;
+      final ctrl = (a + b) / 2 + perp;
+      Offset quad(double t) => Offset(
+        (1 - t) * (1 - t) * a.dx + 2 * (1 - t) * t * ctrl.dx + t * t * b.dx,
+        (1 - t) * (1 - t) * a.dy + 2 * (1 - t) * t * ctrl.dy + t * t * b.dy,
+      );
+      final paint = Paint()
+        ..color = const Color(0xFF2A9D8F)
+        ..strokeWidth = 1.4
+        ..style = PaintingStyle.stroke;
+      for (var i = 0; i < 16; i += 2) {
+        canvas.drawLine(quad(i / 16), quad((i + 1) / 16), paint);
       }
     }
     for (final link in intent.wiredLinks) {
@@ -2799,6 +2924,17 @@ class TopologyDiagramPainter extends CustomPainter {
         final len = into.distance;
         if (len < 2) return;
         final unit = into / len;
+        if (state == PtLinkEndState.blocked) {
+          final centre = anchor + unit * 7;
+          final diamond = Path()
+            ..moveTo(centre.dx, centre.dy - 4)
+            ..lineTo(centre.dx + 4, centre.dy)
+            ..lineTo(centre.dx, centre.dy + 4)
+            ..lineTo(centre.dx - 4, centre.dy)
+            ..close();
+          canvas.drawPath(diamond, Paint()..color = const Color(0xFFEF6C00));
+          return;
+        }
         if (state == PtLinkEndState.up) {
           final centre = anchor + unit * 7;
           canvas.drawCircle(
@@ -2841,6 +2977,9 @@ class TopologyDiagramPainter extends CustomPainter {
             link: link,
             isA: true,
             downIfaces: downIfaces,
+            poweredOffNodes: poweredOffNodes,
+            stpRoles: stpRoles,
+            ospfAdjacency: ospfAdjacency,
           ),
         );
         drawEndMark(
@@ -2851,6 +2990,9 @@ class TopologyDiagramPainter extends CustomPainter {
             link: link,
             isA: false,
             downIfaces: downIfaces,
+            poweredOffNodes: poweredOffNodes,
+            stpRoles: stpRoles,
+            ospfAdjacency: ospfAdjacency,
           ),
         );
       }
@@ -3175,6 +3317,14 @@ class TopologyDiagramPainter extends CustomPainter {
       !listEquals(old.canvasRects, canvasRects) ||
       old.downIfaces.length != downIfaces.length ||
       !old.downIfaces.containsAll(downIfaces) ||
+      old.poweredOffNodes.length != poweredOffNodes.length ||
+      !old.poweredOffNodes.containsAll(poweredOffNodes) ||
+      old.stpRoles.length != stpRoles.length ||
+      !stpRoles.entries.every((e) => old.stpRoles[e.key] == e.value) ||
+      old.ospfAdjacency.length != ospfAdjacency.length ||
+      !ospfAdjacency.entries.every(
+        (e) => old.ospfAdjacency[e.key] == e.value,
+      ) ||
       old.intent != intent ||
       old.dragging != dragging ||
       old.selected != selected ||

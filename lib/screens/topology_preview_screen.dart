@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -14,7 +15,9 @@ import '../services/layout_preference_service.dart';
 import '../services/adapters/packet_tracer_adapter.dart';
 import '../services/autopilot_service.dart';
 import '../services/config_explainer.dart';
+import '../services/device_cli_simulator.dart';
 import '../services/labs/dynamic_break_fix_generator.dart';
+import '../services/protocol_state.dart';
 import '../services/topology_edit_service.dart';
 import '../services/packet_tracer/catalog.dart';
 import '../services/packet_tracer/hardware_check.dart';
@@ -85,6 +88,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   /// [_syncAnnotations] on every change.
   final List<({String text, Offset pos})> _canvasNotes = [];
   final List<({Rect rect, String label})> _canvasRects = [];
+  Set<String> _poweredOff = {};
 
   void _parseAnnotations() {
     for (final raw in _intent.notes) {
@@ -119,7 +123,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   NetworkIntent _syncAnnotations(NetworkIntent intent) {
     final kept = [
       for (final n in intent.notes)
-        if (!n.startsWith('pt-note:') && !n.startsWith('pt-rect:')) n,
+        if (!n.startsWith('pt-note:') &&
+            !n.startsWith('pt-rect:') &&
+            !n.startsWith('pt-power-off:'))
+          n,
     ];
     return intent.copyWith(
       notes: [
@@ -128,8 +135,21 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
           'pt-note:${note.pos.dx},${note.pos.dy}:${Uri.encodeComponent(note.text)}',
         for (final r in _canvasRects)
           'pt-rect:${r.rect.left},${r.rect.top},${r.rect.width},${r.rect.height}:${Uri.encodeComponent(r.label)}',
+        ...powerOffNotes(_poweredOff),
       ],
     );
+  }
+
+  void _togglePower(String name) {
+    final off = !_poweredOff.contains(name);
+    setState(() {
+      if (off) {
+        _poweredOff.add(name);
+      } else {
+        _poweredOff.remove(name);
+      }
+    });
+    _change(_intent);
   }
 
   /// Cable picked in the bottom connections toolbar: null = ask in the
@@ -138,6 +158,8 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   String? _pendingCableId;
   bool _simEventsOpen = false;
   double _packetProgress = 0;
+  String _paletteCategory = 'router';
+  bool _immersive = false;
   bool _dirty = false;
   bool _saving = false;
   String? _connectFrom;
@@ -159,6 +181,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     super.initState();
     _intent = widget.intent;
     _parseAnnotations();
+    _poweredOff = poweredOffByNote(_intent);
     _activeTrace = widget.initialTrace;
     _simOpen = widget.initialTrace != null;
     _traceIndex = 0;
@@ -1368,8 +1391,16 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       for (final l in _intent.wiredLinks)
         if (l.a == name || l.b == name) l,
     ];
-    PtLinkEndState stateFor(NetLink link, bool isA) =>
-        ptLinkEndState(intent: _intent, link: link, isA: isA);
+    final stpRoles = computeStpRoles(_intent);
+    final ospfAdjacency = computeOspfAdjacency(_intent);
+    PtLinkEndState stateFor(NetLink link, bool isA) => ptLinkEndState(
+      intent: _intent,
+      link: link,
+      isA: isA,
+      poweredOffNodes: _poweredOff,
+      stpRoles: stpRoles,
+      ospfAdjacency: ospfAdjacency,
+    );
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1389,7 +1420,24 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                 ),
               ),
               title: Text(name),
-              subtitle: Text('${node.type} · ${node.model ?? node.type}'),
+              subtitle: Text(
+                '${node.type} · ${node.model ?? node.type}'
+                '${_poweredOff.contains(name) ? ' · powered off' : ''}',
+              ),
+              trailing: IconButton(
+                tooltip: _poweredOff.contains(name) ? 'Power on' : 'Power off',
+                icon: Icon(
+                  Icons.power_settings_new,
+                  color: _poweredOff.contains(name)
+                      ? Theme.of(context).colorScheme.error
+                      : null,
+                ),
+                onPressed: () async {
+                  Navigator.pop(sheetContext);
+                  _togglePower(name);
+                  await _showDevicePanel(name);
+                },
+              ),
             ),
             Wrap(
               spacing: AppTheme.s8,
@@ -1508,6 +1556,21 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
               ),
             ] else
               const Text('No generated configuration for this device yet.'),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text('CLI'),
+              subtitle: const Text(
+                'Packet Tracer-style terminal over this plan: try '
+                '"show ip interface brief" or "ping <device>"',
+              ),
+              children: [
+                _DeviceCliPanel(
+                  intent: _intent,
+                  deviceName: name,
+                  onIntentChanged: (next) => _change(next),
+                ),
+              ],
+            ),
             const SizedBox(height: AppTheme.s12),
             Text(
               'Ask NetBuilder',
@@ -1654,6 +1717,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   }
 
   void _escapeMode() {
+    if (_immersive) {
+      setState(() => _immersive = false);
+      return;
+    }
     if (!_editing) return;
     setState(() {
       _mode = _PreviewMode.edit;
@@ -1900,8 +1967,25 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
         globalPosition & const Size(1, 1),
         Offset.zero & overlay.size,
       ),
-      items: const [
+      items: [
         PopupMenuItem(
+          value: 'power',
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(
+              Icons.power_settings_new,
+              color: _poweredOff.contains(name)
+                  ? Theme.of(context).colorScheme.error
+                  : null,
+            ),
+            title: Text(
+              _poweredOff.contains(name) ? 'Power on $name' : 'Power off $name',
+            ),
+          ),
+        ),
+        const PopupMenuDivider(),
+        const PopupMenuItem(
           value: 'panel',
           child: ListTile(
             dense: true,
@@ -1951,6 +2035,8 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     );
     if (!mounted || action == null) return;
     switch (action) {
+      case 'power':
+        _togglePower(name);
       case 'panel':
         await _showDevicePanel(name);
       case 'edit':
@@ -2069,6 +2155,8 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                     _practiceFault();
                   } else if (value == 'mirror') {
                     _showLiveMirror();
+                  } else if (value == 'immersive') {
+                    setState(() => _immersive = !_immersive);
                   }
                 },
                 itemBuilder: (context) => [
@@ -2108,56 +2196,71 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       title: Text('Live Packet Tracer mirror'),
                     ),
                   ),
+                  PopupMenuItem(
+                    value: 'immersive',
+                    child: ListTile(
+                      dense: true,
+                      leading: Icon(
+                        _immersive ? Icons.fullscreen_exit : Icons.fullscreen,
+                      ),
+                      title: Text(
+                        _immersive
+                            ? 'Exit immersive workspace'
+                            : 'Immersive workspace',
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ],
           ),
           body: Column(
             children: [
-              AppToolbar(
-                leading: Wrap(
-                  spacing: AppTheme.s6,
-                  runSpacing: AppTheme.s4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      '${_intent.nodes.length} devices · '
-                      '${_intent.links.length} cables'
-                      '${_intent.routing.trim().isEmpty ? '' : ' · ${_intent.routing.toUpperCase()}'}'
-                      '${_intent.vlans.isEmpty ? '' : ' · ${_intent.vlans.length} VLANs'}',
-                      style: Theme.of(context).textTheme.labelLarge,
-                    ),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 280),
-                      child: Text(
-                        _editing
-                            ? (_placing
-                                  ? 'Tap the workspace to place ${_placingChoice?.device.model ?? 'device'} · Done to stop'
-                                  : _noting
-                                  ? 'Tap the workspace to add a note'
-                                  : _recting
-                                  ? (_rectCorner == null
-                                        ? 'Tap one corner of the rectangle'
-                                        : 'Tap the opposite corner')
-                                  : _selectingGroup
-                                  ? 'Tap or lasso devices; align tools tidy the group'
-                                  : _removing
-                                  ? 'Select a device to remove'
-                                  : _connecting
-                                  ? (_connectFrom == null
-                                        ? 'Select the first device'
-                                        : 'Select the second device')
-                                  : 'Select a device to edit')
-                            : 'Pinch to zoom, drag canvas, tap for details',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall,
+              if (!_immersive)
+                AppToolbar(
+                  leading: Wrap(
+                    spacing: AppTheme.s6,
+                    runSpacing: AppTheme.s4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        '${_intent.nodes.length} devices · '
+                        '${_intent.links.length} cables'
+                        '${_intent.routing.trim().isEmpty ? '' : ' · ${_intent.routing.toUpperCase()}'}'
+                        '${_intent.vlans.isEmpty ? '' : ' · ${_intent.vlans.length} VLANs'}',
+                        style: Theme.of(context).textTheme.labelLarge,
                       ),
-                    ),
-                  ],
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 280),
+                        child: Text(
+                          _editing
+                              ? (_placing
+                                    ? 'Tap the workspace to place ${_placingChoice?.device.model ?? 'device'} · Done to stop'
+                                    : _noting
+                                    ? 'Tap the workspace to add a note'
+                                    : _recting
+                                    ? (_rectCorner == null
+                                          ? 'Tap one corner of the rectangle'
+                                          : 'Tap the opposite corner')
+                                    : _selectingGroup
+                                    ? 'Tap or lasso devices; align tools tidy the group'
+                                    : _removing
+                                    ? 'Select a device to remove'
+                                    : _connecting
+                                    ? (_connectFrom == null
+                                          ? 'Select the first device'
+                                          : 'Select the second device')
+                                    : 'Select a device to edit')
+                              : 'Pinch to zoom, drag canvas, tap for details',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              if (_vlanPlanUnrouted)
+              if (!_immersive && _vlanPlanUnrouted)
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: AppTheme.s12,
@@ -2186,7 +2289,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                     ],
                   ),
                 ),
-              if (_editing)
+              if (!_immersive && _editing)
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: AppTheme.s12,
@@ -2389,7 +2492,8 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                           ],
                   ),
                 ),
-              if (PtHardwareCheck.inspect(_intent).any((i) => i.blocking))
+              if (!_immersive &&
+                  PtHardwareCheck.inspect(_intent).any((i) => i.blocking))
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
@@ -2416,7 +2520,25 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                     ],
                   ),
                 ),
-              if (_simOpen) _buildSimulatorBar(context),
+              if (!_immersive && _simOpen) _buildSimulatorBar(context),
+              if (_immersive)
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton.icon(
+                      onPressed: () => _askInChat(
+                        'Explain this topology in plain English: devices, links, routing and anything that looks wrong.',
+                      ),
+                      icon: const Icon(Icons.chat_bubble_outline, size: 18),
+                      label: const Text('Ask NetBuilder'),
+                    ),
+                    IconButton(
+                      tooltip: 'Exit immersive workspace',
+                      onPressed: () => setState(() => _immersive = false),
+                      icon: const Icon(Icons.fullscreen_exit),
+                    ),
+                  ],
+                ),
               Expanded(
                 child: Padding(
                   padding: const EdgeInsets.all(8),
@@ -2458,9 +2580,13 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                     packetProgress: _activeTrace != null
                         ? _packetProgress
                         : null,
+                    poweredOffNodes: _poweredOff,
+                    stpRoles: computeStpRoles(_intent),
+                    ospfAdjacency: computeOspfAdjacency(_intent),
                     canvasNotes: _canvasNotes,
                     canvasRects: _canvasRects,
                     onDeviceDropped: _placeDeviceAtType,
+                    onModelDropped: _placeModelAt,
                     onCableDroppedOnNode: (cableId, node) {
                       if (_connectFrom == null || _connectFrom == node) {
                         setState(() {
@@ -2490,8 +2616,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   ),
                 ),
               ),
-              if (_editing && !_selectingGroup) _paletteBar(),
-              if (_activeTrace != null && _activeTrace!.hopNodes.length >= 2)
+              if (!_immersive && _editing && !_selectingGroup) _paletteBar(),
+              if (!_immersive &&
+                  _activeTrace != null &&
+                  _activeTrace!.hopNodes.length >= 2)
                 _buildTraceBar(context, _activeTrace!),
             ],
           ),
@@ -2579,26 +2707,22 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     });
   }
 
-  /// Start placing the first placeable catalog model of [type], Packet
-  /// Tracer's palette behaviour: pick a device, tap the workspace, it
-  /// lands there. The full catalog (specific models/modules) stays in
-  /// More → Device and cable catalog.
-  void _startPlacing(String type) {
-    final device = PacketTracerCatalog.instance
-        .search('', type: type, availableOnly: true)
-        .firstOrNull;
-    if (device == null || device.variants.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('No placeable $type model in the catalog yet.')),
-      );
-      return;
-    }
+  /// Arm tap-to-place for [choice] (Packet Tracer's palette behaviour:
+  /// pick a device, tap the workspace, it lands there).
+  void _startPlacingChoice(PtDeviceChoice choice) {
     setState(() {
-      _placingChoice = PtDeviceChoice(device, device.variants.first);
+      _placingChoice = choice;
       _mode = _PreviewMode.place;
       _connectFrom = null;
       _pendingCableId = null;
     });
+  }
+
+  /// A specific catalog model dropped on the workspace (palette v2 drag).
+  void _placeModelAt(String model, Offset position) {
+    final device = PacketTracerCatalog.instance.device(model);
+    if (device == null || device.variants.isEmpty) return;
+    _placePickedDevice(PtDeviceChoice(device, device.variants.first), position);
   }
 
   /// Open the live mirror: Packet Tracer's actual window (latest run
@@ -2678,13 +2802,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
           color: Colors.transparent,
           child: id == 'auto'
               ? const Icon(Icons.bolt_outlined, size: 28)
-              : Container(
-                  width: 36,
-                  height: 6,
-                  decoration: BoxDecoration(
-                    color: ptCableColor(id),
-                    borderRadius: BorderRadius.circular(3),
-                  ),
+              : SizedBox(
+                  width: 44,
+                  height: 18,
+                  child: CustomPaint(painter: _CableSwatchPainter(id)),
                 ),
         ),
         childWhenDragging: Opacity(opacity: 0.4, child: tile),
@@ -2692,13 +2813,15 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       );
     }
 
-    Widget deviceTile(String type, String label) {
-      final selected = _placing && _placingChoice?.device.type == type;
+    Widget modelTile(PtDevice device) {
+      final selected = _placing && _placingChoice?.device.model == device.model;
       final tile = Tooltip(
-        message: label,
+        message: device.model,
         child: InkWell(
           borderRadius: BorderRadius.circular(AppTheme.rSm),
-          onTap: () => _startPlacing(type),
+          onTap: () => _startPlacingChoice(
+            PtDeviceChoice(device, device.variants.first),
+          ),
           child: Container(
             width: 58,
             padding: const EdgeInsets.symmetric(vertical: 4),
@@ -2713,12 +2836,12 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   width: 40,
                   height: 28,
                   child: CustomPaint(
-                    painter: PtGlyphPainter(kind: ptGlyphKind(type)),
+                    painter: PtGlyphPainter(kind: ptGlyphKind(device.type)),
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  label,
+                  device.model,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 9),
@@ -2729,14 +2852,14 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
         ),
       );
       return Draggable<String>(
-        data: 'device:$type',
+        data: 'model:${device.model}',
         feedback: Material(
           color: Colors.transparent,
           child: SizedBox(
             width: 48,
             height: 34,
             child: CustomPaint(
-              painter: PtGlyphPainter(kind: ptGlyphKind(type)),
+              painter: PtGlyphPainter(kind: ptGlyphKind(device.type)),
             ),
           ),
         ),
@@ -2746,6 +2869,24 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     }
 
     final catalog = PacketTracerCatalog.instance;
+    const categories = [
+      ('router', 'Routers'),
+      ('switch', 'Switches'),
+      ('pc', 'PCs'),
+      ('laptop', 'Laptops'),
+      ('server', 'Servers'),
+      ('firewall', 'Firewalls'),
+      ('wireless', 'Access Pts'),
+      ('wireless-router', 'WL Routers'),
+      ('printer', 'Printers'),
+      ('phone', 'Phones'),
+      ('cloud', 'Cloud'),
+    ];
+    final paletteModels = catalog.search(
+      '',
+      type: _paletteCategory,
+      availableOnly: true,
+    );
     return Container(
       decoration: BoxDecoration(
         color: AppPalette.panel(scheme),
@@ -2772,13 +2913,33 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   cableTile(
                     cable.id,
                     cable.label,
-                    Container(
-                      width: 32,
-                      height: 5,
-                      decoration: BoxDecoration(
-                        color: ptCableColor(cable.id),
-                        borderRadius: BorderRadius.circular(3),
+                    SizedBox(
+                      width: 34,
+                      height: 14,
+                      child: CustomPaint(
+                        painter: _CableSwatchPainter(cable.id),
                       ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          // Packet Tracer's palette structure: a category row, then that
+          // category's models - place a specific 2911, not just "a router".
+          SizedBox(
+            height: 34,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: AppTheme.s8),
+              children: [
+                for (final (type, label) in categories)
+                  Padding(
+                    padding: const EdgeInsets.only(right: AppTheme.s6),
+                    child: ChoiceChip(
+                      label: Text(label),
+                      selected: _paletteCategory == type,
+                      onSelected: (_) =>
+                          setState(() => _paletteCategory = type),
                     ),
                   ),
               ],
@@ -2790,20 +2951,13 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: AppTheme.s8),
               children: [
-                for (final (type, label) in const [
-                  ('router', 'Router'),
-                  ('switch', 'Switch'),
-                  ('pc', 'PC'),
-                  ('laptop', 'Laptop'),
-                  ('server', 'Server'),
-                  ('firewall', 'Firewall'),
-                  ('wireless', 'Access Pt'),
-                  ('wireless-router', 'WL Router'),
-                  ('printer', 'Printer'),
-                  ('phone', 'Phone'),
-                  ('cloud', 'Cloud'),
-                ])
-                  deviceTile(type, label),
+                if (paletteModels.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(AppTheme.s12),
+                    child: Text('No placeable models in this category yet.'),
+                  )
+                else
+                  for (final device in paletteModels) modelTile(device),
               ],
             ),
           ),
@@ -2835,6 +2989,18 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       ),
     );
   }
+
+  /// The OSI layer a reasoner check belongs to, Packet Tracer's simulation
+  /// pane style: Link/Cables are physical, the rest of the ladder is L3.
+  String _osiLayer(String check) => switch (check) {
+    'Link' || 'Cables' => 'L1 · Physical',
+    'Addressing' ||
+    'Subnet' ||
+    'Gateway' ||
+    'Duplicates' ||
+    'Routing' => 'L3 · Network',
+    _ => '—',
+  };
 
   Widget _buildTraceBar(BuildContext context, ReachabilityVerdict trace) {
     final nodes = trace.hopNodes;
@@ -2984,7 +3150,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                               : null,
                         ),
                         title: Text(
-                          '${trace.ladder[i].check}: ${trace.ladder[i].detail}',
+                          '${_osiLayer(trace.ladder[i].check)} · ${trace.ladder[i].check}: ${trace.ladder[i].detail}',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight:
@@ -3006,6 +3172,55 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       ),
     );
   }
+}
+
+/// A miniature of one cable kind as Packet Tracer's connections toolbar
+/// draws it: solid/dashed stroke, or the zigzag for serial/coaxial kinds.
+class _CableSwatchPainter extends CustomPainter {
+  final String cableId;
+  const _CableSwatchPainter(this.cableId);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final style = ptCableStyle(cableId);
+    final paint = Paint()
+      ..color = style.color
+      ..strokeWidth = math.max(1.6, style.width * 1.5)
+      ..strokeCap = StrokeCap.round;
+    final y = size.height / 2;
+    const x0 = 1.0;
+    final x1 = size.width - 1;
+    if (style.zigzag) {
+      final path = Path()..moveTo(x0, y);
+      var up = true;
+      for (var x = x0 + 6; x < x1; x += 6) {
+        path.lineTo(x, up ? y - 3.2 : y + 3.2);
+        up = !up;
+      }
+      path.lineTo(x1, y);
+      canvas.drawPath(path, paint);
+      return;
+    }
+    final dash = style.dash;
+    if (dash == null) {
+      canvas.drawLine(Offset(x0, y), Offset(x1, y), paint);
+      return;
+    }
+    var x = x0;
+    var on = true;
+    var i = 0;
+    while (x < x1) {
+      final next = math.min(x1, x + dash[i % dash.length]);
+      if (on) canvas.drawLine(Offset(x, y), Offset(next, y), paint);
+      x = next;
+      on = !on;
+      i++;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CableSwatchPainter old) =>
+      old.cableId != cableId;
 }
 
 /// The device roster: every device with its cables and addresses, searchable,
@@ -3095,6 +3310,149 @@ class _DeviceListSheetState extends State<_DeviceListSheet> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Packet Tracer's device terminal: a dark console over the plan. Commands
+/// are answered by [DeviceCliSession] (`show …`, `ping`, hosts' `ipconfig`);
+/// a config-mode `ip address` flows back through [onIntentChanged] so the
+/// canvas, link lights and saved plan all move together.
+class _DeviceCliPanel extends StatefulWidget {
+  final NetworkIntent intent;
+  final String deviceName;
+  final ValueChanged<NetworkIntent>? onIntentChanged;
+
+  const _DeviceCliPanel({
+    required this.intent,
+    required this.deviceName,
+    this.onIntentChanged,
+  });
+
+  @override
+  State<_DeviceCliPanel> createState() => _DeviceCliPanelState();
+}
+
+class _DeviceCliPanelState extends State<_DeviceCliPanel> {
+  late final DeviceCliSession _session;
+  final _controller = TextEditingController();
+  final _scroll = ScrollController();
+  final List<String> _lines = [];
+  final _focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _session = DeviceCliSession(
+      intent: widget.intent,
+      deviceName: widget.deviceName,
+    );
+    _lines.add(
+      _session.isHost
+          ? 'Packet Tracer PC Desktop - Command Prompt'
+          : 'Cisco IOS Software (simulated from this plan)',
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _scroll.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _submit(String raw) {
+    final input = raw.trim();
+    _focus.requestFocus();
+    if (input.isEmpty) return;
+    final promptBefore = _session.prompt;
+    final reply = _session.handle(input);
+    setState(() {
+      _lines.add('$promptBefore $input');
+      _lines.addAll(reply.lines);
+      _controller.clear();
+    });
+    if (reply.updatedIntent != null) {
+      widget.onIntentChanged?.call(reply.updatedIntent!);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.animateTo(
+          _scroll.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textStyle = TextStyle(
+      fontFamily: 'monospace',
+      fontSize: 12,
+      height: 1.45,
+      color: scheme.onInverseSurface,
+    );
+    return Container(
+      margin: const EdgeInsets.only(bottom: AppTheme.s8),
+      decoration: BoxDecoration(
+        color: scheme.inverseSurface,
+        borderRadius: BorderRadius.circular(AppTheme.rMd),
+      ),
+      padding: const EdgeInsets.all(AppTheme.s10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 240),
+            child: SingleChildScrollView(
+              controller: _scroll,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final line in _lines)
+                    SelectableText(line.isEmpty ? ' ' : line, style: textStyle),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: AppTheme.s6),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(_session.prompt, style: textStyle),
+              const SizedBox(width: AppTheme.s6),
+              Expanded(
+                child: TextField(
+                  controller: _controller,
+                  focusNode: _focus,
+                  style: textStyle,
+                  cursorColor: scheme.onInverseSurface,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    filled: false,
+                    hintText: _session.isHost
+                        ? 'ipconfig · ping <device>'
+                        : 'show ip interface brief',
+                    hintStyle: textStyle.copyWith(
+                      color: scheme.onInverseSurface.withValues(alpha: 0.45),
+                    ),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                  onSubmitted: _submit,
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

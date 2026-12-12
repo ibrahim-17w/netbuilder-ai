@@ -15,7 +15,7 @@
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File packaging\verify_apk_signing.ps1
-  powershell -ExecutionPolicy Bypass -File packaging\verify_apk_signing.ps1 dist\NetBuilderAI-Android-1.2.2+6-release.apk
+  powershell -ExecutionPolicy Bypass -File packaging\verify_apk_signing.ps1 dist\NetBuilderAI-Android-1.3.0+7-release.apk
 #>
 param(
     [Parameter(ValueFromRemainingArguments = $true)]

@@ -14,6 +14,7 @@ import '../services/labs/lab_evidence.dart';
 import '../services/labs/lab_file_tools.dart';
 import '../services/labs/lab_submission_service.dart';
 import '../services/network_tools.dart';
+import '../services/protocol_state.dart';
 import '../services/packet_tracer_locator.dart';
 import '../services/pkt/pkt_export_service.dart';
 import '../services/pkt/pkt_layout_editor.dart';
@@ -1289,6 +1290,15 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                   const SizedBox(height: AppTheme.s8),
                   ExpansionTile(
                     tilePadding: EdgeInsets.zero,
+                    title: const Text('CLI (saved evidence)'),
+                    subtitle: const Text(
+                      'Answers come from the decoded file, not a live device.',
+                    ),
+                    children: [_EvidenceCliPanel(device: device)],
+                  ),
+                  const SizedBox(height: AppTheme.s8),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
                     title: const Text('Saved configuration'),
                     children: [
                       Align(
@@ -1773,6 +1783,8 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                 if (iface.isShutdown)
                   (dev.name, canonicalInterface(iface.name)),
         },
+        stpRoles: computeStpRoles(intent),
+        ospfAdjacency: computeOspfAdjacency(intent),
         selectedNode: _selectedNode,
         traceNodes: path,
         activeTraceIndex: _traceStep >= 0
@@ -2083,6 +2095,169 @@ class _DecodedLinkTile extends StatelessWidget {
       title: Text('$left ↔ $right$suffix'),
       trailing: const Icon(Icons.chevron_right),
       onTap: () => onPeer(peer),
+    );
+  }
+}
+
+/// Read-only terminal over saved evidence: `show` answers come from the
+/// decoded configuration, so what the user reads is exactly what the file
+/// proved - never a simulated live device.
+class _EvidenceCliPanel extends StatefulWidget {
+  final LabDevice device;
+  const _EvidenceCliPanel({required this.device});
+
+  @override
+  State<_EvidenceCliPanel> createState() => _EvidenceCliPanelState();
+}
+
+class _EvidenceCliPanelState extends State<_EvidenceCliPanel> {
+  final _controller = TextEditingController();
+  final _scroll = ScrollController();
+  final _focus = FocusNode();
+  final List<String> _lines = [
+    'Saved evidence only - answers come from the decoded file.',
+  ];
+
+  String get _prompt => '${widget.device.name.split(' ').first}>';
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _scroll.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  List<String> _answer(String raw) {
+    final device = widget.device;
+    final cmd = raw.trim().toLowerCase();
+    if (cmd == 'show ip interface brief') {
+      final rows = [
+        'Interface              IP-Address      Status',
+        for (final iface in device.parsed.interfaces.values)
+          '${iface.name}  ${iface.ipCidr ?? 'unassigned'}  '
+              '${iface.isShutdown ? 'administratively down' : 'up'}',
+      ];
+      return rows.isEmpty
+          ? ['% No interfaces in the saved configuration']
+          : rows;
+    }
+    if (cmd == 'show running-config' || cmd == 'show run') {
+      if (!device.configObserved || device.config.trim().isEmpty) {
+        return ['% No saved configuration was decoded for this device'];
+      }
+      final configLines = device.config.trim().split('\n');
+      return configLines.length > 300
+          ? [...configLines.take(300), '... truncated']
+          : configLines;
+    }
+    if (cmd == 'show vlan brief') {
+      if (!device.isSwitch) {
+        return ['% show vlan brief is solely for switches'];
+      }
+      return [
+        'VLAN Name        Ports',
+        for (final iface in device.parsed.interfaces.values)
+          if (iface.isTrunk)
+            'trunk  ${iface.name}  allowed: ${iface.trunkAllowed?.join(',') ?? 'all'}'
+          else if (iface.accessVlan != null)
+            '${iface.accessVlan}  ${iface.name}',
+      ];
+    }
+    if (cmd.startsWith('ping')) {
+      return [
+        'Use Check ping in the toolbar - it traces the saved path '
+            'hop by hop.',
+      ];
+    }
+    if (cmd == 'exit' || cmd == 'logout') return const [];
+    return ["% Unrecognized command: '${raw.trim().split(' ').first}'"];
+  }
+
+  void _submit(String raw) {
+    final input = raw.trim();
+    _focus.requestFocus();
+    if (input.isEmpty) return;
+    setState(() {
+      _lines.add('$_prompt $input');
+      _lines.addAll(_answer(input));
+      _controller.clear();
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.animateTo(
+          _scroll.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textStyle = TextStyle(
+      fontFamily: 'monospace',
+      fontSize: 12,
+      height: 1.45,
+      color: scheme.onInverseSurface,
+    );
+    return Container(
+      margin: const EdgeInsets.only(bottom: AppTheme.s8),
+      decoration: BoxDecoration(
+        color: scheme.inverseSurface,
+        borderRadius: BorderRadius.circular(AppTheme.rMd),
+      ),
+      padding: const EdgeInsets.all(AppTheme.s10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 240),
+            child: SingleChildScrollView(
+              controller: _scroll,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final line in _lines)
+                    SelectableText(line.isEmpty ? ' ' : line, style: textStyle),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: AppTheme.s6),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(_prompt, style: textStyle),
+              const SizedBox(width: AppTheme.s6),
+              Expanded(
+                child: TextField(
+                  controller: _controller,
+                  focusNode: _focus,
+                  style: textStyle,
+                  cursorColor: scheme.onInverseSurface,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    filled: false,
+                    hintText: 'show ip interface brief',
+                    hintStyle: textStyle.copyWith(
+                      color: scheme.onInverseSurface.withValues(alpha: 0.45),
+                    ),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                  onSubmitted: _submit,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
