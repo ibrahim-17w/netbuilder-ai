@@ -45,12 +45,17 @@ class TopologyPreviewScreen extends StatefulWidget {
   final Future<void> Function(NetworkIntent intent)? onIntentSaved;
   final ReachabilityVerdict? initialTrace;
 
+  /// Open straight into edit mode with the palette armed - the blank-canvas
+  /// start, where the user's first act is placing a device.
+  final bool startInEditMode;
+
   const TopologyPreviewScreen({
     super.key,
     required this.intent,
     this.onLayoutChanged,
     this.onIntentSaved,
     this.initialTrace,
+    this.startInEditMode = false,
   });
 
   @override
@@ -182,6 +187,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     _intent = widget.intent;
     _parseAnnotations();
     _poweredOff = poweredOffByNote(_intent);
+    if (widget.startInEditMode) _mode = _PreviewMode.edit;
     _activeTrace = widget.initialTrace;
     _simOpen = widget.initialTrace != null;
     _traceIndex = 0;
@@ -3367,6 +3373,14 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel> {
     final input = raw.trim();
     _focus.requestFocus();
     if (input.isEmpty) return;
+    final lower = input.toLowerCase();
+    if (lower == 'cls' || lower == 'clr') {
+      setState(() {
+        _lines.clear();
+        _controller.clear();
+      });
+      return;
+    }
     final promptBefore = _session.prompt;
     final reply = _session.handle(input);
     setState(() {
@@ -3390,17 +3404,16 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final textStyle = TextStyle(
       fontFamily: 'monospace',
       fontSize: 12,
       height: 1.45,
-      color: scheme.onInverseSurface,
+      color: const Color(0xFFD6DEE8),
     );
     return Container(
       margin: const EdgeInsets.only(bottom: AppTheme.s8),
       decoration: BoxDecoration(
-        color: scheme.inverseSurface,
+        color: const Color(0xFF101418),
         borderRadius: BorderRadius.circular(AppTheme.rMd),
       ),
       padding: const EdgeInsets.all(AppTheme.s10),
@@ -3432,7 +3445,7 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel> {
                   controller: _controller,
                   focusNode: _focus,
                   style: textStyle,
-                  cursorColor: scheme.onInverseSurface,
+                  cursorColor: const Color(0xFFD6DEE8),
                   decoration: InputDecoration(
                     isDense: true,
                     border: InputBorder.none,
@@ -3443,7 +3456,7 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel> {
                         ? 'ipconfig · ping <device>'
                         : 'show ip interface brief',
                     hintStyle: textStyle.copyWith(
-                      color: scheme.onInverseSurface.withValues(alpha: 0.45),
+                      color: const Color(0xFFD6DEE8).withValues(alpha: 0.45),
                     ),
                     contentPadding: EdgeInsets.zero,
                   ),

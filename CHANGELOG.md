@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.3.1 - 2026-12-12
+
+- **Device terminals, complete.** The CLI simulator learned the full
+  Packet-Tracer-style command set per device kind: unambiguous
+  abbreviations everywhere (`sh ip int br`, `en`, `conf t`), `hostname`
+  rename in config mode, `show version/interfaces[/status|/trunk]`,
+  `show cdp neighbors`, `show mac address-table`, `show spanning-tree`,
+  `show access-lists`, `show users`, `copy run start`, `reload`,
+  `traceroute`/`tracert`, loopback and unowned-IP ping rules, host
+  `ipconfig /all|/release|/renew` and `arp -a`, ASA firewall flavours,
+  and GUI-only notes for APs/printers/phones. The viewer's saved-evidence
+  terminal grew the same show set (read-only: config changes point at
+  the device editors) on a fixed dark PT-style console.
+- **Ping verdicts are conclusive when the file proves them.** The
+  offline check now proves reachability from addressing, cabling,
+  interface state, switchport VLANs, routing and ACL evidence:
+  same-subnet and correctly routed paths read reachable, shutdowns,
+  VLAN mismatches, missing routes and ICMP denies read blocked with
+  the blocker named, and inconclusive is reserved for genuinely
+  missing evidence (undecoded configs, unprovable DHCP leases).
+- **Placed devices can be cabled.** Port naming in the workspace editor
+  no longer excludes catalog variants that carry modules (PC-PT's
+  Ethernet arrives on its host module): freshly placed PCs/switches/
+  routers get nameable free ports via unanimous catalog layouts,
+  saved-config names, same-model sibling adoption, and a single-port
+  host fallback; placement refuses a clone it cannot name instead of
+  stranding it. Occupied ports stay excluded, canonically matched.
+- **Blank canvas.** Start from an empty workspace (Library empty state,
+  overflow menu, or the `plan.blankCanvas` action) with the palette
+  armed; saving creates the project's first planned record without
+  parenting to an unrelated open plan. Interface rows in the device
+  sheet now show the interface name and state chip (editable rows
+  previously rendered only their detail text).
+
 ## 1.3.0 - 2026-12-12
 
 - **A Packet Tracer workspace, not just a preview.** The topology canvas

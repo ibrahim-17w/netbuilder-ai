@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../models/network_intent.dart';
 import 'config_explainer.dart';
 import 'english_networking_help.dart';
 import 'human_language.dart';
 import 'labs/lab_evidence.dart';
+import 'topology_reasoner.dart';
 import 'network_math.dart';
 import 'network_tools.dart';
 import 'offline_knowledge.dart';
@@ -43,22 +45,42 @@ class PktAnalysisChat {
       final d = Map<String, dynamic>.from(raw);
       final device = '${d['name'] ?? ''}'.trim();
       if (device.isEmpty) continue;
+      // For-ping evidence is parsed once here, from the same saved config
+      // the shut-port list already came from: ACL rules and where they are
+      // applied, routing protocols, declared VLANs, and switchport rows for
+      // ports the audit's own switchport pass did not cover. A port with no
+      // switchport row at all still has a meaning downstream (the Packet
+      // Tracer default: access VLAN 1) - but only once its config was read.
+      final cfgText = '${d['config'] ?? ''}';
+      final parsedCfg = forPing ? LabConfig.parse(cfgText) : LabConfig.empty;
+      final aclEvidence = forPing ? _parseAclEvidence(cfgText) : null;
+      final mergedSwitchports = forPing
+          ? _mergedSwitchports(d, parsedCfg)
+          : const <Map<String, dynamic>>[];
+      final mergedVlans = <int>{
+        for (final v in (d['vlans'] as List?) ?? const [])
+          if (v is num) v.toInt(),
+        ...parsedCfg.declaredVlans,
+      };
       devices.add({
         'name': device,
         'type': '${d['type'] ?? ''}',
         if (forPing) ...{
           'configObserved': d['configObserved'] == true,
-          'hasTrafficPolicy': _trafficPolicy.hasMatch('${d['config'] ?? ''}'),
+          'hasTrafficPolicy': _trafficPolicy.hasMatch(cfgText),
           'shutPorts': [
-            for (final port in LabConfig.parse(
-              '${d['config'] ?? ''}',
-            ).interfaces.values)
+            for (final port in parsedCfg.interfaces.values)
               if (port.isShutdown) canonicalInterface(port.name),
           ],
+          'aclRules': aclEvidence!.rules,
+          'appliedAcls': aclEvidence.applied,
+          'routingProtocols': _routingProtocolsOf(cfgText),
+          'vlans': (mergedVlans.toList()..sort()),
+          'switchports': mergedSwitchports,
         },
         if ('${d['model'] ?? ''}'.trim().isNotEmpty)
           'model': '${d['model'] ?? ''}'.trim(),
-        if (d['vlans'] is List && (d['vlans'] as List).isNotEmpty)
+        if (!forPing && d['vlans'] is List && (d['vlans'] as List).isNotEmpty)
           'vlans': (d['vlans'] as List)
               .whereType<num>()
               .map((v) => v.toInt())
@@ -75,7 +97,9 @@ class PktAnalysisChat {
               .whereType<Map>()
               .map((r) => Map<String, dynamic>.from(r))
               .toList(),
-        if (d['switchports'] is List && (d['switchports'] as List).isNotEmpty)
+        if (!forPing &&
+            d['switchports'] is List &&
+            (d['switchports'] as List).isNotEmpty)
           'switchports': (d['switchports'] as List)
               .whereType<Map>()
               .map((s) => Map<String, dynamic>.from(s))
@@ -816,28 +840,167 @@ class PktAnalysisChat {
         )
         .toList();
 
-    PktAnalysisReply noAddress(String device, List<Map<String, dynamic>> rows) {
+    // Links and the shortest cable path are computed before the addressing
+    // verdicts, so a blocked answer (no IP, DHCP with no server, ...) still
+    // carries pingPath for trace stepping when the cables themselves exist.
+    final links = [
+      for (final row in (analysis['links'] as List?) ?? const [])
+        if (row is Map)
+          (
+            a: '${row['a'] ?? ''}'.trim(),
+            b: '${row['b'] ?? ''}'.trim(),
+            aIf: '${row['aIf'] ?? row['aPort'] ?? ''}'.trim(),
+            bIf: '${row['bIf'] ?? row['bPort'] ?? ''}'.trim(),
+          ),
+    ];
+    final earlyPath = _pathBetween(from, to, links);
+    const pingFooter =
+        '\n\nNo packets were sent: this is an offline check of the saved '
+        'file, and runtime ICMP in Packet Tracer is the final confirmation.';
+    PktAnalysisReply withPath(PktAnalysisReply reply, PktPingStatus status) =>
+        manual
+        ? PktAnalysisReply(
+            reply.text.contains('No packets were sent')
+                ? reply.text
+                : '${reply.text}$pingFooter',
+            actionSummary: reply.actionSummary,
+            fixes: reply.fixes,
+            path: reply.path,
+            name: reply.name,
+            pingStatus: status,
+            pingPath: earlyPath,
+          )
+        : reply;
+
+    ({PktAnalysisReply reply, PktPingStatus status}) noAddressVerdict(
+      String device,
+      List<Map<String, dynamic>> rows,
+    ) {
       final names = rows
           .map((r) => '${r['name'] ?? ''}')
           .where((n) => n.isNotEmpty)
           .take(3)
           .join(', ');
-      final dhcpMode = rows.any((r) => r['dhcp'] == true);
-      if (dhcpMode) {
-        return PktAnalysisReply(
-          '$device is set to DHCP and has no configured address saved statically '
-          'in this file${names.isEmpty ? '' : ' (interfaces: $names)'}. Dynamic '
-          'leases are only handed out while Packet Tracer runs — open the lab '
-          'and run `ipconfig /renew` (or confirm your DHCP pools and router '
-          '`ip helper-address`).',
+      final ifaceNote = names.isEmpty ? '' : ' (interfaces: $names)';
+      final inventoryKnown = analysis['inventoryComplete'] == true;
+      // A device with no decoded interface rows at all is missing evidence,
+      // not a proven fault - whatever its role.
+      if (rows.isEmpty) {
+        return (
+          reply: PktAnalysisReply(
+            '$device has no configured address in this file - no interface '
+            'rows for it were decoded, so its saved addressing (and whether '
+            'it is set to DHCP) cannot be told from this scan.',
+          ),
+          status: PktPingStatus.inconclusive,
         );
       }
-      return PktAnalysisReply(
-        '$device has no configured address on any interface in this file'
-        '${names.isEmpty ? '' : ' (its interfaces: $names)'}. Without an IP '
-        'it has nothing to send a ping from. Give it an address - on a PC '
-        'that is Desktop > IP Configuration, on a router an `ip address` on '
-        'the interface - and read the scan again.',
+      final role = _roleOf(devMap[device.toLowerCase()]);
+      final isHost = const {'pc', 'laptop', 'server', 'printer'}.contains(role);
+      if (!isHost) {
+        return (
+          reply: PktAnalysisReply(
+            '$device has no configured address on any interface in this file'
+            '${names.isEmpty ? '' : ' (its interfaces: $names)'}. Without an '
+            'IP it cannot send or forward the ping. Give it an address - on '
+            'a router an `ip address` on the interface - and read the scan '
+            'again.',
+          ),
+          status: PktPingStatus.blocked,
+        );
+      }
+      final dhcpFlag = rows.any((r) => r['dhcp'] == true)
+          ? true
+          : rows.any((r) => r['dhcp'] == false)
+          ? false
+          : null;
+      // Subnets a DHCP pool would have to serve for THIS device: its own
+      // segment's subnet (the router interface facing it, or the other
+      // endpoint's subnet when they share a segment with no router between).
+      final server = _dhcpServerForDevice(
+        device: device,
+        path: earlyPath,
+        links: links,
+        devMap: devMap,
+        rowsOf: rowsOf,
+        devices: rawDevices,
+      );
+      if (dhcpFlag == true) {
+        if (server != null) {
+          // A pool exists whose subnet is this device's segment. Whether a
+          // lease was ever handed out - and to this host - is runtime state
+          // a saved file cannot prove either way.
+          return (
+            reply: PktAnalysisReply(
+              '$device is set to DHCP and has no configured address saved '
+              'statically in this file$ifaceNote. A DHCP pool for '
+              '${server.cidr} is saved on ${server.device}, but dynamic '
+              'leases are only handed out while Packet Tracer runs and an '
+              'offline scan cannot prove this host took one - open the lab '
+              'and run `ipconfig /renew` (or confirm your DHCP pools and '
+              'router `ip helper-address`).',
+            ),
+            status: PktPingStatus.inconclusive,
+          );
+        }
+        return (
+          reply: PktAnalysisReply(
+            '$device is set to DHCP and has no configured address saved '
+            'statically in this file$ifaceNote, and no DHCP server or pool '
+            'for its subnet is saved in this file - DHCP would fail: no '
+            'server. Dynamic leases are only handed out while Packet Tracer '
+            'runs; add a DHCP pool for its subnet (or give it a static '
+            'address) and read the scan again.',
+          ),
+          status: manual && !inventoryKnown
+              ? PktPingStatus.inconclusive
+              : PktPingStatus.blocked,
+        );
+      }
+      if (dhcpFlag == false) {
+        return (
+          reply: PktAnalysisReply(
+            '$device has no configured address on any interface in this file'
+            '$ifaceNote, and it is not set to DHCP. Without an IP it has '
+            'nothing to send a ping from (no IP - DHCP would not help a host '
+            'that is not asking). Give it an address - on a PC that is '
+            'Desktop > IP Configuration, on a server the same panel - and '
+            'read the scan again.',
+          ),
+          status: PktPingStatus.blocked,
+        );
+      }
+      // DHCP status itself was not saved for this host. With a complete
+      // inventory and no pool for its subnet saved anywhere, no address can
+      // appear at runtime either way - static or DHCP - so that is proven.
+      // With a pool saved it might lease, which only runtime can prove.
+      if (server != null) {
+        return (
+          reply: PktAnalysisReply(
+            '$device has no configured address on any interface in this file'
+            '$ifaceNote, and whether it is set to DHCP was not saved. A DHCP '
+            'pool for ${server.cidr} is saved on ${server.device}, but an '
+            'offline scan cannot prove a lease (or that this host requests '
+            'one) - confirm on the host in Packet Tracer (`ipconfig`) after '
+            'running the lab, or give it a static address on Desktop > IP '
+            'Configuration.',
+          ),
+          status: PktPingStatus.inconclusive,
+        );
+      }
+      return (
+        reply: PktAnalysisReply(
+          '$device has no configured address on any interface in this file'
+          '$ifaceNote. Without an IP it has nothing to send a ping from, and '
+          'no DHCP server or pool for its subnet is saved in this file '
+          '(DHCP would fail: no server) - its DHCP status was not saved '
+          'either. Give it an address - on a PC that is Desktop > IP '
+          'Configuration, on a router an `ip address` on the interface - '
+          'and read the scan again.',
+        ),
+        status: manual && !inventoryKnown
+            ? PktPingStatus.inconclusive
+            : PktPingStatus.blocked,
       );
     }
 
@@ -870,43 +1033,29 @@ class PktAnalysisChat {
             final ip = NetworkTools.ipToInt('${row['ip'] ?? ''}');
             return ip != null && ip != 0;
           })) {
-        return PktAnalysisReply(
-          'Choose a single saved IPv4 address for $name.',
+        return withPath(
+          PktAnalysisReply('Choose a single saved IPv4 address for $name.'),
+          PktPingStatus.inconclusive,
         );
       }
-      return noAddress(name, rows);
+      final verdict = noAddressVerdict(name, rows);
+      return withPath(verdict.reply, verdict.status);
     }
 
-    final links = [
-      for (final row in (analysis['links'] as List?) ?? const [])
-        if (row is Map)
-          (
-            a: '${row['a'] ?? ''}'.trim(),
-            b: '${row['b'] ?? ''}'.trim(),
-            aIf: '${row['aIf'] ?? row['aPort'] ?? ''}'.trim(),
-            bIf: '${row['bIf'] ?? row['bPort'] ?? ''}'.trim(),
-          ),
-    ];
-    final neighbors = <String, Set<String>>{};
-    for (final l in links) {
-      if (l.a.isEmpty || l.b.isEmpty) continue;
-      neighbors.putIfAbsent(l.a.toLowerCase(), () => {}).add(l.b);
-      neighbors.putIfAbsent(l.b.toLowerCase(), () => {}).add(l.a);
-    }
-    final visited = {from.toLowerCase()};
-    final parent = <String, String>{};
-    final queue = [from];
-    for (var index = 0; index < queue.length; index++) {
-      final current = queue[index];
-      if (!manual && current.toLowerCase() == to.toLowerCase()) break;
-      for (final next in neighbors[current.toLowerCase()] ?? const {}) {
-        if (visited.contains(next.toLowerCase())) continue;
-        visited.add(next.toLowerCase());
-        parent[next] = current;
-        queue.add(next);
+    // The cable path itself was already walked above (earlyPath) for the
+    // addressing verdicts; reuse it. A missing cable path is a proven
+    // blocker when the cabling inventory is complete, and only an
+    // inconclusive gap when the saved inventory itself is incomplete.
+    // An extra/redundant cable elsewhere does not downgrade a proven
+    // path: the walk above is the shortest path, and it is the one
+    // traced below regardless of any other cabling in the file.
+    if (earlyPath.isEmpty) {
+      final neighbors = <String, Set<String>>{};
+      for (final l in links) {
+        if (l.a.isEmpty || l.b.isEmpty) continue;
+        neighbors.putIfAbsent(l.a.toLowerCase(), () => {}).add(l.b);
+        neighbors.putIfAbsent(l.b.toLowerCase(), () => {}).add(l.a);
       }
-    }
-    if (!visited.contains(to.toLowerCase())) {
       String wiredTo(String device) {
         final peers = (neighbors[device.toLowerCase()] ?? const {}).toList()
           ..sort();
@@ -915,38 +1064,25 @@ class PktAnalysisChat {
             : '$device is cabled to ${peers.join(', ')}';
       }
 
-      return PktAnalysisReply(
-        'There is no cable path between $from and $to in this file - a ping '
-        'has no road to travel. ${wiredTo(from)}; ${wiredTo(to)}. Cable a '
-        'path between them (switch to switch, or each to a shared switch) '
-        'and read the scan again.',
+      return withPath(
+        PktAnalysisReply(
+          'There is no cable path between $from and $to in this file - a '
+          'ping has no road to travel. ${wiredTo(from)}; ${wiredTo(to)}. '
+          'Cable a path between them (switch to switch, or each to a '
+          'shared switch) and read the scan again.',
+        ),
+        manual && analysis['inventoryComplete'] != true
+            ? PktPingStatus.inconclusive
+            : PktPingStatus.blocked,
       );
     }
-
-    final path = <String>[to];
-    while (path.last != from) {
-      path.add(parent[path.last]!);
-    }
-    final ordered = path.reversed.toList();
-    path
-      ..clear()
-      ..addAll(ordered);
-    if (manual &&
-        (analysis['inventoryComplete'] != true ||
-            links
-                    .where((link) => visited.contains(link.a.toLowerCase()))
-                    .length !=
-                visited.length - 1)) {
-      return PktAnalysisReply(
-        'The saved cabling is incomplete or there are multiple paths through '
-        'this part of the lab.',
-        pingPath: path,
-      );
-    }
+    final path = earlyPath;
     PktAnalysisReply onPath(PktAnalysisReply reply, PktPingStatus status) =>
         manual
         ? PktAnalysisReply(
-            reply.text,
+            reply.text.contains('No packets were sent')
+                ? reply.text
+                : '${reply.text}$pingFooter',
             actionSummary: reply.actionSummary,
             fixes: reply.fixes,
             path: reply.path,
@@ -955,6 +1091,13 @@ class PktAnalysisChat {
             pingPath: path,
           )
         : reply;
+
+    // Evidence gaps found below (an interface whose saved state is not
+    // decoded, a switch whose config was not read, an applied ACL whose
+    // rules were not parsed, ...). Any one of them makes a reachable
+    // verdict inconclusive; a proven blocker found first still wins, so
+    // these are only consulted at the reachable stage.
+    final incompleteReasons = <String>[];
 
     final hops = <({String a, String aIf, String b, String bIf})>[];
     for (var i = 0; i < path.length - 1; i++) {
@@ -1015,6 +1158,23 @@ class PktAnalysisChat {
               PktPingStatus.blocked,
             );
           }
+          // Not shut is proven here; UP needs positive evidence for a
+          // conclusive reachable verdict: a saved up status, or (for an
+          // IOS device whose config was read) the absence of `shutdown`
+          // in that config - interface blocks default to up.
+          final statusText = '${row['status'] ?? ''}'.trim().toLowerCase();
+          final iosRole = _isIosDevice(device);
+          final upProven =
+              (statusText.isNotEmpty &&
+                  statusText != 'unknown' &&
+                  !statusText.contains('down')) ||
+              (iosRole && device?['configObserved'] == true);
+          if (!upProven && end.iface.isNotEmpty) {
+            incompleteReasons.add(
+              '${end.device} ${end.iface}: saved interface state is not '
+              'decoded (status "${row['status'] ?? ''}")',
+            );
+          }
         }
         break;
       }
@@ -1038,6 +1198,28 @@ class PktAnalysisChat {
         fromSub.network == toSub.network &&
         fromSub.prefix == toSub.prefix;
 
+    // ACLs that deny this ICMP flow on a path device are a proven blocker
+    // (an explicit matching deny, or the implicit deny at the end of an
+    // ACL applied on a path interface that permits no ICMP). An applied
+    // ACL whose rules could not be parsed is only an evidence gap.
+    if (hops.length == path.length - 1) {
+      final acl = _aclIcmpVerdict(
+        devMap: devMap,
+        path: path,
+        hops: hops,
+        sourceIp: fromIp,
+        destinationIp: toIp,
+      );
+      if (acl.blocked != null) {
+        return onPath(acl.blocked!, PktPingStatus.blocked);
+      }
+      incompleteReasons.addAll(acl.unknown);
+    } else {
+      incompleteReasons.add(
+        'the saved links for the cable path are incomplete',
+      );
+    }
+
     // L2 Switchport / VLAN / Trunk checks along the path.
     final l2Issue = _checkL2PathVlans(
       path: path,
@@ -1048,15 +1230,55 @@ class PktAnalysisChat {
       fileName: fileName,
     );
     if (l2Issue != null) {
-      return onPath(
-        l2Issue,
-        sameSubnet ? PktPingStatus.blocked : PktPingStatus.inconclusive,
-      );
+      // A VLAN/trunk mismatch proven from saved switchport rows blocks the
+      // frames whatever the addressing says - conclusive, not a gap.
+      return onPath(l2Issue, PktPingStatus.blocked);
     }
+
+    // Segment-level L2 proof the per-switch check above cannot see: the
+    // access VLANs at both ends of a switched segment must agree, every
+    // trunk in between must carry that VLAN, native VLANs must agree where
+    // the segment VLAN would travel untagged, and a router ending a
+    // segment must hold an address in the segment's subnet.
+    final segmentProof = _l2SegmentProof(
+      path: path,
+      hops: hops,
+      devMap: devMap,
+      rowsOf: rowsOf,
+      fromSub: fromSub,
+      toSub: toSub,
+      filePath: filePath,
+      fileName: fileName,
+    );
+    if (segmentProof.blocked != null) {
+      return onPath(segmentProof.blocked!, PktPingStatus.blocked);
+    }
+    incompleteReasons.addAll(segmentProof.incomplete);
 
     // L3 Gateway, transit subnet, and routing-table checks.
     final l3Findings = <String>[];
+    final routersOnPath = [
+      for (final name in path)
+        if (_isRoutingDevice(devMap[name.toLowerCase()])) name,
+    ];
     if (!sameSubnet && fromSub != null && toSub != null) {
+      if (routersOnPath.isEmpty) {
+        // Different subnets on one layer-2 segment with no router on the
+        // cable path: proven from the two saved masks alone.
+        return onPath(
+          PktAnalysisReply(
+            'Blocked: $from (`$fromIp/${fromSub.prefix}`) and $to '
+            '(`$toIp/${toSub.prefix}`) are in different subnets '
+            '(`${fromSub.network}/${fromSub.prefix}` vs '
+            '`${toSub.network}/${toSub.prefix}`), but no router or firewall '
+            'sits on the cable path ${path.join(' -> ')} - a switch cannot '
+            'route between subnets, so there is no gateway for either host '
+            'to reach the other. Add a router between them (or put both in '
+            'the same subnet/VLAN) and read the scan again.',
+          ),
+          PktPingStatus.blocked,
+        );
+      }
       final gwCheckFrom = _checkHostGateway(
         host: from,
         hostRow: fromPrimary,
@@ -1068,7 +1290,9 @@ class PktAnalysisChat {
         fileName: fileName,
       );
       if (gwCheckFrom != null) {
-        return onPath(gwCheckFrom, PktPingStatus.inconclusive);
+        // The saved gateway row itself is the blocker (missing, or a
+        // gateway outside the host subnet / not the LAN router): proven.
+        return onPath(gwCheckFrom, PktPingStatus.blocked);
       }
 
       final gwCheckTo = _checkHostGateway(
@@ -1082,7 +1306,7 @@ class PktAnalysisChat {
         fileName: fileName,
       );
       if (gwCheckTo != null) {
-        return onPath(gwCheckTo, PktPingStatus.inconclusive);
+        return onPath(gwCheckTo, PktPingStatus.blocked);
       }
 
       // Router-to-router transit subnet mismatch & missing static/OSPF routes.
@@ -1116,7 +1340,7 @@ class PktAnalysisChat {
                 '(`$ipA/$prefA`) and **${hop.b} ${hop.bIf}** (`$ipB/$prefB`). '
                 'Adjacent router interfaces on a link must share the same IPv4 subnet.',
               ),
-              PktPingStatus.inconclusive,
+              PktPingStatus.blocked,
             );
           }
         }
@@ -1167,7 +1391,11 @@ class PktAnalysisChat {
               path: canFix ? filePath : '',
               name: canFix ? fileName : '',
             ),
-            PktPingStatus.inconclusive,
+            // No saved route in a config that WAS decoded is a proven
+            // drop point; an undecoded router config could still hold one.
+            manual && !_configEvidenceComplete(dev)
+                ? PktPingStatus.inconclusive
+                : PktPingStatus.blocked,
           );
         }
 
@@ -1210,7 +1438,9 @@ class PktAnalysisChat {
               path: canFix ? filePath : '',
               name: canFix ? fileName : '',
             ),
-            PktPingStatus.inconclusive,
+            manual && !_configEvidenceComplete(dev)
+                ? PktPingStatus.inconclusive
+                : PktPingStatus.blocked,
           );
         }
       }
@@ -1229,78 +1459,1236 @@ class PktAnalysisChat {
               'Because Packet Tracer is not running live here, run `ping $toIp` on `$from` '
               'in Packet Tracer (and verify `show ip interface brief` / `show ip route`) to confirm runtime ICMP.';
 
-    // Positive predictions require matching static addresses and a supported
-    // path whose switchports explicitly carry the same VLAN.
-    final likely =
-        manual &&
-        sameSubnet &&
-        hops.length == path.length - 1 &&
-        _canonicalPortEquals('${fromPrimary['name']}', hops.first.aIf) == 0 &&
-        _canonicalPortEquals('${toPrimary['name']}', hops.last.bIf) == 0 &&
-        hops.first.aIf.toLowerCase().contains('ethernet') &&
-        hops.last.bIf.toLowerCase().contains('ethernet') &&
-        [
-          _roleOf(devMap[from.toLowerCase()]),
-          _roleOf(devMap[to.toLowerCase()]),
-        ].every((role) => const {'pc', 'laptop', 'server'}.contains(role)) &&
-        fromPrimary['dhcp'] != true &&
-        toPrimary['dhcp'] != true &&
-        interfaces.where((row) => row['ip'] == fromIp).length == 1 &&
-        interfaces.where((row) => row['ip'] == toIp).length == 1 &&
-        _explicitVlanPath(path, hops, devMap);
+    // Every proven blocker above has already returned. What remains is the
+    // reachable decision: conclusive only when the static proof is
+    // complete (below), inconclusive exactly when evidence is missing.
+    final reasons = <String>{
+      ...incompleteReasons,
+      if (manual && analysis['inventoryComplete'] != true)
+        'the saved cabling inventory is incomplete in this scan '
+            '(inventoryComplete is not true)',
+      if (fromPrefix == null)
+        'no saved subnet mask for $from ($fromIp), so its subnet cannot be '
+            'computed offline',
+      if (toPrefix == null)
+        'no saved subnet mask for $to ($toIp), so its subnet cannot be '
+            'computed offline',
+      if (hops.length != path.length - 1)
+        'a saved link on the cable path ${path.join(' -> ')} is missing '
+            'from the decoded links',
+    }.toList();
+
+    // A duplicate of an endpoint address on another path device is a
+    // proven ARP blocker (the reasoner's Duplicates rung, checked here
+    // against the saved rows so it names the exact address).
+    for (final ip in [fromIp, toIp]) {
+      final owners = [
+        for (final row in interfaces)
+          if ('${row['ip'] ?? ''}'.trim() == ip &&
+              path.any(
+                (n) =>
+                    n.toLowerCase() ==
+                    '${row['device'] ?? ''}'.trim().toLowerCase(),
+              ))
+            '${row['device']} ${row['name']}'.trim(),
+      ];
+      if (owners.length > 1) {
+        return onPath(
+          PktAnalysisReply(
+            'Blocked: address $ip is used more than once on the cable '
+            'path (${owners.join(', ')}), so ARP replies for it are '
+            'ambiguous - give the duplicated device a different address.',
+          ),
+          PktPingStatus.blocked,
+        );
+      }
+    }
+
+    // Corroborate the routing layer with TopologyReasoner's ladder over an
+    // intent rebuilt from this same saved evidence (the importer shapes:
+    // nodes, links, addressing rows). The checks above are the stronger,
+    // saved-file ones - routes were read from the configs - so a reasoner
+    // step that only restates a plan-declaration gap (its Routing rung
+    // wants a declared protocol; a single router with both LANs directly
+    // connected needs none) downgrades to a stated reason, never silently
+    // overrides a saved-route proof. Its Duplicates/Cables/Gateway rungs,
+    // where the saved rows confirm them, keep their blocked verdicts.
+    var reasonerReachable = false;
+    if (manual && fromPrefix != null && toPrefix != null) {
+      try {
+        final verdict = TopologyReasoner.explain(
+          plan: _reasonerIntent(
+            devices: rawDevices,
+            links: links,
+            interfaces: interfaces,
+            fromIp: fromIp,
+            toIp: toIp,
+          ),
+          from: from,
+          to: to,
+          target: 'Check ping from $from to $to',
+        );
+        if (verdict.reachable == true) {
+          reasonerReachable = true;
+        } else if (verdict.reachable == false) {
+          final blockedStep = verdict.ladder
+              .where((s) => s.blocked)
+              .firstOrNull;
+          final check = blockedStep?.check ?? '';
+          if (check == 'Duplicates' &&
+              blockedStep != null &&
+              (blockedStep.detail.contains(fromIp) ||
+                  blockedStep.detail.contains(toIp))) {
+            return onPath(
+              PktAnalysisReply('Blocked: ${blockedStep.detail}'),
+              PktPingStatus.blocked,
+            );
+          }
+          if (check == 'Cables' && blockedStep != null) {
+            return onPath(
+              PktAnalysisReply('Blocked: ${blockedStep.detail}'),
+              PktPingStatus.blocked,
+            );
+          }
+          if (check == 'Gateway' && blockedStep != null) {
+            bool savedGatewayOwned(
+              Map<String, dynamic> hostRow,
+              SubnetInfo? sub,
+            ) {
+              final gw = '${hostRow['gateway'] ?? ''}'.trim();
+              if (sub == null || gw.isEmpty) return false;
+              if (!NetworkTools.contains('${sub.network}/${sub.prefix}', gw)) {
+                return false;
+              }
+              return interfaces.any((r) => '${r['ip'] ?? ''}'.trim() == gw);
+            }
+
+            final gatewayProven =
+                savedGatewayOwned(fromPrimary, fromSub) ||
+                savedGatewayOwned(toPrimary, toSub);
+            if (!gatewayProven) {
+              return onPath(
+                PktAnalysisReply('Blocked: ${blockedStep.detail}'),
+                PktPingStatus.blocked,
+              );
+            }
+          } else if (blockedStep != null) {
+            reasons.add(
+              'TopologyReasoner ladder stops at ${blockedStep.check}: '
+              '${blockedStep.detail}',
+            );
+          }
+        } else {
+          final gap = verdict.ladder.where((s) => s.cannotTell).firstOrNull;
+          reasons.add(
+            gap == null
+                ? 'TopologyReasoner cannot tell whether $from reaches $to '
+                      'from the rebuilt intent'
+                : 'TopologyReasoner cannot tell: ${gap.detail}',
+          );
+        }
+      } catch (_) {
+        reasons.add(
+          'the routing/gateway ladder could not be evaluated over the '
+          'rebuilt intent',
+        );
+      }
+    }
+
+    if (!manual) {
+      // Chat reachability answers keep their established wording: the
+      // checks that ran are summarised, with the offline limit stated.
+      return onPath(
+        PktAnalysisReply(
+          'In this file, $from ($fromIp) and $to ($toIp) each have an '
+          'address, a cable path exists (VIA ${path.join(' -> ')}), and no '
+          'interface on the path is shut down. $verifiedSummary',
+        ),
+        PktPingStatus.inconclusive,
+      );
+    }
+
+    if (reasons.isNotEmpty) {
+      return onPath(
+        PktAnalysisReply(
+          'Inconclusive: $from ($fromIp) and $to ($toIp) each have an '
+          'address and a cable path exists (VIA ${path.join(' -> ')}), no '
+          'proven blocker was found on that path, but the saved evidence '
+          'is incomplete: ${reasons.join('; ')}. An offline scan cannot '
+          'prove a live ping from incomplete evidence - re-read the scan '
+          'once the missing evidence is saved, or run `ping $toIp` on '
+          '`$from` in Packet Tracer.',
+        ),
+        PktPingStatus.inconclusive,
+      );
+    }
+
+    final proofParts = <String>[
+      'both endpoints are addressed ($from $fromIp, $to $toIp)',
+      if (l3Findings.isNotEmpty) l3Findings.join(', '),
+      'a cable path exists (VIA ${path.join(' -> ')})',
+      'no interface on the path is shut down',
+      ...segmentProof.proofs,
+      'no ACL on the path devices denies ICMP for this flow',
+      if (reasonerReachable)
+        'the gateway/routing ladder over the rebuilt intent passes',
+    ];
     return onPath(
       PktAnalysisReply(
-        'In this file, $from ($fromIp) and $to ($toIp) each have an address, '
-        'a cable path exists (VIA ${path.join(' -> ')}), and no '
-        'interface on the path is shut down. $verifiedSummary',
+        'Reachable: $from ($fromIp) can ping $to ($toIp) in this saved '
+        'file. Proof: ${proofParts.join('; ')}. An offline scan cannot '
+        'prove a live ping by itself - run `ping $toIp` on `$from` in '
+        'Packet Tracer as the final runtime ICMP confirmation.',
       ),
-      likely ? PktPingStatus.likelyReachable : PktPingStatus.inconclusive,
+      PktPingStatus.likelyReachable,
     );
   }
 
   static String _roleOf(Map<String, dynamic>? dev) =>
       '${dev?['type'] ?? ''}'.trim().toLowerCase();
 
-  static bool _explicitVlanPath(
-    List<String> path,
-    List<({String a, String aIf, String b, String bIf})> hops,
-    Map<String, Map<String, dynamic>> devices,
+  static bool _isRoutingDevice(Map<String, dynamic>? dev) {
+    final role = _roleOf(dev);
+    return role.contains('router') ||
+        role.contains('firewall') ||
+        role == 'asa';
+  }
+
+  static bool _isSwitchDevice(Map<String, dynamic>? dev) =>
+      _roleOf(dev).contains('switch');
+
+  static bool _isIosDevice(Map<String, dynamic>? dev) =>
+      _isRoutingDevice(dev) || _isSwitchDevice(dev);
+
+  /// The device's saved configuration was actually read (or its routes were
+  /// handed to us explicitly), so an absence in it is evidence, not a gap.
+  static bool _configEvidenceComplete(Map<String, dynamic>? dev) =>
+      dev != null &&
+      (dev['configObserved'] == true || dev.containsKey('routes'));
+
+  /// Shortest cable path over [links], or empty when there is none.
+  static List<String> _pathBetween(
+    String from,
+    String to,
+    List<({String a, String aIf, String b, String bIf})> links,
   ) {
-    if (path.length == 2) return true;
-    final firstSwitch = devices[path[1].toLowerCase()];
-    final access = _switchportFor(firstSwitch, hops.first.bIf);
-    final vlan = access?['accessVlan'] ?? 1;
-    if (access?['mode'] != 'access') return false;
-
-    bool carries(Map<String, dynamic>? port) =>
-        port?['mode'] == 'trunk' &&
-        (port?['trunkAll'] == true ||
-            (port?['allowedVlans'] as List?)?.contains(vlan) == true);
-
-    int? previousNativeVlan;
-    for (var index = 1; index < path.length - 1; index++) {
-      final device = devices[path[index].toLowerCase()];
-      if (_roleOf(device) != 'switch' ||
-          device?['configObserved'] != true ||
-          device?['hasTrafficPolicy'] == true ||
-          (vlan != 1 && (device?['vlans'] as List?)?.contains(vlan) != true)) {
-        return false;
-      }
-      final incoming = _switchportFor(device, hops[index - 1].bIf);
-      final outgoing = _switchportFor(device, hops[index].aIf);
-      if (index != 1 &&
-          (!carries(incoming) ||
-              (incoming?['nativeVlan'] ?? 1) != previousNativeVlan)) {
-        return false;
-      }
-      if (index == path.length - 2) {
-        return outgoing?['mode'] == 'access' &&
-            (outgoing?['accessVlan'] ?? 1) == vlan;
-      }
-      if (!carries(outgoing)) return false;
-      previousNativeVlan = (outgoing?['nativeVlan'] as num?)?.toInt() ?? 1;
+    if (from.toLowerCase() == to.toLowerCase()) return [from];
+    final adj = <String, List<String>>{};
+    void addEdge(String a, String b) {
+      if (a.isEmpty || b.isEmpty) return;
+      final list = adj.putIfAbsent(a.toLowerCase(), () => []);
+      if (!list.any((n) => n.toLowerCase() == b.toLowerCase())) list.add(b);
     }
-    return false;
+
+    for (final l in links) {
+      addEdge(l.a, l.b);
+      addEdge(l.b, l.a);
+    }
+    final visited = {from.toLowerCase()};
+    final parent = <String, String>{};
+    final queue = [from];
+    for (var i = 0; i < queue.length; i++) {
+      final current = queue[i];
+      if (current.toLowerCase() == to.toLowerCase()) break;
+      for (final next in adj[current.toLowerCase()] ?? const <String>[]) {
+        if (visited.add(next.toLowerCase())) {
+          parent[next.toLowerCase()] = current;
+          queue.add(next);
+        }
+      }
+    }
+    if (!visited.contains(to.toLowerCase())) return const [];
+    final path = [to];
+    while (path.last.toLowerCase() != from.toLowerCase()) {
+      final prev = parent[path.last.toLowerCase()];
+      if (prev == null) return const [];
+      path.add(prev);
+    }
+    return path.reversed.toList();
+  }
+
+  static String? _poolSubnetCidr(Map pool) {
+    String? fromIpMask(String ip, String mask) {
+      final prefix = NetworkMath.prefixFromMask(mask);
+      if (prefix == null || NetworkTools.ipToInt(ip) == null) return null;
+      final sub = NetworkTools.subnet('$ip/$prefix');
+      return sub == null ? null : '${sub.network}/${sub.prefix}';
+    }
+
+    final network = '${pool['network'] ?? ''}'.trim();
+    final mask = '${pool['mask'] ?? ''}'.trim();
+    if (network.isNotEmpty && mask.isNotEmpty) {
+      final cidr = fromIpMask(network, mask);
+      if (cidr != null) return cidr;
+    }
+    final startIp = '${pool['startIp'] ?? ''}'.trim();
+    if (startIp.isNotEmpty && mask.isNotEmpty) {
+      return fromIpMask(startIp, mask);
+    }
+    return null;
+  }
+
+  /// The DHCP pool (if any) saved for the subnet of [device]'s own segment:
+  /// the facing router interface's subnet, or the other endpoint's subnet
+  /// when no router sits between them on the path.
+  static ({String device, String cidr})? _dhcpServerForDevice({
+    required String device,
+    required List<String> path,
+    required List<({String a, String aIf, String b, String bIf})> links,
+    required Map<String, Map<String, dynamic>> devMap,
+    required List<Map<String, dynamic>> Function(String) rowsOf,
+    required List<Map<String, dynamic>> devices,
+  }) {
+    final candidates = <String>{};
+    SubnetInfo? subOf(Map<String, dynamic> row) {
+      final ip = '${row['ip'] ?? ''}'.trim();
+      final prefix = NetworkMath.prefixFromMask('${row['mask'] ?? ''}');
+      if (prefix == null || NetworkTools.ipToInt(ip) == null) return null;
+      return NetworkTools.subnet('$ip/$prefix');
+    }
+
+    final idx = path.indexWhere((n) => n.toLowerCase() == device.toLowerCase());
+    if (idx >= 0 && path.length >= 2) {
+      final step = idx == 0 ? 1 : -1;
+      var routingFound = false;
+      for (var j = idx + step; j >= 0 && j < path.length; j += step) {
+        final node = path[j];
+        if (!_isRoutingDevice(devMap[node.toLowerCase()])) continue;
+        routingFound = true;
+        final prev = path[j - step];
+        String? facingPort;
+        for (final l in links) {
+          final pair = {l.a.toLowerCase(), l.b.toLowerCase()};
+          if (pair.length == 2 &&
+              pair.contains(node.toLowerCase()) &&
+              pair.contains(prev.toLowerCase())) {
+            facingPort = l.a.toLowerCase() == node.toLowerCase()
+                ? l.aIf
+                : l.bIf;
+            break;
+          }
+        }
+        for (final row in rowsOf(node)) {
+          final name = canonicalInterface('${row['name'] ?? ''}');
+          final onFacing =
+              facingPort != null &&
+              facingPort.isNotEmpty &&
+              (name == canonicalInterface(facingPort) ||
+                  name.startsWith('${canonicalInterface(facingPort)}.'));
+          if (!onFacing) continue;
+          final sub = subOf(row);
+          if (sub != null) candidates.add('${sub.network}/${sub.prefix}');
+        }
+        break;
+      }
+      if (!routingFound) {
+        final other = idx == 0 ? path.last : path.first;
+        for (final row in rowsOf(other)) {
+          final sub = subOf(row);
+          if (sub != null) candidates.add('${sub.network}/${sub.prefix}');
+        }
+      }
+    }
+    for (final dev in devices) {
+      for (final rawPool in (dev['dhcpPools'] as List?) ?? const []) {
+        if (rawPool is! Map) continue;
+        final enabled = rawPool['enabled'];
+        if (enabled == false ||
+            enabled == 0 ||
+            enabled == 'false' ||
+            enabled == '0') {
+          continue;
+        }
+        final cidr = _poolSubnetCidr(rawPool);
+        if (cidr != null &&
+            candidates.any((c) => NetworkTools.sameSubnet(cidr, c))) {
+          return (device: '${dev['name'] ?? ''}', cidr: cidr);
+        }
+      }
+    }
+    return null;
+  }
+
+  static List<String> _routingProtocolsOf(String configText) {
+    final found = <String>[];
+    final pattern = RegExp(
+      r'^router\s+(ospf|eigrp|bgp|rip)\b',
+      caseSensitive: false,
+    );
+    for (final raw in configText.split('\n')) {
+      final m = pattern.firstMatch(raw.trim());
+      if (m != null) {
+        final protocol = m.group(1)!.toLowerCase();
+        if (!found.contains(protocol)) found.add(protocol);
+      }
+    }
+    return found;
+  }
+
+  /// Numbered and named ACL rules plus where they are applied, parsed from
+  /// one saved config. Rules keep config order (first match decides) and
+  /// the raw line, so a verdict can quote the exact line it matched.
+  static ({
+    List<Map<String, dynamic>> rules,
+    List<Map<String, dynamic>> applied,
+  })
+  _parseAclEvidence(String configText) {
+    final rules = <Map<String, dynamic>>[];
+    final applied = <Map<String, dynamic>>[];
+    String? namedAcl;
+    var currentIface = '';
+    final ifaceLine = RegExp(r'^interface\s+(\S+)', caseSensitive: false);
+    final namedLine = RegExp(
+      r'^ip\s+access-list\s+(?:extended|standard)\s+(\S+)',
+      caseSensitive: false,
+    );
+    final namedRule = RegExp(
+      r'^(permit|deny)\s+(\S+)\s+(.+)$',
+      caseSensitive: false,
+    );
+    final numberedRule = RegExp(
+      r'^access-list\s+(\d+)\s+(permit|deny)\s+(\S+)\s+(.+)$',
+      caseSensitive: false,
+    );
+    final appliedLine = RegExp(
+      r'^(?:ip\s+)?access-group\s+(\S+)\s+(in|out)\b',
+      caseSensitive: false,
+    );
+    for (final raw in configText.split('\n')) {
+      final line = raw.trim();
+      if (line.isEmpty) continue;
+      final lower = line.toLowerCase();
+      if (lower == '!' || lower == 'exit' || lower == 'end') {
+        namedAcl = null;
+        currentIface = '';
+        continue;
+      }
+      final iface = ifaceLine.firstMatch(line);
+      if (iface != null) {
+        currentIface = iface.group(1)!;
+        namedAcl = null;
+        continue;
+      }
+      final named = namedLine.firstMatch(line);
+      if (named != null) {
+        namedAcl = named.group(1)!;
+        continue;
+      }
+      if (namedAcl != null) {
+        final rule = namedRule.firstMatch(line);
+        if (rule != null) {
+          rules.add({
+            'acl': namedAcl,
+            'action': rule.group(1)!.toLowerCase(),
+            'protocol': rule.group(2)!.toLowerCase(),
+            'rest': rule.group(3)!,
+            'line': line,
+          });
+        }
+        continue;
+      }
+      final numbered = numberedRule.firstMatch(line);
+      if (numbered != null) {
+        rules.add({
+          'acl': numbered.group(1)!,
+          'action': numbered.group(2)!.toLowerCase(),
+          'protocol': numbered.group(3)!.toLowerCase(),
+          'rest': numbered.group(4)!,
+          'line': line,
+        });
+        continue;
+      }
+      final appliedMatch = appliedLine.firstMatch(line);
+      if (appliedMatch != null) {
+        applied.add({
+          'acl': appliedMatch.group(1)!,
+          'iface': currentIface,
+          'direction': appliedMatch.group(2)!.toLowerCase(),
+        });
+      }
+    }
+    return (rules: rules, applied: applied);
+  }
+
+  static ({bool Function(String) matches, int next})? _addressSpec(
+    List<String> tokens,
+    int start,
+  ) {
+    if (start >= tokens.length) return null;
+    final token = tokens[start];
+    if (token.toLowerCase() == 'any') {
+      return (matches: (_) => true, next: start + 1);
+    }
+    if (token.toLowerCase() == 'host') {
+      if (start + 1 >= tokens.length) return null;
+      final ip = tokens[start + 1];
+      if (NetworkTools.ipToInt(ip) == null) return null;
+      return (matches: (a) => a == ip, next: start + 2);
+    }
+    final net = NetworkTools.ipToInt(token);
+    if (net == null || start + 1 >= tokens.length) return null;
+    final wildcard = NetworkTools.ipToInt(tokens[start + 1]);
+    if (wildcard == null) return null;
+    final mask = (~wildcard) & 0xFFFFFFFF;
+    return (
+      matches: (a) {
+        final value = NetworkTools.ipToInt(a);
+        return value != null && (value & mask) == (net & mask);
+      },
+      next: start + 2,
+    );
+  }
+
+  static bool _specMatches(
+    String rest,
+    String sourceIp,
+    String destinationIp, {
+    bool isReply = false,
+  }) {
+    final tokens = rest
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .toList();
+    final src = _addressSpec(tokens, 0);
+    if (src == null) return false;
+    final dst = _addressSpec(tokens, src.next);
+    if (dst == null) return false;
+    if (!src.matches(sourceIp) || !dst.matches(destinationIp)) return false;
+    // An ICMP type after the address specs narrows the match: `permit icmp
+    // any any echo-reply` passes replies, never the echo request itself.
+    // Other trailing tokens (log, ttl, ...) do not narrow it.
+    if (dst.next < tokens.length) {
+      final type = tokens[dst.next].toLowerCase();
+      const replyTypes = {'echo-reply', 'echoreply'};
+      const requestTypes = {'echo', 'echo-request', 'echorequest', 'request'};
+      const otherTypes = {
+        'unreachable',
+        'time-exceeded',
+        'packet-too-big',
+        'timestamp',
+        'timestamp-reply',
+        'mask-request',
+        'mask-reply',
+        'parameter-problem',
+        'source-quench',
+        'redirect',
+        'router-advertisement',
+        'router-solicitation',
+      };
+      if (otherTypes.contains(type) ||
+          (replyTypes.contains(type) && !isReply) ||
+          (requestTypes.contains(type) && isReply)) {
+        return false;
+      }
+      if (int.tryParse(type) case final code?) {
+        // Numeric ICMP type: 8 is echo-request, 0 is echo-reply.
+        if (code == 8 && isReply) return false;
+        if (code == 0 && !isReply) return false;
+        if (code != 0 && code != 8) return false;
+      }
+    }
+    return true;
+  }
+
+  /// ACLs on path devices, evaluated for this ICMP flow in both directions.
+  /// An explicit matching deny blocks; so does the implicit deny at the end
+  /// of an ACL applied on a path interface that permits no ICMP for the
+  /// flow. Rules defined but nowhere applied deny nothing. Without any
+  /// application information (a hand-built snapshot), an explicit matching
+  /// deny still counts and a non-match proves nothing.
+  static ({PktAnalysisReply? blocked, List<String> unknown}) _aclIcmpVerdict({
+    required Map<String, Map<String, dynamic>> devMap,
+    required List<String> path,
+    required List<({String a, String aIf, String b, String bIf})> hops,
+    required String sourceIp,
+    required String destinationIp,
+  }) {
+    final unknown = <String>[];
+    final deviceIfaces = <String, Set<String>>{};
+    for (final hop in hops) {
+      deviceIfaces
+          .putIfAbsent(hop.a.toLowerCase(), () => {})
+          .add(canonicalInterface(hop.aIf));
+      deviceIfaces
+          .putIfAbsent(hop.b.toLowerCase(), () => {})
+          .add(canonicalInterface(hop.bIf));
+    }
+
+    for (final name in path) {
+      final dev = devMap[name.toLowerCase()];
+      if (dev == null) continue;
+      List<Map<String, dynamic>>? rules;
+      List<Map<String, dynamic>>? applied;
+      var known = false;
+      if (dev['aclRules'] is List) {
+        rules = [
+          for (final r in (dev['aclRules'] as List).whereType<Map>())
+            Map<String, dynamic>.from(r),
+        ];
+        applied = [
+          for (final a in (dev['appliedAcls'] as List?) ?? const [])
+            if (a is Map)
+              {'acl': '${a['acl'] ?? ''}', 'iface': '${a['iface'] ?? ''}'}
+            else if (a is String)
+              {'acl': a, 'iface': ''},
+        ];
+        known = true;
+      } else if ('${dev['config'] ?? ''}'.trim().isNotEmpty) {
+        final parsed = _parseAclEvidence('${dev['config']}');
+        rules = parsed.rules;
+        applied = parsed.applied;
+        known = true;
+      }
+      if (!known || rules == null) {
+        if (dev['hasTrafficPolicy'] == true) {
+          unknown.add(
+            '$name has an applied traffic policy (ip access-group or '
+            'similar) but its saved ACL rules were not parsed',
+          );
+        }
+        continue;
+      }
+      List<Map<String, dynamic>> relevant;
+      final relevantIds = <String>{};
+      if (applied == null) {
+        relevant = rules;
+      } else {
+        final onPath = applied.where((entry) {
+          final iface = '${entry['iface'] ?? ''}'.trim();
+          return iface.isEmpty ||
+              (deviceIfaces[name.toLowerCase()] ?? const {}).contains(
+                canonicalInterface(iface),
+              );
+        }).toList();
+        if (onPath.isEmpty) continue;
+        for (final entry in onPath) {
+          relevantIds.add('${entry['acl'] ?? ''}');
+        }
+        relevant = [
+          for (final rule in rules)
+            if (relevantIds.contains('${rule['acl'] ?? ''}')) rule,
+        ];
+        for (final id in relevantIds) {
+          if (!rules.any((r) => '${r['acl'] ?? ''}' == id)) {
+            unknown.add(
+              '$name ACL $id is applied on a path interface but no saved '
+              'rules for it were parsed',
+            );
+          }
+        }
+        if (relevant.isEmpty) continue;
+      }
+      for (final rule in relevant) {
+        relevantIds.add('${rule['acl'] ?? ''}');
+      }
+      for (final flow in [
+        (sourceIp, destinationIp, false),
+        (destinationIp, sourceIp, true),
+      ]) {
+        String? decision;
+        Map<String, dynamic>? decisionRule;
+        var sawIcmpOrIp = false;
+        for (final rule in relevant) {
+          final protocol = '${rule['protocol'] ?? ''}'.toLowerCase();
+          if (protocol != 'icmp' && protocol != 'ip') continue;
+          sawIcmpOrIp = true;
+          if (_specMatches(
+            '${rule['rest'] ?? ''}',
+            flow.$1,
+            flow.$2,
+            isReply: flow.$3,
+          )) {
+            decision = '${rule['action'] ?? ''}'.toLowerCase();
+            decisionRule = rule;
+            break;
+          }
+        }
+        if (decision == 'deny') {
+          return (
+            blocked: PktAnalysisReply(
+              'Blocked: ACL on **$name** denies ICMP for this ping '
+              '`${decisionRule?['line'] ?? ''}` - ${flow.$1} -> ${flow.$2} '
+              'is dropped at $name, so no echo (or no echo reply) crosses '
+              'it. Remove or re-order the deny (a matching permit icmp '
+              'before it) and read the scan again.',
+            ),
+            unknown: unknown,
+          );
+        }
+        if (decision == null && applied != null && sawIcmpOrIp) {
+          return (
+            blocked: PktAnalysisReply(
+              'Blocked: the ACL applied on $name '
+              '(${relevantIds.join(', ')}) permits no ICMP for '
+              '${flow.$1} -> ${flow.$2} - it hits the ACL implicit deny at '
+              '$name. Permit icmp for this flow before the end of the ACL '
+              'and read the scan again.',
+            ),
+            unknown: unknown,
+          );
+        }
+        if (decision == null && applied != null && !sawIcmpOrIp) {
+          unknown.add(
+            '$name has an applied ACL (${relevantIds.join(', ')}) with no '
+            'ICMP/IP rules parsed for this flow',
+          );
+        }
+      }
+    }
+    return (blocked: null, unknown: unknown);
+  }
+
+  /// Audit switchport rows, completed from the parsed config for ports the
+  /// audit pass did not cover (a config-only fixture, or a port whose only
+  /// switchport line the pass skipped). Existing rows win: they carry the
+  /// native VLAN the LabConfig parser does not read.
+  static List<Map<String, dynamic>> _mergedSwitchports(
+    Map<String, dynamic> device,
+    LabConfig parsed,
+  ) {
+    final rows = <Map<String, dynamic>>[];
+    final seen = <String>{};
+    for (final raw in (device['switchports'] as List?) ?? const []) {
+      if (raw is! Map) continue;
+      final row = Map<String, dynamic>.from(raw);
+      seen.add(canonicalInterface('${row['interface'] ?? row['name'] ?? ''}'));
+      rows.add(row);
+    }
+    for (final iface in parsed.interfaces.values) {
+      final canon = canonicalInterface(iface.name);
+      if (seen.contains(canon)) continue;
+      final mode = iface.isTrunk
+          ? 'trunk'
+          : (iface.isAccessMode || iface.accessVlan != null ? 'access' : null);
+      if (mode == null) continue;
+      final allowed = iface.trunkAllowed;
+      rows.add({
+        'interface': iface.name,
+        'mode': mode,
+        if (iface.accessVlan != null) 'accessVlan': iface.accessVlan,
+        if (mode == 'trunk' && allowed != null)
+          'allowedVlans': (allowed.toList()..sort()),
+        if (mode == 'trunk' && allowed == null) 'trunkAll': true,
+      });
+      seen.add(canon);
+    }
+    return rows;
+  }
+
+  static Set<int>? _parseVlanSpec(String spec) {
+    final out = <int>{};
+    for (final token in spec.split(RegExp(r'[\s,]+'))) {
+      final word = token.trim().toLowerCase();
+      if (word.isEmpty) continue;
+      if (word == 'all') return null;
+      if (word == 'none') return <int>{};
+      final range = RegExp(r'^(\d+)-(\d+)$').firstMatch(word);
+      if (range != null) {
+        final from = int.tryParse(range.group(1)!);
+        final to = int.tryParse(range.group(2)!);
+        if (from != null && to != null && to >= from && to - from < 4096) {
+          for (var v = from; v <= to; v++) {
+            out.add(v);
+          }
+        }
+        continue;
+      }
+      final id = int.tryParse(word);
+      if (id != null && id >= 1 && id <= 4094) out.add(id);
+    }
+    return out;
+  }
+
+  /// One switch port as the saved evidence describes it. A port with no
+  /// switchport row is Packet Tracer's default access port in VLAN 1 -
+  /// the caller decides whether that default is proven (config read) or
+  /// only assumed.
+  static ({String mode, int vlan, int native, Set<int>? allowed, bool hasRow})
+  _effSwitchport(Map<String, dynamic>? dev, String port) {
+    final row = _switchportFor(dev, port);
+    if (row == null) {
+      return (mode: 'access', vlan: 1, native: 1, allowed: null, hasRow: false);
+    }
+    var mode = '${row['mode'] ?? ''}'.trim().toLowerCase();
+    final accessVlan = (row['accessVlan'] as num?)?.toInt();
+    final native = (row['nativeVlan'] as num?)?.toInt() ?? 1;
+    Set<int>? allowed;
+    var allowedKnown = false;
+    final rawAllowed = row['allowedVlans'] ?? row['trunkAllowed'];
+    if (row['trunkAll'] == true) {
+      allowed = null;
+      allowedKnown = true;
+    } else if (rawAllowed is List) {
+      allowed = {
+        for (final v in rawAllowed)
+          ?int.tryParse(v is num ? '${v.toInt()}' : '$v'),
+      };
+      allowedKnown = true;
+    } else if (rawAllowed is String && rawAllowed.trim().isNotEmpty) {
+      allowed = _parseVlanSpec(rawAllowed);
+      allowedKnown = true;
+    }
+    if (mode.isEmpty) {
+      mode = accessVlan != null
+          ? 'access'
+          : (allowedKnown || row['nativeVlan'] != null ? 'trunk' : 'access');
+    }
+    if (mode == 'trunk' && !allowedKnown) allowed = null;
+    return (
+      mode: mode,
+      vlan: accessVlan ?? 1,
+      native: native,
+      allowed: allowed,
+      hasRow: true,
+    );
+  }
+
+  /// Segment-level L2 proof (see the call site). Segments are the maximal
+  /// sub-paths between routing devices; inside one, only layer 2 forwards.
+  static ({
+    PktAnalysisReply? blocked,
+    List<String> incomplete,
+    List<String> proofs,
+  })
+  _l2SegmentProof({
+    required List<String> path,
+    required List<({String a, String aIf, String b, String bIf})> hops,
+    required Map<String, Map<String, dynamic>> devMap,
+    required List<Map<String, dynamic>> Function(String) rowsOf,
+    required SubnetInfo? fromSub,
+    required SubnetInfo? toSub,
+    required String filePath,
+    required String fileName,
+  }) {
+    final incomplete = <String>[];
+    final proofs = <String>[];
+    if (path.length < 2 || hops.length != path.length - 1) {
+      return (
+        blocked: null,
+        incomplete: ['the saved links for the cable path are incomplete'],
+        proofs: proofs,
+      );
+    }
+    Map<String, dynamic>? devOf(String name) => devMap[name.toLowerCase()];
+    SubnetInfo? rowSubnet(Map<String, dynamic> row) {
+      final ip = '${row['ip'] ?? ''}'.trim();
+      final prefix = NetworkMath.prefixFromMask('${row['mask'] ?? ''}');
+      if (prefix == null || NetworkTools.ipToInt(ip) == null) return null;
+      return NetworkTools.subnet('$ip/$prefix');
+    }
+
+    SubnetInfo? ifaceSubnet(String device, String iface) {
+      final wanted = canonicalInterface(iface);
+      for (final row in rowsOf(device)) {
+        final name = canonicalInterface('${row['name'] ?? ''}');
+        if (name == wanted || name.startsWith('$wanted.')) {
+          final sub = rowSubnet(row);
+          if (sub != null) return sub;
+        }
+      }
+      return null;
+    }
+
+    PktAnalysisReply trunkBlocked(
+      String swName,
+      String port,
+      Set<int> allowed,
+      int vlan,
+      String segment,
+    ) {
+      final sorted = allowed.toList()..sort();
+      final canFix = filePath.isNotEmpty;
+      return PktAnalysisReply(
+        'Trunk port **$swName $port** only allows VLANs '
+        '`${sorted.join(',')}` and blocks **VLAN $vlan** used on segment '
+        '$segment.',
+        actionSummary: canFix ? 'Allow VLAN $vlan on trunk $swName $port' : '',
+        fixes: canFix
+            ? [
+                {
+                  'device': swName,
+                  'fix_cli': [
+                    'interface $port',
+                    'switchport trunk allowed vlan add $vlan',
+                  ],
+                  'text':
+                      '$swName $port: switchport trunk allowed vlan add $vlan',
+                },
+              ]
+            : const [],
+        path: canFix ? filePath : '',
+        name: canFix ? fileName : '',
+      );
+    }
+
+    final boundaries = <int>{0, path.length - 1};
+    for (var i = 1; i < path.length - 1; i++) {
+      if (_isRoutingDevice(devOf(path[i]))) boundaries.add(i);
+    }
+    final sortedBoundaries = boundaries.toList()..sort();
+
+    for (var s = 0; s + 1 < sortedBoundaries.length; s++) {
+      final segStart = sortedBoundaries[s];
+      final segEnd = sortedBoundaries[s + 1];
+      final startName = path[segStart];
+      final endName = path[segEnd];
+      final startRouting = _isRoutingDevice(devOf(startName));
+      final endRouting = _isRoutingDevice(devOf(endName));
+
+      // The segment subnet, for the router-addressing check below. A host
+      // end defines it; two routing ends define it from their facing
+      // interfaces (and must agree).
+      SubnetInfo? segSub;
+      if (!startRouting && segStart == 0) segSub = fromSub;
+      if (!endRouting && segEnd == path.length - 1) segSub = toSub;
+      if (startRouting && endRouting && segEnd > segStart) {
+        final startSub = ifaceSubnet(startName, hops[segStart].aIf);
+        final endSub = ifaceSubnet(endName, hops[segEnd - 1].bIf);
+        if (startSub != null &&
+            endSub != null &&
+            (startSub.network != endSub.network ||
+                startSub.prefix != endSub.prefix)) {
+          return (
+            blocked: PktAnalysisReply(
+              'Transit subnet mismatch between **$startName '
+              '${hops[segStart].aIf}** '
+              '(`${startSub.network}/${startSub.prefix}`) and **$endName '
+              '${hops[segEnd - 1].bIf}** '
+              '(`${endSub.network}/${endSub.prefix}`). Adjacent routing '
+              'interfaces on a segment must share the same IPv4 subnet.',
+            ),
+            incomplete: incomplete,
+            proofs: proofs,
+          );
+        }
+        segSub = startSub ?? endSub;
+      }
+
+      // A routing device ending this segment must hold an address in the
+      // segment subnet (any of its interfaces - a router-on-a-stick
+      // subinterface counts, the physical trunk port need not).
+      for (final entry in [
+        (idx: segStart, routing: startRouting),
+        (idx: segEnd, routing: endRouting),
+      ]) {
+        if (!entry.routing || segSub == null) continue;
+        final name = path[entry.idx];
+        final segSubnet = segSub;
+        final hasAddress = rowsOf(name).any((row) {
+          final sub = rowSubnet(row);
+          return sub != null &&
+              sub.network == segSubnet.network &&
+              sub.prefix == segSubnet.prefix;
+        });
+        if (hasAddress) continue;
+        final neighbor = entry.idx == segStart
+            ? path[segStart + 1]
+            : path[segEnd - 1];
+        final evidenceComplete =
+            rowsOf(name).isNotEmpty || devOf(name)?['configObserved'] == true;
+        if (evidenceComplete) {
+          return (
+            blocked: PktAnalysisReply(
+              'Blocked: router **$name** has no IPv4 address in '
+              '`${segSubnet.network}/${segSubnet.prefix}` on the path '
+              'toward $neighbor (unaddressed router hop in segment '
+              '$startName-$endName), so packets cannot enter or leave that '
+              'subnet through it. Give $name an `ip address` in that '
+              'subnet on the interface facing $neighbor.',
+            ),
+            incomplete: incomplete,
+            proofs: proofs,
+          );
+        }
+        incomplete.add(
+          '$name: no decoded interface address in '
+          '`${segSubnet.network}/${segSubnet.prefix}` for segment '
+          '$startName-$endName',
+        );
+      }
+
+      // The access VLAN at each end of the segment, where the saved
+      // switchports prove one. A trunk facing a routing device carries
+      // tagged VLANs (or the native one on a physical interface), so it
+      // proves no single VLAN here; a trunk facing a host proves the
+      // native VLAN its untagged traffic lands in.
+      int? startVlan;
+      int? endVlan;
+      String? endSwitch;
+      String? endSwitchPort;
+      var hasSwitchInterior = false;
+      if (segEnd - segStart >= 2) {
+        final firstInterior = path[segStart + 1];
+        if (_isSwitchDevice(devOf(firstInterior))) {
+          hasSwitchInterior = true;
+          final eff = _effSwitchport(devOf(firstInterior), hops[segStart].bIf);
+          if (eff.mode == 'access') {
+            startVlan = eff.vlan;
+          } else if (!startRouting) {
+            startVlan = eff.native;
+          }
+        }
+        final lastInterior = path[segEnd - 1];
+        if (_isSwitchDevice(devOf(lastInterior))) {
+          hasSwitchInterior = true;
+          final eff = _effSwitchport(devOf(lastInterior), hops[segEnd - 1].aIf);
+          if (eff.mode == 'access') {
+            endVlan = eff.vlan;
+          } else if (!endRouting) {
+            endVlan = eff.native;
+          }
+          endSwitch = lastInterior;
+          endSwitchPort = hops[segEnd - 1].aIf;
+        }
+      }
+      if (startVlan != null && endVlan != null && startVlan != endVlan) {
+        final canFix =
+            endSwitch != null && endSwitchPort != null && filePath.isNotEmpty;
+        return (
+          blocked: PktAnalysisReply(
+            'VLAN mismatch across segment $startName-$endName: the access '
+            'port toward $startName is in **VLAN $startVlan** while the '
+            'access port toward $endName is in **VLAN $endVlan**, so frames '
+            'cannot cross between the two VLANs on the way '
+            '$startName -> $endName.',
+            actionSummary: canFix
+                ? 'Move $endSwitch $endSwitchPort into VLAN $startVlan'
+                : '',
+            fixes: canFix
+                ? [
+                    {
+                      'device': endSwitch,
+                      'fix_cli': [
+                        'interface $endSwitchPort',
+                        'switchport mode access',
+                        'switchport access vlan $startVlan',
+                      ],
+                      'text':
+                          '$endSwitch $endSwitchPort: switchport access vlan $startVlan',
+                    },
+                  ]
+                : const [],
+            path: canFix ? filePath : '',
+            name: canFix ? fileName : '',
+          ),
+          incomplete: incomplete,
+          proofs: proofs,
+        );
+      }
+      final segVlan = startVlan ?? endVlan;
+      if (segVlan != null) {
+        proofs.add('segment $startName-$endName is in VLAN $segVlan');
+      } else if (hasSwitchInterior) {
+        incomplete.add(
+          'no single access VLAN is proven for segment '
+          '$startName-$endName from the saved switchports',
+        );
+      }
+
+      // Every switch inside the segment must forward segVlan, and its
+      // saved configuration must actually have been read (or both of its
+      // path ports described explicitly) for its ports to be proven.
+      for (var idx = segStart + 1; idx < segEnd; idx++) {
+        final swName = path[idx];
+        final swDev = devOf(swName);
+        if (!_isSwitchDevice(swDev)) continue;
+        final inPort = hops[idx - 1].bIf;
+        final outPort = hops[idx].aIf;
+        final effIn = _effSwitchport(swDev, inPort);
+        final effOut = _effSwitchport(swDev, outPort);
+        if (segVlan != null) {
+          for (final entry in [
+            (port: inPort, eff: effIn),
+            (port: outPort, eff: effOut),
+          ]) {
+            final eff = entry.eff;
+            if (eff.mode == 'trunk' &&
+                eff.allowed != null &&
+                !eff.allowed!.contains(segVlan)) {
+              return (
+                blocked: trunkBlocked(
+                  swName,
+                  entry.port,
+                  eff.allowed!,
+                  segVlan,
+                  '$startName-$endName',
+                ),
+                incomplete: incomplete,
+                proofs: proofs,
+              );
+            }
+            if (eff.mode == 'access' && eff.vlan != segVlan) {
+              return (
+                blocked: PktAnalysisReply(
+                  'VLAN mismatch on **$swName**: `$entry.port` is in '
+                  '**VLAN ${eff.vlan}** while segment $startName-$endName '
+                  'runs in **VLAN $segVlan**, so frames for this ping '
+                  'cannot cross $swName.',
+                ),
+                incomplete: incomplete,
+                proofs: proofs,
+              );
+            }
+          }
+        }
+        final evidenceComplete =
+            swDev?['configObserved'] == true || (effIn.hasRow && effOut.hasRow);
+        if (!evidenceComplete) {
+          incomplete.add(
+            '$swName: saved switchport configuration for $inPort/'
+            '$outPort was not decoded',
+          );
+        }
+        final vlans = swDev?['vlans'];
+        if (segVlan != null &&
+            segVlan != 1 &&
+            vlans is List &&
+            !vlans.any(
+              (v) => v is num ? v.toInt() == segVlan : '$v' == '$segVlan',
+            )) {
+          incomplete.add(
+            'VLAN $segVlan is not in the saved VLAN database of $swName',
+          );
+        }
+      }
+
+      // Native VLAN agreement on switch-to-switch trunks, for the one
+      // VLAN that travels untagged across them.
+      if (segVlan != null) {
+        for (var idx = segStart + 1; idx + 1 < segEnd; idx++) {
+          final aName = path[idx];
+          final bName = path[idx + 1];
+          if (!_isSwitchDevice(devOf(aName)) ||
+              !_isSwitchDevice(devOf(bName))) {
+            continue;
+          }
+          final effA = _effSwitchport(devOf(aName), hops[idx].aIf);
+          final effB = _effSwitchport(devOf(bName), hops[idx].bIf);
+          if (effA.mode == 'trunk' &&
+              effB.mode == 'trunk' &&
+              ((effA.native == segVlan) != (effB.native == segVlan))) {
+            return (
+              blocked: PktAnalysisReply(
+                'Native VLAN mismatch between **$aName ${hops[idx].aIf}** '
+                '(native VLAN ${effA.native}) and **$bName '
+                '${hops[idx].bIf}** (native VLAN ${effB.native}): VLAN '
+                '$segVlan would travel untagged on one side of the trunk '
+                'only, so it lands in the wrong VLAN on the other side.',
+              ),
+              incomplete: incomplete,
+              proofs: proofs,
+            );
+          }
+        }
+      }
+    }
+    return (blocked: null, incomplete: incomplete, proofs: proofs);
+  }
+
+  static String _intentType(String rawType) {
+    final t = rawType.trim().toLowerCase();
+    if (t.contains('wireless') && t.contains('router')) {
+      return 'wireless-router';
+    }
+    if (t.contains('router')) return 'router';
+    if (t.contains('firewall') || t == 'asa') return 'firewall';
+    if (t.contains('switch')) return 'switch';
+    if (t == 'pc' || t.contains('desktop')) return 'pc';
+    if (t.contains('laptop')) return 'laptop';
+    if (t.contains('server')) return 'server';
+    if (t.contains('printer')) return 'printer';
+    if (t.contains('wireless') || t.contains('accesspoint') || t == 'ap') {
+      return 'wireless';
+    }
+    return t.isEmpty ? 'unknown' : t;
+  }
+
+  /// The saved snapshot rebuilt in the importer's intent shape, for
+  /// TopologyReasoner.explain. Addressing rows keep their saved interface
+  /// names; the routing declaration follows the saved evidence (a dynamic
+  /// protocol when one is saved, otherwise static - the importer's own
+  /// default, and the declaration the caller has already backed with the
+  /// saved connected/static routes before this ladder runs).
+  static NetworkIntent _reasonerIntent({
+    required List<Map<String, dynamic>> devices,
+    required List<({String a, String aIf, String b, String bIf})> links,
+    required List<Map<String, dynamic>> interfaces,
+    required String fromIp,
+    required String toIp,
+  }) {
+    final nodes = [
+      for (final d in devices)
+        NetNode(
+          name: '${d['name'] ?? ''}'.trim(),
+          type: _intentType('${d['type'] ?? ''}'),
+          model: '${d['model'] ?? ''}'.trim().isEmpty
+              ? null
+              : '${d['model']}'.trim(),
+        ),
+    ];
+    final addressing = <InterfaceAddr>[];
+    final seen = <String>{};
+    for (final row in interfaces) {
+      final ip = '${row['ip'] ?? ''}'.trim();
+      final prefix = NetworkMath.prefixFromMask('${row['mask'] ?? ''}');
+      final ipInt = NetworkTools.ipToInt(ip);
+      if (prefix == null || ipInt == null || ipInt == 0) continue;
+      final node = '${row['device'] ?? ''}'.trim();
+      var iface = '${row['name'] ?? ''}'.trim();
+      if (iface.isEmpty) iface = 'FastEthernet0';
+      if (!seen.add('$node|$iface|$ip')) continue;
+      addressing.add(
+        InterfaceAddr(node: node, iface: iface, ipCidr: '$ip/$prefix'),
+      );
+    }
+    final protocols = <String>{};
+    for (final d in devices) {
+      for (final p in (d['routingProtocols'] as List?) ?? const []) {
+        protocols.add('$p'.toLowerCase());
+      }
+      for (final r in (d['routes'] as List?) ?? const []) {
+        if (r is Map && '${r['kind'] ?? ''}'.toLowerCase() == 'ospf') {
+          protocols.add('ospf');
+        }
+      }
+    }
+    final routing = protocols.contains('ospf')
+        ? 'ospf'
+        : protocols.contains('eigrp')
+        ? 'eigrp'
+        : protocols.contains('bgp')
+        ? 'bgp'
+        : protocols.contains('rip')
+        ? 'rip'
+        : 'static';
+    // The reasoner reads an endpoint's first addressing row, so the rows
+    // the user actually selected (a multi-homed router endpoint may hold
+    // several addresses) must lead their device's rows.
+    final orderedAddressing = [
+      for (final row in addressing)
+        if (row.ipCidr.split('/').first == fromIp ||
+            row.ipCidr.split('/').first == toIp)
+          row,
+      for (final row in addressing)
+        if (row.ipCidr.split('/').first != fromIp &&
+            row.ipCidr.split('/').first != toIp)
+          row,
+    ];
+    return NetworkIntent(
+      projectName: 'imported-ping-check',
+      nodes: nodes,
+      links: [
+        for (final l in links) NetLink(a: l.a, aIf: l.aIf, b: l.b, bIf: l.bIf),
+      ],
+      addressing: orderedAddressing,
+      routing: routing,
+      security: SecurityIntent(
+        interVlanRouting: interfaces.any(
+          (r) => '${r['name'] ?? ''}'.contains('.'),
+        ),
+      ),
+    );
   }
 
   static int? _canonicalPortEquals(String a, String b) =>
@@ -1668,6 +3056,21 @@ class PktAnalysisChat {
       if (peerRoutes.any((r) => r is Map && '${r['kind'] ?? ''}' == 'ospf')) {
         return true;
       }
+    }
+    // Dynamic protocols the audit's route pass does not expand (EIGRP,
+    // BGP, RIP `router` blocks): a shared protocol with the next routing
+    // hop is the saved evidence that a route can be learned there.
+    final protocolsHere = {
+      for (final p in (dev['routingProtocols'] as List?) ?? const [])
+        '$p'.toLowerCase(),
+    };
+    if (protocolsHere.isNotEmpty) {
+      if (peerDev == null) return true;
+      final peerProtocols = {
+        for (final p in (peerDev['routingProtocols'] as List?) ?? const [])
+          '$p'.toLowerCase(),
+      };
+      if (protocolsHere.intersection(peerProtocols).isNotEmpty) return true;
     }
     return false;
   }

@@ -55,6 +55,84 @@ DeviceCliSession sessionOn(
   deviceName: device,
 );
 
+/// Two switches in a line: SW1 is the STP root (lowest name, per
+/// protocol_state's election), SW2's port facing it is a Root port.
+NetworkIntent buildTwoSwitchIntent() => NetworkIntent(
+  projectName: 'cli-stp',
+  nodes: const [
+    NetNode(name: 'SW1', type: 'switch', model: '2960'),
+    NetNode(name: 'SW2', type: 'switch', model: '2960'),
+    NetNode(name: 'PC1', type: 'pc', model: 'PC-PT'),
+  ],
+  links: const [
+    NetLink(a: 'SW1', aIf: 'Fa0/1', b: 'SW2', bIf: 'Fa0/1'),
+    NetLink(a: 'SW2', aIf: 'Fa0/2', b: 'PC1', bIf: 'f0'),
+  ],
+  addressing: const [
+    InterfaceAddr(node: 'PC1', iface: 'f0', ipCidr: '192.168.1.10/24'),
+  ],
+  routing: 'none',
+);
+
+/// A DHCP host (no addressing row, addressing mode dhcp) on a LAN served
+/// by a real DHCP server node.
+NetworkIntent buildDhcpIntent() => NetworkIntent(
+  projectName: 'cli-dhcp',
+  nodes: const [
+    NetNode(name: 'R1', type: 'router', model: '2911'),
+    NetNode(name: 'SW1', type: 'switch', model: '2960'),
+    NetNode(
+      name: 'DHCP1',
+      type: 'server',
+      model: 'Server-PT',
+      services: ['dhcp'],
+    ),
+    NetNode(
+      name: 'PC9',
+      type: 'pc',
+      model: 'PC-PT',
+      serviceRules: {
+        'addressing': {'mode': 'dhcp'},
+      },
+    ),
+  ],
+  links: const [
+    NetLink(a: 'R1', aIf: 'Gi0/0', b: 'SW1', bIf: 'Fa0/1'),
+    NetLink(a: 'SW1', aIf: 'Fa0/2', b: 'PC9', bIf: 'f0'),
+    NetLink(a: 'SW1', aIf: 'Fa0/3', b: 'DHCP1', bIf: 'f0'),
+  ],
+  addressing: const [
+    InterfaceAddr(node: 'R1', iface: 'Gi0/0', ipCidr: '192.168.1.1/24'),
+    InterfaceAddr(node: 'DHCP1', iface: 'f0', ipCidr: '192.168.1.101/24'),
+  ],
+  routing: 'none',
+);
+
+NetworkIntent buildAsaIntent() => NetworkIntent(
+  projectName: 'cli-asa',
+  nodes: const [
+    NetNode(name: 'FW1', type: 'firewall', model: '5506'),
+    NetNode(name: 'PC1', type: 'pc', model: 'PC-PT'),
+  ],
+  links: const [NetLink(a: 'FW1', aIf: 'g1/2', b: 'PC1', bIf: 'f0')],
+  addressing: const [
+    InterfaceAddr(node: 'FW1', iface: 'g1/1', ipCidr: '10.0.0.1/30'),
+    InterfaceAddr(node: 'FW1', iface: 'g1/2', ipCidr: '192.168.1.1/24'),
+    InterfaceAddr(node: 'PC1', iface: 'f0', ipCidr: '192.168.1.10/24'),
+  ],
+  routing: 'none',
+);
+
+NetworkIntent buildApIntent() => NetworkIntent(
+  projectName: 'cli-ap',
+  nodes: const [
+    NetNode(name: 'AP1', type: 'wireless', model: 'AccessPoint-PT'),
+    NetNode(name: 'SW1', type: 'switch', model: '2960'),
+  ],
+  links: const [NetLink(a: 'SW1', aIf: 'Fa0/3', b: 'AP1', bIf: 'Port 0')],
+  routing: 'none',
+);
+
 String joined(CliReply reply) => reply.lines.join('\n');
 
 String lineContaining(List<String> lines, String needle) =>
@@ -367,6 +445,367 @@ void main() {
 
       final hostText = joined(sessionOn('PC1').handle('?'));
       expect(hostText, contains('ipconfig'));
+    });
+  });
+
+  group('IOS abbreviations', () {
+    test('en / sh ip int br / show ip int brief / show run all resolve', () {
+      final s = sessionOn('R1');
+      expect(s.handle('en').lines, isEmpty);
+      expect(s.prompt, 'R1#');
+
+      final brief = joined(s.handle('sh ip int br'));
+      expect(brief, contains('Gi0/0'));
+      expect(brief, contains('192.168.1.1'));
+      expect(joined(s.handle('show ip int brief')), contains('Gi0/2'));
+      expect(joined(s.handle('show run')), contains('hostname R1'));
+    });
+
+    test('show int status on a switch and show cdp neigh resolve', () {
+      final sw = sessionOn('SW1');
+      final text = joined(sw.handle('show int status'));
+      expect(text, contains('Fa0/2'));
+      expect(text, contains('connected'));
+
+      final cdp = joined(sessionOn('R1').handle('show cdp neigh'));
+      expect(cdp, contains('SW1'));
+    });
+
+    test('ambiguous prefixes say so instead of guessing', () {
+      final s = sessionOn('R1');
+      expect(s.handle('e').lines, ['% Ambiguous command']);
+      expect(s.handle('show').lines, ['% Ambiguous command']);
+    });
+
+    test('hostname works in config mode, refused elsewhere', () {
+      final s = sessionOn('R1');
+      expect(joined(s.handle('hostname R5')), contains('Invalid input'));
+      expect(s.prompt, 'R1>');
+    });
+  });
+
+  group('hostname rename', () {
+    test('renames node, links and addressing, and the prompt follows', () {
+      final s = sessionOn('R1');
+      s.handle('enable');
+      s.handle('configure terminal');
+      final reply = s.handle('hostname R5');
+      expect(reply.lines, isEmpty);
+      expect(reply.updatedIntent, isNotNull);
+      final next = reply.updatedIntent!;
+      expect(next.nodes.map((n) => n.name), contains('R5'));
+      expect(next.nodes.map((n) => n.name), isNot(contains('R1')));
+      expect(next.links.any((l) => l.a == 'R5' || l.b == 'R5'), isTrue);
+      expect(next.links.any((l) => l.a == 'R1' || l.b == 'R1'), isFalse);
+      expect(next.addressing.any((a) => a.node == 'R5'), isTrue);
+      expect(next.addressing.any((a) => a.node == 'R1'), isFalse);
+
+      expect(s.prompt, 'R5(config)#');
+      expect(
+        joined(s.handle('show ip interface brief')),
+        contains('192.168.1.1'),
+      );
+    });
+
+    test('a name another device owns is refused without changes', () {
+      final s = sessionOn('R1');
+      s.handle('enable');
+      s.handle('conf t');
+      final reply = s.handle('hostname SW1');
+      expect(joined(reply), contains('already used'));
+      expect(reply.updatedIntent, isNull);
+      expect(s.intent.nodes.map((n) => n.name), contains('R1'));
+      expect(s.prompt, 'R1(config)#');
+    });
+  });
+
+  group('expanded shows', () {
+    test('show version names the host, model and IOS line', () {
+      final text = joined(sessionOn('R1').handle('show version'));
+      expect(text, contains('Cisco IOS Software'));
+      expect(text, contains('Version 15.1'));
+      expect(text, contains('R1'));
+      expect(text, contains('2911'));
+    });
+
+    test('show interfaces detailed has blocks with simulated MACs', () {
+      final lines = sessionOn('R1').handle('show interfaces').lines;
+      final text = lines.join('\n');
+      expect(text, contains('Gi0/0 is up, line protocol is up'));
+      expect(text, contains('Internet address is 192.168.1.1/24'));
+      expect(
+        RegExp(r'MAC address is [0-9a-f]{2}(:[0-9a-f]{2}){5}').hasMatch(text),
+        isTrue,
+      );
+    });
+
+    test('show ip route filters by suffix', () {
+      final s = sessionOn('R1', routing: 'static');
+      final ospfOnly = joined(s.handle('show ip route ospf'));
+      expect(ospfOnly, contains('Codes:'));
+      expect(ospfOnly, isNot(contains('192.168.2.0/24')));
+      expect(ospfOnly, isNot(contains('is directly connected')));
+
+      final connected = joined(s.handle('show ip route connected'));
+      expect(connected, contains('192.168.1.0/24 is directly connected'));
+      expect(connected, isNot(contains('via')));
+    });
+
+    test('show startup-config matches running-config content', () {
+      final s = sessionOn('R1');
+      expect(joined(s.handle('show startup-config')), contains('hostname R1'));
+    });
+
+    test('show users and show access-lists on a plain plan', () {
+      final s = sessionOn('R1');
+      expect(s.handle('show users').lines, ['User Mode.']);
+      expect(
+        joined(s.handle('show access-lists')),
+        contains('(no access-lists)'),
+      );
+    });
+
+    test('copy run start, reload and erase are simulated safely', () {
+      final s = sessionOn('R1');
+      expect(joined(s.handle('copy run start')), contains('Invalid input'));
+      s.handle('enable');
+      expect(joined(s.handle('copy run start')), contains('[OK]'));
+      expect(
+        joined(s.handle('erase startup-config')),
+        contains('Erase simulated startup-config is disabled'),
+      );
+      expect(
+        joined(s.handle('reload')),
+        contains('session reset to user mode'),
+      );
+      expect(s.prompt, 'R1>');
+    });
+
+    test('cls answers nothing at the service layer', () {
+      expect(sessionOn('R1').handle('cls').lines, isEmpty);
+      expect(sessionOn('PC1').handle('clr').lines, isEmpty);
+    });
+  });
+
+  group('switch shows', () {
+    test('show interfaces trunk exposes the router uplink', () {
+      final text = joined(sessionOn('SW1').handle('show interfaces trunk'));
+      expect(text, contains('Fa0/1'));
+      expect(text, contains('trunking'));
+      expect(text, contains('Vlans allowed on trunk'));
+    });
+
+    test('show interfaces switchport marks trunk and access ports', () {
+      final text = joined(
+        sessionOn('SW1').handle('show interfaces switchport'),
+      );
+      expect(text, contains('Name: Fa0/1'));
+      expect(text, contains('Administrative Mode: trunk'));
+      expect(text, contains('Name: Fa0/2'));
+      expect(text, contains('Administrative Mode: access'));
+    });
+
+    test('show mac address-table learns the connected PC port', () {
+      final text = joined(sessionOn('SW1').handle('show mac address-table'));
+      expect(text, contains('Mac Address Table'));
+      expect(text, contains('DYNAMIC'));
+      expect(text, contains('Fa0/2'));
+      expect(RegExp(r'[0-9a-f]{2}(:[0-9a-f]{2}){5}').hasMatch(text), isTrue);
+    });
+
+    test('show spanning-tree reports protocol_state roles and root', () {
+      final sw2 = DeviceCliSession(
+        intent: buildTwoSwitchIntent(),
+        deviceName: 'SW2',
+      );
+      final text = joined(sw2.handle('show spanning-tree'));
+      expect(text, contains('Bridge: SW1'));
+      expect(text, contains('Fa0/1'));
+      expect(text, contains('Root'));
+
+      final sw1 = DeviceCliSession(
+        intent: buildTwoSwitchIntent(),
+        deviceName: 'SW1',
+      );
+      final rootText = joined(sw1.handle('show spanning-tree'));
+      expect(rootText, contains('root bridge'));
+      expect(rootText, contains('Desg'));
+    });
+  });
+
+  group('cdp neighbors', () {
+    test('lists direct peers with platform and holdtime', () {
+      final lines = sessionOn('R1').handle('show cdp neighbors').lines;
+      final text = lines.join('\n');
+      expect(text, contains('SW1'));
+      expect(text, contains('Gi0/0'));
+      expect(text, contains('2960'));
+      expect(text, contains('140'));
+      expect(text, contains('Fa0/1'));
+    });
+
+    test('detail adds entry addresses', () {
+      final text = joined(sessionOn('R1').handle('show cdp neighbors detail'));
+      expect(text, contains('Device ID: SW1'));
+      expect(text, contains('Entry address(es):'));
+    });
+  });
+
+  group('ping self and unowned addresses', () {
+    test('ping to self by name and by own IP is loopback TTL=255', () {
+      final s = sessionOn('R1');
+      final byName = joined(s.handle('ping R1'));
+      expect(byName, contains('TTL=255'));
+      expect(byName, contains('Received = 4'));
+      expect(joined(s.handle('ping 192.168.1.1')), contains('TTL=255'));
+    });
+
+    test('unowned IP in a known subnet times out naming the gap', () {
+      final text = joined(sessionOn('PC1').handle('ping 192.168.1.99'));
+      expect(text, contains('Request timed out.'));
+      expect(text, contains('Lost = 4 (100% loss)'));
+      expect(text, contains('no device owns 192.168.1.99'));
+    });
+
+    test('unowned IP in an unknown subnet unreachable via the gateway', () {
+      final text = joined(sessionOn('PC1').handle('ping 203.0.113.5'));
+      expect(text, contains('Reply from 192.168.1.1:'));
+      expect(text, contains('Destination host unreachable'));
+      expect(text, contains('no device owns 203.0.113.5'));
+    });
+  });
+
+  group('traceroute', () {
+    test('reachable trace prints hop IPs and completes', () {
+      final s = sessionOn('R1', routing: 'static');
+      final text = joined(s.handle('traceroute PC2'));
+      expect(text, contains('Tracing route to 192.168.2.10'));
+      expect(text, contains('192.168.2.10'));
+      expect(text, contains('Trace complete.'));
+    });
+
+    test('blocked trace stops with timeouts and the ping Failure line', () {
+      final s = sessionOn('PC1');
+      final text = joined(s.handle('tracert PC2'));
+      expect(text, contains('Tracing route to 192.168.2.10'));
+      expect(text, contains('192.168.1.1'));
+      expect(text, contains('* * * Request timed out.'));
+      expect(text, contains('Failure: Routing:'));
+    });
+
+    test('reachable host tracert completes', () {
+      final s = sessionOn('PC1', routing: 'static');
+      final text = joined(s.handle('tracert PC2'));
+      expect(text, contains('192.168.2.10'));
+      expect(text, contains('Trace complete.'));
+    });
+  });
+
+  group('hosts expanded', () {
+    test('ipconfig /all extends the plain output', () {
+      final text = joined(sessionOn('PC1').handle('ipconfig /all'));
+      expect(text, contains('Host Name'));
+      expect(text, contains('Physical Address'));
+      expect(text, contains('192.168.1.10'));
+      expect(text, contains('DHCP Enabled'));
+    });
+
+    test('arp -a lists same-subnet neighbours, not self', () {
+      final lines = sessionOn('PC1').handle('arp -a').lines;
+      expect(
+        lines.where((l) => l.trim().startsWith('192.168.1.1 ')),
+        isNotEmpty,
+      );
+      expect(lines.where((l) => l.trim().startsWith('192.168.1.10')), isEmpty);
+    });
+
+    test('DHCP host release zeroes and renew leases from the pool', () {
+      final s = DeviceCliSession(intent: buildDhcpIntent(), deviceName: 'PC9');
+      expect(s.isHost, isTrue);
+
+      final all = joined(s.handle('ipconfig /all'));
+      expect(all, contains('DHCP Server'));
+      expect(all, contains('192.168.1.101'));
+
+      expect(s.handle('ipconfig /release').lines, isEmpty);
+      final released = lineContaining(s.handle('ipconfig').lines, 'IP Address');
+      expect(released, contains('0.0.0.0'));
+      expect(joined(s.handle('ipconfig')), contains('DHCP Enabled'));
+
+      expect(s.handle('ipconfig /renew').lines, isEmpty);
+      final renewed = lineContaining(s.handle('ipconfig').lines, 'IP Address');
+      expect(renewed, isNot(contains('0.0.0.0')));
+      expect(renewed, contains('192.168.1.'));
+    });
+  });
+
+  group('firewall (ASA)', () {
+    test('show version is ASA-flavoured', () {
+      final s = DeviceCliSession(intent: buildAsaIntent(), deviceName: 'FW1');
+      final text = joined(s.handle('show version'));
+      expect(text, contains('Cisco Adaptive Security Appliance Software'));
+      expect(text, contains('9.12'));
+      expect(text, contains('FW1'));
+    });
+
+    test('show interface ip brief and show route aliases work', () {
+      final s = DeviceCliSession(intent: buildAsaIntent(), deviceName: 'FW1');
+      expect(
+        joined(s.handle('show interface ip brief')),
+        contains('192.168.1.1'),
+      );
+      expect(joined(s.handle('show route')), contains('192.168.1.0/24'));
+    });
+
+    test('nameif accepts silently in config mode', () {
+      final s = DeviceCliSession(intent: buildAsaIntent(), deviceName: 'FW1');
+      s.handle('enable');
+      s.handle('conf t');
+      expect(s.handle('nameif inside security-level 100').lines, isEmpty);
+      expect(s.prompt, 'FW1(config)#');
+    });
+  });
+
+  group('GUI-only devices', () {
+    test('AP show version works and carries the GUI note', () {
+      final s = DeviceCliSession(intent: buildApIntent(), deviceName: 'AP1');
+      expect(s.isHost, isFalse);
+      final text = joined(s.handle('show version'));
+      expect(text, contains('AccessPoint-PT'));
+      expect(text, contains('GUI'));
+    });
+
+    test('AP does not fall into the router shows', () {
+      final s = DeviceCliSession(intent: buildApIntent(), deviceName: 'AP1');
+      final brief = joined(s.handle('show ip interface brief'));
+      expect(brief, contains('GUI'));
+      expect(brief, isNot(contains('IP-Address')));
+      expect(joined(s.handle('help')), contains('show version'));
+    });
+  });
+
+  group('help reflects the kind tables', () {
+    test('router help has hostname/traceroute but no switch shows', () {
+      final text = joined(sessionOn('R1').handle('help'));
+      expect(text, contains('hostname <name>'));
+      expect(text, contains('show version'));
+      expect(text, contains('traceroute <ip-or-hostname>'));
+      expect(text, contains('show cdp neighbors'));
+      expect(text, isNot(contains('show mac address-table')));
+    });
+
+    test('switch help has the switch shows', () {
+      final text = joined(sessionOn('SW1').handle('help'));
+      expect(text, contains('show mac address-table'));
+      expect(text, contains('show spanning-tree'));
+      expect(text, contains('show interfaces trunk'));
+    });
+
+    test('host help lists the Windows commands', () {
+      final text = joined(sessionOn('PC1').handle('help'));
+      expect(text, contains('ipconfig /all'));
+      expect(text, contains('tracert <ip-or-hostname>'));
+      expect(text, contains('arp -a'));
     });
   });
 }

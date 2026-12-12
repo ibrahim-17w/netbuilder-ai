@@ -44,39 +44,166 @@ class PktWorkspaceEditor {
       };
       names.addAll(observed);
       if (observed.length == rows.length || model == null) continue;
-      // Some switch saves omit PORT names. Use a catalog layout only when a
-      // single fixed hardware layout accounts for every recorded slot.
+      // Packet Tracer saves omit the port name from `<PORT>` elements (0 of
+      // them carry one, and injecting a `<NAME>` makes PT reject the file),
+      // so an uncabled device - exactly what placeDevice creates - has a
+      // recorded Ethernet row with no name at all. A cabled sibling gets its
+      // name backfilled from its link; an uncabled one must be named from
+      // its hardware layout. Use a catalog layout only when every variant
+      // that accounts for every recorded slot agrees on the same names.
+      // Installed modules do not disqualify a variant: PC-PT's only Ethernet
+      // port arrives on the PT-HOST-NM-1CFE module, and many routers and
+      // switches differ only in serial/power modules while keeping one
+      // Ethernet layout. Uniqueness is therefore required of the name set,
+      // not of the variant.
       final matching = model.variants.where((variant) {
         final modeled = variant.ports
             .where((port) => port.family == family)
             .toList();
-        return variant.modules.isEmpty &&
-            modeled.length == rows.length &&
+        return modeled.length == rows.length &&
             modeled.every((port) => !port.inferred) &&
             observed.keys.every(
               (name) =>
                   modeled.any((port) => canonicalInterface(port.name) == name),
             );
       }).toList();
-      if (matching.length == 1) {
-        for (final port in matching.single.ports.where(
-          (port) => port.family == family,
-        )) {
-          names.putIfAbsent(canonicalInterface(port.name), () => port.name);
-        }
+      if (matching.isEmpty) continue;
+      final firstModeled = matching.first.ports
+          .where((port) => port.family == family)
+          .toList();
+      final firstNames = {
+        for (final port in firstModeled) canonicalInterface(port.name),
+      };
+      final unanimous = matching.every((variant) {
+        final modeled = variant.ports
+            .where((port) => port.family == family)
+            .toList();
+        final variantNames = {
+          for (final port in modeled) canonicalInterface(port.name),
+        };
+        return variantNames.length == firstNames.length &&
+            variantNames.every(firstNames.contains);
+      });
+      if (!unanimous) continue;
+      for (final port in firstModeled) {
+        names.putIfAbsent(canonicalInterface(port.name), () => port.name);
       }
     }
-    if (device.isSwitch) {
-      // The file can explicitly identify an Ethernet interface in IOS even
-      // where multiple unnamed hardware slots make their XML map ambiguous.
-      for (final iface in device.parsed.interfaces.values) {
-        final name = iface.name.toLowerCase();
-        if (!name.contains('.') && _ethernetFamilies.any(name.startsWith)) {
-          names.putIfAbsent(canonicalInterface(iface.name), () => iface.name);
-        }
+    // The file can explicitly identify an Ethernet interface in IOS even
+    // where multiple unnamed hardware slots make their XML map ambiguous.
+    // That evidence belongs to switches and routers alike, so name a port
+    // from the device's own saved config provided its family has a saved
+    // hardware row. (Devices with no saved rows at all keep the previous
+    // switch behaviour.)
+    final familiesWithRows = {
+      for (final row in device.ports)
+        if (_ethernetFamilies.contains(row['family'])) '${row['family']}',
+    };
+    for (final iface in device.parsed.interfaces.values) {
+      final name = iface.name.trim();
+      final family = _ethernetFamilyOf(name);
+      if (family == null || name.contains('.')) continue;
+      if (device.ports.isNotEmpty && !familiesWithRows.contains(family)) {
+        continue;
+      }
+      names.putIfAbsent(canonicalInterface(name), () => name);
+    }
+    // Last resort for a host: Packet Tracer's copper host module is the one
+    // Ethernet port these end devices ever expose, and the link writer
+    // already falls back to FastEthernet0 for a PC/laptop/server with no
+    // discovered port. Offer that name only when the device has exactly one
+    // Ethernet row and no name could be proved for it any other way.
+    if (names.isEmpty && device.isHost) {
+      final ethernetRows = [
+        for (final row in device.ports)
+          if (_ethernetFamilies.contains(row['family'])) row,
+      ];
+      if (ethernetRows.length == 1) {
+        final fallback = switch ('${ethernetRows.single['family']}') {
+          'gigabitethernet' => 'GigabitEthernet0',
+          'ethernet' => 'Ethernet0',
+          _ => 'FastEthernet0',
+        };
+        names[canonicalInterface(fallback)] = fallback;
       }
     }
     return names;
+  }
+
+  static Map<String, dynamic>? _onlyEthernetRow(LabDevice? device) {
+    if (device == null) return null;
+    final rows = [
+      for (final row in device.ports)
+        if (_ethernetFamilies.contains(row['family'])) row,
+    ];
+    return rows.length == 1 ? rows.single : null;
+  }
+
+  static String? _ethernetFamilyOf(String name) {
+    final normalized = ptPortName(name.trim());
+    for (final family in _ethernetFamilies) {
+      if (normalized.startsWith(family)) return family;
+    }
+    return null;
+  }
+
+  /// Names a wholly unnamed Ethernet family of [record] from devices in the
+  /// same evidence that share its model.
+  ///
+  /// placeDevice clones an existing device block verbatim, so a donor that
+  /// is cabled (and so backfilled with its real port names) proves the
+  /// clone's layout too, even for a model the catalog does not know.
+  /// Adoption is per family, requires the sibling's proved name count to
+  /// account for every recorded row, and only happens when no name is known
+  /// yet for that family and every matching sibling agrees on the set.
+  static void _adoptSiblingPorts(
+    LabEvidence evidence,
+    LabDevice record,
+    Map<String, String> ports,
+  ) {
+    if (ptIdentity(record.model).isEmpty) return;
+    for (final family in _ethernetFamilies) {
+      final rowCount = record.ports
+          .where((row) => row['family'] == family)
+          .length;
+      if (rowCount == 0) continue;
+      if (ports.values.any((name) => _ethernetFamilyOf(name) == family)) {
+        continue;
+      }
+      Map<String, String>? agreed;
+      var ambiguous = false;
+      for (final sibling in evidence.devices) {
+        if (sibling.name == record.name || sibling.kind != record.kind) {
+          continue;
+        }
+        if (ptIdentity(sibling.model) != ptIdentity(record.model)) continue;
+        final siblingPorts = {
+          for (final entry in ethernetPorts(sibling).entries)
+            if (_ethernetFamilyOf(entry.value) == family)
+              entry.key: entry.value,
+        };
+        if (siblingPorts.length != rowCount) continue;
+        if (agreed == null) {
+          agreed = siblingPorts;
+        } else if (agreed.length != siblingPorts.length ||
+            !siblingPorts.keys.every(agreed.containsKey)) {
+          ambiguous = true;
+          break;
+        }
+      }
+      if (!ambiguous && agreed != null) ports.addAll(agreed);
+    }
+  }
+
+  /// Every Ethernet port name known for [record], including names adopted
+  /// from a same-model sibling in this evidence.
+  static Map<String, String> _knownEthernetPorts(
+    LabEvidence evidence,
+    LabDevice record,
+  ) {
+    final ports = ethernetPorts(record);
+    _adoptSiblingPorts(evidence, record, ports);
+    return ports;
   }
 
   static List<String> freePorts(
@@ -86,7 +213,7 @@ class PktWorkspaceEditor {
   }) {
     final record = evidence.device(device);
     if (record == null) return const [];
-    final ports = ethernetPorts(record);
+    final ports = _knownEthernetPorts(evidence, record);
     for (final link in evidence.links) {
       if (identical(link, replacing)) continue;
       if (link.a == device) ports.remove(canonicalInterface(link.aIf));
@@ -189,9 +316,14 @@ class PktWorkspaceEditor {
         },
       },
     ]);
-    final after = edited.evidence
-        .device(device)
-        ?.savedPort(ethernetPorts(host).values.single);
+    final editedHost = edited.evidence.device(device);
+    // An uncabled host's row is still unnamed after the edit (nothing
+    // backfills it), so savedPort by name misses even though the single
+    // Ethernet row carries the new settings. Fall back to that row when
+    // the device has exactly one Ethernet row.
+    final after =
+        editedHost?.savedPort(ethernetPorts(host).values.single) ??
+        _onlyEthernetRow(editedHost);
     if (after == null ||
         after['dhcp'] != dhcp ||
         (!dhcp &&
@@ -310,7 +442,29 @@ class PktWorkspaceEditor {
     final bytes = await PktLayoutEditor.moveDevices(edited.bytes, {
       name: position,
     });
-    return LabSubmissionService.inspectBytes(bytes, source.name);
+    final placed = await LabSubmissionService.inspectBytes(bytes, source.name);
+    final placedDevice = placed.evidence.device(name);
+    if (placedDevice == null) {
+      throw const LabSubmitError(
+        'The newly placed device could not be confirmed.',
+      );
+    }
+    // A clone carries the donor's unnamed `<PORT>` rows, so placement is
+    // only useful if those rows can be named for the cable tool. Refuse a
+    // placement whose Ethernet hardware is present but unnameable instead
+    // of leaving a device in the lab that can never be connected. (A clone
+    // with no Ethernet rows at all, such as a wireless host module, keeps
+    // the previous behaviour.)
+    final hasEthernetRows = placedDevice.ports.any(
+      (row) => _ethernetFamilies.contains(row['family']),
+    );
+    if (hasEthernetRows && freePorts(placed.evidence, name).isEmpty) {
+      throw const LabSubmitError(
+        'The newly placed device has Ethernet hardware but no recognizable '
+        'port to connect a cable to, so it was not placed.',
+      );
+    }
+    return placed;
   }
 
   static Future<LabFileInspection> _apply(
@@ -351,7 +505,10 @@ class PktWorkspaceEditor {
   static bool _isEthernetEnd(LabEvidence evidence, PktCableEnd end) {
     final device = evidence.device(end.device);
     return device != null &&
-        ethernetPorts(device).containsKey(canonicalInterface(end.port));
+        _knownEthernetPorts(
+          evidence,
+          device,
+        ).containsKey(canonicalInterface(end.port));
   }
 
   static Map<String, dynamic> _cableOp(

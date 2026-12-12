@@ -12,6 +12,16 @@ Future<String?> showPktPortPicker(
   String device,
   List<String> ports,
 ) {
+  // Port lists reaching this sheet come from evidence that spells the same
+  // port several ways (FastEthernet0/1 in a link, Fa0/1 in a config), so
+  // collapse canonical duplicates before offering anything.
+  final uniquePorts = <String>[];
+  final seen = <String>{};
+  for (final port in ports) {
+    final trimmed = port.trim();
+    if (trimmed.isEmpty) continue;
+    if (seen.add(canonicalInterface(trimmed))) uniquePorts.add(trimmed);
+  }
   var query = '';
   return showModalBottomSheet<String>(
     context: context,
@@ -25,9 +35,16 @@ Future<String?> showPktPortPicker(
           heightFactor: 0.72,
           child: StatefulBuilder(
             builder: (context, update) {
-              final matches = ports
-                  .where((port) => port.toLowerCase().contains(query))
-                  .toList();
+              final matches = uniquePorts.where((port) {
+                if (query.isEmpty) return true;
+                // Match the typed text and its canonical form, so an
+                // abbreviated query such as fa0/1 still finds
+                // FastEthernet0/1 (and gig0/0 finds GigabitEthernet0/0).
+                return port.toLowerCase().contains(query) ||
+                    canonicalInterface(
+                      port,
+                    ).contains(canonicalInterface(query));
+              }).toList();
               return CustomScrollView(
                 slivers: [
                   SliverToBoxAdapter(

@@ -582,6 +582,25 @@ class CapabilityRegistry {
       ),
     ),
     AppAction(
+      id: 'plan.blankCanvas',
+      label: 'Start from a blank canvas',
+      description:
+          'Open an empty topology workspace and place devices from the '
+          'palette - or ask in chat to finish it for you.',
+      icon: Icons.dashboard_customize_outlined,
+      group: planGroup,
+      keywords: ['blank', 'canvas', 'scratch', 'palette', 'draw', 'topology'],
+      run: (context) => Future.sync(
+        () => context.push(
+          TopologyPreviewScreen(
+            intent: const NetworkIntent(projectName: 'Untitled network'),
+            onIntentSaved: context.savePlanEdit,
+            startInEditMode: true,
+          ),
+        ),
+      ),
+    ),
+    AppAction(
       id: 'plan.layouts',
       label: 'Choose a layout',
       description:

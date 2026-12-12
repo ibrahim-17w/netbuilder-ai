@@ -8,6 +8,27 @@ import '../services/settings_service.dart';
 const List<({String version, String date, List<String> changes})>
 kChangelogEntries = [
   (
+    version: '1.3.1',
+    date: 'December 2026',
+    changes: [
+      'Device terminals answer like Packet Tracer: full show-command '
+          'set with abbreviations (show ip interface brief, show vlan '
+          'brief, show cdp neighbors, show mac address-table, '
+          'spanning-tree, traceroute), hostname and ip address in '
+          'config mode, ipconfig /all /release /renew on hosts, and '
+          'ASA-flavoured firewall commands',
+      'Ping checks are conclusive when the saved file proves them: '
+          'same-subnet and routed paths with up interfaces, matching '
+          'VLANs and no ICMP deny read reachable; shutdown, VLAN '
+          'mismatch, missing routes and ACL denies read blocked with '
+          'the reason; inconclusive is reserved for missing evidence',
+      'Newly placed devices can be cabled immediately (their saved '
+          'ports are named canonically), interface rows show their '
+          'names and state, and a Blank canvas entry starts an empty '
+          'workspace from the library or the action search',
+    ],
+  ),
+  (
     version: '1.3.0',
     date: 'December 2026',
     changes: [

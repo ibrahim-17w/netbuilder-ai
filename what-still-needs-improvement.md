@@ -282,3 +282,22 @@ Still open:
 - l10n: destination descriptions (capability-registry refactor).
 - Python seams: LLM/CLI-compile clusters.
 - Device panel Ask conversation key; fault practice Arabic flag; wireless association is proximity-based until plans carry SSID bindings; CLI `conf t` editing is `ip address`-only (no VLAN/OSPF config-mode edits).
+
+### 2026-12-12: round ten (real-device fixes: CLI completeness, conclusive ping, placed-PC ports, blank canvas)
+
+From on-device testing screenshots of the 1.3.0 build:
+
+Done (working tree):
+- **CLI completeness** (subagent): `DeviceCliSession` gained per-word unique-prefix abbreviation (`en`, `sh ip int br`, `show run`), mode-filtered command tables generated from pattern tables (help can't drift), `hostname` rename with full reference rewriting, `show version/interfaces[/status|/trunk|switchport]/cdp neighbors/mac address-table/spanning-tree/access-lists/users`, `copy run start`, `reload`, config-mode `ip address`/`no ip address`, loopback ping, unowned-IP rules, host `tracert`, `arp -a`, `ipconfig /all|/release|/renew` with session lease state, ASA flavours, and GUI-only notes for AP/printer/phone-class devices. 72 service tests pass.
+- **Conclusive offline ping** (subagent + central fixes): `PktAnalysisChat.checkPing` now proves reachable/blocked from addressing, cabling, interface state, switchport VLANs, routing (via TopologyReasoner) and ACL evidence; DHCP-with-pool and undecoded-config cases stay honestly inconclusive; blocked answers keep the cable path for trace stepping. 10 new conclusive-verdict tests + viewer suite pass.
+- **Placed-PC ports bug** (subagent): root cause was `variant.modules.isEmpty` excluding PC-PT (its Ethernet port arrives on the host module), leaving a freshly placed PC with no nameable port. Editor now requires unanimous canonical name sets across matching variants, names router ports from saved config, adopts sibling layouts, falls back for single-port hosts, and placement refuses an unnameable clone loudly. Picker dedupes canonically and finds ports by abbreviation.
+- **Interface rows**: editable rows rendered only detail text (invisible when empty) and port rows rendered `port: up`; both now render name + state chip + edit button only when actionable.
+- **Evidence CLI**: modes (enable/config), abbreviations, `show cdp neighbors`, `show mac address-table`, `show ip route` (connected/static/OSPF-remote via link BFS), `show arp`, `show version`, `show access-lists`, `show interfaces status/trunk`; config-changing commands explain the read-only boundary. Both terminals use a fixed dark PT console (the inverseSurface box rendered near-white in dark theme).
+- **Blank canvas**: hub action `plan.blankCanvas` + Library entries open `TopologyPreviewScreen(startInEditMode: true)` on `NetworkIntent(projectName: 'Untitled network')` (empty frame is guarded in the canvas; `parseSimple('')` deliberately not used - it invents a starter lab). `_savePlanEdit` lineage-guards by project name so a blank save doesn't parent to an unrelated open plan.
+- **Release 1.3.1+8**: bumped across pubspec/fallbacks/Runner.rc/changelogs; APK rebuilt and badging-verified (versionCode 8, locally debug-signed - verifier flags it; installs over 1.3.0+7 and earlier builds with the same local signature).
+
+Still open:
+- Pilot with people + T15 runtime proofs; release keystore provisioning.
+- l10n: destination descriptions (capability-registry refactor).
+- Python seams: LLM/CLI-compile clusters.
+- Device panel Ask conversation key; fault practice Arabic flag; wireless association proximity heuristic; CLI config-mode editing beyond `ip address`/`hostname` (VLAN/OSPF/interface down remain simulated-silent); placed non-host devices with unnamed catalog ports and no sibling/config proof still refuse placement loudly by design.

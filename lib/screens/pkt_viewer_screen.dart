@@ -1294,7 +1294,7 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                     subtitle: const Text(
                       'Answers come from the decoded file, not a live device.',
                     ),
-                    children: [_EvidenceCliPanel(device: device)],
+                    children: [_EvidenceCliPanel(device: device, file: file)],
                   ),
                   const SizedBox(height: AppTheme.s8),
                   ExpansionTile(
@@ -2104,7 +2104,8 @@ class _DecodedLinkTile extends StatelessWidget {
 /// proved - never a simulated live device.
 class _EvidenceCliPanel extends StatefulWidget {
   final LabDevice device;
-  const _EvidenceCliPanel({required this.device});
+  final LabFileInspection? file;
+  const _EvidenceCliPanel({required this.device, this.file});
 
   @override
   State<_EvidenceCliPanel> createState() => _EvidenceCliPanelState();
@@ -2118,7 +2119,25 @@ class _EvidenceCliPanelState extends State<_EvidenceCliPanel> {
     'Saved evidence only - answers come from the decoded file.',
   ];
 
-  String get _prompt => '${widget.device.name.split(' ').first}>';
+  bool _privileged = false;
+  bool _config = false;
+
+  String get _hostname {
+    for (final line in widget.device.config.split('\n')) {
+      final trimmed = line.trim();
+      if (trimmed.startsWith('hostname ')) {
+        final parts = trimmed.split(RegExp(r'\s+'));
+        if (parts.length > 1) return parts[1];
+      }
+    }
+    return widget.device.name.split(' ').first;
+  }
+
+  String get _prompt => _config
+      ? '$_hostname(config)#'
+      : _privileged
+      ? '$_hostname#'
+      : '$_hostname>';
 
   @override
   void dispose() {
@@ -2128,21 +2147,97 @@ class _EvidenceCliPanelState extends State<_EvidenceCliPanel> {
     super.dispose();
   }
 
+  String? _networkOf(String? cidr) {
+    if (cidr == null || !cidr.contains('/')) return null;
+    final parts = cidr.split('/');
+    final prefix = int.tryParse(parts[1].trim());
+    if (prefix == null || prefix < 0 || prefix > 32) return null;
+    final ip = parts[0].split('.').map(int.tryParse).toList();
+    if (ip.length != 4 || ip.any((o) => o == null)) return null;
+    final maskInt = prefix == 0
+        ? 0
+        : (0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF;
+    final ipInt = ip.fold<int>(0, (acc, o) => (acc << 8) | o!);
+    final net = ipInt & maskInt;
+    return [
+      (net >> 24) & 255,
+      (net >> 16) & 255,
+      (net >> 8) & 255,
+      net & 255,
+    ].join('.');
+  }
+
   List<String> _answer(String raw) {
     final device = widget.device;
-    final cmd = raw.trim().toLowerCase();
-    if (cmd == 'show ip interface brief') {
-      final rows = [
-        'Interface              IP-Address      Status',
-        for (final iface in device.parsed.interfaces.values)
-          '${iface.name}  ${iface.ipCidr ?? 'unassigned'}  '
-              '${iface.isShutdown ? 'administratively down' : 'up'}',
-      ];
-      return rows.isEmpty
-          ? ['% No interfaces in the saved configuration']
-          : rows;
+    final tokens = raw
+        .trim()
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .where((t) => t.isNotEmpty)
+        .toList();
+    if (tokens.isEmpty) return const [];
+    bool m(List<String> pattern) =>
+        tokens.length <= pattern.length &&
+        [
+          for (var i = 0; i < tokens.length; i++)
+            pattern[i].startsWith(tokens[i]),
+        ].every((x) => x);
+
+    if (m(['enable'])) {
+      _privileged = true;
+      return const [];
     }
-    if (cmd == 'show running-config' || cmd == 'show run') {
+    if (m(['disable'])) {
+      _privileged = false;
+      _config = false;
+      return const [];
+    }
+    if (m(['configure', 'terminal']) || m(['conf', 't'])) {
+      if (!_privileged) {
+        return ['% Privileged EXEC required - type enable first'];
+      }
+      _config = true;
+      return const [];
+    }
+    if (m(['end'])) {
+      _config = false;
+      return const [];
+    }
+    if (m(['exit']) || m(['logout'])) {
+      if (_config) {
+        _config = false;
+      } else if (_privileged) {
+        _privileged = false;
+      }
+      return const [];
+    }
+    if (m(['help']) || tokens.first == '?') {
+      return const [
+        'Commands: enable, configure terminal, end, exit',
+        'show ip interface brief | show running-config | show vlan brief',
+        'show interfaces trunk | show interfaces status | show ip route',
+        'show cdp neighbors | show mac address-table | show arp',
+        'show version | show access-lists | ping <device>',
+      ];
+    }
+    // Config-changing commands: this terminal reads saved evidence; the
+    // file is edited through the device settings above, never by typing.
+    if (m(['hostname']) ||
+        m(['ip', 'address']) ||
+        m(['no', 'ip', 'address']) ||
+        m(['shutdown']) ||
+        m(['no', 'shutdown']) ||
+        m(['description']) ||
+        m(['nameif']) ||
+        m(['security-level'])) {
+      return [
+        '% Read-only saved evidence: use the Edit IPv4 / switchport '
+            'controls above to change the saved file.',
+      ];
+    }
+    if (m(['show', 'running-config']) ||
+        m(['show', 'run']) ||
+        m(['show', 'startup-config'])) {
       if (!device.configObserved || device.config.trim().isEmpty) {
         return ['% No saved configuration was decoded for this device'];
       }
@@ -2151,7 +2246,41 @@ class _EvidenceCliPanelState extends State<_EvidenceCliPanel> {
           ? [...configLines.take(300), '... truncated']
           : configLines;
     }
-    if (cmd == 'show vlan brief') {
+    if (m(['show', 'ip', 'interface', 'brief']) ||
+        m(['show', 'ip', 'int', 'brief'])) {
+      final rows = [
+        'Interface              IP-Address      Status',
+        for (final iface in device.parsed.interfaces.values)
+          '${iface.name}  ${iface.ipCidr ?? 'unassigned'}  '
+              '${iface.isShutdown ? 'administratively down' : 'up'}',
+      ];
+      return rows.length == 1
+          ? ['% No interfaces in the saved configuration']
+          : rows;
+    }
+    if (m(['show', 'interfaces', 'status'])) {
+      if (!device.isSwitch) {
+        return ['% show interfaces status is for switches'];
+      }
+      return [
+        'Name       Status    Vlan',
+        for (final iface in device.parsed.interfaces.values)
+          '${iface.name}  ${iface.isShutdown ? 'disabled' : 'connected'}  '
+              '${iface.isTrunk ? 'trunk' : iface.accessVlan ?? 1}',
+      ];
+    }
+    if (m(['show', 'interfaces', 'trunk'])) {
+      if (!device.isSwitch) {
+        return ['% show interfaces trunk is for switches'];
+      }
+      return [
+        'Port        Mode     Encapsulation  Status',
+        for (final iface in device.parsed.interfaces.values)
+          if (iface.isTrunk)
+            '${iface.name}  trunk  802.1q  ${iface.isShutdown ? 'disabled' : 'trunking'}',
+      ];
+    }
+    if (m(['show', 'vlan', 'brief']) || m(['show', 'vlan'])) {
       if (!device.isSwitch) {
         return ['% show vlan brief is solely for switches'];
       }
@@ -2164,13 +2293,143 @@ class _EvidenceCliPanelState extends State<_EvidenceCliPanel> {
             '${iface.accessVlan}  ${iface.name}',
       ];
     }
-    if (cmd.startsWith('ping')) {
+    if (m(['show', 'ip', 'route'])) {
+      final lines = <String>[
+        'Codes: L - local, C - connected, S - static, O - OSPF',
+      ];
+      final ownNets = <String>{};
+      for (final iface in device.parsed.interfaces.values) {
+        final cidr = iface.ipCidr;
+        final net = _networkOf(cidr);
+        if (cidr == null || net == null) continue;
+        final prefix = cidr.split('/').last;
+        final mask = NetworkTools.prefixToMask(int.tryParse(prefix) ?? 24);
+        ownNets.add(net);
+        lines.add('C    $net/$prefix is directly connected, ${iface.name}');
+        lines.add('L    $cidr is locally connected, ${iface.name}');
+        lines.add('     mask $mask');
+      }
+      for (final line in device.config.split('\n')) {
+        final trimmed = line.trim();
+        if (trimmed.startsWith('ip route ')) lines.add('S    $trimmed');
+      }
+      final file = widget.file;
+      if (file != null) {
+        final remoteNets = <String, String>{};
+        for (final other in file.evidence.devices) {
+          if (other.name == device.name) continue;
+          for (final iface in other.parsed.interfaces.values) {
+            final net = _networkOf(iface.ipCidr);
+            if (net != null && !ownNets.contains(net)) {
+              remoteNets.putIfAbsent(net, () => other.name);
+            }
+          }
+        }
+        // BFS over saved links to name the next hop toward each remote net.
+        final adjacency = <String, List<String>>{};
+        for (final link in file.evidence.links) {
+          adjacency.putIfAbsent(link.a, () => []).add(link.b);
+          adjacency.putIfAbsent(link.b, () => []).add(link.a);
+        }
+        final via = <String, String>{};
+        final seen = {device.name};
+        final queue = [device.name];
+        final firstHop = <String, String>{};
+        while (queue.isNotEmpty) {
+          final cur = queue.removeAt(0);
+          for (final next in adjacency[cur] ?? const <String>[]) {
+            if (!seen.add(next)) continue;
+            firstHop[next] = cur == device.name ? next : firstHop[cur]!;
+            queue.add(next);
+          }
+        }
+        final ospf = device.config.contains('router ospf');
+        for (final e in remoteNets.entries) {
+          final hop = firstHop[e.value];
+          lines.add('${ospf ? 'O' : 'S'}    ${e.key} via ${hop ?? e.value}');
+          via[e.key] = hop ?? e.value;
+        }
+      }
+      return lines;
+    }
+    if (m(['show', 'cdp', 'neighbors']) || m(['show', 'cdp', 'neigh'])) {
+      final file = widget.file;
+      if (file == null) return ['% No saved links to list neighbors from'];
+      final detail = tokens.contains('detail');
+      return [
+        for (final link in file.evidence.links)
+          if (link.a == device.name || link.b == device.name)
+            () {
+              final peerName = link.a == device.name ? link.b : link.a;
+              final peer = file.evidence.device(peerName);
+              final localIf = link.a == device.name ? link.aIf : link.bIf;
+              final peerIf = link.a == device.name ? link.bIf : link.aIf;
+              return 'Device ID: $peerName  Local Intf: $localIf  '
+                  'Port ID: $peerIf'
+                  '${detail && peer != null ? '  Platform: ${peer.model}' : ''}';
+            }(),
+      ];
+    }
+    if (m(['show', 'mac', 'address-table']) || m(['show', 'mac', 'address'])) {
+      if (!device.isSwitch) {
+        return ['% show mac address-table is for switches'];
+      }
+      final file = widget.file;
+      return [
+        'Port      Peer (saved link)      VLAN',
+        if (file != null)
+          for (final link in file.evidence.links)
+            if (link.a == device.name || link.b == device.name)
+              () {
+                final localIf = link.a == device.name ? link.aIf : link.bIf;
+                final peerName = link.a == device.name ? link.b : link.a;
+                final iface = device.parsed.interfaceNamed(localIf);
+                final vlan = iface?.isTrunk == true
+                    ? 'trunk'
+                    : '${iface?.accessVlan ?? 1}';
+                return '$localIf  $peerName  $vlan';
+              }(),
+      ];
+    }
+    if (m(['show', 'arp'])) {
+      final file = widget.file;
+      if (file == null) return ['% No other devices in the saved file'];
+      final ownNets = {
+        for (final iface in device.parsed.interfaces.values)
+          if (_networkOf(iface.ipCidr) != null) _networkOf(iface.ipCidr)!,
+      };
+      return [
+        'Protocol  Address          Age     Interface',
+        for (final other in file.evidence.devices)
+          if (other.name != device.name)
+            for (final iface in other.parsed.interfaces.values)
+              if (iface.ipCidr != null &&
+                  ownNets.contains(_networkOf(iface.ipCidr)))
+                'Internet  ${iface.ipCidr!.split('/').first}  -  ${iface.name}',
+      ];
+    }
+    if (m(['show', 'version'])) {
+      return [
+        _hostname,
+        '${device.model} (saved evidence)',
+        "Cisco IOS Software 'evidence build' (decoded file)",
+      ];
+    }
+    if (m(['show', 'access-lists']) || m(['show', 'access-list'])) {
+      final acls = [
+        for (final line in device.config.split('\n'))
+          if (line.trim().startsWith('access-list')) line.trim(),
+      ];
+      return acls.isEmpty
+          ? ['% No access-lists in the saved configuration']
+          : acls;
+    }
+    if (tokens.first == 'ping') {
       return [
         'Use Check ping in the toolbar - it traces the saved path '
             'hop by hop.',
       ];
     }
-    if (cmd == 'exit' || cmd == 'logout') return const [];
     return ["% Unrecognized command: '${raw.trim().split(' ').first}'"];
   }
 
@@ -2178,9 +2437,21 @@ class _EvidenceCliPanelState extends State<_EvidenceCliPanel> {
     final input = raw.trim();
     _focus.requestFocus();
     if (input.isEmpty) return;
+    final lower = input.toLowerCase();
+    if (lower == 'cls' || lower == 'clr') {
+      setState(() {
+        _lines
+          ..clear()
+          ..add('Saved evidence only - answers come from the decoded file.');
+        _controller.clear();
+      });
+      return;
+    }
+    final promptBefore = _prompt;
+    final replies = _answer(input);
     setState(() {
-      _lines.add('$_prompt $input');
-      _lines.addAll(_answer(input));
+      _lines.add('$promptBefore $input');
+      _lines.addAll(replies);
       _controller.clear();
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -2196,17 +2467,16 @@ class _EvidenceCliPanelState extends State<_EvidenceCliPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final textStyle = TextStyle(
       fontFamily: 'monospace',
       fontSize: 12,
       height: 1.45,
-      color: scheme.onInverseSurface,
+      color: const Color(0xFFD6DEE8),
     );
     return Container(
       margin: const EdgeInsets.only(bottom: AppTheme.s8),
       decoration: BoxDecoration(
-        color: scheme.inverseSurface,
+        color: const Color(0xFF101418),
         borderRadius: BorderRadius.circular(AppTheme.rMd),
       ),
       padding: const EdgeInsets.all(AppTheme.s10),
@@ -2238,7 +2508,7 @@ class _EvidenceCliPanelState extends State<_EvidenceCliPanel> {
                   controller: _controller,
                   focusNode: _focus,
                   style: textStyle,
-                  cursorColor: scheme.onInverseSurface,
+                  cursorColor: const Color(0xFFD6DEE8),
                   decoration: InputDecoration(
                     isDense: true,
                     border: InputBorder.none,
@@ -2247,7 +2517,7 @@ class _EvidenceCliPanelState extends State<_EvidenceCliPanel> {
                     filled: false,
                     hintText: 'show ip interface brief',
                     hintStyle: textStyle.copyWith(
-                      color: scheme.onInverseSurface.withValues(alpha: 0.45),
+                      color: const Color(0xFFD6DEE8).withValues(alpha: 0.45),
                     ),
                     contentPadding: EdgeInsets.zero,
                   ),
@@ -2272,27 +2542,39 @@ class _DecodedInterfaceRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final parts = <String>[
       if (iface.ipCidr != null) iface.ipCidr!,
-      if (iface.isTrunk) 'trunk',
-      if (!iface.isTrunk && iface.accessVlan != null)
-        'VLAN ${iface.accessVlan}',
+      if (iface.isTrunk)
+        'trunk · VLANs ${iface.trunkAllowed?.join(',') ?? 'all'}'
+      else if (iface.accessVlan != null)
+        'access VLAN ${iface.accessVlan}',
       if (iface.isShutdown) 'shutdown',
     ];
-    final detail = parts.isEmpty ? 'configured' : parts.join(' · ');
-    if (onEdit != null) {
-      return ListTile(
-        dense: true,
-        contentPadding: EdgeInsets.zero,
-        title: Text(parts.join(' · ')),
-        trailing: IconButton(
-          tooltip: 'Edit ${iface.name}',
-          onPressed: onEdit,
-          icon: const Icon(Icons.edit_outlined),
-        ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Text('${iface.name}: $detail'),
+    return ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(
+        Icons.lan_outlined,
+        size: 18,
+        color: iface.isShutdown ? Theme.of(context).colorScheme.error : null,
+      ),
+      title: Text(iface.name),
+      subtitle: Text(
+        parts.isEmpty ? 'no address configured' : parts.join(' · '),
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AppTag(
+            label: iface.isShutdown ? 'shutdown' : 'up',
+            tone: iface.isShutdown ? AppTone.danger : AppTone.success,
+          ),
+          if (onEdit != null)
+            IconButton(
+              tooltip: 'Edit ${iface.name}',
+              onPressed: onEdit,
+              icon: const Icon(Icons.edit_outlined),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -2305,19 +2587,40 @@ class _DecodedPortRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final name = '${port['name'] ?? ''}'.trim();
+    final rawIndex = port['rawIndex'];
+    final title = name.isNotEmpty
+        ? name
+        : (rawIndex is num ? 'Port ${rawIndex.toInt() + 1}' : 'Unnamed port');
+    final family = '${port['family'] ?? ''}'.trim();
     final ip = '${port['ip'] ?? ''}'.trim();
     final mask = '${port['mask'] ?? ''}'.trim();
     final status = '${port['status'] ?? ''}'.trim();
     final addr = ip.isNotEmpty && ip != '0.0.0.0'
         ? (mask.isEmpty ? ip : '$ip / $mask')
         : (port['dhcp'] == true ? 'DHCP' : '');
-    final detail = [
+    final parts = <String>[
+      if (family.isNotEmpty) family,
       if (addr.isNotEmpty) addr,
-      if (status.isNotEmpty) status,
-    ].join(' · ');
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Text('${name.isEmpty ? 'port' : name}: $detail'),
+    ];
+    final down = status.contains('down') || status.contains('shut');
+    return ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      leading: const Icon(Icons.lan_outlined, size: 18),
+      title: Text(title),
+      subtitle: Text(
+        parts.isEmpty ? 'no address configured' : parts.join(' · '),
+      ),
+      trailing: status.isEmpty
+          ? null
+          : AppTag(
+              label: status,
+              tone: down
+                  ? AppTone.danger
+                  : status == 'up'
+                  ? AppTone.success
+                  : AppTone.neutral,
+            ),
     );
   }
 }

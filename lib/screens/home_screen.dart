@@ -38,6 +38,7 @@ class HomeScreen extends StatefulWidget {
   /// than as rival destinations. Null in tests that mount the list alone.
   final VoidCallback? onOpenFiles;
   final VoidCallback? onInspectPkt;
+  final VoidCallback? onBlankCanvas;
 
   const HomeScreen({
     super.key,
@@ -45,6 +46,7 @@ class HomeScreen extends StatefulWidget {
     this.onNewBuild,
     this.onOpenFiles,
     this.onInspectPkt,
+    this.onBlankCanvas,
   });
 
   @override
@@ -158,6 +160,8 @@ class _HomeScreenState extends State<HomeScreen> {
           widget.onOpenFiles?.call();
         case 'inspect':
           widget.onInspectPkt?.call();
+        case 'blank':
+          widget.onBlankCanvas?.call();
         case 'blueprints':
           _blueprints();
         case 'import':
@@ -191,6 +195,15 @@ class _HomeScreenState extends State<HomeScreen> {
             dense: true,
             leading: Icon(Icons.manage_search),
             title: Text('Open & inspect .pkt'),
+          ),
+        ),
+      if (widget.onBlankCanvas != null)
+        const PopupMenuItem(
+          value: 'blank',
+          child: ListTile(
+            dense: true,
+            leading: Icon(Icons.dashboard_customize_outlined),
+            title: Text('Blank canvas'),
           ),
         ),
       const PopupMenuItem(
@@ -332,6 +345,12 @@ class _HomeScreenState extends State<HomeScreen> {
                 icon: const Icon(Icons.file_open_outlined),
                 label: const Text('Import project'),
               ),
+              if (widget.onBlankCanvas != null)
+                OutlinedButton.icon(
+                  onPressed: widget.onBlankCanvas,
+                  icon: const Icon(Icons.dashboard_customize_outlined),
+                  label: const Text('Blank canvas'),
+                ),
               OutlinedButton.icon(
                 onPressed: _refresh,
                 icon: const Icon(Icons.refresh),

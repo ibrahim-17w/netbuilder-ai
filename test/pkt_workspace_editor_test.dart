@@ -1,6 +1,8 @@
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:net_builder/screens/pkt_workspace_controls.dart';
 import 'package:net_builder/services/labs/lab_evidence.dart';
 import 'package:net_builder/services/labs/lab_submission_service.dart';
 import 'package:net_builder/services/pkt/pkt_workspace_editor.dart';
@@ -188,6 +190,196 @@ void main() {
         ).intent.layout[newDevice.name],
         position,
       );
+      // The cloned switch must also be connectable straight away.
+      expect(
+        PktWorkspaceEditor.freePorts(result.evidence, newDevice.name),
+        contains('FastEthernet0/3'),
+      );
+    },
+  );
+
+  test(
+    'places a PC whose unnamed Ethernet port is offered and connectable',
+    () async {
+      // Regression: Packet Tracer stores no name in a host `<PORT>`, a
+      // placed PC has no cable for the decoder to backfill a name from,
+      // and PC-PT's only Ethernet variant carries a module - so the placed
+      // PC used to read back with no ports at all.
+      final result = await PktWorkspaceEditor.placeDevice(
+        source,
+        'pc',
+        const Offset(180, 520),
+      );
+      final placed = result.evidence.devices.singleWhere(
+        (device) => source.evidence.device(device.name) == null,
+      );
+      expect(placed.kind, 'pc');
+      expect(
+        placed.ports.where((row) => row['family'] == 'fastethernet'),
+        hasLength(1),
+      );
+      expect(PktWorkspaceEditor.ethernetPorts(placed).values, [
+        'FastEthernet0',
+      ]);
+      expect(PktWorkspaceEditor.freePorts(result.evidence, placed.name), [
+        'FastEthernet0',
+      ]);
+      expect(result.evidence.links.length, source.evidence.links.length);
+
+      // IPv4 editing confirms against the placed PC's single (still
+      // unnamed) Ethernet row, before any cable exists to name it.
+      final addressed = await PktWorkspaceEditor.editHost(
+        result,
+        placed.name,
+        dhcp: false,
+        ip: '192.168.20.31',
+        mask: '255.255.255.0',
+        gateway: '192.168.20.1',
+      );
+      expect(
+        addressed.evidence
+            .device(placed.name)!
+            .ports
+            .any((row) => row['ip'] == '192.168.20.31'),
+        isTrue,
+      );
+
+      final spare = PktWorkspaceEditor.freePorts(
+        addressed.evidence,
+        'SW1',
+      ).first;
+      final connected = await PktWorkspaceEditor.editCable(
+        addressed,
+        from: (device: 'SW1', port: spare),
+        to: (device: placed.name, port: 'FastEthernet0'),
+      );
+      expect(connected.evidence.links.length, source.evidence.links.length + 1);
+      expect(
+        connected.evidence.links.any(
+          (link) =>
+              (link.a == placed.name &&
+                  canonicalInterface(link.aIf) ==
+                      canonicalInterface('FastEthernet0') &&
+                  link.b == 'SW1') ||
+              (link.b == placed.name &&
+                  canonicalInterface(link.bIf) ==
+                      canonicalInterface('FastEthernet0') &&
+                  link.a == 'SW1'),
+        ),
+        isTrue,
+      );
+      expect(await File(path).readAsBytes(), source.bytes);
+    },
+  );
+
+  test('free ports exclude occupied ports under any spelling', () {
+    final pc = source.evidence.devices.firstWhere(
+      (device) => device.kind == 'pc',
+    );
+    // The cabled PC's own port is proved by its link and is occupied.
+    expect(PktWorkspaceEditor.ethernetPorts(pc).values, ['FastEthernet0']);
+    expect(PktWorkspaceEditor.freePorts(source.evidence, pc.name), isEmpty);
+    final cable = source.evidence.links.firstWhere(
+      (link) => link.a == pc.name || link.b == pc.name,
+    );
+    expect(
+      PktWorkspaceEditor.freePorts(source.evidence, pc.name, replacing: cable),
+      ['FastEthernet0'],
+    );
+
+    final switchFree = PktWorkspaceEditor.freePorts(source.evidence, 'SW1');
+    expect(switchFree, contains('FastEthernet0/3'));
+    final canonicalFree = switchFree.map(canonicalInterface).toSet();
+    for (final occupied in ['FastEthernet0/1', 'Fa0/2', 'FastEthernet0/24']) {
+      expect(canonicalFree, isNot(contains(canonicalInterface(occupied))));
+    }
+  });
+
+  test('a same-model sibling names an uncabled clone\'s ports', () {
+    LabDevice device(String name, List<String> portNames) => LabDevice(
+      name: name,
+      type: 'Switch',
+      model: 'MysterySwitch',
+      config: '',
+      configObserved: false,
+      parsed: LabConfig.empty,
+      vlanIds: const [],
+      dhcpPools: const [],
+      ports: [
+        for (final portName in portNames)
+          {'name': portName, 'family': 'fastethernet'},
+      ],
+      serviceStates: const {},
+    );
+    final evidence = LabEvidence(
+      decoded: true,
+      inventoryComplete: true,
+      devices: [
+        device('SW-A', ['FastEthernet0/1', 'FastEthernet0/2']),
+        device('SW-B', ['', '']),
+      ],
+      // Abbreviated spelling on purpose: occupation must be canonical.
+      links: const [
+        LabLink(
+          a: 'SW-A',
+          aIf: 'Fa0/1',
+          b: 'SW-B',
+          bIf: 'Fa0/2',
+          cable: 'eStraightThrough',
+        ),
+      ],
+      artifactHash: '',
+    );
+    // Device-only evidence cannot name the clone: unknown model, no
+    // config, and more than one unnamed port (no host convention applies).
+    expect(PktWorkspaceEditor.ethernetPorts(evidence.device('SW-B')!), isEmpty);
+    // The cabled same-model sibling proves the layout, and the occupied
+    // Fa0/2 spelling is still excluded from the clone's free list.
+    expect(PktWorkspaceEditor.freePorts(evidence, 'SW-B'), ['FastEthernet0/1']);
+    expect(PktWorkspaceEditor.freePorts(evidence, 'SW-A'), ['FastEthernet0/2']);
+    // The adopted names also make the clone's existing cable editable.
+    expect(
+      PktWorkspaceEditor.canEditCable(evidence, evidence.links.single),
+      isTrue,
+    );
+  });
+
+  testWidgets(
+    'port picker dedupes spellings and accepts an abbreviated search',
+    (tester) async {
+      String? picked;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () {
+                showPktPortPicker(context, 'PC1', const [
+                  'FastEthernet0',
+                  'Fa0',
+                  'FastEthernet0/1',
+                ]).then((value) => picked = value);
+              },
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(find.text('FastEthernet0'), findsOneWidget);
+      expect(find.text('Fa0'), findsNothing);
+
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Find an Ethernet port'),
+        'fa0/1',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('FastEthernet0/1'), findsOneWidget);
+      expect(find.text('FastEthernet0'), findsNothing);
+
+      await tester.tap(find.widgetWithText(ListTile, 'FastEthernet0/1'));
+      await tester.pumpAndSettle();
+      expect(picked, 'FastEthernet0/1');
     },
   );
 }

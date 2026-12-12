@@ -434,6 +434,708 @@ void main() {
       },
     );
   });
+
+  group('checkPing is conclusive when the saved proof is complete', () {
+    // Fixtures mirror the viewer path: an audit-shaped report through
+    // PktAnalysisChat.snapshot(forPing: true), as pkt_viewer_test does.
+    Map<String, dynamic> dev(
+      String name,
+      String type, {
+      List<Map<String, dynamic>> interfaces = const [],
+      String config = '',
+      bool configObserved = true,
+      List<Map<String, dynamic>> switchports = const [],
+      List<int> vlans = const [],
+      List<Map<String, dynamic>> dhcpPools = const [],
+      List<Map<String, dynamic>> routes = const [],
+    }) => {
+      'name': name,
+      'type': type,
+      'config': config,
+      'configObserved': configObserved,
+      'interfaces': interfaces,
+      'switchports': switchports,
+      'vlans': vlans,
+      'dhcpPools': dhcpPools,
+      'routes': routes,
+      'findings': const [],
+    };
+
+    Map<String, dynamic> iface(
+      String name, {
+      String ip = '',
+      String mask = '',
+      String gateway = '',
+      bool? dhcp,
+      String status = 'up',
+    }) {
+      final row = <String, dynamic>{
+        'name': name,
+        'status': status,
+        'ip': ip,
+        'mask': mask,
+        'gateway': gateway,
+      };
+      if (dhcp != null) row['dhcp'] = dhcp;
+      return row;
+    }
+
+    Map<String, dynamic> host(
+      String name, {
+      required String ip,
+      String mask = '255.255.255.0',
+      String gateway = '',
+      bool dhcp = false,
+      String type = 'PC',
+    }) => dev(
+      name,
+      type,
+      interfaces: [
+        iface(
+          'FastEthernet0',
+          ip: ip,
+          mask: mask,
+          gateway: gateway,
+          dhcp: dhcp,
+        ),
+      ],
+    );
+
+    Map<String, dynamic> switchWithPorts(
+      String name,
+      List<String> ports, {
+      String config = '',
+      bool configObserved = true,
+      List<Map<String, dynamic>> switchports = const [],
+      List<int> vlans = const [1],
+      String portStatus = 'up',
+    }) => dev(
+      name,
+      'Switch',
+      config: config,
+      configObserved: configObserved,
+      switchports: switchports,
+      vlans: vlans,
+      interfaces: [for (final p in ports) iface(p, status: portStatus)],
+    );
+
+    Map<String, dynamic> link(String a, String aIf, String b, String bIf) => {
+      'a': a,
+      'aIf': aIf,
+      'b': b,
+      'bIf': bIf,
+    };
+
+    Map<String, dynamic> analysisFor(
+      List<Map<String, dynamic>> devices,
+      List<Map<String, dynamic>> links,
+    ) => PktAnalysisChat.snapshot(
+      {
+        'summary': {'device_count': devices.length, 'links': links.length},
+        'linkCount': links.length,
+        'inventoryComplete': true,
+        'devices': devices,
+        'links': links,
+      },
+      path: r'C:\labs\viewer.pkt',
+      name: 'viewer.pkt',
+      forPing: true,
+    );
+
+    String emptySwitchConfig(String name, List<String> ports) => [
+      'hostname $name',
+      for (final p in ports) ...['!', 'interface $p'],
+    ].join('\n');
+
+    test(
+      'same-subnet PC-SW-PC addressed and up is reachable, not inconclusive',
+      () {
+        // The on-device case: a default 2960 whose access ports carry no
+        // switchport lines at all (default access VLAN 1), both PCs static.
+        final analysis = analysisFor(
+          [
+            host('PC8', ip: '192.168.1.17'),
+            host('PC1', ip: '192.168.1.10'),
+            switchWithPorts(
+              'SW1',
+              ['FastEthernet0/1', 'FastEthernet0/2'],
+              config: emptySwitchConfig('SW1', [
+                'FastEthernet0/1',
+                'FastEthernet0/2',
+              ]),
+            ),
+          ],
+          [
+            link('PC8', 'FastEthernet0', 'SW1', 'FastEthernet0/1'),
+            link('SW1', 'FastEthernet0/2', 'PC1', 'FastEthernet0'),
+          ],
+        );
+        final reply = PktAnalysisChat.checkPing(
+          analysis,
+          source: 'PC8',
+          destination: 'PC1',
+        );
+        expect(reply.pingStatus, PktPingStatus.likelyReachable);
+        expect(reply.pingPath, ['PC8', 'SW1', 'PC1']);
+        expect(reply.text, contains('Reachable:'));
+        expect(reply.text, contains('192.168.1.0/24'));
+        expect(reply.text, contains('VLAN 1'));
+        expect(
+          reply.text,
+          contains('No packets were sent'),
+          reason: 'the honest offline footer stays on a conclusive verdict',
+        );
+        expect(reply.text, contains('runtime ICMP in Packet Tracer'));
+      },
+    );
+
+    test('a shutdown dest port on the switch is blocked, naming the port', () {
+      final analysis = analysisFor(
+        [
+          host('PC8', ip: '192.168.1.17'),
+          host('PC1', ip: '192.168.1.10'),
+          switchWithPorts(
+            'SW1',
+            ['FastEthernet0/1', 'FastEthernet0/2'],
+            config: [
+              'hostname SW1',
+              '!',
+              'interface FastEthernet0/1',
+              '!',
+              'interface FastEthernet0/2',
+              ' shutdown',
+            ].join('\n'),
+          ),
+        ],
+        [
+          link('PC8', 'FastEthernet0', 'SW1', 'FastEthernet0/1'),
+          link('SW1', 'FastEthernet0/2', 'PC1', 'FastEthernet0'),
+        ],
+      );
+      final reply = PktAnalysisChat.checkPing(
+        analysis,
+        source: 'PC8',
+        destination: 'PC1',
+      );
+      expect(reply.pingStatus, PktPingStatus.blocked);
+      expect(reply.pingPath, ['PC8', 'SW1', 'PC1']);
+      expect(reply.text, contains('SW1 FastEthernet0/2'));
+      expect(reply.text, contains('administratively down'));
+    });
+
+    test('dest with no IP and no DHCP server anywhere is blocked', () {
+      final analysis = analysisFor(
+        [
+          host('PC8', ip: '192.168.1.17'),
+          host('PC1', ip: '', mask: '', dhcp: true),
+          switchWithPorts(
+            'SW1',
+            ['FastEthernet0/1', 'FastEthernet0/2'],
+            config: emptySwitchConfig('SW1', [
+              'FastEthernet0/1',
+              'FastEthernet0/2',
+            ]),
+          ),
+        ],
+        [
+          link('PC8', 'FastEthernet0', 'SW1', 'FastEthernet0/1'),
+          link('SW1', 'FastEthernet0/2', 'PC1', 'FastEthernet0'),
+        ],
+      );
+      final reply = PktAnalysisChat.checkPing(
+        analysis,
+        source: 'PC8',
+        destination: 'PC1',
+      );
+      expect(reply.pingStatus, PktPingStatus.blocked);
+      expect(reply.pingPath, ['PC8', 'SW1', 'PC1']);
+      expect(reply.text, contains('PC1 is set to DHCP'));
+      expect(reply.text, contains('DHCP would fail: no server'));
+    });
+
+    test('dest with no IP but a DHCP pool on its subnet is inconclusive: '
+        'a lease is runtime state', () {
+      final srv = host('SRV1', ip: '192.168.1.5', type: 'Server');
+      srv['dhcpPools'] = [
+        {
+          'name': 'LAN',
+          'network': '192.168.1.0',
+          'mask': '255.255.255.0',
+          'gateway': '192.168.1.1',
+          'startIp': '192.168.1.100',
+          'enabled': true,
+        },
+      ];
+      final analysis = analysisFor(
+        [
+          host('PC8', ip: '192.168.1.17'),
+          host('PC1', ip: '', mask: '', dhcp: true),
+          srv,
+          switchWithPorts(
+            'SW1',
+            ['FastEthernet0/1', 'FastEthernet0/2', 'FastEthernet0/3'],
+            config: emptySwitchConfig('SW1', [
+              'FastEthernet0/1',
+              'FastEthernet0/2',
+              'FastEthernet0/3',
+            ]),
+          ),
+        ],
+        [
+          link('PC8', 'FastEthernet0', 'SW1', 'FastEthernet0/1'),
+          link('SW1', 'FastEthernet0/2', 'PC1', 'FastEthernet0'),
+          link('SW1', 'FastEthernet0/3', 'SRV1', 'FastEthernet0'),
+        ],
+      );
+      final reply = PktAnalysisChat.checkPing(
+        analysis,
+        source: 'PC8',
+        destination: 'PC1',
+      );
+      expect(reply.pingStatus, PktPingStatus.inconclusive);
+      expect(reply.pingPath, ['PC8', 'SW1', 'PC1']);
+      expect(reply.text, contains('DHCP pool for 192.168.1.0/24'));
+      expect(reply.text, contains('SRV1'));
+      expect(reply.text, contains('cannot prove'));
+    });
+
+    test(
+      'different access VLANs on one switch are a blocked VLAN mismatch',
+      () {
+        final analysis = analysisFor(
+          [
+            host('PC1', ip: '192.168.1.10'),
+            host('PC2', ip: '192.168.1.11'),
+            switchWithPorts(
+              'SW1',
+              ['FastEthernet0/1', 'FastEthernet0/2'],
+              config: [
+                'hostname SW1',
+                '!',
+                'interface FastEthernet0/1',
+                ' switchport mode access',
+                ' switchport access vlan 10',
+                '!',
+                'interface FastEthernet0/2',
+                ' switchport mode access',
+                ' switchport access vlan 20',
+              ].join('\n'),
+              switchports: [
+                {
+                  'interface': 'FastEthernet0/1',
+                  'mode': 'access',
+                  'accessVlan': 10,
+                },
+                {
+                  'interface': 'FastEthernet0/2',
+                  'mode': 'access',
+                  'accessVlan': 20,
+                },
+              ],
+              vlans: [10, 20],
+            ),
+          ],
+          [
+            link('PC1', 'FastEthernet0', 'SW1', 'FastEthernet0/1'),
+            link('SW1', 'FastEthernet0/2', 'PC2', 'FastEthernet0'),
+          ],
+        );
+        final reply = PktAnalysisChat.checkPing(
+          analysis,
+          source: 'PC1',
+          destination: 'PC2',
+        );
+        expect(reply.pingStatus, PktPingStatus.blocked);
+        expect(reply.pingPath, ['PC1', 'SW1', 'PC2']);
+        expect(reply.text, contains('VLAN mismatch'));
+        expect(reply.text, contains('VLAN 10'));
+        expect(reply.text, contains('VLAN 20'));
+      },
+    );
+
+    test('access VLANs that change across a trunk segment are blocked', () {
+      final analysis = analysisFor(
+        [
+          host('PC1', ip: '192.168.1.10'),
+          host('PC2', ip: '192.168.1.11'),
+          switchWithPorts(
+            'SW1',
+            ['FastEthernet0/1', 'GigabitEthernet0/1'],
+            config: [
+              'hostname SW1',
+              '!',
+              'interface FastEthernet0/1',
+              ' switchport access vlan 10',
+              '!',
+              'interface GigabitEthernet0/1',
+              ' switchport mode trunk',
+              ' switchport trunk allowed vlan 10,20',
+            ].join('\n'),
+            switchports: [
+              {
+                'interface': 'FastEthernet0/1',
+                'mode': 'access',
+                'accessVlan': 10,
+              },
+              {
+                'interface': 'GigabitEthernet0/1',
+                'mode': 'trunk',
+                'allowedVlans': [10, 20],
+              },
+            ],
+            vlans: [10, 20],
+          ),
+          switchWithPorts(
+            'SW2',
+            ['GigabitEthernet0/1', 'FastEthernet0/1'],
+            config: [
+              'hostname SW2',
+              '!',
+              'interface GigabitEthernet0/1',
+              ' switchport mode trunk',
+              ' switchport trunk allowed vlan 10,20',
+              '!',
+              'interface FastEthernet0/1',
+              ' switchport access vlan 20',
+            ].join('\n'),
+            switchports: [
+              {
+                'interface': 'GigabitEthernet0/1',
+                'mode': 'trunk',
+                'allowedVlans': [10, 20],
+              },
+              {
+                'interface': 'FastEthernet0/1',
+                'mode': 'access',
+                'accessVlan': 20,
+              },
+            ],
+            vlans: [10, 20],
+          ),
+        ],
+        [
+          link('PC1', 'FastEthernet0', 'SW1', 'FastEthernet0/1'),
+          link('SW1', 'GigabitEthernet0/1', 'SW2', 'GigabitEthernet0/1'),
+          link('SW2', 'FastEthernet0/1', 'PC2', 'FastEthernet0'),
+        ],
+      );
+      final reply = PktAnalysisChat.checkPing(
+        analysis,
+        source: 'PC1',
+        destination: 'PC2',
+      );
+      expect(reply.pingStatus, PktPingStatus.blocked);
+      expect(reply.pingPath, ['PC1', 'SW1', 'SW2', 'PC2']);
+      expect(reply.text, contains('VLAN mismatch across segment'));
+      expect(reply.text, contains('VLAN 10'));
+      expect(reply.text, contains('VLAN 20'));
+    });
+
+    Map<String, dynamic> routerDevice(
+      String name,
+      List<Map<String, dynamic>> ifaces, {
+      List<String> configLines = const [],
+      List<Map<String, dynamic>> routes = const [],
+    }) => dev(
+      name,
+      'Router',
+      interfaces: ifaces,
+      config: configLines.join('\n'),
+      routes: routes,
+    );
+
+    List<Map<String, dynamic>> singleRouterDevices({
+      bool withAclDeny = false,
+    }) => [
+      host('PC1', ip: '192.168.10.10', gateway: '192.168.10.1'),
+      host('PC2', ip: '192.168.20.10', gateway: '192.168.20.1'),
+      switchWithPorts(
+        'SW1',
+        ['FastEthernet0/1', 'GigabitEthernet0/1'],
+        config: emptySwitchConfig('SW1', [
+          'FastEthernet0/1',
+          'GigabitEthernet0/1',
+        ]),
+      ),
+      switchWithPorts(
+        'SW2',
+        ['GigabitEthernet0/1', 'FastEthernet0/1'],
+        config: emptySwitchConfig('SW2', [
+          'GigabitEthernet0/1',
+          'FastEthernet0/1',
+        ]),
+      ),
+      routerDevice(
+        'R1',
+        [
+          iface(
+            'GigabitEthernet0/0',
+            ip: '192.168.10.1',
+            mask: '255.255.255.0',
+          ),
+          iface(
+            'GigabitEthernet0/1',
+            ip: '192.168.20.1',
+            mask: '255.255.255.0',
+          ),
+        ],
+        configLines: [
+          'hostname R1',
+          if (withAclDeny)
+            'access-list 110 deny icmp 192.168.10.0 0.0.0.255 192.168.20.0 0.0.0.255',
+          '!',
+          'interface GigabitEthernet0/0',
+          ' ip address 192.168.10.1 255.255.255.0',
+          if (withAclDeny) ' ip access-group 110 in',
+          ' no shutdown',
+          '!',
+          'interface GigabitEthernet0/1',
+          ' ip address 192.168.20.1 255.255.255.0',
+          ' no shutdown',
+        ],
+      ),
+    ];
+
+    List<Map<String, dynamic>> singleRouterLinks() => [
+      link('PC1', 'FastEthernet0', 'SW1', 'FastEthernet0/1'),
+      link('SW1', 'GigabitEthernet0/1', 'R1', 'GigabitEthernet0/0'),
+      link('R1', 'GigabitEthernet0/1', 'SW2', 'GigabitEthernet0/1'),
+      link('SW2', 'FastEthernet0/1', 'PC2', 'FastEthernet0'),
+    ];
+
+    test('one router with both LANs connected directly is reachable', () {
+      final analysis = analysisFor(singleRouterDevices(), singleRouterLinks());
+      final reply = PktAnalysisChat.checkPing(
+        analysis,
+        source: 'PC1',
+        destination: 'PC2',
+      );
+      expect(reply.pingStatus, PktPingStatus.likelyReachable);
+      expect(reply.pingPath, ['PC1', 'SW1', 'R1', 'SW2', 'PC2']);
+      expect(reply.text, contains('Reachable:'));
+      expect(reply.text, contains('default gateways'));
+    });
+
+    test('an ICMP deny ACL applied on the router is blocked', () {
+      final analysis = analysisFor(
+        singleRouterDevices(withAclDeny: true),
+        singleRouterLinks(),
+      );
+      final reply = PktAnalysisChat.checkPing(
+        analysis,
+        source: 'PC1',
+        destination: 'PC2',
+      );
+      expect(reply.pingStatus, PktPingStatus.blocked);
+      expect(reply.pingPath, ['PC1', 'SW1', 'R1', 'SW2', 'PC2']);
+      expect(reply.text, contains('ACL on **R1**'));
+      expect(reply.text, contains('denies ICMP'));
+      expect(reply.text, contains('access-list 110 deny icmp'));
+    });
+
+    Map<String, dynamic> twoRouterAnalysis({required bool r2ReturnRoute}) =>
+        analysisFor(
+          [
+            host('PC1', ip: '192.168.10.10', gateway: '192.168.10.1'),
+            host('PC2', ip: '192.168.20.10', gateway: '192.168.20.1'),
+            switchWithPorts(
+              'SW1',
+              ['FastEthernet0/1', 'GigabitEthernet0/1'],
+              config: emptySwitchConfig('SW1', [
+                'FastEthernet0/1',
+                'GigabitEthernet0/1',
+              ]),
+            ),
+            switchWithPorts(
+              'SW2',
+              ['GigabitEthernet0/1', 'FastEthernet0/1'],
+              config: emptySwitchConfig('SW2', [
+                'GigabitEthernet0/1',
+                'FastEthernet0/1',
+              ]),
+            ),
+            routerDevice(
+              'R1',
+              [
+                iface(
+                  'GigabitEthernet0/0',
+                  ip: '192.168.10.1',
+                  mask: '255.255.255.0',
+                ),
+                iface(
+                  'GigabitEthernet0/1',
+                  ip: '10.0.0.1',
+                  mask: '255.255.255.252',
+                ),
+              ],
+              configLines: const [
+                'hostname R1',
+                '!',
+                'interface GigabitEthernet0/0',
+                ' ip address 192.168.10.1 255.255.255.0',
+                ' no shutdown',
+                '!',
+                'interface GigabitEthernet0/1',
+                ' ip address 10.0.0.1 255.255.255.252',
+                ' no shutdown',
+                '!',
+                'ip route 192.168.20.0 255.255.255.0 10.0.0.2',
+              ],
+              routes: [
+                {
+                  'kind': 'static',
+                  'network': '192.168.20.0',
+                  'mask': '255.255.255.0',
+                  'nextHop': '10.0.0.2',
+                },
+              ],
+            ),
+            routerDevice(
+              'R2',
+              [
+                iface(
+                  'GigabitEthernet0/0',
+                  ip: '10.0.0.2',
+                  mask: '255.255.255.252',
+                ),
+                iface(
+                  'GigabitEthernet0/1',
+                  ip: '192.168.20.1',
+                  mask: '255.255.255.0',
+                ),
+              ],
+              configLines: [
+                'hostname R2',
+                '!',
+                'interface GigabitEthernet0/0',
+                ' ip address 10.0.0.2 255.255.255.252',
+                ' no shutdown',
+                '!',
+                'interface GigabitEthernet0/1',
+                ' ip address 192.168.20.1 255.255.255.0',
+                ' no shutdown',
+                if (r2ReturnRoute) ...[
+                  '!',
+                  'ip route 192.168.10.0 255.255.255.0 10.0.0.1',
+                ],
+              ],
+              routes: r2ReturnRoute
+                  ? [
+                      {
+                        'kind': 'static',
+                        'network': '192.168.10.0',
+                        'mask': '255.255.255.0',
+                        'nextHop': '10.0.0.1',
+                      },
+                    ]
+                  : const [],
+            ),
+          ],
+          [
+            link('PC1', 'FastEthernet0', 'SW1', 'FastEthernet0/1'),
+            link('SW1', 'GigabitEthernet0/1', 'R1', 'GigabitEthernet0/0'),
+            link('R1', 'GigabitEthernet0/1', 'R2', 'GigabitEthernet0/0'),
+            link('R2', 'GigabitEthernet0/1', 'SW2', 'GigabitEthernet0/1'),
+            link('SW2', 'FastEthernet0/1', 'PC2', 'FastEthernet0'),
+          ],
+        );
+
+    test('a missing return route on the far router is blocked', () {
+      final reply = PktAnalysisChat.checkPing(
+        twoRouterAnalysis(r2ReturnRoute: false),
+        source: 'PC1',
+        destination: 'PC2',
+      );
+      expect(reply.pingStatus, PktPingStatus.blocked);
+      expect(reply.pingPath, ['PC1', 'SW1', 'R1', 'R2', 'SW2', 'PC2']);
+      expect(reply.text, contains('R2'));
+      expect(reply.text, contains('return route'));
+    });
+
+    test('both static routes saved across two routers is reachable', () {
+      final reply = PktAnalysisChat.checkPing(
+        twoRouterAnalysis(r2ReturnRoute: true),
+        source: 'PC1',
+        destination: 'PC2',
+      );
+      expect(reply.pingStatus, PktPingStatus.likelyReachable);
+      expect(reply.pingPath, ['PC1', 'SW1', 'R1', 'R2', 'SW2', 'PC2']);
+      expect(reply.text, contains('Reachable:'));
+      expect(reply.text, contains('default gateways'));
+    });
+
+    test('different subnets on one switch with no router are blocked', () {
+      final analysis = analysisFor(
+        [
+          host('PC1', ip: '192.168.1.10', gateway: '192.168.1.1'),
+          host('PC2', ip: '192.168.2.10', gateway: '192.168.2.1'),
+          switchWithPorts(
+            'SW1',
+            ['FastEthernet0/1', 'FastEthernet0/2'],
+            config: emptySwitchConfig('SW1', [
+              'FastEthernet0/1',
+              'FastEthernet0/2',
+            ]),
+          ),
+        ],
+        [
+          link('PC1', 'FastEthernet0', 'SW1', 'FastEthernet0/1'),
+          link('SW1', 'FastEthernet0/2', 'PC2', 'FastEthernet0'),
+        ],
+      );
+      final reply = PktAnalysisChat.checkPing(
+        analysis,
+        source: 'PC1',
+        destination: 'PC2',
+      );
+      expect(reply.pingStatus, PktPingStatus.blocked);
+      expect(reply.text, contains('different subnets'));
+      expect(reply.text, contains('no router or firewall'));
+    });
+
+    test('an undecoded switch config stays inconclusive, naming the gap', () {
+      final analysis = analysisFor(
+        [
+          host('PC8', ip: '192.168.1.17'),
+          host('PC1', ip: '192.168.1.10'),
+          switchWithPorts(
+            'SW1',
+            ['FastEthernet0/1', 'FastEthernet0/2'],
+            configObserved: false,
+            portStatus: 'unknown',
+          ),
+        ],
+        [
+          link('PC8', 'FastEthernet0', 'SW1', 'FastEthernet0/1'),
+          link('SW1', 'FastEthernet0/2', 'PC1', 'FastEthernet0'),
+        ],
+      );
+      final reply = PktAnalysisChat.checkPing(
+        analysis,
+        source: 'PC8',
+        destination: 'PC1',
+      );
+      expect(reply.pingStatus, PktPingStatus.inconclusive);
+      expect(reply.pingPath, ['PC8', 'SW1', 'PC1']);
+      expect(reply.text, contains('Inconclusive:'));
+      expect(reply.text, contains('SW1'));
+      expect(reply.text, contains('not decoded'));
+    });
+
+    test('a direct PC-to-PC cable in one subnet is reachable', () {
+      final analysis = analysisFor(
+        [host('PC1', ip: '192.168.1.10'), host('PC2', ip: '192.168.1.11')],
+        [link('PC1', 'FastEthernet0', 'PC2', 'FastEthernet0')],
+      );
+      final reply = PktAnalysisChat.checkPing(
+        analysis,
+        source: 'PC1',
+        destination: 'PC2',
+      );
+      expect(reply.pingStatus, PktPingStatus.likelyReachable);
+      expect(reply.pingPath, ['PC1', 'PC2']);
+    });
+  });
 }
 
 Map<String, dynamic> lanScanClean() => PktAnalysisChat.snapshot(

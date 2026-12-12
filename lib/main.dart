@@ -29,6 +29,7 @@ import 'screens/memory_screen.dart';
 import 'screens/labs_screen.dart';
 import 'screens/network_toolkit_screen.dart';
 import 'screens/settings_screen.dart';
+import 'screens/topology_preview_screen.dart';
 import 'services/build_artifact_service.dart';
 import 'services/memory_service.dart';
 import 'services/network_check_diagnostics.dart';
@@ -634,7 +635,12 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
   }
 
   Future<void> _savePlanEdit(NetworkIntent intent) async {
-    final previous = _openRecord;
+    // A blank-canvas save must not parent to whatever plan happens to be
+    // open: only lineage-match when the project is the one already open.
+    final open = _openRecord;
+    final previous = (open == null || open.projectName == intent.projectName)
+        ? open
+        : null;
     final memory = context.read<MemoryService>();
     final saved = await PlanVersionService.saveEditedPlan(
       memory: memory,
@@ -654,6 +660,20 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
         content: Text(
           'Plan saved as a new version. Review it before building.',
         ),
+      ),
+    );
+  }
+
+  /// Start from an empty canvas: the Packet Tracer workspace with the
+  /// palette armed, no plan required. Saving from there creates the
+  /// project's first planned record (see the lineage guard in
+  /// [_savePlanEdit]).
+  void _openBlankCanvas() {
+    _push(
+      TopologyPreviewScreen(
+        intent: const NetworkIntent(projectName: 'Untitled network'),
+        onIntentSaved: _savePlanEdit,
+        startInEditMode: true,
       ),
     );
   }
@@ -707,6 +727,7 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
       case AppDestination.history:
         return HomeScreen(
           onOpen: _openSavedBuild,
+          onBlankCanvas: _openBlankCanvas,
           onOpenFiles: () => _go(AppDestination.files),
           onInspectPkt: () => _go(AppDestination.importPkts),
           onNewBuild: () => _openChat(
