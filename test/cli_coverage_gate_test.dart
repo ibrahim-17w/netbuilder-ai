@@ -147,9 +147,9 @@ void main() {
       'dhcp': 7,
       'interface': 33,
       'line': 20,
-      'privileged': 33,
+      'privileged': 34,
       'router': 21,
-      'user': 7,
+      'user': 13,
       'vlan': 4,
     };
     var total = 0;
@@ -188,11 +188,34 @@ void main() {
     Directory('build').createSync(recursive: true);
     File('build/cli-coverage.txt').writeAsStringSync(report.toString());
 
-    // The floor pins today's measured reach (180/187). Raise it when a
-    // family lands.
+    // The floor pins today's measured reach (187/187 after the user EXEC
+    // client commands landed). Raise it when a family lands.
     expect(total, greaterThan(0));
-    expect(covered, greaterThanOrEqualTo(180));
-    expect(percent, greaterThanOrEqualTo(96));
+    expect(covered, greaterThanOrEqualTo(187));
+    expect(percent, greaterThanOrEqualTo(100));
+  });
+
+  test('user EXEC client commands are accepted and answer from the plan', () {
+    final user = sessionIn('user');
+    expect(user.assess('connect 192.168.1.1').state, CliTyping.valid);
+    expect(user.assess('telnet R1').state, CliTyping.valid);
+    expect(user.assess('ssh 192.168.1.1').state, CliTyping.valid);
+    expect(user.assess('disconnect').state, CliTyping.valid);
+    expect(user.assess('resume 1').state, CliTyping.valid);
+    expect(user.assess('terminal length 0').state, CliTyping.valid);
+
+    expect(user.handle('terminal length 0').lines, isEmpty);
+    expect(user.handle('disconnect').lines.single, contains('No active'));
+    expect(user.handle('resume').lines.single, contains('No active'));
+    final reach = user.handle('telnet PC1').lines;
+    expect(reach.first, startsWith('Trying 192.168.1.10'));
+    expect(reach.join('\n'), contains('Open'));
+    final unknown = user.handle('ssh nowhere').lines;
+    expect(unknown.join('\n'), contains('Unknown command or computer name'));
+
+    // The privileged side of `disconnect` exists too.
+    final priv = sessionIn('privileged');
+    expect(priv.assess('disconnect').state, CliTyping.valid);
   });
 
   test('the ACL, DHCP pool and interface-range families are accepted', () {

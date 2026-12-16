@@ -187,4 +187,80 @@ void main() {
     expect(_consoleText(tester), isNot(contains('Wrong command.')));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('shutdown typed in the CLI turns the link light off', (
+    tester,
+  ) async {
+    final field = await _openCli(tester);
+    Future<void> run(String line) async {
+      await tester.enterText(field, line);
+      await tester.pump();
+      await _submitLine(tester);
+    }
+
+    expect(
+      tester.widget<TopologyCanvas>(find.byType(TopologyCanvas)).downIfaces,
+      isEmpty,
+    );
+    await run('enable');
+    await run('configure terminal');
+    await run('interface Gi0/0');
+    await run('shutdown');
+
+    final down = tester
+        .widget<TopologyCanvas>(find.byType(TopologyCanvas))
+        .downIfaces;
+    expect(down, contains(('R1', 'Gi0/0')));
+    expect(_consoleText(tester), contains('R1(config-if)# shutdown'));
+  });
+
+  testWidgets('phone keyboard stays below the CLI prompt and typed line', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view
+      ..physicalSize = const Size(390, 844)
+      ..devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      const MaterialApp(home: TopologyPreviewScreen(intent: _plan)),
+    );
+    await tester.pumpAndSettle();
+    tester
+        .widget<TopologyCanvas>(find.byType(TopologyCanvas))
+        .onNodeTap!
+        .call('R1');
+    await tester.pumpAndSettle();
+
+    final cliTile = find.text('CLI');
+    await tester.ensureVisible(cliTile);
+    await tester.pumpAndSettle();
+    await tester.tap(cliTile);
+    await tester.pumpAndSettle();
+
+    final field = find.byType(TextField);
+    await tester.ensureVisible(field);
+    await tester.pumpAndSettle();
+    await tester.tap(field);
+    await tester.pump();
+    await tester.enterText(field, 'show ip int');
+    await tester.pump();
+
+    // The phone keyboard opens (320 logical px) and shrinks the sheet.
+    tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+    await tester.pumpAndSettle();
+
+    final fieldRect = tester.getRect(field);
+    expect(
+      fieldRect.bottom,
+      lessThanOrEqualTo(844 - 320 + 0.5),
+      reason: 'the prompt field must sit above the keyboard',
+    );
+    expect(field, findsOneWidget);
+    expect(_inputText(tester), 'show ip int');
+    // What is typed is still readable on screen, not hidden below it.
+    expect(fieldRect.top, greaterThanOrEqualTo(0));
+    expect(fieldRect.height, greaterThan(0));
+  });
 }

@@ -51,6 +51,10 @@ class TopologyPreviewScreen extends StatefulWidget {
   /// start, where the user's first act is placing a device.
   final bool startInEditMode;
 
+  /// Conversation key the "Ask NetBuilder" actions should continue. Null
+  /// falls back to the plan's project name (a new conversation).
+  final String? chatProjectKey;
+
   const TopologyPreviewScreen({
     super.key,
     required this.intent,
@@ -58,6 +62,7 @@ class TopologyPreviewScreen extends StatefulWidget {
     this.onIntentSaved,
     this.initialTrace,
     this.startInEditMode = false,
+    this.chatProjectKey,
   });
 
   @override
@@ -96,6 +101,13 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   final List<({String text, Offset pos})> _canvasNotes = [];
   final List<({Rect rect, String label})> _canvasRects = [];
   Set<String> _poweredOff = {};
+
+  /// Interfaces the plan marks `shutdown` (from the CLI or a typed edit):
+  /// their link lights turn red like a powered-off device's.
+  Set<(String, String)> get _plannedDownIfaces => {
+    for (final c in _intent.interfaces)
+      if (c.shutdown == true) (c.device, c.iface),
+  };
 
   void _parseAnnotations() {
     for (final raw in _intent.notes) {
@@ -1392,7 +1404,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
         builder: (_) => Scaffold(
           appBar: AppBar(title: Text(_intent.projectName)),
           body: ChatScreen(
-            initialProject: _intent.projectName,
+            initialProject: widget.chatProjectKey ?? _intent.projectName,
             initialDraft: draft,
           ),
         ),
@@ -1489,10 +1501,12 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     ];
     final stpRoles = computeStpRoles(_intent);
     final ospfAdjacency = computeOspfAdjacency(_intent);
+    final downIfaces = {..._plannedDownIfaces};
     PtLinkEndState stateFor(NetLink link, bool isA) => ptLinkEndState(
       intent: _intent,
       link: link,
       isA: isA,
+      downIfaces: downIfaces,
       poweredOffNodes: _poweredOff,
       stpRoles: stpRoles,
       ospfAdjacency: ospfAdjacency,
@@ -1501,215 +1515,236 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (sheetContext) => FractionallySizedBox(
-        heightFactor: 0.85,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-          children: [
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: SizedBox(
-                width: 52,
-                height: 38,
-                child: CustomPaint(
-                  painter: PtGlyphPainter(kind: ptGlyphKind(node.type)),
-                ),
-              ),
-              title: Text(name),
-              subtitle: Text(
-                '${node.type} · ${node.model ?? node.type}'
-                '${_poweredOff.contains(name) ? ' · powered off' : ''}',
-              ),
-              trailing: IconButton(
-                tooltip: _poweredOff.contains(name) ? 'Power on' : 'Power off',
-                icon: Icon(
-                  Icons.power_settings_new,
-                  color: _poweredOff.contains(name)
-                      ? Theme.of(context).colorScheme.error
-                      : null,
-                ),
-                onPressed: () async {
-                  Navigator.pop(sheetContext);
-                  _togglePower(name);
-                  await _showDevicePanel(name);
-                },
-              ),
-            ),
-            Wrap(
-              spacing: AppTheme.s8,
-              runSpacing: AppTheme.s8,
+      builder: (sheetContext) {
+        final insets = MediaQuery.viewInsetsOf(sheetContext);
+        final available =
+            MediaQuery.sizeOf(sheetContext).height - insets.bottom;
+        return AnimatedPadding(
+          duration: const Duration(milliseconds: 120),
+          curve: Curves.easeOut,
+          // Lift the sheet above the phone keyboard so the CLI console and
+          // prompt stay visible while the student types: the content height
+          // is measured from the space the keyboard leaves, not the full
+          // screen.
+          padding: EdgeInsets.only(bottom: insets.bottom),
+          child: SizedBox(
+            height: available * 0.85,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
               children: [
-                FilledButton.icon(
-                  onPressed: () async {
-                    Navigator.pop(sheetContext);
-                    if (!_editing) setState(() => _mode = _PreviewMode.edit);
-                    await _editDevice(name);
-                  },
-                  icon: const Icon(Icons.edit_outlined, size: 18),
-                  label: const Text('Edit device'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: () {
-                    Navigator.pop(sheetContext);
-                    setState(() {
-                      _simOpen = true;
-                      _traceFrom = name;
-                    });
-                  },
-                  icon: const Icon(Icons.route_outlined, size: 18),
-                  label: const Text('Trace path from here'),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppTheme.s16),
-            Text('Interfaces', style: Theme.of(context).textTheme.titleSmall),
-            const SizedBox(height: AppTheme.s4),
-            if (addressing.isEmpty && myLinks.isEmpty)
-              const Text('No planned interfaces.')
-            else ...[
-              for (final a in addressing)
                 ListTile(
-                  dense: true,
                   contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.lan_outlined, size: 18),
-                  title: Text(a.iface),
-                  subtitle: Text(a.ipCidr),
-                  trailing: AppTag(label: 'up', tone: AppTone.success),
-                ),
-              for (final l in myLinks)
-                if (!addressing.any(
-                  (a) =>
-                      ptCanonIface(a.iface) ==
-                      ptCanonIface(l.a == name ? l.aIf : l.bIf),
-                ))
-                  ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.cable_outlined, size: 18),
-                    title: Text(l.a == name ? l.aIf : l.bIf),
-                    subtitle: Text(
-                      'to ${l.a == name ? l.b : l.a} · no IP planned',
-                    ),
-                    trailing: AppTag(
-                      label: stateFor(l, l.a == name) == PtLinkEndState.down
-                          ? 'link down'
-                          : 'no IP',
-                      tone: stateFor(l, l.a == name) == PtLinkEndState.down
-                          ? AppTone.danger
-                          : AppTone.neutral,
+                  leading: SizedBox(
+                    width: 52,
+                    height: 38,
+                    child: CustomPaint(
+                      painter: PtGlyphPainter(kind: ptGlyphKind(node.type)),
                     ),
                   ),
-            ],
-            const SizedBox(height: AppTheme.s12),
-            Text(
-              'Configuration',
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
-            const SizedBox(height: AppTheme.s4),
-            if (cli.isNotEmpty) ...[
-              ExpansionTile(
-                tilePadding: EdgeInsets.zero,
-                title: const Text('Generated configuration'),
-                children: [
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: SelectableText(
-                      cli,
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 12,
+                  title: Text(name),
+                  subtitle: Text(
+                    '${node.type} · ${node.model ?? node.type}'
+                    '${_poweredOff.contains(name) ? ' · powered off' : ''}',
+                  ),
+                  trailing: IconButton(
+                    tooltip: _poweredOff.contains(name)
+                        ? 'Power on'
+                        : 'Power off',
+                    icon: Icon(
+                      Icons.power_settings_new,
+                      color: _poweredOff.contains(name)
+                          ? Theme.of(context).colorScheme.error
+                          : null,
+                    ),
+                    onPressed: () async {
+                      Navigator.pop(sheetContext);
+                      _togglePower(name);
+                      await _showDevicePanel(name);
+                    },
+                  ),
+                ),
+                Wrap(
+                  spacing: AppTheme.s8,
+                  runSpacing: AppTheme.s8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: () async {
+                        Navigator.pop(sheetContext);
+                        if (!_editing) {
+                          setState(() => _mode = _PreviewMode.edit);
+                        }
+                        await _editDevice(name);
+                      },
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      label: const Text('Edit device'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(sheetContext);
+                        setState(() {
+                          _simOpen = true;
+                          _traceFrom = name;
+                        });
+                      },
+                      icon: const Icon(Icons.route_outlined, size: 18),
+                      label: const Text('Trace path from here'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppTheme.s16),
+                Text(
+                  'Interfaces',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                const SizedBox(height: AppTheme.s4),
+                if (addressing.isEmpty && myLinks.isEmpty)
+                  const Text('No planned interfaces.')
+                else ...[
+                  for (final a in addressing)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.lan_outlined, size: 18),
+                      title: Text(a.iface),
+                      subtitle: Text(a.ipCidr),
+                      trailing: AppTag(label: 'up', tone: AppTone.success),
+                    ),
+                  for (final l in myLinks)
+                    if (!addressing.any(
+                      (a) =>
+                          ptCanonIface(a.iface) ==
+                          ptCanonIface(l.a == name ? l.aIf : l.bIf),
+                    ))
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.cable_outlined, size: 18),
+                        title: Text(l.a == name ? l.aIf : l.bIf),
+                        subtitle: Text(
+                          'to ${l.a == name ? l.b : l.a} · no IP planned',
+                        ),
+                        trailing: AppTag(
+                          label: stateFor(l, l.a == name) == PtLinkEndState.down
+                              ? 'link down'
+                              : 'no IP',
+                          tone: stateFor(l, l.a == name) == PtLinkEndState.down
+                              ? AppTone.danger
+                              : AppTone.neutral,
+                        ),
                       ),
-                    ),
-                  ),
                 ],
-              ),
-              ExpansionTile(
-                tilePadding: EdgeInsets.zero,
-                title: const Text('Explain this configuration'),
-                children: [
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: SelectableText(
-                      ConfigExplainer.explain(
-                        cli,
-                        device: name,
-                      ).toMarkdown(readOnly: true),
-                      style: const TextStyle(fontSize: 12.5, height: 1.45),
-                    ),
-                  ),
-                ],
-              ),
-            ] else if (endpoint.isNotEmpty) ...[
-              for (final e in endpoint.entries)
-                ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(e.key),
-                  subtitle: Text(e.value),
+                const SizedBox(height: AppTheme.s12),
+                Text(
+                  'Configuration',
+                  style: Theme.of(context).textTheme.titleSmall,
                 ),
-              const Text(
-                'Hosts are configured from Desktop > IP Configuration, not CLI.',
-              ),
-            ] else
-              const Text('No generated configuration for this device yet.'),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                icon: const Icon(Icons.fact_check_outlined, size: 18),
-                label: const Text('Design quality report'),
-                onPressed: () => _showDesignQuality(sheetContext),
-              ),
-            ),
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              title: const Text('CLI'),
-              subtitle: const Text(
-                'Packet Tracer-style terminal over this plan: try '
-                '"show ip interface brief" or "ping <device>"',
-              ),
-              children: [
-                _DeviceCliPanel(
-                  intent: _intent,
-                  deviceName: name,
-                  onIntentChanged: (next) => _change(next),
+                const SizedBox(height: AppTheme.s4),
+                if (cli.isNotEmpty) ...[
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: const Text('Generated configuration'),
+                    children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: SelectableText(
+                          cli,
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: const Text('Explain this configuration'),
+                    children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: SelectableText(
+                          ConfigExplainer.explain(
+                            cli,
+                            device: name,
+                          ).toMarkdown(readOnly: true),
+                          style: const TextStyle(fontSize: 12.5, height: 1.45),
+                        ),
+                      ),
+                    ],
+                  ),
+                ] else if (endpoint.isNotEmpty) ...[
+                  for (final e in endpoint.entries)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(e.key),
+                      subtitle: Text(e.value),
+                    ),
+                  const Text(
+                    'Hosts are configured from Desktop > IP Configuration, not CLI.',
+                  ),
+                ] else
+                  const Text('No generated configuration for this device yet.'),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    icon: const Icon(Icons.fact_check_outlined, size: 18),
+                    label: const Text('Design quality report'),
+                    onPressed: () => _showDesignQuality(sheetContext),
+                  ),
+                ),
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: const Text('CLI'),
+                  subtitle: const Text(
+                    'Packet Tracer-style terminal over this plan: try '
+                    '"show ip interface brief" or "ping <device>"',
+                  ),
+                  children: [
+                    _DeviceCliPanel(
+                      intent: _intent,
+                      deviceName: name,
+                      onIntentChanged: (next) => _change(next),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppTheme.s12),
+                Text(
+                  'Ask NetBuilder',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                const SizedBox(height: AppTheme.s6),
+                Wrap(
+                  spacing: AppTheme.s8,
+                  runSpacing: AppTheme.s8,
+                  children: [
+                    for (final qa in _deviceQuickActions(node))
+                      ActionChip(
+                        avatar: const Icon(Icons.bolt_rounded, size: 16),
+                        label: Text(qa.$1),
+                        onPressed: () {
+                          Navigator.pop(sheetContext);
+                          _askInChat(qa.$2);
+                        },
+                      ),
+                    if (cli.isNotEmpty)
+                      ActionChip(
+                        avatar: const Icon(Icons.school_outlined, size: 16),
+                        label: const Text('Explain this configuration'),
+                        onPressed: () {
+                          Navigator.pop(sheetContext);
+                          _askInChat(
+                            'Explain the configuration on $name in plain English, line by line.',
+                          );
+                        },
+                      ),
+                  ],
                 ),
               ],
             ),
-            const SizedBox(height: AppTheme.s12),
-            Text(
-              'Ask NetBuilder',
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
-            const SizedBox(height: AppTheme.s6),
-            Wrap(
-              spacing: AppTheme.s8,
-              runSpacing: AppTheme.s8,
-              children: [
-                for (final qa in _deviceQuickActions(node))
-                  ActionChip(
-                    avatar: const Icon(Icons.bolt_rounded, size: 16),
-                    label: Text(qa.$1),
-                    onPressed: () {
-                      Navigator.pop(sheetContext);
-                      _askInChat(qa.$2);
-                    },
-                  ),
-                if (cli.isNotEmpty)
-                  ActionChip(
-                    avatar: const Icon(Icons.school_outlined, size: 16),
-                    label: const Text('Explain this configuration'),
-                    onPressed: () {
-                      Navigator.pop(sheetContext);
-                      _askInChat(
-                        'Explain the configuration on $name in plain English, line by line.',
-                      );
-                    },
-                  ),
-              ],
-            ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 
@@ -2668,6 +2703,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   padding: const EdgeInsets.all(8),
                   child: TopologyCanvas(
                     intent: _intent,
+                    downIfaces: _plannedDownIfaces,
                     selectedNode: _connectFrom,
                     workspaceMargin: _placing ? 280 : 0,
                     allowNodeDrag:
@@ -3169,9 +3205,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       );
       return;
     }
+    final arabic = Localizations.maybeLocaleOf(context)?.languageCode == 'ar';
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => BreakFixLabScreen(scenario: scenario),
+        builder: (_) => BreakFixLabScreen(scenario: scenario, arabic: arabic),
       ),
     );
   }
@@ -3566,12 +3603,14 @@ class _DeviceCliPanel extends StatefulWidget {
   State<_DeviceCliPanel> createState() => _DeviceCliPanelState();
 }
 
-class _DeviceCliPanelState extends State<_DeviceCliPanel> {
+class _DeviceCliPanelState extends State<_DeviceCliPanel>
+    with WidgetsBindingObserver {
   late final DeviceCliSession _session;
   final _controller = TextEditingController();
   final _scroll = ScrollController();
   final List<String> _lines = [];
   final _focus = FocusNode();
+  final _fieldKey = GlobalKey();
 
   // Typing assist for the line being typed, reassessed on every keystroke
   // from the same session submitted lines run on, so the colour and the
@@ -3597,6 +3636,8 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel> {
       deviceName: widget.deviceName,
     );
     _controller.addListener(_onInputChanged);
+    WidgetsBinding.instance.addObserver(this);
+    _focus.addListener(_onFocusChanged);
     _lines.add(
       _session.isHost
           ? 'Packet Tracer PC Desktop - Command Prompt'
@@ -3606,11 +3647,38 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _focus.removeListener(_onFocusChanged);
     _controller.removeListener(_onInputChanged);
     _controller.dispose();
     _scroll.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  /// The keyboard opening shrinks the sheet on phones: keep the prompt
+  /// field scrolled into view so the student sees what they type.
+  @override
+  void didChangeMetrics() {
+    if (_focus.hasFocus) _revealField();
+  }
+
+  void _onFocusChanged() {
+    if (_focus.hasFocus) _revealField();
+  }
+
+  void _revealField() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final ctx = _fieldKey.currentContext;
+      if (ctx == null) return;
+      Scrollable.ensureVisible(
+        ctx,
+        alignment: 0.7,
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOut,
+      );
+    });
   }
 
   void _onInputChanged() {
@@ -3788,7 +3856,13 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 240),
+              // With the keyboard open the console gives up height so the
+              // prompt and the typed line stay on screen.
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.viewInsetsOf(context).bottom > 0
+                    ? 140
+                    : 240,
+              ),
               child: SingleChildScrollView(
                 controller: _scroll,
                 child: Column(
@@ -3817,6 +3891,7 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel> {
                           _dismissCorrections,
                     },
                     child: TextField(
+                      key: _fieldKey,
                       controller: _controller,
                       focusNode: _focus,
                       style: inputStyle,

@@ -252,8 +252,9 @@ void main() {
         lines.where((l) => l.startsWith('Reply from 192.168.1.10:')),
         hasLength(4),
       );
-      // Path R1 -> SW1 -> PC1 is 2 hops, so TTL = 255 - 2.
-      expect(text, contains('TTL=253'));
+      // Packet Tracer host replies start at TTL 128; switches do not
+      // decrement it, so the same-LAN PC replies with 128.
+      expect(text, contains('TTL=128'));
       expect(
         text,
         contains('Packets: Sent = 4, Received = 4, Lost = 0 (0% loss)'),
@@ -612,17 +613,29 @@ void main() {
   });
 
   group('switch shows', () {
-    test('show interfaces trunk exposes the router uplink', () {
-      final text = joined(sessionOn('SW1').handle('show interfaces trunk'));
+    test('show interfaces trunk lists a configured trunk only', () {
+      final s = sessionOn('SW1');
+      // Switch ports are access by default, as in Packet Tracer.
+      expect(s.handle('show interfaces trunk').lines, isEmpty);
+      s.handle('enable');
+      s.handle('configure terminal');
+      s.handle('interface Fa0/1');
+      s.handle('switchport mode trunk');
+      s.handle('end');
+      final text = joined(s.handle('show interfaces trunk'));
       expect(text, contains('Fa0/1'));
       expect(text, contains('trunking'));
       expect(text, contains('Vlans allowed on trunk'));
     });
 
     test('show interfaces switchport marks trunk and access ports', () {
-      final text = joined(
-        sessionOn('SW1').handle('show interfaces switchport'),
-      );
+      final s = sessionOn('SW1');
+      s.handle('enable');
+      s.handle('configure terminal');
+      s.handle('interface Fa0/1');
+      s.handle('switchport mode trunk');
+      s.handle('end');
+      final text = joined(s.handle('show interfaces switchport'));
       expect(text, contains('Name: Fa0/1'));
       expect(text, contains('Administrative Mode: trunk'));
       expect(text, contains('Name: Fa0/2'));
@@ -890,10 +903,12 @@ void main() {
       final run = s.assess('show runn');
       expect(run.state, CliTyping.valid); // a full abbreviation, as in IOS
       expect(run.command, 'show running-config');
+      // `show cdp` alone is now a whole command (the global CDP summary),
+      // and the neighbor table is offered as its continuation.
       final cdp = s.assess('show cdp');
-      expect(cdp.state, CliTyping.partial);
-      expect(cdp.command, 'show cdp neighbors');
-      expect(cdp.nextWords, ['neighbors']);
+      expect(cdp.state, CliTyping.valid);
+      expect(cdp.command, 'show cdp');
+      expect(cdp.nextWords, contains('neighbors'));
       // A command that needs an argument is not finished without it.
       expect(s.assess('ping').state, CliTyping.partial);
       expect(s.assess('ping').nextWords, ['<ip-or-hostname>']);
@@ -1042,16 +1057,27 @@ void main() {
     test('a bare ? lists only the mode it is typed in', () {
       final s = sessionOn('R1');
       final user = s.handle('?').lines;
+      // Packet Tracer's user EXEC `?` list, word for word: the client
+      // commands are present; `help` and `quit` are not listed there (they
+      // still work when typed).
       expect(user, [
         'Exec commands:',
+        row('connect', 'Open a terminal connection', width: 12),
         row('disable', 'Turn off privileged commands', width: 12),
+        row(
+          'disconnect',
+          'Disconnect an existing network connection',
+          width: 12,
+        ),
         row('enable', 'Turn on privileged commands', width: 12),
         row('exit', 'Exit from the EXEC', width: 12),
-        row('help', 'Description of the interactive help system', width: 12),
         row('logout', 'Exit from the EXEC', width: 12),
         row('ping', 'Send echo messages', width: 12),
-        row('quit', 'Close the terminal', width: 12),
+        row('resume', 'Resume an active network connection', width: 12),
         row('show', 'Show running system information', width: 12),
+        row('ssh', 'Open a secure shell client connection', width: 12),
+        row('telnet', 'Open a telnet connection', width: 12),
+        row('terminal', 'Set terminal line parameters', width: 12),
         row('traceroute', 'Trace route to destination', width: 12),
       ]);
       expect(user.any((line) => line.contains('hostname')), isFalse);

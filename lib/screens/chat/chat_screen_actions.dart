@@ -125,6 +125,7 @@ extension _ChatScreenActions on _ChatScreenState {
               builder: (_) => TopologyPreviewScreen(
                 intent: tracePlan,
                 initialTrace: verdict,
+                chatProjectKey: _conversation,
               ),
             ),
           );

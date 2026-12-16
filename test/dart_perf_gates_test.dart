@@ -36,6 +36,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/models/chat_message.dart';
 import 'package:net_builder/models/network_intent.dart';
 import 'package:net_builder/services/context_budget.dart';
+import 'package:net_builder/services/device_cli_simulator.dart';
 import 'package:net_builder/services/validator_service.dart';
 
 /// Best of [runs] timed iterations, in milliseconds, after one warm-up.
@@ -133,6 +134,32 @@ void main() {
         changed, so if this number ever grew towards the 40 ms validate
         ceiling the memo would cost nearly as much as the pass it saves.
       ''',
+      );
+    });
+
+    test('device CLI typing assistance stays instant (25 checks < 60 ms)', () {
+      final session = DeviceCliSession(intent: _lab(), deviceName: 'R1');
+      session.handle('enable');
+      const lines = [
+        'show ip int',
+        'show ip route',
+        'show vlan br',
+        'conf t',
+        'rou',
+      ];
+      final took = bestMs(() {
+        for (var i = 0; i < 5; i++) {
+          for (final line in lines) {
+            session.assess(line);
+          }
+        }
+      });
+      expect(
+        took,
+        lessThan(60.0),
+        reason:
+            '25 assess() calls took ${took.toStringAsFixed(1)} ms. The typing '
+            'assist runs on every keystroke; pattern tables must stay cached.',
       );
     });
 

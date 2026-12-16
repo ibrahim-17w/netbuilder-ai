@@ -84,8 +84,15 @@ void main() {
       final s = sessionOn('R1');
       expect(s.assess('disable').state, CliTyping.valid);
       s.handle('enable');
-      expect(s.handle('dis').lines, isEmpty);
+      // disable and disconnect share the `dis` prefix, so `dis` is
+      // ambiguous like in Packet Tracer; `disa` and `disc` resolve.
+      expect(s.handle('dis').lines, ['% Ambiguous command.']);
+      expect(s.prompt, 'R1#');
+      expect(s.handle('disa').lines, isEmpty);
       expect(s.prompt, 'R1>');
+      s.handle('enable');
+      expect(s.handle('disc').lines.single, contains('No active'));
+      expect(s.prompt, 'R1#');
     });
   });
 

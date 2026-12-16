@@ -79,6 +79,77 @@ void main() {
     });
   });
 
+  group('typed plan persistence', () {
+    test(
+      'interface edits reach the returned plan and the generated config',
+      () {
+        final s = session('SW1');
+        s.handle('enable');
+        s.handle('configure terminal');
+        s.handle('interface Fa0/1');
+        final trunk = s.handle('switchport mode trunk');
+        expect(trunk.updatedIntent, isNotNull);
+        final desc = s.handle('description uplink to R1');
+        final typed = desc.updatedIntent!.interfaceConfigFor('SW1', 'Fa0/1');
+        expect(typed, isNotNull);
+        expect(typed!.mode, 'trunk');
+        expect(typed.description, 'uplink to R1');
+
+        s.handle('interface Fa0/2');
+        final access = s.handle('switchport access vlan 10');
+        final closed = s.handle('shutdown');
+        final row = closed.updatedIntent!.interfaceConfigFor('SW1', 'Fa0/2');
+        expect(
+          access.updatedIntent!.interfaceConfigFor('SW1', 'Fa0/2')!.accessVlan,
+          10,
+        );
+        expect(row!.shutdown, isTrue);
+
+        // `no shutdown` and `no description` persist too.
+        s.handle('interface Fa0/1');
+        final open = s.handle('no shutdown');
+        final cleared = s.handle('no description');
+        final back = cleared.updatedIntent!.interfaceConfigFor('SW1', 'Fa0/1');
+        expect(
+          open.updatedIntent!.interfaceConfigFor('SW1', 'Fa0/1')!.shutdown,
+          isFalse,
+        );
+        expect(back!.description, isNull);
+        expect(back.mode, 'trunk');
+
+        // The generated configuration reflects the persisted trunk port.
+        s.handle('end');
+        final run = s.handle('show running-config').lines.join('\n');
+        expect(run, contains('switchport mode trunk'));
+      },
+    );
+
+    test('show commands, vtp and the new EXEC client answers', () {
+      final s = session('SW1');
+      expect(s.handle('show vlan brief').lines.first, isEmpty);
+      expect(
+        s.handle('show vlan name SALES').lines.single,
+        contains('not in the VLAN database'),
+      );
+      expect(s.handle('show cdp').lines.first, 'Global CDP information:');
+      expect(
+        s.handle('show vtp status').lines.first,
+        startsWith('VTP Version capable'),
+      );
+      expect(
+        s.handle('show ip interface brief').lines.join('\n'),
+        contains('Vlan1'),
+      );
+      s.handle('enable');
+      expect(
+        s.handle('show mac address-table dynamic').lines.first,
+        contains('Mac Address Table'),
+      );
+      expect(s.handle('show spanning-tree summary').lines.first, isNotEmpty);
+      expect(s.handle('terminal length 0').lines, isEmpty);
+    });
+  });
+
   group('routing and credentials', () {
     test('router process, network and static route are kept', () {
       final s = session('R1');

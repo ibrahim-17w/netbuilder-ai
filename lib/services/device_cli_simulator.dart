@@ -17,6 +17,7 @@
 import 'dart:math' as math;
 
 import '../models/network_intent.dart';
+import '../models/typed_plan_config.dart';
 import 'adapters/packet_tracer_adapter.dart';
 import 'network_tools.dart';
 import 'protocol_state.dart';
@@ -383,7 +384,6 @@ class DeviceCliSession {
     _CliMode.privileged: [
       'auto',
       'clock',
-      'connect',
       'debug',
       'delete',
       'dir',
@@ -392,13 +392,9 @@ class DeviceCliSession {
       'mkdir',
       'more',
       'no',
-      'resume',
       'rmdir',
       'send',
       'setup',
-      'ssh',
-      'telnet',
-      'terminal',
       'undebug',
       'vlan',
     ],
@@ -625,6 +621,22 @@ class DeviceCliSession {
     'help': 'help / ?',
     'enable': 'enable',
     'disable': 'disable',
+    'connect': 'connect <host>',
+    'disconnect': 'disconnect [session]',
+    'resume': 'resume [session]',
+    'terminal': 'terminal length|width <n>',
+    'cdp-summary': 'show cdp',
+    'vtp-status': 'show vtp status',
+    'show-vlan-name': 'show vlan name <name>',
+    'mac-dynamic': 'show mac address-table dynamic',
+    'mac-static': 'show mac address-table static',
+    'mac-interfaces': 'show mac address-table interfaces',
+    'spanning-tree-active': 'show spanning-tree active',
+    'spanning-tree-detail': 'show spanning-tree detail',
+    'spanning-tree-inconsistentports': 'show spanning-tree inconsistentports',
+    'spanning-tree-interface': 'show spanning-tree interface <name>',
+    'spanning-tree-summary': 'show spanning-tree summary',
+    'spanning-tree-vlan': 'show spanning-tree vlan <id>',
     'exit': 'exit / logout',
     'end': 'end',
     'configure': 'configure terminal (conf t)',
@@ -725,7 +737,13 @@ class DeviceCliSession {
   /// Switch-only shows (status/trunk/switchport/MAC/STP) and the ASA
   /// spellings (route/nameif) are gated here so a router never falls into
   /// a switch show by accident.
-  List<_CmdPattern> _cliPatterns() {
+  List<_CmdPattern>? _cliPatternsCache;
+
+  /// Built once per session: the device kind does not change mid-session,
+  /// so rebuilding ~150 patterns on every keystroke was pure waste.
+  List<_CmdPattern> _cliPatterns() => _cliPatternsCache ??= _buildCliPatterns();
+
+  List<_CmdPattern> _buildCliPatterns() {
     final isSwitch = _isSwitchLike;
     final isFw = _isFirewall;
     return [
@@ -742,6 +760,56 @@ class DeviceCliSession {
       _CmdPattern(
         'disable',
         ['disable'],
+        modes: {_CliMode.user, _CliMode.privileged},
+      ),
+      // Packet Tracer's user EXEC client commands (PT 9.0.0 reference:
+      // connect, disconnect, resume, ssh, telnet, terminal). They are
+      // answered from the plan instead of opening a real socket.
+      _CmdPattern(
+        'connect',
+        ['connect'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.user, _CliMode.privileged},
+      ),
+      _CmdPattern(
+        'disconnect',
+        ['disconnect'],
+        extra: true,
+        modes: {_CliMode.user, _CliMode.privileged},
+      ),
+      _CmdPattern(
+        'resume',
+        ['resume'],
+        extra: true,
+        modes: {_CliMode.user, _CliMode.privileged},
+      ),
+      _CmdPattern(
+        'ssh',
+        ['ssh'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.user, _CliMode.privileged},
+      ),
+      _CmdPattern(
+        'telnet',
+        ['telnet'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.user, _CliMode.privileged},
+      ),
+      _CmdPattern(
+        'terminal',
+        ['terminal', 'length'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.user, _CliMode.privileged},
+      ),
+      _CmdPattern(
+        'terminal',
+        ['terminal', 'width'],
+        extra: true,
+        args: 1,
         modes: {_CliMode.user, _CliMode.privileged},
       ),
       _CmdPattern('exit', ['exit']),
@@ -918,10 +986,29 @@ class DeviceCliSession {
       _CmdPattern('cdp-neighbors', ['show', 'cdp', 'neighbors'], extra: true),
       _CmdPattern('cdp-neighbors', ['show', 'cdp', 'neighbor'], extra: true),
       _CmdPattern('cdp-neighbors', ['show', 'cdp', 'neighbors', 'detail']),
+      _CmdPattern('cdp-summary', ['show', 'cdp']),
+      _CmdPattern('vtp-status', ['show', 'vtp', 'status']),
       if (isSwitch) _CmdPattern('mac-table', ['show', 'mac', 'address-table']),
       if (isSwitch) _CmdPattern('mac-table', ['show', 'mac-address-table']),
+      if (isSwitch)
+        for (final sub in const ['dynamic', 'static', 'interfaces'])
+          _CmdPattern('mac-$sub', ['show', 'mac', 'address-table', sub]),
       if (isSwitch) _CmdPattern('spanning-tree', ['show', 'spanning-tree']),
       if (isSwitch) _CmdPattern('spanning-tree', ['show', 'spanning', 'tree']),
+      if (isSwitch)
+        for (final sub in const [
+          'active',
+          'detail',
+          'inconsistentports',
+          'interface',
+          'summary',
+          'vlan',
+        ])
+          _CmdPattern('spanning-tree-$sub', [
+            'show',
+            'spanning-tree',
+            sub,
+          ], extra: true),
       _CmdPattern('access-lists', ['show', 'access-lists']),
       _CmdPattern('access-lists', ['show', 'access-list']),
       _CmdPattern('users', ['show', 'users']),
@@ -1104,6 +1191,12 @@ class DeviceCliSession {
       ),
       _CmdPattern('show-vlan', ['show', 'vlan'], extra: true),
       _CmdPattern('show-vlan-id', ['show', 'vlan', 'id'], extra: true, args: 1),
+      _CmdPattern(
+        'show-vlan-name',
+        ['show', 'vlan', 'name'],
+        extra: true,
+        args: 1,
+      ),
       _CmdPattern('show-ip-interface', [
         'show',
         'ip',
@@ -1299,11 +1392,35 @@ class DeviceCliSession {
       case 'no-ip-address':
         return _noIpAddress();
       case 'shutdown':
-        // The plan has no shutdown field, so this is accepted silently and
-        // changes nothing - exactly what a student needs to learn next:
-        // the brief shows the interface up because it is addressed.
-        if (_mode == _CliMode.configIf) return const CliReply([]);
+        // `shutdown` / `no shutdown` now edits the typed interface config,
+        // so the admin state persists in the plan and the generated IOS
+        // configuration carries it.
+        if (_mode == _CliMode.configIf) {
+          return _updateInterfaceConfig(shutdown: lower.first != 'no');
+        }
         return const CliReply([_invalidInput]);
+      case 'connect':
+      case 'telnet':
+      case 'ssh':
+        return _remoteCli(original, secure: id == 'ssh');
+      case 'disconnect':
+        return const CliReply(['% No active terminal connections.']);
+      case 'resume':
+        return const CliReply(['% No active terminal connections to resume.']);
+      case 'terminal':
+        if (original.length < 3 || int.tryParse(original[2]) == null) {
+          return const CliReply([_invalidInput]);
+        }
+        return const CliReply([]);
+      case 'cdp-summary':
+        return const CliReply([
+          'Global CDP information:',
+          '    Sending CDP packets every 60 seconds',
+          '    Sending a holdtime value of 180 seconds',
+          '    Sending CDPv2 advertisements is enabled',
+        ]);
+      case 'vtp-status':
+        return CliReply(_showVtpStatus());
       case 'ping':
         return _ping(original);
       case 'traceroute':
@@ -1385,8 +1502,17 @@ class DeviceCliSession {
       case 'cdp-neighbors':
         return CliReply(_showCdpNeighbors(detail: lower.contains('detail')));
       case 'mac-table':
+      case 'mac-dynamic':
+      case 'mac-static':
+      case 'mac-interfaces':
         return CliReply(_showMacAddressTable());
       case 'spanning-tree':
+      case 'spanning-tree-active':
+      case 'spanning-tree-detail':
+      case 'spanning-tree-inconsistentports':
+      case 'spanning-tree-interface':
+      case 'spanning-tree-summary':
+      case 'spanning-tree-vlan':
         return CliReply(_showSpanningTree());
       case 'access-lists':
         return CliReply(_showAccessLists());
@@ -1409,9 +1535,14 @@ class DeviceCliSession {
       case 'switchport-trunk-native':
         return _storeConfigLine(original);
       case 'no-ip-route':
+        return _removeConfigLine(original);
       case 'no-description':
       case 'no-switchport-access-vlan':
-        return _removeConfigLine(original);
+        final cleared = id == 'no-description'
+            ? _updateInterfaceConfig(clearDescription: true)
+            : _updateInterfaceConfig(clearAccessVlan: true);
+        final removed = _removeConfigLine(original);
+        return CliReply(removed.lines, updatedIntent: cleared.updatedIntent);
       case 'router-process':
         _mode = _CliMode.configRouter;
         return _storeConfigLine(original);
@@ -1438,7 +1569,13 @@ class DeviceCliSession {
           'Counters cleared.',
         ]);
       case 'show-vlan':
+        return CliReply(
+          lower.length == 2 && lower[1] == 'vlan'
+              ? _showVlanFull()
+              : _showVlanCommand(lower),
+        );
       case 'show-vlan-id':
+      case 'show-vlan-name':
         return CliReply(_showVlanCommand(lower));
       case 'show-ip-interface':
         return CliReply(_showIpInterface(original));
@@ -1569,7 +1706,7 @@ class DeviceCliSession {
         if (lower.contains('/renew')) return CliReply(_ipconfigRenew());
         return CliReply(_ipconfigLines(all: lower.contains('/all')));
       case 'ping':
-        return _ping(original);
+        return _ping(original, windows: true);
       case 'tracert':
         return _traceroute(original, windows: true);
       case 'arp':
@@ -1669,23 +1806,118 @@ class DeviceCliSession {
 
   // --- show commands -------------------------------------------------------
 
+  /// FastEthernet ports a switch model carries: the -24/-48 in its model
+  /// name when stated (2960-24TT -> 24), else 24.
+  int _switchFastPortCount() {
+    final model = (_deviceNode?.model ?? '').trim().toLowerCase();
+    final match = RegExp(r'-(\d{1,2})').firstMatch(model);
+    final parsed = int.tryParse(match?.group(1) ?? '');
+    if (parsed != null && parsed > 0 && parsed <= 48) return parsed;
+    return 24;
+  }
+
+  List<String> _fullSwitchPorts() => [
+    for (var i = 1; i <= _switchFastPortCount(); i++) 'FastEthernet0/$i',
+    'GigabitEthernet0/1',
+    'GigabitEthernet0/2',
+  ];
+
+  List<String> _shortSwitchPorts() {
+    final count = _switchFastPortCount();
+    return [for (var i = 1; i <= count; i++) 'Fa0/$i', 'Gig0/1', 'Gig0/2'];
+  }
+
+  String _shortPortName(String display) {
+    final d = display.trim();
+    final lower = d.toLowerCase();
+    if (lower.startsWith('fastethernet')) {
+      return 'Fa${d.substring('fastethernet'.length)}';
+    }
+    if (lower.startsWith('gigabitethernet')) {
+      return 'Gig${d.substring('gigabitethernet'.length)}';
+    }
+    if (lower.startsWith('gigabit')) {
+      return 'Gig${d.substring('gigabit'.length)}';
+    }
+    return d;
+  }
+
+  static int _naturalCompare(String a, String b) {
+    final ra = RegExp(
+      r'\d+|\D+',
+    ).allMatches(a).map((m) => m.group(0)!).toList();
+    final rb = RegExp(
+      r'\d+|\D+',
+    ).allMatches(b).map((m) => m.group(0)!).toList();
+    for (var i = 0; i < ra.length && i < rb.length; i++) {
+      final na = int.tryParse(ra[i]);
+      final nb = int.tryParse(rb[i]);
+      final c = (na != null && nb != null)
+          ? na.compareTo(nb)
+          : ra[i].toLowerCase().compareTo(rb[i].toLowerCase());
+      if (c != 0) return c;
+    }
+    return ra.length.compareTo(rb.length);
+  }
+
+  static int _ifaceOrder(String a, String b) {
+    int rank(String s) {
+      final l = s.toLowerCase();
+      if (l.startsWith('fastethernet') || l.startsWith('fa')) return 0;
+      if (l.startsWith('gigabit') || l.startsWith('gi')) return 1;
+      if (l.startsWith('serial') || l.startsWith('se')) return 2;
+      if (l.startsWith('vlan')) return 4;
+      return 3;
+    }
+
+    final byRank = rank(a).compareTo(rank(b));
+    if (byRank != 0) return byRank;
+    return _naturalCompare(a, b);
+  }
+
   List<String> _showInterfaceBrief() {
     const header =
         'Interface              IP-Address      OK? Method Status                Protocol';
-    final lines = [header];
-    for (final entry in _interfaceEntries(_canonicalDevice)) {
-      final ip = _validIp(entry.addr);
-      final addressed = ip != null;
-      final ok = addressed ? 'YES' : 'NO';
-      final method = addressed ? 'manual' : 'none';
-      final state = _ifaceLineState(entry);
-      lines.add(
-        '${entry.display.padRight(22)} ${(ip ?? 'unassigned').padRight(16)} '
-        '${ok.padRight(4)}${method.padRight(7)}'
-        '${state.status.padRight(22)} ${state.protocol}',
+    final device = _canonicalDevice;
+    final existing = <String, _IfaceEntry>{
+      for (final e in _interfaceEntries(device)) _canonIface(e.display): e,
+    };
+    final names = <String>[];
+    if (_isSwitchLike) {
+      names.addAll(_fullSwitchPorts());
+      for (final e in existing.values) {
+        if (!names.any((n) => _canonIface(n) == _canonIface(e.display))) {
+          names.add(e.display);
+        }
+      }
+    } else {
+      names.addAll(existing.values.map((e) => e.display));
+      names.sort(_ifaceOrder);
+    }
+    final rows = <String>[];
+    for (final name in names) {
+      final entry = existing[_canonIface(name)];
+      final ip = entry == null ? null : _validIp(entry.addr);
+      final state = entry != null
+          ? _ifaceLineState(entry)
+          : (status: 'down', protocol: 'down');
+      final method = (_isSwitchLike || ip != null) ? 'manual' : 'unset';
+      rows.add(
+        '${name.padRight(23)}${(ip ?? 'unassigned').padRight(16)}'
+        '${'YES'.padRight(4)}${method.padRight(7)}'
+        '${state.status.padRight(22)}${state.protocol}',
       );
     }
-    return lines;
+    final addVlan1 =
+        _isSwitchLike || (_routingTypes.contains(_deviceType) && !_isFirewall);
+    if (addVlan1 && !names.any((n) => _canonIface(n) == _canonIface('Vlan1'))) {
+      rows.add(
+        '${'Vlan1'.padRight(23)}${'unassigned'.padRight(16)}'
+        '${'YES'.padRight(4)}${(_isSwitchLike ? 'manual' : 'unset').padRight(7)}'
+        '${'up'.padRight(22)}${_isSwitchLike ? 'up' : 'down'}',
+      );
+    }
+    return [header, ...rows];
   }
 
   List<String> _showIpRoute({String? filter}) {
@@ -1861,15 +2093,7 @@ class DeviceCliSession {
     return null;
   }
 
-  List<String> _showVlanBrief() {
-    final device = _canonicalDevice;
-    if (_typeOf(device) != 'switch') {
-      return const ['% show vlan brief is solely for switches'];
-    }
-    final (nodeVlan, displayForDerived) = _localVlanAssignments();
-    // VLANs created in this session (`vlan 10`, then `name SALES`) are part
-    // of the running configuration, so they must appear here too - a student
-    // who just made one expects to see it.
+  Map<int, String> _sessionVlans() {
     final sessionVlans = <int, String>{};
     int? current;
     for (final line in _sessionConfig) {
@@ -1884,45 +2108,121 @@ class DeviceCliSession {
         sessionVlans[current] = t.substring('name '.length).trim();
       }
     }
-    final planVlans = intent.vlans.isNotEmpty
-        ? intent.vlans.toSet()
-        : nodeVlan.values.where((v) => v > 0).toSet();
-    final vlanIds = {...planVlans, ...sessionVlans.keys}.toList()..sort();
-    // Switch ports only: a cable from this switch to a pc/server/laptop,
-    // listed under the remote host's derived VLAN (mapped onto the plan's
-    // explicit vlan ids by order of appearance when it declares some).
-    final portsByVlan = <int, List<String>>{};
-    for (final link in intent.links) {
-      String? switchIface;
-      String? remote;
-      if (link.a.toLowerCase() == device.toLowerCase()) {
-        switchIface = link.aIf;
-        remote = link.b;
-      } else if (link.b.toLowerCase() == device.toLowerCase()) {
-        switchIface = link.bIf;
-        remote = link.a;
-      }
-      if (switchIface == null || remote == null) continue;
-      final remoteType = _typeOf(remote);
-      if (remoteType != 'pc' &&
-          remoteType != 'laptop' &&
-          remoteType != 'server') {
+    return sessionVlans;
+  }
+
+  Map<String, int> _sessionAccessVlans() {
+    final out = <String, int>{};
+    String? current;
+    for (final line in _sessionConfig) {
+      final t = line.trim();
+      final head = RegExp(r'^interface\s+(\S+)$').firstMatch(t);
+      if (head != null) {
+        current = _canonIface(head.group(1)!);
         continue;
       }
-      final derived = nodeVlan[remote.toLowerCase()] ?? 0;
-      if (derived <= 0) continue;
-      final display = displayForDerived[derived] ?? derived;
-      portsByVlan.putIfAbsent(display, () => []).add(switchIface);
+      if (current != null) {
+        final m = RegExp(
+          r'^switchport access vlan\s+(\d+)$',
+        ).firstMatch(t.toLowerCase());
+        if (m != null) out[current] = int.parse(m.group(1)!);
+      }
     }
+    return out;
+  }
 
-    final lines = [
+  /// The VLAN table rows in Packet Tracer's layout: the default VLAN 1
+  /// carries every switch port, the static 1002-1005 defaults follow, and
+  /// declared/session/typed VLANs appear in id order.
+  List<String> _vlanTableLines() {
+    final device = _canonicalDevice;
+    final sessionVlans = _sessionVlans();
+    final sessionAccess = _sessionAccessVlans();
+    final typedIds = <int>{};
+    final portsByVlan = <int, List<String>>{};
+    for (final short in _shortSwitchPorts()) {
+      final canon = _canonIface(short);
+      final typedVlan = intent.interfaceConfigFor(device, short)?.accessVlan;
+      final vlan = typedVlan ?? sessionAccess[canon] ?? 1;
+      if (typedVlan != null) typedIds.add(typedVlan);
+      portsByVlan.putIfAbsent(vlan, () => []).add(short);
+    }
+    final planVlans = intent.vlans.toSet();
+    final dynamicIds = <int>{
+      1,
+      ...planVlans,
+      ...sessionVlans.keys,
+      ...typedIds,
+    }.where((id) => id > 0 && id < 1002).toList()..sort();
+    final ids = [...dynamicIds, 1002, 1003, 1004, 1005];
+    const staticNames = {
+      1: 'default',
+      1002: 'fddi-default',
+      1003: 'token-ring-default',
+      1004: 'fddinet-default',
+      1005: 'trnet-default',
+    };
+    final lines = <String>[
       'VLAN Name                             Status    Ports',
-      for (final id in vlanIds)
-        '${id.toString().padRight(5)}'
-            '${(id == 1 ? 'default' : sessionVlans[id] ?? '').padRight(32)}'
-            'active    ${(portsByVlan[id] ?? const <String>[]).join(', ')}',
+      '---- -------------------------------- --------- -------------------------------',
     ];
+    for (final id in ids) {
+      final name = id == 1
+          ? 'default'
+          : staticNames[id] ?? sessionVlans[id] ?? '';
+      final ports = id >= 1002
+          ? const <String>[]
+          : (portsByVlan[id] ?? const <String>[]);
+      final prefix =
+          '${id.toString().padRight(5)}${name.padRight(33)}${'active'.padRight(10)}';
+      if (ports.isEmpty) {
+        lines.add(prefix);
+      } else {
+        for (var i = 0; i < ports.length; i += 4) {
+          final chunk = ports
+              .sublist(i, math.min(i + 4, ports.length))
+              .join(', ');
+          lines.add(i == 0 ? '$prefix$chunk' : '${' ' * 48}$chunk');
+        }
+      }
+    }
     return lines;
+  }
+
+  List<String> _showVlanBrief() {
+    final device = _canonicalDevice;
+    if (_typeOf(device) != 'switch') {
+      return const ['% show vlan brief is solely for switches'];
+    }
+    return ['', ..._vlanTableLines()];
+  }
+
+  List<String> _showVlanFull() {
+    final device = _canonicalDevice;
+    if (_typeOf(device) != 'switch') {
+      return const ['% show vlan is solely for switches'];
+    }
+    return [
+      '',
+      ..._vlanTableLines(),
+      '',
+      'VLAN Type  SAID       MTU   Parent RingNo BridgeNo Stp  BrdgMode Trans1 Trans2',
+      '---- ----- ---------- ----- ------ ------ -------- ---- -------- ------ ------',
+      '1    enet  100001     1500  -      -      -        -    -        0      0',
+      '1002 fddi  101002     1500  -      -      -        -    -        0      0   ',
+      '1003 tr    101003     1500  -      -      -        -    -        0      0   ',
+      '1004 fdnet 101004     1500  -      -      -        ieee -        0      0   ',
+      '1005 trnet 101005     1500  -      -      -        ibm  -        0      0   ',
+      '',
+      'VLAN Type  SAID       MTU   Parent RingNo BridgeNo Stp  BrdgMode Trans1 Trans2',
+      '---- ----- ---------- ----- ------ ------ -------- ---- -------- ------ ------',
+      '',
+      'Remote SPAN VLANs',
+      '------------------------------------------------------------------------------',
+      '',
+      'Primary Secondary Type              Ports',
+      '------- --------- ----------------- ------------------------------------------',
+    ];
   }
 
   /// The canvas's vlanAssignments grouping, replicated locally: first
@@ -2595,37 +2895,32 @@ class DeviceCliSession {
     return displayForDerived[derived] ?? derived;
   }
 
-  bool _peerIsUplink(String? peer) {
-    if (peer == null) return false;
-    final t = _typeOf(peer);
-    return _routingTypes.contains(t) || _switchTypes.contains(t);
-  }
-
-  String _speedOf(String display, {required bool connected}) {
-    if (!connected) return 'auto';
-    final d = display.trim().toLowerCase();
-    if (d.startsWith('gi') || d.startsWith('gigabit')) return 'a-1000';
-    if (d.startsWith('te') || d.startsWith('tengig')) return 'a-10000';
-    if (d.startsWith('fa') || d.startsWith('fast')) return 'a-100';
-    return 'auto';
-  }
-
   List<String> _showInterfacesStatus() {
-    const header = 'Name       Status    Vlan  Duplex Speed Type';
-    final lines = [header];
-    for (final e in _interfaceEntries(_canonicalDevice)) {
-      final connected = e.linked;
-      final vlan = !connected
-          ? '1'
-          : _peerIsUplink(e.peer)
-          ? 'trunk'
-          : '${_peerDisplayVlan(e.peer)}';
+    const header =
+        'Port      Name               Status       Vlan       Duplex  Speed Type';
+    final entries = _interfaceEntries(_canonicalDevice);
+    final linked = <String, _IfaceEntry>{
+      for (final e in entries)
+        if (e.linked) _canonIface(e.display): e,
+    };
+    final lines = <String>[header];
+    for (final full in _fullSwitchPorts()) {
+      final short = _shortPortName(full);
+      final connected = linked.containsKey(_canonIface(full));
+      final typed =
+          intent.interfaceConfigFor(_canonicalDevice, short) ??
+          intent.interfaceConfigFor(_canonicalDevice, full);
+      final vlan = typed?.accessVlan ?? 1;
+      final isGig = full.toLowerCase().startsWith('gigabit');
+      final type = isGig ? '10/100/1000BaseTX' : '10/100BaseTX';
+      final duplex = connected ? 'a-full' : 'auto';
+      final speed = connected ? (isGig ? 'a-1000' : 'a-100') : 'auto';
       lines.add(
-        '${e.display.padRight(11)}'
-        '${(connected ? 'connected' : 'notconnect').padRight(12)}'
-        '${vlan.padRight(6)}'
-        '${(connected ? 'a-full' : 'auto').padRight(7)}'
-        '${_speedOf(e.display, connected: connected)}',
+        '${short.padRight(29)}'
+        '${(connected ? 'connected' : 'notconnect').padRight(13)}'
+        '${vlan.toString().padRight(11)}'
+        '${duplex.padRight(8)}'
+        '${speed.padRight(6)}$type',
       );
     }
     return lines;
@@ -2657,15 +2952,34 @@ class DeviceCliSession {
     return (canon: canon, allowed: allowed);
   }
 
-  /// Trunk canon set: the parsed config when it declares any, else the
-  /// documented fallback - uplinks to routers/firewalls are trunks.
+  /// Session-config trunk ports (`interface X` / `switchport mode trunk`).
+  Set<String> _sessionTrunkPorts() {
+    final out = <String>{};
+    String? current;
+    for (final line in _sessionConfig) {
+      final t = line.trim().toLowerCase();
+      final head = RegExp(r'^interface\s+(\S+)$').firstMatch(t);
+      if (head != null) {
+        current = _canonIface(head.group(1)!);
+        continue;
+      }
+      if (current != null && t == 'switchport mode trunk') {
+        out.add(current);
+      }
+    }
+    return out;
+  }
+
+  /// Trunk ports: what the configuration actually declares (generated config,
+  /// typed plan configs, or session commands). Switch ports are access by
+  /// default, as in Packet Tracer, so there is no uplink heuristic.
   Set<String> _canonTrunkPorts() {
-    final parsed = _parseTrunkPorts().canon;
-    if (parsed.isNotEmpty) return parsed;
     return {
-      for (final e in _interfaceEntries(_canonicalDevice))
-        if (_routingTypes.contains(_typeOf(e.peer ?? '')))
-          _canonIface(e.display),
+      ..._parseTrunkPorts().canon,
+      ..._sessionTrunkPorts(),
+      for (final c in intent.interfaces)
+        if (c.device == _canonicalDevice && c.mode == 'trunk')
+          _canonIface(c.iface),
     };
   }
 
@@ -2686,7 +3000,7 @@ class DeviceCliSession {
     }
     const header =
         'Port        Mode         Encapsulation  Status        Native vlan';
-    if (entries.isEmpty) return [header, '(no trunk ports)'];
+    if (entries.isEmpty) return const [];
     final lines = [
       header,
       for (final e in entries)
@@ -3389,7 +3703,7 @@ class DeviceCliSession {
     return lines;
   }
 
-  CliReply _ping(List<String> original) {
+  CliReply _ping(List<String> original, {bool windows = false}) {
     if (original.length < 2) return const CliReply([_invalidInput]);
     final arg = original[1];
     final device = _canonicalDevice;
@@ -3434,11 +3748,12 @@ class DeviceCliSession {
       target: 'can $device ping $arg',
     );
     final displayIp = _pingDisplayIp(arg, isIpLiteral, verdict);
-    final hops = verdict.hopNodes.length - 1 < 0
-        ? 0
-        : verdict.hopNodes.length - 1;
-    final ttl = 255 - hops;
-    final lines = <String>['Pinging $displayIp with 32 bytes of data:'];
+    final ttl = _replyTtl(verdict, device);
+    final lines = <String>[
+      if (windows) '',
+      'Pinging $displayIp with 32 bytes of data:',
+      if (windows) '',
+    ];
 
     if (verdict.reachable == true) {
       for (var i = 0; i < 4; i++) {
@@ -4023,6 +4338,12 @@ class DeviceCliSession {
     'help': 'Description of the interactive help system',
     'enable': 'Turn on privileged commands',
     'disable': 'Turn off privileged commands',
+    'connect': 'Open a terminal connection',
+    'disconnect': 'Disconnect an existing network connection',
+    'resume': 'Resume an active network connection',
+    'terminal': 'Set terminal line parameters',
+    'cdp-summary': 'CDP information',
+    'vtp-status': 'VTP status',
     'exit': 'Exit from the EXEC',
     'end': 'End configuration mode and return to privileged EXEC',
     'configure': 'Enter configuration mode',
@@ -4046,7 +4367,7 @@ class DeviceCliSession {
     'interfaces-switchport': 'Show interface switchport information',
     'route': 'IP routing table',
     'ip-protocols': 'IP routing protocol process parameters and statistics',
-    'vlan-brief': 'VLAN status in brief',
+    'vlan-brief': 'VTP all VLAN status in brief',
     'clock': 'Display the system clock',
     'history': 'Display the session command history',
     'flash': 'display information about flash: file system',
@@ -4092,7 +4413,8 @@ class DeviceCliSession {
     'write': 'Write the running configuration to memory',
     'clear-counters': 'Reset the interface counters',
     'show-vlan': 'VLAN status',
-    'show-vlan-id': 'VLAN status for one id',
+    'show-vlan-id': 'VTP VLAN status by VLAN id',
+    'show-vlan-name': 'VTP VLAN status by VLAN name',
     'show-ip-interface': 'IP interface status and configuration',
     'show-dhcp-binding': 'DHCP address bindings',
     'show-dhcp-pool': 'DHCP pool configuration',
@@ -4114,8 +4436,8 @@ class DeviceCliSession {
     'dhcp-option': 'Set a DHCP option',
     'nslookup': 'Resolve a name or address',
     'netstat': 'Active connections',
-    'telnet': 'Open a Telnet session',
-    'ssh': 'Open an SSH session',
+    'telnet': 'Open a telnet connection',
+    'ssh': 'Open a secure shell client connection',
     'ftp': 'Open an FTP session',
     'dir': 'List the files of the current folder',
     'ipconfig': 'IP configuration',
@@ -4135,6 +4457,16 @@ class DeviceCliSession {
     'show cdp neighbors detail': 'Show detailed information',
     'show clock detail': 'Display detailed information',
     'show mac': 'MAC address table information',
+    'show mac address-table dynamic': 'dynamic entry type',
+    'show mac address-table static': 'static entry type',
+    'show mac address-table interfaces': 'interface entry type',
+    'show spanning-tree active': 'Report on active interfaces only',
+    'show spanning-tree detail': 'Detailed information',
+    'show spanning-tree inconsistentports': 'Show inconsistent ports',
+    'show spanning-tree interface':
+        'Spanning Tree interface status and configuration',
+    'show spanning-tree summary': 'Summary of port states',
+    'show spanning-tree vlan': 'VLAN Switch Spanning Trees',
     'show ospf': 'OSPF information',
     'show ip dhcp': 'DHCP information',
     'show ip ospf': 'OSPF information',
@@ -4145,6 +4477,8 @@ class DeviceCliSession {
     'no shutdown': 'Enable the interface',
     'logout': 'Exit from the EXEC',
     'quit': 'Close the terminal',
+    'terminal': 'Set terminal line parameters',
+    'show vtp': 'VTP information',
   };
 
   /// How a command's arguments are written out in full, by the command's
@@ -4723,6 +5057,14 @@ class DeviceCliSession {
       final words = p.words;
       // `?` is how help is asked for, not something it lists.
       if (words.length == 1 && words.first == '?') continue;
+      // Packet Tracer's user EXEC `?` omits `help` (asked for with `?`) and
+      // the `quit` alias; both still work when typed.
+      if (head.isEmpty &&
+          _mode == _CliMode.user &&
+          words.length == 1 &&
+          (words.first == 'help' || words.first == 'quit')) {
+        continue;
+      }
       if (attached) {
         if (head.isNotEmpty && head.length <= words.length && _fits(head, p)) {
           offer(
@@ -4934,7 +5276,212 @@ class DeviceCliSession {
       return const CliReply([]);
     }
     if (!_sessionConfig.contains(line)) _sessionConfig.add(line);
+    return _applyTypedInterfaceLine(lower, line);
+  }
+
+  /// When a config-if line maps to a typed [InterfaceConfig] field, update
+  /// the plan and hand the new intent back through [CliReply.updatedIntent]
+  /// so the canvas, saved project and generated IOS configuration all see
+  /// the student's edit. Lines the typed model does not carry stay in the
+  /// session running config only.
+  CliReply _applyTypedInterfaceLine(String lower, String original) {
+    if (_mode != _CliMode.configIf || _currentIface == null) {
+      return const CliReply([]);
+    }
+    final words = lower.split(RegExp(r'\s+'));
+    if (lower.startsWith('description ')) {
+      // Keep the case the student typed in the description itself.
+      final trimmed = original.trim();
+      return _updateInterfaceConfig(
+        description: trimmed.substring('description '.length).trim(),
+      );
+    }
+    if (lower == 'switchport mode access') {
+      return _updateInterfaceConfig(mode: 'access');
+    }
+    if (lower == 'switchport mode trunk') {
+      return _updateInterfaceConfig(mode: 'trunk');
+    }
+    if (words.length >= 4 &&
+        words[0] == 'switchport' &&
+        words[1] == 'access' &&
+        words[2] == 'vlan') {
+      final id = int.tryParse(words[3]);
+      if (id != null) return _updateInterfaceConfig(accessVlan: id);
+    }
+    if (words.length >= 5 &&
+        words[0] == 'switchport' &&
+        words[1] == 'trunk' &&
+        words[2] == 'native' &&
+        words[3] == 'vlan') {
+      final id = int.tryParse(words[4]);
+      if (id != null) return _updateInterfaceConfig(nativeVlan: id);
+    }
     return const CliReply([]);
+  }
+
+  CliReply _updateInterfaceConfig({
+    String? description,
+    bool clearDescription = false,
+    int? accessVlan,
+    bool clearAccessVlan = false,
+    String? mode,
+    int? nativeVlan,
+    bool? shutdown,
+  }) {
+    final iface = _currentIface;
+    if (iface == null || _currentIfaceIsRange) return const CliReply([]);
+    final device = _canonicalDevice;
+    final existing = intent.interfaceConfigFor(device, iface);
+    final updated = InterfaceConfig(
+      device: device,
+      iface: existing?.iface ?? iface,
+      mode: mode ?? existing?.mode,
+      accessVlan: clearAccessVlan ? null : (accessVlan ?? existing?.accessVlan),
+      nativeVlan: nativeVlan ?? existing?.nativeVlan,
+      trunkAllowedVlans: existing?.trunkAllowedVlans ?? const [],
+      shutdown: shutdown ?? existing?.shutdown,
+      description: clearDescription
+          ? null
+          : (description ?? existing?.description),
+      channelGroup: existing?.channelGroup,
+      channelProtocol: existing?.channelProtocol,
+      standbyGroup: existing?.standbyGroup,
+      standbyPriority: existing?.standbyPriority,
+      standbyVirtualIp: existing?.standbyVirtualIp,
+      natSide: existing?.natSide,
+      aclIn: existing?.aclIn,
+      aclOut: existing?.aclOut,
+    );
+    final key = NetworkIntent.ifaceKey(iface);
+    final list = [
+      for (final c in intent.interfaces)
+        if (!(c.device == device && NetworkIntent.ifaceKey(c.iface) == key)) c,
+      updated,
+    ];
+    intent = intent.copyWith(interfaces: list);
+    return CliReply(const [], updatedIntent: intent);
+  }
+
+  /// Reply time-to-live as Packet Tracer shows it: infrastructure devices
+  /// answer with 255, hosts start at 128 and lose one per router forwarded.
+  int _replyTtl(ReachabilityVerdict verdict, String from) {
+    final targetType = _typeOf(verdict.to);
+    if (_routingTypes.contains(targetType) ||
+        _switchTypes.contains(targetType) ||
+        targetType == 'switch' ||
+        targetType == 'asa') {
+      return 255;
+    }
+    var routers = 0;
+    for (final node in verdict.hopNodes) {
+      if (node.toLowerCase() == from.toLowerCase()) continue;
+      if (_routingTypes.contains(_typeOf(node))) routers++;
+    }
+    return math.max(1, 128 - routers);
+  }
+
+  /// User/privileged `connect`, `telnet` and `ssh`: resolved against the plan
+  /// (honest about reachability) instead of opening a real socket.
+  CliReply _remoteCli(List<String> original, {required bool secure}) {
+    if (original.length < 2) return const CliReply([_invalidInput]);
+    final arg = original[1];
+    final isIpLiteral = NetworkTools.ipToInt(arg) != null;
+    String targetName;
+    String displayIp;
+    if (isIpLiteral) {
+      final ipInt = NetworkTools.ipToInt(arg)!;
+      displayIp = NetworkTools.intToIp(ipInt);
+      final owner = _ownerByIpInt(ipInt);
+      if (owner == null) {
+        return CliReply([
+          'Trying $displayIp ...',
+          '% Connection timed out; remote host not responding',
+        ]);
+      }
+      targetName = owner;
+    } else {
+      final node = _nodeByName(arg);
+      if (node == null) {
+        return CliReply([
+          'Translating "$arg"...domain server (255.255.255.255)',
+          '% Unknown command or computer name, or unable to find computer address',
+        ]);
+      }
+      targetName = node.name;
+      String? ip;
+      for (final row in _addressingFor(node.name)) {
+        ip = _validIp(row);
+        if (ip != null) break;
+      }
+      displayIp = ip ?? node.name;
+    }
+    if (targetName.toLowerCase() == _canonicalDevice.toLowerCase()) {
+      return CliReply([
+        'Trying $displayIp ... Open',
+        '% This console is already on $targetName.',
+      ]);
+    }
+    final verdict = TopologyReasoner.explain(
+      plan: intent,
+      from: _canonicalDevice,
+      to: targetName,
+      target: 'can $_canonicalDevice connect to $targetName',
+    );
+    if (verdict.reachable == true) {
+      return CliReply([
+        'Trying $displayIp ... Open',
+        '',
+        '% Simulated ${secure ? 'SSH' : 'Telnet'} connection to $targetName. '
+            'This console stays on $_hostname; open the $targetName terminal '
+            'from the workspace to configure it.',
+      ]);
+    }
+    return CliReply([
+      'Trying $displayIp ...',
+      '% Connection timed out; remote host not responding',
+    ]);
+  }
+
+  List<String> _showVtpStatus() {
+    final raw = _simulatedMac(
+      '${_canonicalDevice.toLowerCase()}|vtp',
+    ).replaceAll(':', '').toUpperCase();
+    final deviceId =
+        '${raw.substring(0, 4)}.${raw.substring(4, 8)}.${raw.substring(8, 12)}';
+    final vlanCount = <int>{
+      1,
+      ...intent.vlans,
+      ..._sessionVlans().keys,
+      1002,
+      1003,
+      1004,
+      1005,
+    }.length;
+    final digest = _simulatedMac(
+      '${_canonicalDevice.toLowerCase()}|vtp-md5',
+    ).replaceAll(':', '').toUpperCase().padRight(32, '0');
+    String pair(int i) => '0x${digest.substring(i, i + 2)}';
+    return [
+      'VTP Version capable             : 1 to 2',
+      'VTP version running             : 1',
+      'VTP Domain Name                 : ',
+      'VTP Pruning Mode                : Disabled',
+      'VTP Traps Generation            : Disabled',
+      'Device ID                       : $deviceId',
+      'Configuration last modified by 0.0.0.0 at 0-0-00 00:00:00',
+      'Local updater ID is 0.0.0.0 (no valid interface found)',
+      '',
+      'Feature VLAN : ',
+      '--------------',
+      'VTP Operating Mode                : Server',
+      'Maximum VLANs supported locally   : 255',
+      'Number of existing VLANs          : $vlanCount',
+      'Configuration Revision            : 0',
+      'MD5 digest                        : ${pair(0)} ${pair(2)} ${pair(4)} ${pair(6)} ${pair(8)} ${pair(10)} ${pair(12)} ${pair(14)} ',
+      '                                    ${pair(16)} ${pair(18)} ${pair(20)} ${pair(22)} ${pair(24)} ${pair(26)} ${pair(28)} ${pair(30)} ',
+      '                                    (simulated from this plan)',
+    ];
   }
 
   /// True when [rule] is already stored inside the current named ACL's rule
@@ -5009,17 +5556,38 @@ class DeviceCliSession {
 
   List<String> _showVlanCommand(List<String> lower) {
     final base = _showVlanBrief();
-    final idIndex = lower.indexOf('id');
-    if (idIndex < 0 || idIndex + 1 >= lower.length) return base;
     // A one-line answer is _showVlanBrief's own error (not a switch).
     if (base.length < 2) return base;
-    final id = lower[idIndex + 1];
+    final header = base[1];
     final rows = [
-      for (final line in base.skip(1))
-        if (line.trimLeft().startsWith('$id ')) line,
+      for (final line in base.skip(2))
+        if (line.trim().isNotEmpty && !line.startsWith('----')) line,
     ];
-    if (rows.isEmpty) return ['% VLAN id $id is not in the VLAN database'];
-    return [base.first, ...rows];
+    final idIndex = lower.indexOf('id');
+    if (idIndex >= 0 && idIndex + 1 < lower.length) {
+      final id = lower[idIndex + 1];
+      final matches = [
+        for (final line in rows)
+          if (RegExp('^${RegExp.escape(id)} ').hasMatch(line)) line,
+      ];
+      if (matches.isEmpty) {
+        return ['% VLAN id $id is not in the VLAN database'];
+      }
+      return ['', header, ...matches];
+    }
+    final nameIndex = lower.indexOf('name');
+    if (nameIndex >= 0 && nameIndex + 1 < lower.length) {
+      final wanted = lower.sublist(nameIndex + 1).join(' ').toLowerCase();
+      final matches = [
+        for (final line in rows)
+          if (line.toLowerCase().contains(wanted)) line,
+      ];
+      if (matches.isEmpty) {
+        return ['% VLAN name $wanted is not in the VLAN database'];
+      }
+      return ['', header, ...matches];
+    }
+    return base;
   }
 
   /// `show ip interface [name]`: per-interface IP detail in Packet Tracer's

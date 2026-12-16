@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+
+- **Device CLI reaches Packet Tracer's full command vocabulary (187/187,
+  100%).** User EXEC gains `connect`, `disconnect`, `resume`, `ssh`,
+  `telnet` and `terminal` (plus privileged `disconnect`), answered from the
+  plan's reachability instead of a socket. `show cdp` and `show vtp status`
+  work, and the user `?` list matches Packet Tracer word for word.
+- **More `show` output matches Packet Tracer.** `show vlan` / `show vlan
+  brief` use the real port table (all 24 Fa + 2 Gig ports, VLAN 1 and the
+  1002-1005 defaults, wrapped four ports per line); `show ip interface
+  brief` and `show interfaces status` list every port with PT columns;
+  `show interfaces trunk` is empty when no port is a trunk; and the
+  `show vlan`, `show mac address-table` and `show spanning-tree` `?` rows
+  match the captured wording. Recorded-capture parity rose from 18/86 to
+  30/86 with the ratchet updated.
+- **CLI configuration edits persist in the plan.** In interface mode,
+  `description`, `shutdown` / `no shutdown`, `switchport mode access|trunk`,
+  `switchport access vlan`, `switchport trunk native vlan` and their `no`
+  forms update the typed interface config, so the generated IOS config
+  keeps them and a `shutdown` turns that end's link light red on the
+  canvas.
+- **Phone keyboard no longer hides the CLI prompt.** The device sheet is
+  sized against the space the keyboard leaves, the console gives up height
+  while typing, and the prompt field scrolls into view on focus or
+  keyboard resize.
+- **Typing assist is faster.** The CLI pattern tables are built once per
+  session instead of on every keystroke; a new gate times 25 `assess()`
+  calls.
+- **Smaller context fixes.** "Ask NetBuilder" from a topology preview now
+  continues the originating chat conversation, and "Practice a fault on
+  this network" opens in Arabic when the app language is Arabic.
+
 ## 1.3.4 - 2026-12-16
 
 - **Palette sliders slide.** The cable and device model strips are
