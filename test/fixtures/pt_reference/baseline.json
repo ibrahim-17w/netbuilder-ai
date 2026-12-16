@@ -4,8 +4,8 @@
   "appVersion": "1.3.4+11",
   "overall": {
     "total": 86,
-    "pass": 51,
-    "strictPass": 49
+    "pass": 58,
+    "strictPass": 56
   },
   "groups": {
     "Pc/command-prompt": {
@@ -30,8 +30,8 @@
     },
     "Router/privileged": {
       "total": 40,
-      "pass": 22,
-      "strictPass": 21
+      "pass": 29,
+      "strictPass": 28
     },
     "Router/router": {
       "total": 1,

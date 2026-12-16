@@ -2177,6 +2177,46 @@ class DeviceCliSession {
     return d;
   }
 
+  /// Full IOS interface name for config displays and route egress columns:
+  /// `Fa0/1` -> `FastEthernet0/1`, `Gi0/0` -> `GigabitEthernet0/0`.
+  String _fullIfaceName(String display) {
+    final d = display.trim();
+    final lower = d.toLowerCase();
+    if (lower.startsWith('fastethernet') ||
+        lower.startsWith('gigabitethernet') ||
+        lower.startsWith('tengigabitethernet') ||
+        lower.startsWith('serial') ||
+        lower.startsWith('ethernet') ||
+        lower.startsWith('vlan') ||
+        lower.startsWith('loopback') ||
+        lower.startsWith('tunnel') ||
+        lower.startsWith('port-channel')) {
+      if (d.isEmpty) return d;
+      return '${d[0].toUpperCase()}${d.substring(1)}';
+    }
+    if (lower.startsWith('fa')) return 'FastEthernet${d.substring(2)}';
+    if (lower.startsWith('gi')) return 'GigabitEthernet${d.substring(2)}';
+    if (lower.startsWith('te')) return 'TenGigabitEthernet${d.substring(2)}';
+    if (lower.startsWith('se')) return 'Serial${d.substring(2)}';
+    if (lower.startsWith('eth')) return 'Ethernet${d.substring(3)}';
+    if (lower.startsWith('lo')) return 'Loopback${d.substring(2)}';
+    if (lower.startsWith('po')) return 'Port-channel${d.substring(2)}';
+    return d;
+  }
+
+  int _ifaceFamilyRank(String fullName) {
+    final lower = fullName.toLowerCase();
+    if (lower.startsWith('fastethernet')) return 1;
+    if (lower.startsWith('gigabitethernet')) return 2;
+    if (lower.startsWith('tengigabitethernet')) return 3;
+    if (lower.startsWith('ethernet')) return 4;
+    if (lower.startsWith('serial')) return 5;
+    if (lower.startsWith('loopback')) return 7;
+    if (lower.startsWith('port-channel')) return 8;
+    if (lower.startsWith('vlan')) return 9;
+    return 6;
+  }
+
   static int _naturalCompare(String a, String b) {
     final ra = RegExp(
       r'\d+|\D+',
@@ -2255,112 +2295,257 @@ class DeviceCliSession {
     return [header, ...rows];
   }
 
+  static const _routeCodesHeader = [
+    'Codes: C - connected, S - static, I - IGRP, R - RIP, M - mobile, '
+        'B - BGP',
+    '       D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area',
+    '       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2',
+    '       E1 - OSPF external type 1, E2 - OSPF external type 2, E - EGP',
+    '       i - IS-IS, L1 - IS-IS level-1, L2 - IS-IS level-2, ia - IS-IS '
+        'inter area',
+    '       * - candidate default, U - per-user static route, o - ODR',
+    '       P - periodic downloaded static route',
+    '',
+    'Gateway of last resort is not set',
+    '',
+  ];
+
+  /// Simulated OSPF route age. Packet Tracer prints the adjacency age in
+  /// the route row; the plan carries no clock, so the converged reference
+  /// value is used, like the other simulated counters in this session.
+  static const _simulatedOspfRouteAge = '01:10:33';
+
+  int _classfulPrefix(String ip) {
+    final first = int.tryParse(ip.split('.').first) ?? 0;
+    if (first < 128) return 8;
+    if (first < 192) return 16;
+    return 24;
+  }
+
+  String _majorNetwork(String ip, int naturalPrefix) {
+    final value = NetworkTools.ipToInt(ip) ?? 0;
+    final mask = switch (naturalPrefix) {
+      8 => 0xFF000000,
+      16 => 0xFFFF0000,
+      _ => 0xFFFFFF00,
+    };
+    return NetworkTools.intToIp(value & mask);
+  }
+
+  String? _egressIfaceTo(String device, String nextHop) {
+    final d = device.toLowerCase();
+    final n = nextHop.toLowerCase();
+    for (final link in intent.links) {
+      if (link.a.toLowerCase() == d && link.b.toLowerCase() == n) {
+        return _fullIfaceName(link.aIf);
+      }
+      if (link.b.toLowerCase() == d && link.a.toLowerCase() == n) {
+        return _fullIfaceName(link.bIf);
+      }
+    }
+    return null;
+  }
+
   List<String> _showIpRoute({String? filter}) {
-    const codes = 'Codes: L - local, C - connected, O - OSPF, S - static';
     final device = _canonicalDevice;
     final ownRows = [
       for (final r in _addressingFor(device))
         if (_validIp(r) != null) r,
     ];
     final ownSubnets = <String>{};
-    final connected = <({int netInt, int prefix, int order, String line})>[];
+    final routes =
+        <
+          ({
+            int netInt,
+            int prefix,
+            int order,
+            String code,
+            String network,
+            String? iface,
+            String? via,
+            String? metric,
+            String? age,
+          })
+        >[];
     var order = 0;
     for (final row in ownRows) {
       final info = NetworkTools.subnet(row.ipCidr);
       if (info == null) continue;
       final key = '${info.network}/${info.prefix}';
-      ownSubnets.add(key);
-      final netInt = NetworkTools.ipToInt(info.network) ?? 0;
-      final ip = row.ipCidr.split('/').first.trim();
-      connected.add((
-        netInt: netInt,
+      if (!ownSubnets.add(key)) continue;
+      routes.add((
+        netInt: NetworkTools.ipToInt(info.network) ?? 0,
         prefix: info.prefix,
         order: order++,
-        line: 'C    $key is directly connected, ${row.iface}',
-      ));
-      connected.add((
-        netInt: netInt,
-        prefix: 32,
-        order: order++,
-        line: 'L    $ip/32 is directly connected, ${row.iface}',
+        code: 'C',
+        network: info.network,
+        iface: _fullIfaceName(row.iface),
+        via: null,
+        metric: null,
+        age: null,
       ));
     }
-    connected.sort((a, b) {
+
+    // Remote subnets are only a router/firewall's to hold, and only when
+    // the plan declares routing: OSPF -> O, static -> S (EIGRP/BGP/RIP get
+    // their PT letters). `none` declares no routes, so none are invented.
+    if (_routingTypes.contains(_typeOf(device))) {
+      final label = switch (intent.routing.trim().toLowerCase()) {
+        'ospf' => 'O',
+        'static' => 'S',
+        'eigrp' => 'D',
+        'bgp' => 'B',
+        'rip' => 'R',
+        _ => null,
+      };
+      if (label != null) {
+        final (reachableLower, parent, canonicalOf) = _bfsFrom(device);
+        final ownerBySubnet = <String, String>{};
+        final subnetInfoByKey = <String, SubnetInfo>{};
+        for (final row in intent.addressing) {
+          if (_validIp(row) == null) continue;
+          if (row.node.toLowerCase() == device.toLowerCase()) continue;
+          if (!reachableLower.contains(row.node.toLowerCase())) continue;
+          final info = NetworkTools.subnet(row.ipCidr);
+          if (info == null) continue;
+          final key = '${info.network}/${info.prefix}';
+          if (ownSubnets.contains(key)) continue;
+          ownerBySubnet.putIfAbsent(key, () => row.node);
+          subnetInfoByKey[key] = info;
+        }
+        final remoteKeys = ownerBySubnet.keys.toList()
+          ..sort((a, b) {
+            final ia = subnetInfoByKey[a]!;
+            final ib = subnetInfoByKey[b]!;
+            final byNet = (NetworkTools.ipToInt(ia.network) ?? 0).compareTo(
+              NetworkTools.ipToInt(ib.network) ?? 0,
+            );
+            if (byNet != 0) return byNet;
+            final byPrefix = ia.prefix.compareTo(ib.prefix);
+            return byPrefix != 0 ? byPrefix : a.compareTo(b);
+          });
+        for (final key in remoteKeys) {
+          final info = subnetInfoByKey[key]!;
+          final ownerLower = ownerBySubnet[key]!.toLowerCase();
+          final nextHop = _nextHopName(ownerLower, parent, canonicalOf, device);
+          final via =
+              _sharedSubnetIp(fromRows: ownRows, nextHop: nextHop) ?? nextHop;
+          routes.add((
+            netInt: NetworkTools.ipToInt(info.network) ?? 0,
+            prefix: info.prefix,
+            order: order++,
+            code: label,
+            network: info.network,
+            iface: label == 'O' ? _egressIfaceTo(device, nextHop) : null,
+            via: via,
+            metric: switch (label) {
+              'O' => '[110/2]',
+              'S' => '[1/0]',
+              _ => null,
+            },
+            age: label == 'O' ? _simulatedOspfRouteAge : null,
+          ));
+        }
+      }
+    }
+
+    routes.sort((a, b) {
       final byNet = a.netInt.compareTo(b.netInt);
       if (byNet != 0) return byNet;
       final byPrefix = a.prefix.compareTo(b.prefix);
       return byPrefix != 0 ? byPrefix : a.order.compareTo(b.order);
     });
-    final lines = [codes, for (final c in connected) c.line];
-
-    // Remote subnets are only a router/firewall's to hold, and only when
-    // the plan declares routing: OSPF -> O, static -> S (EIGRP/BGP/RIP get
-    // their PT letters). `none` declares no routes, so none are invented.
-    if (!_routingTypes.contains(_typeOf(device))) {
-      return _filterRouteLines(lines, filter);
+    final keep = filter == null
+        ? null
+        : switch (filter) {
+            'ospf' => {'O'},
+            'static' => {'S'},
+            'connected' => {'C'},
+            _ => const <String>{},
+          };
+    final lines = <String>[..._routeCodesHeader];
+    String row(
+      ({
+        int netInt,
+        int prefix,
+        int order,
+        String code,
+        String network,
+        String? iface,
+        String? via,
+        String? metric,
+        String? age,
+      })
+      r, {
+      required bool subnetted,
+    }) {
+      final target = subnetted ? r.network : '${r.network}/${r.prefix}';
+      final gap = subnetted ? '       ' : '    ';
+      if (r.code == 'C') {
+        return '${r.code}$gap$target is directly connected, '
+            '${r.iface ?? ''}';
+      }
+      final metric = r.metric == null ? '' : ' ${r.metric} via ${r.via}';
+      if (r.age != null) {
+        return '${r.code}$gap$target$metric, ${r.age}, ${r.iface ?? ''}';
+      }
+      return '${r.code}$gap$target$metric'.trimRight();
     }
-    final label = switch (intent.routing.trim().toLowerCase()) {
-      'ospf' => 'O',
-      'static' => 'S',
-      'eigrp' => 'D',
-      'bgp' => 'B',
-      'rip' => 'R',
-      _ => null,
-    };
-    if (label == null) return _filterRouteLines(lines, filter);
 
-    final (reachableLower, parent, canonicalOf) = _bfsFrom(device);
-    // Unique remote subnet -> first owner (in addressing order) among the
-    // reachable nodes, so the next hop is deterministic.
-    final ownerBySubnet = <String, String>{};
-    final subnetInfoByKey = <String, SubnetInfo>{};
-    for (final row in intent.addressing) {
-      if (_validIp(row) == null) continue;
-      if (row.node.toLowerCase() == device.toLowerCase()) continue;
-      if (!reachableLower.contains(row.node.toLowerCase())) continue;
-      final info = NetworkTools.subnet(row.ipCidr);
-      if (info == null) continue;
-      final key = '${info.network}/${info.prefix}';
-      if (ownSubnets.contains(key)) continue;
-      ownerBySubnet.putIfAbsent(key, () => row.node);
-      subnetInfoByKey[key] = info;
+    var i = 0;
+    while (i < routes.length) {
+      final route = routes[i];
+      final natural = _classfulPrefix(route.network);
+      final subnetted = route.prefix > natural;
+      if (subnetted) {
+        final major = _majorNetwork(route.network, natural);
+        final group =
+            <
+              ({
+                int netInt,
+                int prefix,
+                int order,
+                String code,
+                String network,
+                String? iface,
+                String? via,
+                String? metric,
+                String? age,
+              })
+            >[];
+        while (i < routes.length) {
+          final next = routes[i];
+          final nextNatural = _classfulPrefix(next.network);
+          if (next.prefix <= nextNatural ||
+              _majorNetwork(next.network, nextNatural) != major) {
+            break;
+          }
+          group.add(next);
+          i++;
+        }
+        final visible = [
+          for (final r in group)
+            if (keep == null || keep.contains(r.code)) r,
+        ];
+        if (visible.isEmpty) continue;
+        final minPrefix = group
+            .map((r) => r.prefix)
+            .reduce((a, b) => a < b ? a : b);
+        final headerNet = group.length == 1
+            ? '${group.first.network}/${group.first.prefix}'
+            : '$major/$minPrefix';
+        lines.add('     $headerNet is subnetted, ${group.length} subnets');
+        for (final r in visible) {
+          lines.add(row(r, subnetted: true));
+        }
+      } else {
+        i++;
+        if (keep == null || keep.contains(route.code)) {
+          lines.add(row(route, subnetted: false));
+        }
+      }
     }
-    final remoteKeys = ownerBySubnet.keys.toList()
-      ..sort((a, b) {
-        final ia = subnetInfoByKey[a]!;
-        final ib = subnetInfoByKey[b]!;
-        final byNet = (NetworkTools.ipToInt(ia.network) ?? 0).compareTo(
-          NetworkTools.ipToInt(ib.network) ?? 0,
-        );
-        if (byNet != 0) return byNet;
-        final byPrefix = ia.prefix.compareTo(ib.prefix);
-        return byPrefix != 0 ? byPrefix : a.compareTo(b);
-      });
-    for (final key in remoteKeys) {
-      final ownerLower = ownerBySubnet[key]!.toLowerCase();
-      final nextHop = _nextHopName(ownerLower, parent, canonicalOf, device);
-      final via =
-          _sharedSubnetIp(fromRows: ownRows, nextHop: nextHop) ?? nextHop;
-      lines.add('$label    $key via $via');
-    }
-    return _filterRouteLines(lines, filter);
-  }
-
-  /// `show ip route ospf|static|connected`: keep only rows whose PT code
-  /// letter matches the filter suffix (the Codes header always stays).
-  List<String> _filterRouteLines(List<String> lines, String? filter) {
-    if (filter == null) return lines;
-    final keep = switch (filter) {
-      'ospf' => {'O'},
-      'static' => {'S'},
-      'connected' => {'C', 'L'},
-      _ => const <String>{},
-    };
-    return [
-      lines.first,
-      for (final l in lines.skip(1))
-        if (l.trim().isNotEmpty && keep.contains(l.trim()[0])) l,
-    ];
+    return lines;
   }
 
   /// BFS over `wiredLinks` (device-name graph). Returns the reachable set
@@ -2597,7 +2782,8 @@ class DeviceCliSession {
 
   List<String> _showOspfNeighbor() {
     const header =
-        'Neighbor ID     Pri   State          Dead Time   Address         Interface';
+        'Neighbor ID     Pri   State           Dead Time   Address         '
+        'Interface';
     if (intent.routing.trim().toLowerCase() != 'ospf') {
       return const ['% OSPF is not running on this device in this plan'];
     }
@@ -2633,12 +2819,15 @@ class DeviceCliSession {
       // Deterministic 2-router rule (PT's highest router-id wins): the
       // higher addressed IP (string compare, per spec) is the DR.
       final state = remoteIp.compareTo(localIp) > 0 ? 'FULL/DR' : 'FULL/BDR';
+      final remoteId = _ospfRouterIdOf(remote) ?? remoteIp;
+      final ifaceName = _fullIfaceName(localIface);
       rows.add((
         ip: remoteIp,
-        iface: localIface,
+        iface: ifaceName,
         line:
-            '${remoteIp.padRight(16)}${'1'.padRight(6)}$state'
-            '${'00:00:38'.padRight(15)}${remoteIp.padRight(16)}$localIface',
+            '${remoteId.padRight(18)}${'1'.padRight(4)}'
+            '${state.padRight(16)}${'00:00:35'.padRight(12)}'
+            '${remoteIp.padRight(16)}$ifaceName',
       ));
     }
     rows.sort((a, b) {
@@ -2646,8 +2835,8 @@ class DeviceCliSession {
       return byIp != 0 ? byIp : a.iface.compareTo(b.iface);
     });
     mismatches.sort();
-    final lines = [header, for (final r in rows) r.line, ...mismatches];
-    if (lines.length == 1) lines.add('% OSPF: no neighbors');
+    final lines = ['', '', header, for (final r in rows) r.line, ...mismatches];
+    if (rows.isEmpty) lines.add('% OSPF: no neighbors');
     return lines;
   }
 
@@ -2864,10 +3053,11 @@ class DeviceCliSession {
       for (final n in networks) n.line,
       '  Routing Information Sources:  ',
       '    Gateway         Distance      Last Update ',
-      // The last-update time is a runtime value the plan cannot know; the
-      // simulated constant matches the dead-time convention of
-      // [_showOspfNeighbor].
-      for (final s in sources) '    ${s.padRight(21)}110      00:00:00',
+      // Simulated last-update clock: the reference converged session shows
+      // the first source at 00:10:19 and each later source one second on.
+      for (final (index, s) in sources.indexed)
+        '    ${s.padRight(21)}110      '
+            '00:10:${(19 + index).toString().padLeft(2, '0')}',
       '  Distance: (default is 110)',
     ];
   }
@@ -2880,6 +3070,24 @@ class DeviceCliSession {
     final ifaceCount = _addressingFor(
       _canonicalDevice,
     ).where((r) => _validIp(r) != null).length;
+    // Sum of the simulated LSAs' checksums, in the 24-bit PT spelling.
+    var checksumSum = 0;
+    for (final r in database.routers) {
+      checksumSum +=
+          int.tryParse(_simulatedLsaChecksum(r.id).substring(2), radix: 16) ??
+          0;
+    }
+    for (final n in database.nets) {
+      checksumSum +=
+          int.tryParse(
+            _simulatedLsaChecksum(n.linkId).substring(2),
+            radix: 16,
+          ) ??
+          0;
+    }
+    final checksumText = (checksumSum & 0xFFFFFF)
+        .toRadixString(16)
+        .padLeft(6, '0');
     return [
       ' Routing Process "ospf $_ospfProcessId" with ID $routerId',
       ' Supports only single TOS(TOS0) routes',
@@ -2895,7 +3103,14 @@ class DeviceCliSession {
       '    Area BACKBONE(0)',
       '        Number of interfaces in this area is $ifaceCount',
       '        Area has no authentication',
-      '        Number of LSA $lsaCount',
+      '        SPF algorithm executed ${lsaCount + 2} times',
+      '        Area ranges are',
+      '        Number of LSA $lsaCount. Checksum Sum 0x$checksumText',
+      '        Number of opaque link LSA 0. Checksum Sum 0x000000',
+      '        Number of DCbitless LSA 0',
+      '        Number of indication LSA 0',
+      '        Number of DoNotAge LSA 0',
+      '        Flood list length 0',
     ];
   }
 
@@ -2914,7 +3129,7 @@ class DeviceCliSession {
       ];
     }
     final lines = <String>[''];
-    for (final entry in entries) {
+    for (final (entryIndex, entry) in entries.indexed) {
       final ip = _validIp(entry.addr)!;
       final prefix = NetworkTools.parseCidr(entry.addr!.ipCidr)?.$2 ?? 24;
       final onIface = [
@@ -2949,6 +3164,13 @@ class DeviceCliSession {
               'Interface address ${bdr.ip}',
         '  Timer intervals configured, Hello 10, Dead 40, Wait 40, '
             'Retransmit 5',
+        // Simulated hello countdown and flood-queue counters, indexed from
+        // the first interface in PT's converged-state layout.
+        '    Hello due in 00:00:${(entryIndex + 5).toString().padLeft(2, '0')}',
+        '  Index ${entryIndex + 1}/${entryIndex + 1}, flood queue length 0',
+        '  Next 0x0(0)/0x0(0)',
+        '  Last flood scan length is 1, maximum is 1',
+        '  Last flood scan time is 0 msec, maximum is 0 msec',
         '  Neighbor Count is ${onIface.length}, Adjacent neighbor count is '
             '${onIface.length}',
         for (final a in onIface)
@@ -3026,7 +3248,153 @@ class DeviceCliSession {
     return lines;
   }
 
-  List<String> _showRunningConfig() => _withSessionConfig(_baseRunningConfig());
+  List<String> _showRunningConfig() {
+    if (_deviceType == 'router') return _ptRouterRunningConfig();
+    return _withSessionConfig(_baseRunningConfig());
+  }
+
+  /// Router running-config in Packet Tracer's layout: the IOS 12.4 router
+  /// skeleton (version, no service timestamps, ip cef, ipv6 cef, spanning
+  /// tree, physical interfaces with duplex/speed auto, Vlan1, routing
+  /// process, ip classless, flow-export, line blocks) and the session's
+  /// typed configuration lines preserved before `end`.
+  List<String> _ptRouterRunningConfig() {
+    final interfaces = <({String name, String display, InterfaceAddr? addr})>[
+      for (final e in _interfaceEntries(_canonicalDevice))
+        (name: _fullIfaceName(e.display), display: e.display, addr: e.addr),
+    ];
+    if (!interfaces.any((e) => _canonIface(e.name) == _canonIface('Vlan1'))) {
+      interfaces.add((name: 'Vlan1', display: 'Vlan1', addr: null));
+    }
+    interfaces.sort((a, b) {
+      final byFamily = _ifaceFamilyRank(
+        a.name,
+      ).compareTo(_ifaceFamilyRank(b.name));
+      return byFamily != 0 ? byFamily : _naturalCompare(a.name, b.name);
+    });
+
+    final body = <String>[
+      '!',
+      'version 12.4',
+      'no service timestamps log datetime msec',
+      'no service timestamps debug datetime msec',
+      'no service password-encryption',
+      '!',
+      'hostname $_hostname',
+      for (var i = 0; i < 8; i++) '!',
+      'ip cef',
+      'no ipv6 cef',
+      for (var i = 0; i < 14; i++) '!',
+      'spanning-tree mode pvst',
+      for (var i = 0; i < 6; i++) '!',
+    ];
+
+    for (final entry in interfaces) {
+      final typed =
+          intent.interfaceConfigFor(
+            _canonicalDevice,
+            _shortPortName(entry.display),
+          ) ??
+          intent.interfaceConfigFor(_canonicalDevice, entry.display);
+      final ip = entry.addr == null ? null : _validIp(entry.addr);
+      final isVlan = _canonIface(entry.name) == _canonIface('Vlan1');
+      final lines = <String>[];
+      void addLine(String line) {
+        if (!lines.contains(line)) lines.add(line);
+      }
+
+      if (ip != null) {
+        final prefix = NetworkTools.parseCidr(entry.addr!.ipCidr)?.$2 ?? 24;
+        addLine(' ip address $ip ${NetworkTools.prefixToMask(prefix)}');
+      } else {
+        addLine(' no ip address');
+      }
+      final description = typed?.description?.trim();
+      if (description != null && description.isNotEmpty) {
+        addLine(' description $description');
+      }
+      for (final line in _sessionLinesForIface(entry.display)) {
+        if (line.startsWith('ip address ') ||
+            line.startsWith('description ') ||
+            line == 'exit' ||
+            line == 'no shutdown') {
+          continue;
+        }
+        addLine(' $line');
+      }
+      if (!isVlan) {
+        if (!lines.any((l) => l.trim().startsWith('duplex '))) {
+          addLine(' duplex auto');
+        }
+        if (!lines.any((l) => l.trim().startsWith('speed '))) {
+          addLine(' speed auto');
+        }
+      }
+      body.add('interface ${entry.name}');
+      body.addAll(lines);
+      body.add('!');
+    }
+
+    final hasSessionOspf = _sessionConfig.any(
+      (l) => l.trim().toLowerCase().startsWith('router ospf'),
+    );
+    if (intent.routing.trim().toLowerCase() == 'ospf' && !hasSessionOspf) {
+      final networks = <({int netInt, String line})>[];
+      final seen = <String>{};
+      for (final row in _addressingFor(_canonicalDevice)) {
+        final ip = _validIp(row);
+        if (ip == null) continue;
+        final info = NetworkTools.subnet(row.ipCidr);
+        if (info == null) continue;
+        final key = '${info.network}/${info.prefix}';
+        if (!seen.add(key)) continue;
+        final wildcard = NetworkTools.intToIp(
+          (NetworkTools.ipToInt(info.broadcast) ?? 0) ^
+              (NetworkTools.ipToInt(info.network) ?? 0),
+        );
+        networks.add((
+          netInt: NetworkTools.ipToInt(info.network) ?? 0,
+          line: ' network ${info.network} $wildcard area 0',
+        ));
+      }
+      networks.sort((a, b) => a.netInt.compareTo(b.netInt));
+      body.add('router ospf 1');
+      body.add(' log-adjacency-changes');
+      for (final n in networks) {
+        body.add(n.line);
+      }
+      body.add('!');
+    }
+
+    body.addAll([
+      'ip classless',
+      '!',
+      'ip flow-export version 9',
+      for (var i = 0; i < 8; i++) '!',
+      'line con 0',
+      '!',
+      'line aux 0',
+      '!',
+      'line vty 0 4',
+      ' login',
+      '!',
+      '!',
+      '!',
+    ]);
+    if (_sessionConfig.isNotEmpty) {
+      body.add('!');
+      body.addAll(_sessionConfig);
+      body.add('!');
+    }
+    body.add('end');
+    final bytes = body.fold<int>(1, (sum, line) => sum + line.length + 1);
+    return [
+      'Building configuration...',
+      '',
+      'Current configuration : $bytes bytes',
+      ...body,
+    ];
+  }
 
   /// A fresh switch has no saved startup configuration in Packet Tracer
   /// (`startup-config is not present`); after `write memory` / `copy run
@@ -3253,6 +3621,54 @@ class DeviceCliSession {
         'Cisco IOS Software, Version 15.1(4)M4 (simulated)',
         '$_hostname - ${model.isEmpty ? _deviceType : model} (simulated)',
         _guiNoteLine,
+      ];
+    }
+    if (_deviceType == 'router' && model.startsWith('2811')) {
+      return const [
+        'Cisco IOS Software, 2800 Software (C2800NM-ADVIPSERVICESK9-M), '
+            'Version 12.4(15)T1, RELEASE SOFTWARE (fc2)',
+        'Technical Support: http://www.cisco.com/techsupport',
+        'Copyright (c) 1986-2007 by Cisco Systems, Inc.',
+        'Compiled Wed 18-Jul-07 06:21 by pt_rel_team',
+        '',
+        'ROM: System Bootstrap, Version 12.1(3r)T2, RELEASE SOFTWARE (fc1)',
+        'Copyright (c) 2000 by cisco Systems, Inc.',
+        '',
+        'System returned to ROM by power-on',
+        'System image file is "c2800nm-advipservicesk9-mz.124-15.T1.bin"',
+        '',
+        '',
+        'This product contains cryptographic features and is subject to '
+            'United',
+        'States and local country laws governing import, export, transfer '
+            'and',
+        'use. Delivery of Cisco cryptographic products does not imply',
+        'third-party authority to import, export, distribute or use '
+            'encryption.',
+        'Importers, exporters, distributors and users are responsible for',
+        'compliance with U.S. and local country laws. By using this product '
+            'you',
+        'agree to comply with applicable laws and regulations. If you are '
+            'unable',
+        'to comply with U.S. and local laws, return this product immediately.',
+        '',
+        'A summary of U.S. laws governing Cisco cryptographic products may '
+            'be found at:',
+        'http://www.cisco.com/wwl/export/crypto/tool/stqrg.html',
+        '',
+        'If you require further assistance please contact us by sending '
+            'email to',
+        'export@cisco.com.',
+        '',
+        'cisco 2811 (MPC860) processor (revision 0x200) with '
+            '60416K/5120K bytes of memory',
+        'Processor board ID JAD05190MTZ (4292891495)',
+        'M860 processor: part number 0, mask 49',
+        '2 FastEthernet/IEEE 802.3 interface(s)',
+        '239K bytes of NVRAM.',
+        '62720K bytes of processor board System flash (Read/Write)',
+        '',
+        'Configuration register is 0x2102',
       ];
     }
     return [
@@ -4213,21 +4629,40 @@ class DeviceCliSession {
     return (owned: false, knownSubnet: false);
   }
 
-  List<String> _pingSelfLines(String displayIp) => [
-    'Pinging $displayIp with 32 bytes of data:',
-    for (var i = 0; i < 4; i++)
-      'Reply from $displayIp: bytes=32 time<1ms TTL=255',
+  /// Packet Tracer's IOS `ping` block: five 100-byte echoes, `!!!!!` for
+  /// success or `.....` for failure. The round-trip timing is simulated as
+  /// zero because the plan carries no measured latency.
+  List<String> _pingIosLines(String displayIp, {required bool success}) => [
     '',
-    'Ping statistics for $displayIp:',
-    '    Packets: Sent = 4, Received = 4, Lost = 0 (0% loss),',
-    'Approximate round trip times in milli-seconds:',
-    '    Minimum = 0ms, Maximum = 0ms, Average = 0ms',
+    'Type escape sequence to abort.',
+    'Sending 5, 100-byte ICMP Echos to $displayIp, timeout is 2 seconds:',
+    success ? '!!!!!' : '.....',
+    success
+        ? 'Success rate is 100 percent (5/5), round-trip min/avg/max = '
+              '0/0/0 ms'
+        : 'Success rate is 0 percent (0/5)',
   ];
+
+  List<String> _pingSelfLines(String displayIp, {required bool windows}) {
+    if (!windows) return _pingIosLines(displayIp, success: true);
+    return [
+      'Pinging $displayIp with 32 bytes of data:',
+      for (var i = 0; i < 4; i++)
+        'Reply from $displayIp: bytes=32 time<1ms TTL=255',
+      '',
+      'Ping statistics for $displayIp:',
+      '    Packets: Sent = 4, Received = 4, Lost = 0 (0% loss),',
+      'Approximate round trip times in milli-seconds:',
+      '    Minimum = 0ms, Maximum = 0ms, Average = 0ms',
+    ];
+  }
 
   List<String> _pingUnownedLines(
     String displayIp, {
     required bool knownSubnet,
+    required bool windows,
   }) {
+    if (!windows) return _pingIosLines(displayIp, success: false);
     final lines = <String>['Pinging $displayIp with 32 bytes of data:'];
     final String replyLine;
     final String failure;
@@ -4265,7 +4700,7 @@ class DeviceCliSession {
       final displayIp = isIpLiteral
           ? NetworkTools.intToIp(NetworkTools.ipToInt(arg)!)
           : (_ownDisplayIp() ?? arg);
-      return CliReply(_pingSelfLines(displayIp));
+      return CliReply(_pingSelfLines(displayIp, windows: windows));
     }
 
     // Resolve an IP literal to its owning device when the plan addresses
@@ -4282,6 +4717,7 @@ class DeviceCliSession {
           _pingUnownedLines(
             NetworkTools.intToIp(ipInt),
             knownSubnet: cls.knownSubnet,
+            windows: windows,
           ),
         );
       }
@@ -4298,6 +4734,11 @@ class DeviceCliSession {
       target: 'can $device ping $arg',
     );
     final displayIp = _pingDisplayIp(arg, isIpLiteral, verdict);
+    if (!windows) {
+      return CliReply(
+        _pingIosLines(displayIp, success: verdict.reachable == true),
+      );
+    }
     final ttl = _replyTtl(verdict, device);
     final lines = <String>[
       if (windows) '',

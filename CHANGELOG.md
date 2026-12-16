@@ -2,14 +2,21 @@
 
 ## Unreleased
 
-- **Packet Tracer parity rose from 30/86 to 51/86.** Recorded-capture
+- **Packet Tracer parity rose from 30/86 to 58/86.** Recorded-capture
   matches now include every `?` help page for router and switch modes and
   subcommands (verbatim PT tables, one 22-line page), the full 25-line
   `show interfaces FastEthernet0/1 switchport` block, `startup-config is
   not present` on a fresh switch (until `write memory` / `copy run start`),
-  the switch's blank line after `Translations ...`, and the compact router
-  `show startup-config` (byte count included). The ratchet in
-  `baseline.json` is raised to 51/86 (strict 49/86).
+  the switch's blank line after `Translations ...`, the compact router
+  `show startup-config` (byte count included), and the full router
+  `show running-config` layout with PT's byte count. The router 2811
+  `show version` image block now matches PT. `show ip route` uses PT's
+  full codes legend, gateway line, classful subnetted layout, route
+  metrics and egress interface name; `show ip protocols`, `show ip ospf
+  neighbor`, `show ip ospf interface` and `show ip ospf` print PT's full
+  field layout. Network devices answer `ping` in IOS format (`Sending 5,
+  100-byte ICMP Echos...`, `!!!!!`/`.....`, success rate). The ratchet in
+  `baseline.json` is raised to 58/86 (strict 56/86).
 - **Interface output follows Packet Tracer's wording.** `show interfaces`
   now prints `up, line protocol is up (connected)`, the `Hardware is ...,
   address is ... (bia ...)` line, per-platform MTU/BW/DLY, duplex/speed,

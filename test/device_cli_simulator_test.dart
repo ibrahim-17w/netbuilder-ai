@@ -222,15 +222,19 @@ void main() {
   });
 
   group('show ip route', () {
-    test('connected and local routes for the LAN', () {
+    test('connected routes use the PT codes legend and subnetted rows', () {
       final s = sessionOn('R1');
       final text = joined(s.handle('show ip route'));
       expect(
         text,
-        contains('Codes: L - local, C - connected, O - OSPF, S - static'),
+        contains(
+          'Codes: C - connected, S - static, I - IGRP, R - RIP, M - mobile, '
+          'B - BGP',
+        ),
       );
-      expect(text, contains('192.168.1.0/24 is directly connected'));
-      expect(text, contains('192.168.1.1/32 is directly connected'));
+      expect(text, contains('Gateway of last resort is not set'));
+      expect(text, contains('C    192.168.1.0/24 is directly connected'));
+      expect(text, isNot(contains('192.168.1.1/32')));
     });
 
     test('static plan adds the remote subnet via the next hop', () {
@@ -238,26 +242,42 @@ void main() {
       final lines = s.handle('show ip route').lines;
       final remote = lineContaining(lines, '192.168.2.0/24');
       expect(remote.trim(), startsWith('S'));
-      expect(remote, contains('via 10.0.0.2'));
+      expect(remote, contains('[1/0] via 10.0.0.2'));
+    });
+
+    test('OSPF route row carries metric, simulated age and egress name', () {
+      final s = sessionOn('R1', routing: 'ospf');
+      final lines = s.handle('show ip route').lines;
+      final remote = lineContaining(lines, '192.168.2.0/24');
+      expect(
+        remote,
+        'O    192.168.2.0/24 [110/2] via 10.0.0.2, 01:10:33, '
+        'GigabitEthernet0/1',
+      );
     });
   });
 
   group('ping', () {
-    test('R1 to PC1 on the same LAN succeeds 4/4', () {
+    test('R1 to PC1 on the same LAN succeeds 5/5 in IOS format', () {
       final s = sessionOn('R1');
       final lines = s.handle('ping PC1').lines;
       final text = lines.join('\n');
-      expect(text, contains('Pinging 192.168.1.10 with 32 bytes of data:'));
-      expect(
-        lines.where((l) => l.startsWith('Reply from 192.168.1.10:')),
-        hasLength(4),
-      );
-      // Packet Tracer host replies start at TTL 128; switches do not
-      // decrement it, so the same-LAN PC replies with 128.
-      expect(text, contains('TTL=128'));
+      expect(lines.first, isEmpty);
+      expect(text, contains('Type escape sequence to abort.'));
       expect(
         text,
-        contains('Packets: Sent = 4, Received = 4, Lost = 0 (0% loss)'),
+        contains(
+          'Sending 5, 100-byte ICMP Echos to 192.168.1.10, timeout is 2 '
+          'seconds:',
+        ),
+      );
+      expect(lines, contains('!!!!!'));
+      expect(
+        text,
+        contains(
+          'Success rate is 100 percent (5/5), round-trip min/avg/max = '
+          '0/0/0 ms',
+        ),
       );
     });
 
@@ -276,7 +296,19 @@ void main() {
     test('ping by IP literal resolves to the owning device', () {
       final s = sessionOn('R1');
       final text = joined(s.handle('ping 192.168.1.10'));
-      expect(text, contains('Received = 4'));
+      expect(text, contains('Success rate is 100 percent (5/5)'));
+    });
+
+    test('R1 ping to an unknown subnet prints the IOS failure', () {
+      final s = sessionOn('R1');
+      expect(s.handle('ping 192.168.99.99').lines, [
+        '',
+        'Type escape sequence to abort.',
+        'Sending 5, 100-byte ICMP Echos to 192.168.99.99, timeout is 2 '
+            'seconds:',
+        '.....',
+        'Success rate is 0 percent (0/5)',
+      ]);
     });
 
     test('an unknown name cannot be told from the plan', () {
@@ -388,11 +420,20 @@ void main() {
   });
 
   group('other shows and misc', () {
-    test('show running-config comes from the PT adapter', () {
+    test('router running-config follows the PT layout and byte count', () {
       final s = sessionOn('R1');
       final text = joined(s.handle('show running-config'));
+      expect(text, contains('Building configuration...'));
+      expect(text, contains('Current configuration : '));
+      expect(text, contains('version 12.4'));
+      expect(text, contains('ip cef'));
       expect(text, contains('hostname R1'));
-      expect(text, contains('192.168.1.1'));
+      expect(text, contains('interface GigabitEthernet0/0'));
+      expect(text, contains(' ip address 192.168.1.1 255.255.255.0'));
+      expect(text, contains(' duplex auto'));
+      expect(text, contains('line vty 0 4'));
+      expect(text, contains(' login'));
+      expect(text, isNot(contains('write memory')));
     });
 
     test('show arp lists same-subnet neighbours on the right interface', () {
@@ -554,6 +595,27 @@ void main() {
       expect(text, contains('2911'));
     });
 
+    test('2811 router show version matches the PT C2800 image block', () {
+      final s = DeviceCliSession(
+        intent: const NetworkIntent(
+          projectName: 'version-test',
+          nodes: [NetNode(name: 'R1', type: 'router', model: '2811')],
+          routing: 'none',
+        ),
+        deviceName: 'R1',
+      );
+      final text = joined(s.handle('show version'));
+      expect(
+        text,
+        contains(
+          'Cisco IOS Software, 2800 Software (C2800NM-ADVIPSERVICESK9-M), '
+          'Version 12.4(15)T1, RELEASE SOFTWARE (fc2)',
+        ),
+      );
+      expect(text, contains('cisco 2811 (MPC860) processor'));
+      expect(text, contains('Configuration register is 0x2102'));
+    });
+
     test('show interfaces detailed has blocks with simulated MACs', () {
       final lines = sessionOn('R1').handle('show interfaces').lines;
       final text = lines.join('\n');
@@ -702,12 +764,12 @@ void main() {
   });
 
   group('ping self and unowned addresses', () {
-    test('ping to self by name and by own IP is loopback TTL=255', () {
+    test('ping to self by name and by own IP succeeds in IOS format', () {
       final s = sessionOn('R1');
-      final byName = joined(s.handle('ping R1'));
-      expect(byName, contains('TTL=255'));
-      expect(byName, contains('Received = 4'));
-      expect(joined(s.handle('ping 192.168.1.1')), contains('TTL=255'));
+      final byName = s.handle('ping R1').lines;
+      expect(byName, contains('!!!!!'));
+      expect(byName.join('\n'), contains('Success rate is 100 percent (5/5)'));
+      expect(s.handle('ping 192.168.1.1').lines, contains('!!!!!'));
     });
 
     test('unowned IP in a known subnet times out naming the gap', () {
