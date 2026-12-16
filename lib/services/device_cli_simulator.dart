@@ -19,6 +19,7 @@ import 'dart:math' as math;
 import '../models/network_intent.dart';
 import '../models/typed_plan_config.dart';
 import 'adapters/packet_tracer_adapter.dart';
+import 'device_cli_pt_help.dart';
 import 'network_tools.dart';
 import 'protocol_state.dart';
 import 'topology_reasoner.dart';
@@ -204,6 +205,15 @@ class DeviceCliSession {
   // `no` form. They never edit the plan, so the canvas and the reasoner keep
   // their single source of truth.
   final List<String> _sessionConfig = [];
+  // Lower-cased config-if lines per canonical interface, so shows and
+  // parsers keep the interface they were typed under even though the
+  // interface header itself is not written to [_sessionConfig].
+  final Map<String, List<String>> _ifaceSessionLines = {};
+  final Map<String, String> _ifaceDisplayByCanon = {};
+  // True after `copy run start` / `write memory`: `show startup-config`
+  // has something to print. A fresh switch has no startup-config in PT, so
+  // its show answers `startup-config is not present` until copied.
+  bool _savedStartup = false;
   // Typed lines of this session, oldest first, capped at 20, so
   // `show history` can echo them (the line being asked is recorded before
   // it is dispatched, exactly as Packet Tracer lists it last).
@@ -314,12 +324,14 @@ class DeviceCliSession {
     ],
     _CliMode.configIf: [
       'arp',
+      'authentication',
       'bandwidth',
       'cdp',
       'clock',
       'crypto',
       'custom-queue-list',
       'delay',
+      'dot1x',
       'duplex',
       'encapsulation',
       'fair-queue',
@@ -328,7 +340,10 @@ class DeviceCliSession {
       'ipv6',
       'keepalive',
       'mac-address',
+      'mdix',
+      'mls',
       'mtu',
+      'power',
       'ppp',
       'pppoe',
       'pppoe-client',
@@ -336,7 +351,6 @@ class DeviceCliSession {
       'service-policy',
       'spanning-tree',
       'speed',
-      'standby',
       'storm-control',
       'tx-ring-limit',
       'zone-member',
@@ -409,6 +423,7 @@ class DeviceCliSession {
       ['ipv6', 'enable'],
       ['ipv6', 'unicast-routing'],
       ['ipv6', 'route'],
+      ['ipv6', 'ospf'],
       ['ipv6', 'nd'],
     ],
   };
@@ -637,6 +652,11 @@ class DeviceCliSession {
     'spanning-tree-interface': 'show spanning-tree interface <name>',
     'spanning-tree-summary': 'show spanning-tree summary',
     'spanning-tree-vlan': 'show spanning-tree vlan <id>',
+    'nat-translations': 'show ip nat translations',
+    'port-security': 'show port-security [interface]',
+    'etherchannel-summary': 'show etherchannel summary',
+    'standby-show': 'show standby',
+    'ip-ssh': 'show ip ssh',
     'exit': 'exit / logout',
     'end': 'end',
     'configure': 'configure terminal (conf t)',
@@ -1134,7 +1154,12 @@ class DeviceCliSession {
         args: 1,
         modes: {_CliMode.configLine},
       ),
-      _CmdPattern('line-login', ['login'], modes: {_CliMode.configLine}),
+      _CmdPattern(
+        'line-login',
+        ['login'],
+        extra: true,
+        modes: {_CliMode.configLine},
+      ),
       _CmdPattern(
         'exec-timeout',
         ['exec-timeout'],
@@ -1214,6 +1239,16 @@ class DeviceCliSession {
         'dhcp',
         'pool',
       ], extra: true),
+      _CmdPattern('nat-translations', ['show', 'ip', 'nat', 'translations']),
+      _CmdPattern('port-security', ['show', 'port-security'], extra: true),
+      if (isSwitch)
+        _CmdPattern('etherchannel-summary', [
+          'show',
+          'etherchannel',
+          'summary',
+        ]),
+      _CmdPattern('standby-show', ['show', 'standby']),
+      _CmdPattern('ip-ssh', ['show', 'ip', 'ssh']),
       _CmdPattern('counters-errors', [
         'show',
         'interfaces',
@@ -1328,6 +1363,271 @@ class DeviceCliSession {
         args: 3,
         modes: {_CliMode.configDhcp},
       ),
+      // --- extra Packet Tracer configurations ----------------------------
+      // Families every PT router/switch/ASA teaches. Ids start with
+      // `store-` so the dispatcher keeps the line in the session config;
+      // interface lines also reach [_applyTypedInterfaceLine], which saves
+      // the typed fields the canvas and IOS adapter already model.
+      _CmdPattern(
+        'store-ip-domain-name',
+        ['ip', 'domain-name'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'store-ip-domain-lookup',
+        ['ip', 'domain-lookup'],
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'store-no-ip-domain-lookup',
+        ['no', 'ip', 'domain-lookup'],
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'store-ip-ssh-version',
+        ['ip', 'ssh', 'version'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'store-ip-dhcp-excluded',
+        ['ip', 'dhcp', 'excluded-address'],
+        extra: true,
+        args: 2,
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'store-ip-name-server',
+        ['ip', 'name-server'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'store-ip-nat-source',
+        ['ip', 'nat', 'inside', 'source'],
+        extra: true,
+        args: 4,
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'store-ip-nat-pool',
+        ['ip', 'nat', 'pool'],
+        extra: true,
+        args: 4,
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern('store-ip-cef', ['ip', 'cef'], modes: {_CliMode.config}),
+      _CmdPattern(
+        'store-no-ip-cef',
+        ['no', 'ip', 'cef'],
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'store-ip-classless',
+        ['ip', 'classless'],
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'store-ip-http-server',
+        ['ip', 'http', 'server'],
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'store-ip-dhcp-snooping',
+        ['ip', 'dhcp', 'snooping'],
+        extra: true,
+        modes: {_CliMode.config},
+      ),
+      if (isSwitch) ...[
+        _CmdPattern(
+          'store-vtp-mode',
+          ['vtp', 'mode'],
+          extra: true,
+          args: 1,
+          modes: {_CliMode.config},
+        ),
+        _CmdPattern(
+          'store-vtp-domain',
+          ['vtp', 'domain'],
+          extra: true,
+          args: 1,
+          modes: {_CliMode.config},
+        ),
+        _CmdPattern(
+          'store-vtp-version',
+          ['vtp', 'version'],
+          extra: true,
+          args: 1,
+          modes: {_CliMode.config},
+        ),
+        _CmdPattern(
+          'store-vtp-password',
+          ['vtp', 'password'],
+          extra: true,
+          args: 1,
+          modes: {_CliMode.config},
+        ),
+      ],
+      _CmdPattern(
+        'store-switchport-trunk-encap',
+        ['switchport', 'trunk', 'encapsulation'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.configIf},
+      ),
+      _CmdPattern(
+        'store-switchport-trunk-allowed',
+        ['switchport', 'trunk', 'allowed', 'vlan'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.configIf},
+      ),
+      _CmdPattern(
+        'store-no-switchport-trunk-allowed',
+        ['no', 'switchport', 'trunk', 'allowed', 'vlan'],
+        extra: true,
+        modes: {_CliMode.configIf},
+      ),
+      _CmdPattern(
+        'store-switchport-nonegotiate',
+        ['switchport', 'nonegotiate'],
+        modes: {_CliMode.configIf},
+      ),
+      _CmdPattern(
+        'store-switchport-port-security',
+        ['switchport', 'port-security'],
+        extra: true,
+        modes: {_CliMode.configIf},
+      ),
+      _CmdPattern(
+        'store-no-switchport-port-security',
+        ['no', 'switchport', 'port-security'],
+        extra: true,
+        modes: {_CliMode.configIf},
+      ),
+      _CmdPattern(
+        'store-no-switchport',
+        ['no', 'switchport'],
+        modes: {_CliMode.configIf},
+      ),
+      _CmdPattern(
+        'store-channel-group',
+        ['channel-group'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.configIf},
+      ),
+      _CmdPattern(
+        'store-channel-protocol',
+        ['channel-protocol'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.configIf},
+      ),
+      _CmdPattern(
+        'store-ip-helper',
+        ['ip', 'helper-address'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.configIf},
+      ),
+      _CmdPattern(
+        'store-ip-nat-side',
+        ['ip', 'nat'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.configIf},
+      ),
+      _CmdPattern(
+        'store-ip-access-group',
+        ['ip', 'access-group'],
+        extra: true,
+        args: 2,
+        modes: {_CliMode.configIf},
+      ),
+      _CmdPattern(
+        'store-no-ip-access-group',
+        ['no', 'ip', 'access-group'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.configIf},
+      ),
+      _CmdPattern(
+        'store-standby-if',
+        ['standby'],
+        extra: true,
+        args: 2,
+        modes: {_CliMode.configIf},
+      ),
+      _CmdPattern(
+        'store-ip-ospf-if',
+        ['ip', 'ospf'],
+        extra: true,
+        args: 3,
+        modes: {_CliMode.configIf},
+      ),
+      if (isFw) ...[
+        _CmdPattern(
+          'store-route-asa',
+          ['route'],
+          extra: true,
+          args: 4,
+          modes: {_CliMode.config},
+        ),
+        _CmdPattern(
+          'store-object-network',
+          ['object', 'network'],
+          extra: true,
+          args: 1,
+          modes: {_CliMode.config},
+        ),
+        _CmdPattern(
+          'store-nat-asa',
+          ['nat'],
+          extra: true,
+          args: 3,
+          modes: {_CliMode.config},
+        ),
+        _CmdPattern(
+          'store-host-asa',
+          ['host'],
+          extra: true,
+          args: 1,
+          modes: {_CliMode.config},
+        ),
+        _CmdPattern(
+          'store-subnet-asa',
+          ['subnet'],
+          extra: true,
+          args: 2,
+          modes: {_CliMode.config},
+        ),
+        _CmdPattern(
+          'store-access-group',
+          ['access-group'],
+          extra: true,
+          args: 3,
+          modes: {_CliMode.config},
+        ),
+        _CmdPattern(
+          'store-dhcpd',
+          ['dhcpd'],
+          extra: true,
+          args: 2,
+          modes: {_CliMode.config},
+        ),
+        _CmdPattern(
+          'store-ssh-asa',
+          ['ssh'],
+          extra: true,
+          args: 2,
+          modes: {_CliMode.config},
+        ),
+      ],
       // Stored-keyword commands: accepted, kept in the running config and
       // never touching the plan, so every family the coverage gate measures
       // can at least be typed and seen on the device.
@@ -1341,6 +1641,15 @@ class DeviceCliSession {
   CliReply _handleCli(List<String> lower, List<String> original) {
     final help = _contextHelp(lower);
     if (help != null) return CliReply(help);
+    // Packet Tracer spells the switchport query with the interface before
+    // the keyword: `show interfaces FastEthernet0/1 switchport`.
+    if (lower.length >= 4 &&
+        'show'.startsWith(lower[0]) &&
+        'interfaces'.startsWith(lower[1]) &&
+        'switchport'.startsWith(lower.last)) {
+      final filter = original.sublist(2, original.length - 1).join(' ');
+      return CliReply(_showInterfacesSwitchport(filter: filter));
+    }
     final res = _resolveCli(lower);
     if (res.ambiguous) return const CliReply([_ambiguous]);
     if (res.incomplete) return const CliReply([_incomplete]);
@@ -1434,6 +1743,7 @@ class DeviceCliSession {
         ]);
       case 'copy':
         if (_mode == _CliMode.user) return const CliReply([_invalidInput]);
+        _savedStartup = true;
         return const CliReply(['Building configuration... [OK]']);
       case 'erase':
         if (_mode == _CliMode.user) return const CliReply([_invalidInput]);
@@ -1495,8 +1805,9 @@ class DeviceCliSession {
       case 'ospf-border-routers':
         return CliReply(_showOspfBorderRouters());
       case 'running-config':
-      case 'startup-config':
         return CliReply(_showRunningConfig());
+      case 'startup-config':
+        return CliReply(_showStartupConfig());
       case 'arp':
         return CliReply(_showArp());
       case 'cdp-neighbors':
@@ -1562,6 +1873,7 @@ class DeviceCliSession {
       case 'username':
         return _storeUsername(original);
       case 'write':
+        _savedStartup = true;
         return const CliReply(['Building configuration...', '[OK]']);
       case 'clear-counters':
         return const CliReply([
@@ -1591,6 +1903,16 @@ class DeviceCliSession {
         return CliReply(_showProcessesCpu());
       case 'memory':
         return CliReply(_showMemory());
+      case 'nat-translations':
+        return CliReply(_showNatTranslations());
+      case 'port-security':
+        return CliReply(_showPortSecurity(original));
+      case 'etherchannel-summary':
+        return CliReply(_showEtherchannelSummary());
+      case 'standby-show':
+        return CliReply(_showStandby());
+      case 'ip-ssh':
+        return CliReply(_showIpSsh());
       case 'acl-numbered':
         return _storeConfigLine(original);
       case 'ip-access-list':
@@ -1794,6 +2116,15 @@ class DeviceCliSession {
   /// unaddressed -> administratively down (the `ptLinkEndState` rule the
   /// brief has always used); switch/host port with a cable -> up/up.
   ({String status, String protocol}) _ifaceLineState(_IfaceEntry entry) {
+    final typed =
+        intent.interfaceConfigFor(
+          _canonicalDevice,
+          _shortPortName(entry.display),
+        ) ??
+        intent.interfaceConfigFor(_canonicalDevice, entry.display);
+    if (typed?.shutdown == true) {
+      return (status: 'administratively down', protocol: 'down');
+    }
     if (_validIp(entry.addr) != null) {
       return (status: 'up', protocol: 'up');
     }
@@ -1803,6 +2134,10 @@ class DeviceCliSession {
     if (entry.linked) return (status: 'up', protocol: 'up');
     return (status: 'down', protocol: 'down');
   }
+
+  /// The lower-cased session-config lines inside one interface block.
+  List<String> _sessionLinesForIface(String iface) =>
+      _ifaceSessionLines[_canonIface(iface)] ?? const [];
 
   // --- show commands -------------------------------------------------------
 
@@ -2693,6 +3028,98 @@ class DeviceCliSession {
 
   List<String> _showRunningConfig() => _withSessionConfig(_baseRunningConfig());
 
+  /// A fresh switch has no saved startup configuration in Packet Tracer
+  /// (`startup-config is not present`); after `write memory` / `copy run
+  /// start` the saved copy answers with the running configuration. Routers
+  /// keep answering from the generated plan configuration.
+  List<String> _showStartupConfig() {
+    if (_isSwitchLike) {
+      if (!_savedStartup) return const ['startup-config is not present'];
+      return _showRunningConfig();
+    }
+    return _compactStartupConfig();
+  }
+
+  /// Packet Tracer's saved startup-config is the compact copy of the
+  /// running configuration: hostname, configured interfaces, and routing
+  /// processes with no descriptions or defaults. The byte count is the
+  /// length of those lines plus newlines and a final NUL, as PT reports it.
+  List<String> _compactStartupConfig() {
+    final base = _withSessionConfig(_baseRunningConfig());
+    final body = <String>[];
+    String? section;
+    var ifaceHasAddress = false;
+    final ifaceLines = <String>[];
+
+    void flushIface() {
+      if (section == 'iface' && ifaceHasAddress) {
+        body.addAll(ifaceLines);
+        body.add('exit');
+      }
+      section = null;
+      ifaceLines.clear();
+      ifaceHasAddress = false;
+    }
+
+    for (final raw in base) {
+      final line = raw.trim();
+      if (line.isEmpty || line == '!') continue;
+      if (line.startsWith('hostname ')) {
+        body.add(line);
+        body.add('!');
+        continue;
+      }
+      if (line.startsWith('interface ')) {
+        flushIface();
+        final name = line
+            .substring('interface '.length)
+            .trim()
+            .split(RegExp(r'\s+'))
+            .first;
+        if (name.toLowerCase().startsWith('vlan')) continue;
+        section = 'iface';
+        ifaceLines.add('interface $name');
+        continue;
+      }
+      if (section == 'iface') {
+        if (line == 'exit' || line == 'end') {
+          flushIface();
+          continue;
+        }
+        if (line.startsWith('ip address ')) {
+          ifaceLines.add(line);
+          ifaceHasAddress = true;
+          continue;
+        }
+        if (line == 'shutdown' || line == 'no shutdown') {
+          ifaceLines.add(line);
+          continue;
+        }
+        continue;
+      }
+      if (line.startsWith('router ')) {
+        flushIface();
+        section = 'router';
+        body.add(line);
+        continue;
+      }
+      if (section == 'router') {
+        if (line == 'exit' || line == 'end') {
+          body.add('exit');
+          section = null;
+        } else if (line.startsWith('network ') ||
+            line.startsWith('router-id ') ||
+            line.startsWith('passive-interface ')) {
+          body.add(line);
+        }
+      }
+    }
+    flushIface();
+    if (section == 'router') body.add('exit');
+    final bytes = body.fold<int>(1, (sum, line) => sum + line.length + 1);
+    return ['Using $bytes bytes', ...body];
+  }
+
   /// Appends the lines this session configured (VLANs, routes, passwords,
   /// trunks) after a `!` separator, so the generated plan config stays first
   /// and the two can never be confused.
@@ -2865,22 +3292,79 @@ class DeviceCliSession {
       return const ['% No interfaces for this device in this plan'];
     }
     final lines = <String>[];
-    for (final e in entries) {
-      final state = _ifaceLineState(e);
-      lines.add(
-        '${e.display} is ${state.status}, line protocol is ${state.protocol}',
-      );
-      lines.add(
-        '  Hardware is ${_hwTypeOf(e.display)}, '
-        'MAC address is ${_macForIface(e.display)}',
-      );
-      final ip = _validIp(e.addr);
-      if (ip != null) {
-        final prefix = NetworkTools.parseCidr(e.addr!.ipCidr)?.$2 ?? 24;
-        lines.add('  Internet address is $ip/$prefix');
-      }
-      lines.add('  MTU 1500 bytes, BW 1000000 Kbit/sec');
+    for (final (index, e) in entries.indexed) {
+      if (index > 0) lines.add('');
+      lines.addAll(_detailedInterfaceBlock(e));
     }
+    return lines;
+  }
+
+  /// One Packet Tracer `show interfaces` block. The plan has no real
+  /// counters or hardware part numbers, so the counters are zero and the
+  /// header follows Packet Tracer's wording (`up, line protocol is up
+  /// (connected)`), while the MAC is the documented simulated one.
+  List<String> _detailedInterfaceBlock(_IfaceEntry e) {
+    final state = _ifaceLineState(e);
+    final suffix = state.status == 'up' && state.protocol == 'up'
+        ? ' (connected)'
+        : '';
+    final mac = _dottedMac(_macForIface(e.display)).toLowerCase();
+    final isGig =
+        _hwTypeOf(e.display) == 'GigabitEthernet' ||
+        _hwTypeOf(e.display) == 'TenGigabitEthernet';
+    final hw = isGig ? 'Gigabit Ethernet' : 'Lance';
+    final bw = isGig ? '1000000' : '100000';
+    final speed = isGig ? '1000Mb/s' : '100Mb/s';
+    final lines = <String>[
+      '${e.display} is ${state.status}, line protocol is ${state.protocol}$suffix',
+      '  Hardware is $hw, address is $mac (bia $mac)',
+    ];
+    final ip = _validIp(e.addr);
+    if (ip != null) {
+      final prefix = NetworkTools.parseCidr(e.addr!.ipCidr)?.$2 ?? 24;
+      lines.add('  Internet address is $ip/$prefix');
+    }
+    if (_isSwitchLike) {
+      lines.add(' BW $bw Kbit, DLY 100 usec,');
+    } else {
+      lines.add('  MTU 1500 bytes, BW $bw Kbit, DLY 100 usec,');
+    }
+    lines.add('     reliability 255/255, txload 1/255, rxload 1/255');
+    lines.add('  Encapsulation ARPA, loopback not set');
+    if (_isSwitchLike) {
+      lines.addAll([
+        '  Keepalive set (10 sec)',
+        '  Full-duplex, $speed',
+        '  input flow-control is off, output flow-control is off',
+        '  ARP type: ARPA, ARP Timeout 00:04:00',
+      ]);
+    } else {
+      lines.addAll([
+        '  Full-duplex, $speed, media type is RJ45',
+        '  ARP type: ARPA, ARP Timeout 04:00:00, ',
+      ]);
+    }
+    lines.addAll([
+      '  Last input 00:00:08, output 00:00:05, output hang never',
+      '  Last clearing of "show interface" counters never',
+      _isSwitchLike
+          ? '  Input queue: 0/75/0/0 (size/max/drops/flushes); Total output drops: 0'
+          : '  Input queue: 0/75/0 (size/max/drops); Total output drops: 0',
+      '  Queueing strategy: fifo',
+      '  Output queue :0/40 (size/max)',
+      '  5 minute input rate 0 bits/sec, 0 packets/sec',
+      '  5 minute output rate 0 bits/sec, 0 packets/sec',
+      '     0 packets input, 0 bytes, 0 no buffer',
+      '     Received 0 broadcasts, 0 runts, 0 giants, 0 throttles',
+      '     0 input errors, 0 CRC, 0 frame, 0 overrun, 0 ignored, 0 abort',
+      if (_isSwitchLike) '     0 watchdog, 0 multicast, 0 pause input',
+      '     0 input packets with dribble condition detected',
+      '     0 packets output, 0 bytes, 0 underruns',
+      '     0 output errors, 0 collisions, 0 interface resets',
+      '     0 babbles, 0 late collision, 0 deferred',
+      '     0 lost carrier, 0 no carrier',
+      '     0 output buffer failures, 0 output buffers swapped out',
+    ]);
     return lines;
   }
 
@@ -3014,13 +3498,18 @@ class DeviceCliSession {
     return lines;
   }
 
+  /// Packet Tracer's full 25-line `show interfaces switchport` block for
+  /// one port. Values come from the typed interface config first, then the
+  /// session configuration, then Packet Tracer's access-port defaults.
   List<String> _showInterfacesSwitchport({String? filter}) {
     var entries = _interfaceEntries(_canonicalDevice);
     if (filter != null && filter.isNotEmpty) {
       final wanted = _canonIface(filter);
       entries = [
         for (final e in entries)
-          if (_canonIface(e.display) == wanted) e,
+          if (_canonIface(e.display) == wanted ||
+              e.display.toLowerCase() == filter.toLowerCase())
+            e,
       ];
       if (entries.isEmpty) return ['% Invalid interface: $filter'];
     }
@@ -3028,19 +3517,80 @@ class DeviceCliSession {
       return const ['% No switch ports for this device in this plan'];
     }
     final trunk = _canonTrunkPorts();
+    final vlanNames = _sessionVlans();
+    String vlanLabel(int id) {
+      if (id == 1) return '1 (default)';
+      final name = vlanNames[id];
+      final shown = name == null || name.isEmpty
+          ? 'VLAN${id.toString().padLeft(4, '0')}'
+          : name;
+      return '$id ($shown)';
+    }
+
     final lines = <String>[];
     for (final e in entries) {
+      final short = _shortPortName(e.display);
+      final typed =
+          intent.interfaceConfigFor(_canonicalDevice, short) ??
+          intent.interfaceConfigFor(_canonicalDevice, e.display);
+      final session = _sessionLinesForIface(e.display);
       final isTrunk = trunk.contains(_canonIface(e.display));
-      final mode = isTrunk ? 'trunk' : 'access';
-      lines.add('Name: ${e.display}');
-      lines.add('Switchport: Enabled');
-      lines.add('Administrative Mode: $mode');
-      lines.add('Operational Mode: ${isTrunk ? 'trunking' : 'up'}');
-      lines.add(
-        isTrunk
-            ? 'Trunking Native Mode VLAN: 1 (default)'
-            : 'Access Mode VLAN: ${_peerDisplayVlan(e.peer)} (default)',
-      );
+      String? sessionValue(String prefix) {
+        for (final l in session) {
+          if (l.startsWith(prefix)) return l.substring(prefix.length).trim();
+        }
+        return null;
+      }
+
+      final mode = typed?.mode?.toLowerCase();
+      final adminMode = isTrunk || mode == 'trunk'
+          ? 'trunk'
+          : mode == 'access' || session.contains('switchport mode access')
+          ? 'static access'
+          : 'dynamic auto';
+      final isTrunkPort = adminMode == 'trunk';
+      final accessVlan =
+          typed?.accessVlan ??
+          int.tryParse(sessionValue('switchport access vlan ') ?? '') ??
+          1;
+      final nativeVlan =
+          typed?.nativeVlan ??
+          int.tryParse(sessionValue('switchport trunk native vlan ') ?? '') ??
+          1;
+      final allowedVlans = typed != null && typed.trunkAllowedVlans.isNotEmpty
+          ? typed.trunkAllowedVlans.join(',')
+          : (sessionValue('switchport trunk allowed vlan ') ?? 'All');
+      final negotiation = session.contains('switchport nonegotiate')
+          ? 'Off'
+          : 'On';
+
+      lines.addAll([
+        'Name: $short',
+        'Switchport: Enabled',
+        'Administrative Mode: $adminMode',
+        'Operational Mode: ${isTrunkPort ? 'trunk' : 'static access'}',
+        'Administrative Trunking Encapsulation: dot1q',
+        'Operational Trunking Encapsulation: ${isTrunkPort ? 'dot1q' : 'native'}',
+        'Negotiation of Trunking: $negotiation',
+        'Access Mode VLAN: ${vlanLabel(accessVlan)}',
+        'Trunking Native Mode VLAN: ${vlanLabel(nativeVlan)}',
+        'Voice VLAN: none',
+        'Administrative private-vlan host-association: none',
+        'Administrative private-vlan mapping: none',
+        'Administrative private-vlan trunk native VLAN: none',
+        'Administrative private-vlan trunk encapsulation: dot1q',
+        'Administrative private-vlan trunk normal VLANs: none',
+        'Administrative private-vlan trunk private VLANs: none',
+        'Operational private-vlan: none',
+        'Trunking VLANs Enabled: $allowedVlans',
+        'Pruning VLANs Enabled: 2-1001',
+        'Capture Mode Disabled',
+        'Capture VLANs Allowed: ALL',
+        'Protected: false',
+        'Unknown unicast blocked: disabled',
+        'Unknown multicast blocked: disabled',
+        'Appliance trust: none',
+      ]);
     }
     return lines;
   }
@@ -4434,6 +4984,11 @@ class DeviceCliSession {
     'dhcp-domain-name': 'Set the pool domain name',
     'dhcp-lease': 'Set the lease duration',
     'dhcp-option': 'Set a DHCP option',
+    'nat-translations': 'NAT translations',
+    'port-security': 'Port security information',
+    'etherchannel-summary': 'EtherChannel summary',
+    'standby-show': 'HSRP status',
+    'ip-ssh': 'SSH status',
     'nslookup': 'Resolve a name or address',
     'netstat': 'Active connections',
     'telnet': 'Open a telnet connection',
@@ -5034,6 +5589,13 @@ class DeviceCliSession {
       ...lower.take(lower.length - 1),
       if (attached) last.substring(0, cut),
     ];
+    final captured = ptCapturedHelp(
+      isSwitch: _isSwitchLike,
+      mode: _mode.name,
+      head: head.join(' '),
+      attached: attached,
+    );
+    if (captured != null) return captured;
     final rows = <String, String>{};
     final keptIds = <String>{};
     var complete = false;
@@ -5130,6 +5692,9 @@ class DeviceCliSession {
     if (bad == 0) {
       return [
         'Translating "${lower[0]}"...domain server (255.255.255.255)',
+        // The switch capture has a blank line before the error; the router
+        // capture does not.
+        if (_isSwitchLike) '',
         '% Unknown command or computer name, or unable to find computer address',
       ];
     }
@@ -5250,6 +5815,13 @@ class DeviceCliSession {
     final line = original.join(' ').trim();
     if (line.isEmpty) return const CliReply([]);
     final lower = line.toLowerCase();
+    if (_mode == _CliMode.configIf &&
+        _currentIface != null &&
+        !_currentIfaceIsRange) {
+      final key = _canonIface(_currentIface!);
+      _ifaceDisplayByCanon.putIfAbsent(key, () => _currentIface!);
+      _ifaceSessionLines.putIfAbsent(key, () => <String>[]).add(lower);
+    }
     if (lower.startsWith('ip access-list ')) {
       if (!_sessionConfig.contains(line)) _sessionConfig.add(line);
       _currentAclHeader = lower;
@@ -5317,6 +5889,92 @@ class DeviceCliSession {
       final id = int.tryParse(words[4]);
       if (id != null) return _updateInterfaceConfig(nativeVlan: id);
     }
+    if (lower.startsWith('no switchport trunk allowed vlan')) {
+      return _updateInterfaceConfig(trunkAllowedVlans: const []);
+    }
+    if (words.length >= 5 &&
+        words[0] == 'switchport' &&
+        words[1] == 'trunk' &&
+        words[2] == 'allowed' &&
+        words[3] == 'vlan') {
+      final rest = [
+        for (final w in words.sublist(4))
+          if (w != 'add' && w != 'remove' && w != 'except') w,
+      ].join(',');
+      if (words.contains('all') || rest == 'all') {
+        return _updateInterfaceConfig(trunkAllowedVlans: const []);
+      }
+      if (words.contains('none')) {
+        return _updateInterfaceConfig(trunkAllowedVlans: const []);
+      }
+      final ids = <int>[];
+      for (final part in rest.split(',')) {
+        if (part.isEmpty) continue;
+        final range = part.split('-');
+        final start = int.tryParse(range[0]);
+        final end = range.length > 1 ? int.tryParse(range[1]) : start;
+        if (start == null || end == null || end < start || end > 4094) continue;
+        for (var i = start; i <= end && ids.length < 4094; i++) {
+          ids.add(i);
+        }
+      }
+      if (ids.isNotEmpty) {
+        return _updateInterfaceConfig(trunkAllowedVlans: ids);
+      }
+    }
+    if (words.length >= 2 && words[0] == 'channel-protocol') {
+      if (words[1] == 'lacp' || words[1] == 'pagp') {
+        return _updateInterfaceConfig(channelProtocol: words[1]);
+      }
+    }
+    if (words.length >= 3 &&
+        words[0] == 'channel-group' &&
+        int.tryParse(words[1]) != null) {
+      final modeIndex = words.indexOf('mode');
+      final mode = modeIndex >= 0 && modeIndex + 1 < words.length
+          ? words[modeIndex + 1]
+          : '';
+      final protocol = mode == 'active' || mode == 'passive'
+          ? 'lacp'
+          : (mode == 'desirable' || mode == 'auto' ? 'pagp' : null);
+      return _updateInterfaceConfig(
+        channelGroup: words[1],
+        channelProtocol: protocol,
+      );
+    }
+    if (words.length >= 3 &&
+        words[0] == 'ip' &&
+        words[1] == 'nat' &&
+        (words[2] == 'inside' || words[2] == 'outside')) {
+      return _updateInterfaceConfig(natSide: words[2]);
+    }
+    if (words.length >= 4 && words[0] == 'ip' && words[1] == 'access-group') {
+      final tokens = original.trim().split(RegExp(r'\s+'));
+      final name = tokens.length > 2 ? tokens[2] : words[2];
+      if (words[3] == 'in') return _updateInterfaceConfig(aclIn: name);
+      if (words[3] == 'out') return _updateInterfaceConfig(aclOut: name);
+    }
+    if (words.length >= 2 && words[0] == 'standby') {
+      final group = int.tryParse(words[1]);
+      if (group != null) {
+        if (words.length >= 4 && words[2] == 'ip') {
+          return _updateInterfaceConfig(
+            standbyGroup: group,
+            standbyVirtualIp: words[3],
+          );
+        }
+        if (words.length >= 4 && words[2] == 'priority') {
+          final priority = int.tryParse(words[3]);
+          if (priority != null) {
+            return _updateInterfaceConfig(
+              standbyGroup: group,
+              standbyPriority: priority,
+            );
+          }
+        }
+        return _updateInterfaceConfig(standbyGroup: group);
+      }
+    }
     return const CliReply([]);
   }
 
@@ -5327,7 +5985,16 @@ class DeviceCliSession {
     bool clearAccessVlan = false,
     String? mode,
     int? nativeVlan,
+    List<int>? trunkAllowedVlans,
     bool? shutdown,
+    String? channelGroup,
+    String? channelProtocol,
+    int? standbyGroup,
+    int? standbyPriority,
+    String? standbyVirtualIp,
+    String? natSide,
+    String? aclIn,
+    String? aclOut,
   }) {
     final iface = _currentIface;
     if (iface == null || _currentIfaceIsRange) return const CliReply([]);
@@ -5339,19 +6006,20 @@ class DeviceCliSession {
       mode: mode ?? existing?.mode,
       accessVlan: clearAccessVlan ? null : (accessVlan ?? existing?.accessVlan),
       nativeVlan: nativeVlan ?? existing?.nativeVlan,
-      trunkAllowedVlans: existing?.trunkAllowedVlans ?? const [],
+      trunkAllowedVlans:
+          trunkAllowedVlans ?? existing?.trunkAllowedVlans ?? const [],
       shutdown: shutdown ?? existing?.shutdown,
       description: clearDescription
           ? null
           : (description ?? existing?.description),
-      channelGroup: existing?.channelGroup,
-      channelProtocol: existing?.channelProtocol,
-      standbyGroup: existing?.standbyGroup,
-      standbyPriority: existing?.standbyPriority,
-      standbyVirtualIp: existing?.standbyVirtualIp,
-      natSide: existing?.natSide,
-      aclIn: existing?.aclIn,
-      aclOut: existing?.aclOut,
+      channelGroup: channelGroup ?? existing?.channelGroup,
+      channelProtocol: channelProtocol ?? existing?.channelProtocol,
+      standbyGroup: standbyGroup ?? existing?.standbyGroup,
+      standbyPriority: standbyPriority ?? existing?.standbyPriority,
+      standbyVirtualIp: standbyVirtualIp ?? existing?.standbyVirtualIp,
+      natSide: natSide ?? existing?.natSide,
+      aclIn: aclIn ?? existing?.aclIn,
+      aclOut: aclOut ?? existing?.aclOut,
     );
     final key = NetworkIntent.ifaceKey(iface);
     final list = [
@@ -5443,6 +6111,19 @@ class DeviceCliSession {
     ]);
   }
 
+  /// The value of the most recent session-config line starting with
+  /// [prefix] (lower case, with its trailing space), or null.
+  String? _sessionConfigValue(String prefix) {
+    for (final line in _sessionConfig.reversed) {
+      final trimmed = line.trim();
+      final lower = trimmed.toLowerCase();
+      if (lower.startsWith(prefix)) {
+        return trimmed.substring(prefix.length).trim();
+      }
+    }
+    return null;
+  }
+
   List<String> _showVtpStatus() {
     final raw = _simulatedMac(
       '${_canonicalDevice.toLowerCase()}|vtp',
@@ -5462,10 +6143,18 @@ class DeviceCliSession {
       '${_canonicalDevice.toLowerCase()}|vtp-md5',
     ).replaceAll(':', '').toUpperCase().padRight(32, '0');
     String pair(int i) => '0x${digest.substring(i, i + 2)}';
+    final runningVersion = _sessionConfigValue('vtp version ') ?? '1';
+    final domain = _sessionConfigValue('vtp domain ') ?? '';
+    final modeValue = _sessionConfigValue('vtp mode ')?.toLowerCase();
+    final operatingMode = modeValue == 'client'
+        ? 'Client'
+        : modeValue == 'transparent'
+        ? 'Transparent'
+        : 'Server';
     return [
       'VTP Version capable             : 1 to 2',
-      'VTP version running             : 1',
-      'VTP Domain Name                 : ',
+      'VTP version running             : $runningVersion',
+      'VTP Domain Name                 : $domain',
       'VTP Pruning Mode                : Disabled',
       'VTP Traps Generation            : Disabled',
       'Device ID                       : $deviceId',
@@ -5474,13 +6163,217 @@ class DeviceCliSession {
       '',
       'Feature VLAN : ',
       '--------------',
-      'VTP Operating Mode                : Server',
+      'VTP Operating Mode                : $operatingMode',
       'Maximum VLANs supported locally   : 255',
       'Number of existing VLANs          : $vlanCount',
       'Configuration Revision            : 0',
       'MD5 digest                        : ${pair(0)} ${pair(2)} ${pair(4)} ${pair(6)} ${pair(8)} ${pair(10)} ${pair(12)} ${pair(14)} ',
       '                                    ${pair(16)} ${pair(18)} ${pair(20)} ${pair(22)} ${pair(24)} ${pair(26)} ${pair(28)} ${pair(30)} ',
-      '                                    (simulated from this plan)',
+    ];
+  }
+
+  List<String> _showNatTranslations() {
+    final rules = [
+      for (final line in _sessionConfig)
+        if (line.trim().toLowerCase().startsWith('ip nat inside source'))
+          line.trim(),
+    ];
+    final typed = [
+      for (final r in intent.natRules)
+        if (r.device == _canonicalDevice) r,
+    ];
+    if (rules.isEmpty && typed.isEmpty) {
+      return const ['% NAT is not configured'];
+    }
+    final out = <String>[
+      'Pro  Inside global     Inside local      Outside local     Outside global',
+    ];
+    for (final rule in rules) {
+      final words = rule.split(RegExp(r'\s+'));
+      var local = '---';
+      var global = '---';
+      if (words.length >= 7 && words[4].toLowerCase() == 'static') {
+        local = words[5];
+        global = words[6];
+      } else if (words.length >= 7 && words[4].toLowerCase() == 'list') {
+        local = 'list ${words[5]}';
+        if (words.length >= 9 && words[6].toLowerCase() == 'interface') {
+          global = words[7];
+        } else if (words.length >= 8) {
+          global = words[7];
+        }
+      }
+      out.add(
+        '---  ${global.padRight(17)} ${local.padRight(17)} '
+        '---               ---',
+      );
+    }
+    if (rules.isEmpty) {
+      for (final r in typed) {
+        final local = r.poolName ?? r.inside;
+        final global = r.overloadInterface ?? r.outside;
+        out.add(
+          '---  ${global.padRight(17)} ${local.padRight(17)} '
+          '---               ---',
+        );
+      }
+    }
+    return out;
+  }
+
+  String _portDisplayFor(String canonOrRaw) {
+    final canon = _canonIface(canonOrRaw);
+    for (final e in _interfaceEntries(_canonicalDevice)) {
+      if (_canonIface(e.display) == canon) return _shortPortName(e.display);
+    }
+    return _shortPortName(_ifaceDisplayByCanon[canon] ?? canonOrRaw);
+  }
+
+  List<String> _showPortSecurity(List<String> original) {
+    final byIface = <String, List<String>>{};
+    for (final entry in _ifaceSessionLines.entries) {
+      final lines = [
+        for (final line in entry.value)
+          if (line.contains('port-security')) line,
+      ];
+      if (lines.isNotEmpty) byIface[entry.key] = lines;
+    }
+    String? filter;
+    if (original.length > 3 && original[2].toLowerCase() == 'interface') {
+      filter = original[3];
+    } else if (original.length > 2) {
+      filter = original[2];
+    }
+    if (byIface.isEmpty) {
+      return const ['% No ports configured with port security'];
+    }
+    final out = <String>[
+      'Secure Port  MaxSecureAddr  CurrentAddr  SecurityViolation  Security Action',
+      '            (Count)        (Count)      (Count)            (Count)',
+      '--------------------------------------------------------------------------------',
+    ];
+    var matched = 0;
+    for (final entry in byIface.entries) {
+      if (filter != null && _canonIface(entry.key) != _canonIface(filter)) {
+        continue;
+      }
+      matched++;
+      var max = 1;
+      var action = 'Shutdown';
+      for (final line in entry.value) {
+        final maximum = RegExp(r'maximum\s+(\d+)').firstMatch(line);
+        if (maximum != null) max = int.parse(maximum.group(1)!);
+        if (line.contains('violation')) {
+          final value = line.split(RegExp(r'\s+')).last;
+          action = value == 'restrict'
+              ? 'Restrict'
+              : value == 'protect'
+              ? 'Protect'
+              : 'Shutdown';
+        }
+      }
+      out.add(
+        '${_portDisplayFor(entry.key).padRight(13)}'
+        '${max.toString().padRight(15)}'
+        '${'0'.padRight(13)}'
+        '${'0'.padRight(19)}'
+        '$action',
+      );
+    }
+    if (matched == 0) {
+      return const ['% No ports configured with port security'];
+    }
+    return out;
+  }
+
+  List<String> _showEtherchannelSummary() {
+    final ports = <String, List<String>>{};
+    final protocols = <String, String>{};
+    for (final entry in _ifaceSessionLines.entries) {
+      for (final line in entry.value) {
+        final match = RegExp(
+          r'^channel-group\s+(\d+)(?:\s+mode\s+(\S+))?',
+        ).firstMatch(line);
+        if (match == null) continue;
+        final group = match.group(1)!;
+        final mode = match.group(2) ?? '';
+        ports
+            .putIfAbsent(group, () => <String>[])
+            .add(_portDisplayFor(entry.key));
+        protocols[group] = mode == 'active' || mode == 'passive'
+            ? 'LACP'
+            : 'PAgP';
+      }
+    }
+    for (final c in intent.interfaces) {
+      if (c.device != _canonicalDevice || c.channelGroup == null) continue;
+      final group = c.channelGroup!;
+      final port = _shortPortName(c.iface);
+      final list = ports.putIfAbsent(group, () => <String>[]);
+      if (!list.contains(port)) list.add(port);
+      protocols.putIfAbsent(
+        group,
+        () => c.channelProtocol == 'pagp' ? 'PAgP' : 'LACP',
+      );
+    }
+    if (ports.isEmpty) {
+      return const ['% No EtherChannel groups are configured'];
+    }
+    final groups = ports.keys.toList()
+      ..sort((a, b) => int.parse(a).compareTo(int.parse(b)));
+    final out = <String>[
+      'Number of channel-groups in use: ${groups.length}',
+      'Number of aggregators:           ${groups.length}',
+      '',
+      'Group  Port-channel  Protocol    Ports',
+      '------+-------------+-----------+--------------------------------------------',
+    ];
+    for (final group in groups) {
+      final proto = protocols[group] ?? 'LACP';
+      final names = ports[group]!.map((p) => '$p(P)').join(' ');
+      final head = '${group.padRight(6)} Po$group(SU)'.padRight(20);
+      out.add('$head${proto.padRight(11)}$names');
+    }
+    return out;
+  }
+
+  List<String> _showStandby() {
+    final rows = [
+      for (final c in intent.interfaces)
+        if (c.device == _canonicalDevice && c.standbyGroup != null) c,
+    ];
+    if (rows.isEmpty) return const ['% HSRP is not configured'];
+    final out = <String>[];
+    for (final c in rows) {
+      out.add('${_shortPortName(c.iface)} - Group ${c.standbyGroup}');
+      if (c.standbyVirtualIp != null) {
+        out.add('  Virtual IP address is ${c.standbyVirtualIp}');
+      }
+      final priority = c.standbyPriority ?? 100;
+      out.add('  Priority $priority (configured $priority)');
+    }
+    return out;
+  }
+
+  List<String> _showIpSsh() {
+    final config = [
+      for (final line in _sessionConfig) line.trim().toLowerCase(),
+    ];
+    final hasKey = config.any(
+      (l) =>
+          l.startsWith('crypto key generate rsa') ||
+          l == 'crypto key generate rsa',
+    );
+    final hasVersion = config.any((l) => l.startsWith('ip ssh version'));
+    if (!hasKey && !hasVersion) {
+      return const ['SSH Disabled - version 1.99'];
+    }
+    final version = config.any((l) => l.startsWith('ip ssh version 2'))
+        ? '2.0'
+        : '1.5';
+    return [
+      'SSH Enabled - version $version',
+      'Authentication methods:publickey,keyboard-interactive,password',
     ];
   }
 

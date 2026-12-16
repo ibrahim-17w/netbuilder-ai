@@ -318,7 +318,13 @@ void main() {
         isTrue,
       );
 
-      // ...and so does the next brief: addressed, manual, up.
+      // ...and so does the next brief: addressed, manual, and down because
+      // the student shut the interface down above (`shutdown` now persists).
+      final downBrief = s.handle('show ip interface brief').lines;
+      final downGi02 = lineContaining(downBrief, 'Gi0/2');
+      expect(downGi02, contains('192.168.99.1'));
+      expect(downGi02, contains('administratively down'));
+      expect(s.handle('no shutdown').lines, isEmpty);
       final brief = s.handle('show ip interface brief').lines;
       final gi02 = lineContaining(brief, 'Gi0/2');
       expect(gi02, contains('192.168.99.1'));
@@ -551,10 +557,13 @@ void main() {
     test('show interfaces detailed has blocks with simulated MACs', () {
       final lines = sessionOn('R1').handle('show interfaces').lines;
       final text = lines.join('\n');
-      expect(text, contains('Gi0/0 is up, line protocol is up'));
+      expect(text, contains('Gi0/0 is up, line protocol is up (connected)'));
       expect(text, contains('Internet address is 192.168.1.1/24'));
       expect(
-        RegExp(r'MAC address is [0-9a-f]{2}(:[0-9a-f]{2}){5}').hasMatch(text),
+        RegExp(
+          r'address is [0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4} '
+          r'\(bia [0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\)',
+        ).hasMatch(text),
         isTrue,
       );
     });
@@ -638,8 +647,12 @@ void main() {
       final text = joined(s.handle('show interfaces switchport'));
       expect(text, contains('Name: Fa0/1'));
       expect(text, contains('Administrative Mode: trunk'));
+      expect(text, contains('Operational Mode: trunk'));
+      expect(text, contains('Operational Trunking Encapsulation: dot1q'));
       expect(text, contains('Name: Fa0/2'));
-      expect(text, contains('Administrative Mode: access'));
+      // An untouched PT switch port is dynamic auto, operating as access.
+      expect(text, contains('Administrative Mode: dynamic auto'));
+      expect(text, contains('Operational Mode: static access'));
     });
 
     test('show mac address-table learns the connected PC port', () {
@@ -881,18 +894,22 @@ void main() {
         'arp',
         'dhcp',
         'interface',
+        'nat',
         'ospf',
         'protocols',
         'route',
+        'ssh',
       ]);
       expect(ip.command, isNull); // more than one command can come of it
       expect(s.assess('show ip ').nextWords, [
         'arp',
         'dhcp',
         'interface',
+        'nat',
         'ospf',
         'protocols',
         'route',
+        'ssh',
       ]);
       // `int` now spells a whole command (`show ip interface`, the IP detail),
       // so it is valid rather than an unfinished word.
@@ -1062,6 +1079,7 @@ void main() {
       // still work when typed).
       expect(user, [
         'Exec commands:',
+        row('<1-99>', 'Session number to resume', width: 12),
         row('connect', 'Open a terminal connection', width: 12),
         row('disable', 'Turn off privileged commands', width: 12),
         row(
@@ -1094,14 +1112,9 @@ void main() {
         ),
         isTrue,
       );
-      expect(
-        config.any(
-          (line) =>
-              line.startsWith('  interface') &&
-              line.contains('Select an interface to configure'),
-        ),
-        isTrue,
-      );
+      // Packet Tracer prints one page (22 lines) here; the first page stops
+      // at hostname, so `interface` appears in the overview `help` instead.
+      expect(config.any((line) => line.startsWith('  aaa')), isTrue);
       // `enable` appears here only as `enable secret`/`enable password`
       // (global configuration commands); privileged-only `reload` stays out.
       expect(config.any((line) => line.startsWith('  reload')), isFalse);
@@ -1119,16 +1132,23 @@ void main() {
       ]);
       expect(s.handle('show ip arp ?').lines, ['  <cr>']);
       expect(s.handle('show ip ?').lines, [
-        row('arp', 'IP ARP table', width: 11),
-        row('dhcp', 'DHCP information', width: 11),
-        row('interface', 'IP interface status and configuration', width: 11),
-        row('ospf', 'OSPF information', width: 11),
-        row(
-          'protocols',
-          'IP routing protocol process parameters and statistics',
-          width: 11,
-        ),
-        row('route', 'IP routing table', width: 11),
+        '  access-lists  List access lists',
+        '  arp           IP ARP table',
+        '  bgp           BGP information',
+        '  cache         IP fast-switching route cache',
+        '  cef           Cisco Express Forwarding',
+        '  dhcp          Show items in the DHCP database',
+        '  eigrp         IP-EIGRP show commands',
+        '  inspect       CBAC (Context Based Access Control) information',
+        '  interface     IP interface status and configuration',
+        '  ips           IPS (Intrusion Prevention System) information',
+        '  nat           IP NAT information',
+        '  nbar          Network-Based Application Recognition',
+        '  ospf          OSPF information',
+        '  protocols     IP routing protocol process parameters and statistics',
+        '  rip           IP RIP show commands',
+        '  route         IP routing table',
+        '  ssh           Information on SSH',
       ]);
       // Glued to the word being typed, ? spells that word out instead.
       expect(s.handle('show ip int?').lines, [

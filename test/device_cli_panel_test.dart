@@ -91,7 +91,9 @@ void main() {
     await tester.pump();
     expect(_inputColor(tester), const Color(0xFF69DB7C));
     expect(
-      find.text('arp · dhcp · interface · ospf · protocols · route'),
+      find.text(
+        'arp · dhcp · interface · nat · ospf · protocols · route · ssh',
+      ),
       findsOneWidget,
     );
 

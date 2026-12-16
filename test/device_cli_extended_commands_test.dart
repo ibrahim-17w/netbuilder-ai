@@ -150,6 +150,174 @@ void main() {
     });
   });
 
+  group('extra Packet Tracer device configurations', () {
+    test('switch VTP and STP commands show up in their status shows', () {
+      final s = session('SW1');
+      s.handle('enable');
+      s.handle('configure terminal');
+      expect(s.handle('vtp mode transparent').lines, isEmpty);
+      expect(s.handle('vtp domain LAB').lines, isEmpty);
+      expect(s.handle('vtp version 2').lines, isEmpty);
+      expect(s.handle('vtp password secret').lines, isEmpty);
+      expect(s.handle('spanning-tree mode rapid-pvst').lines, isEmpty);
+      expect(s.handle('spanning-tree portfast default').lines, isEmpty);
+      final vtp = s.handle('show vtp status').lines;
+      expect(vtp, hasLength(17));
+      expect(vtp, contains('VTP version running             : 2'));
+      expect(vtp, contains('VTP Domain Name                 : LAB'));
+      expect(vtp, contains('VTP Operating Mode                : Transparent'));
+      final run = s.handle('show running-config').lines;
+      expect(run, contains('vtp mode transparent'));
+      expect(run, contains('spanning-tree mode rapid-pvst'));
+      expect(run, contains('spanning-tree portfast default'));
+    });
+
+    test('switchport options, port security and EtherChannel persist', () {
+      final s = session('SW1');
+      s.handle('enable');
+      s.handle('configure terminal');
+      s.handle('interface Fa0/1');
+      s.handle('switchport mode trunk');
+      s.handle('switchport trunk encapsulation dot1q');
+      s.handle('switchport trunk allowed vlan 10,20,30');
+      s.handle('switchport trunk native vlan 99');
+      s.handle('switchport nonegotiate');
+      s.handle('channel-group 1 mode active');
+      final cfg = s.intent.interfaceConfigFor('SW1', 'Fa0/1');
+      expect(cfg, isNotNull);
+      expect(cfg!.mode, 'trunk');
+      expect(cfg.trunkAllowedVlans, [10, 20, 30]);
+      expect(cfg.nativeVlan, 99);
+      expect(cfg.channelGroup, '1');
+      expect(cfg.channelProtocol, 'lacp');
+
+      s.handle('exit');
+      s.handle('interface Fa0/2');
+      s.handle('switchport mode access');
+      s.handle('switchport access vlan 10');
+      s.handle('switchport port-security');
+      s.handle('switchport port-security maximum 2');
+      s.handle('switchport port-security mac-address sticky');
+      s.handle('switchport port-security violation restrict');
+      s.handle('channel-group 1 mode active');
+
+      final block = s
+          .handle('show interfaces FastEthernet0/1 switchport')
+          .lines;
+      expect(block, hasLength(25));
+      expect(block.first, 'Name: Fa0/1');
+      expect(block, contains('Administrative Mode: trunk'));
+      expect(block, contains('Operational Mode: trunk'));
+      expect(block, contains('Operational Trunking Encapsulation: dot1q'));
+      expect(block, contains('Negotiation of Trunking: Off'));
+      expect(block, contains('Trunking Native Mode VLAN: 99 (VLAN0099)'));
+      expect(block, contains('Trunking VLANs Enabled: 10,20,30'));
+      expect(block, contains('Protected: false'));
+      expect(block, contains('Appliance trust: none'));
+
+      final ps = s.handle('show port-security').lines.join('\n');
+      expect(ps, contains('Secure Port'));
+      expect(ps, contains('Fa0/2'));
+      expect(ps, contains('Restrict'));
+      expect(
+        s
+            .handle('show port-security interface FastEthernet0/2')
+            .lines
+            .join('\n'),
+        contains('Fa0/2'),
+      );
+
+      final ec = s.handle('show etherchannel summary').lines.join('\n');
+      expect(ec, contains('Number of channel-groups in use: 1'));
+      expect(ec, contains('Po1(SU)'));
+      expect(ec, contains('LACP'));
+      expect(ec, contains('Fa0/1(P)'));
+      expect(ec, contains('Fa0/2(P)'));
+    });
+
+    test('router NAT, ACL, HSRP, SSH and line settings persist and show', () {
+      final s = session('R1');
+      s.handle('enable');
+      s.handle('configure terminal');
+      s.handle('ip domain-name lab.local');
+      s.handle('ip ssh version 2');
+      s.handle('crypto key generate rsa modulus 1024');
+      s.handle('access-list 1 permit 192.168.1.0 0.0.0.255');
+      s.handle('ip nat inside source list 1 interface Gi0/1 overload');
+      s.handle('line vty 0 4');
+      expect(s.handle('login local').lines, isEmpty);
+      s.handle('transport input ssh');
+      s.handle('exit');
+      s.handle('interface Gi0/0');
+      s.handle('ip nat inside');
+      s.handle('ip access-group 1 in');
+      s.handle('standby 1 ip 192.168.1.254');
+      s.handle('standby 1 priority 150');
+      s.handle('standby 1 preempt');
+      final cfg = s.intent.interfaceConfigFor('R1', 'Gi0/0');
+      expect(cfg, isNotNull);
+      expect(cfg!.natSide, 'inside');
+      expect(cfg.aclIn, '1');
+      expect(cfg.standbyGroup, 1);
+      expect(cfg.standbyPriority, 150);
+      expect(cfg.standbyVirtualIp, '192.168.1.254');
+
+      final ssh = s.handle('show ip ssh').lines;
+      expect(ssh.first, 'SSH Enabled - version 2.0');
+
+      final nat = s.handle('show ip nat translations').lines.join('\n');
+      expect(nat, contains('Inside global'));
+      expect(nat, contains('list 1'));
+      expect(nat, contains('Gi0/1'));
+
+      final standby = s.handle('show standby').lines.join('\n');
+      expect(standby, contains('Gi0/0 - Group 1'));
+      expect(standby, contains('Virtual IP address is 192.168.1.254'));
+      expect(standby, contains('Priority 150'));
+
+      final run = s.handle('show running-config').lines;
+      expect(run, contains('ip domain-name lab.local'));
+      expect(run, contains('ip ssh version 2'));
+      expect(run, contains('crypto key generate rsa modulus 1024'));
+      expect(run, contains('login local'));
+      expect(run, contains('transport input ssh'));
+      expect(run, contains('standby 1 preempt'));
+      expect(run, contains('ip access-group 1 in'));
+    });
+
+    test('switch startup-config is absent until it is saved', () {
+      final s = session('SW1');
+      s.handle('enable');
+      expect(s.handle('show startup-config').lines, [
+        'startup-config is not present',
+      ]);
+      expect(s.handle('write memory').lines, [
+        'Building configuration...',
+        '[OK]',
+      ]);
+      final saved = s.handle('show startup-config').lines.join('\n');
+      expect(saved, contains('hostname SW1'));
+    });
+
+    test('abbreviations and typing assist accept the new families', () {
+      final s = session('SW1');
+      s.handle('enable');
+      s.handle('configure terminal');
+      expect(s.assess('vtp mode client').state, CliTyping.valid);
+      expect(s.assess('ip domain-name lab.local').state, CliTyping.valid);
+      s.handle('interface Fa0/1');
+      expect(s.assess('channel-group 1 mode active').state, CliTyping.valid);
+      expect(s.assess('switchport port-security').state, CliTyping.valid);
+      expect(
+        s.assess('switchport trunk allowed vlan 10').state,
+        CliTyping.valid,
+      );
+      s.handle('end');
+      expect(s.assess('show port-security').state, CliTyping.valid);
+      expect(s.assess('show etherchannel summary').state, CliTyping.valid);
+    });
+  });
+
   group('routing and credentials', () {
     test('router process, network and static route are kept', () {
       final s = session('R1');

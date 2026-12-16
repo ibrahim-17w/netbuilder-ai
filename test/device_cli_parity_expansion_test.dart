@@ -441,26 +441,34 @@ void main() {
     test('show ip ? now lists ospf and protocols in PT wording', () {
       final s = sessionOn('R1', routing: 'ospf');
       s.handle('enable');
-      String row(String keyword, String text) =>
-          '  ${keyword.padRight(11)}$text';
       expect(s.handle('show ip ?').lines, [
-        row('arp', 'IP ARP table'),
-        row('dhcp', 'DHCP information'),
-        row('interface', 'IP interface status and configuration'),
-        row('ospf', 'OSPF information'),
-        row(
-          'protocols',
-          'IP routing protocol process parameters and statistics',
-        ),
-        row('route', 'IP routing table'),
+        '  access-lists  List access lists',
+        '  arp           IP ARP table',
+        '  bgp           BGP information',
+        '  cache         IP fast-switching route cache',
+        '  cef           Cisco Express Forwarding',
+        '  dhcp          Show items in the DHCP database',
+        '  eigrp         IP-EIGRP show commands',
+        '  inspect       CBAC (Context Based Access Control) information',
+        '  interface     IP interface status and configuration',
+        '  ips           IPS (Intrusion Prevention System) information',
+        '  nat           IP NAT information',
+        '  nbar          Network-Based Application Recognition',
+        '  ospf          OSPF information',
+        '  protocols     IP routing protocol process parameters and statistics',
+        '  rip           IP RIP show commands',
+        '  route         IP routing table',
+        '  ssh           Information on SSH',
       ]);
       expect(s.assess('show ip').nextWords, [
         'arp',
         'dhcp',
         'interface',
+        'nat',
         'ospf',
         'protocols',
         'route',
+        'ssh',
       ]);
     });
 

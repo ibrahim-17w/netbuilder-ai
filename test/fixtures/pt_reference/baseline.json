@@ -4,8 +4,8 @@
   "appVersion": "1.3.4+11",
   "overall": {
     "total": 86,
-    "pass": 30,
-    "strictPass": 28
+    "pass": 51,
+    "strictPass": 49
   },
   "groups": {
     "Pc/command-prompt": {
@@ -15,28 +15,28 @@
     },
     "Router/global": {
       "total": 1,
-      "pass": 0,
-      "strictPass": 0
+      "pass": 1,
+      "strictPass": 1
     },
     "Router/interface": {
       "total": 1,
-      "pass": 0,
-      "strictPass": 0
+      "pass": 1,
+      "strictPass": 1
     },
     "Router/line": {
       "total": 1,
-      "pass": 0,
-      "strictPass": 0
+      "pass": 1,
+      "strictPass": 1
     },
     "Router/privileged": {
       "total": 40,
-      "pass": 14,
-      "strictPass": 13
+      "pass": 22,
+      "strictPass": 21
     },
     "Router/router": {
       "total": 1,
-      "pass": 0,
-      "strictPass": 0
+      "pass": 1,
+      "strictPass": 1
     },
     "Router/user": {
       "total": 1,
@@ -45,23 +45,23 @@
     },
     "Switch/global": {
       "total": 1,
-      "pass": 0,
-      "strictPass": 0
+      "pass": 1,
+      "strictPass": 1
     },
     "Switch/interface": {
       "total": 1,
-      "pass": 0,
-      "strictPass": 0
+      "pass": 1,
+      "strictPass": 1
     },
     "Switch/line": {
       "total": 1,
-      "pass": 0,
-      "strictPass": 0
+      "pass": 1,
+      "strictPass": 1
     },
     "Switch/privileged": {
       "total": 29,
-      "pass": 14,
-      "strictPass": 13
+      "pass": 20,
+      "strictPass": 19
     },
     "Switch/user": {
       "total": 1,

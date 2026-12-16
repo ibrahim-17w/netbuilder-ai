@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- **Packet Tracer parity rose from 30/86 to 51/86.** Recorded-capture
+  matches now include every `?` help page for router and switch modes and
+  subcommands (verbatim PT tables, one 22-line page), the full 25-line
+  `show interfaces FastEthernet0/1 switchport` block, `startup-config is
+  not present` on a fresh switch (until `write memory` / `copy run start`),
+  the switch's blank line after `Translations ...`, and the compact router
+  `show startup-config` (byte count included). The ratchet in
+  `baseline.json` is raised to 51/86 (strict 49/86).
+- **Interface output follows Packet Tracer's wording.** `show interfaces`
+  now prints `up, line protocol is up (connected)`, the `Hardware is ...,
+  address is ... (bia ...)` line, per-platform MTU/BW/DLY, duplex/speed,
+  queue and counter blocks, and honours typed `shutdown`.
+- **Extra Packet Tracer device configurations.** Routers, switches and ASAs
+  accept and store the PT configuration families: VTP (mode/domain/version/
+  password, shown by `show vtp status`), STP options, trunk encapsulation /
+  allowed VLANs / nonegotiate, port security, EtherChannel (`channel-group`,
+  shown by `show etherchannel summary`), NAT (`ip nat inside|outside`, `ip
+  nat ... source`, `show ip nat translations`), interface ACLs (`ip
+  access-group`), HSRP (`standby ...`, `show standby`), SSH/domain/line
+  settings (`show ip ssh`), DHCP relay/options, IPv6, and ASA `route`, `nat`,
+  `object network`, `dhcpd`, `access-group` and `ssh`. Interface lines persist
+  to the typed plan (mode, trunk VLANs, channel group, HSRP, NAT side, ACLs).
 - **Device CLI reaches Packet Tracer's full command vocabulary (187/187,
   100%).** User EXEC gains `connect`, `disconnect`, `resume`, `ssh`,
   `telnet` and `terminal` (plus privileged `disconnect`), answered from the
