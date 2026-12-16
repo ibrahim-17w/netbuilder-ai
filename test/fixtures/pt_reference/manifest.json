@@ -1,0 +1,88 @@
+{
+  "schema": 1,
+  "capturedAt": "2026-12-13",
+  "purpose": "Ground truth recorded from a real Cisco Packet Tracer 9.0.0, so the workspace can be checked against it instead of against opinion. Test fixtures only: nothing in this folder is an app asset and nothing here is bundled into the app.",
+  "direction": "Packet Tracer is the baseline, not the target. What its devices print is recorded here so the app's device CLI can be held to it while the workspace is improved beyond it.",
+  "packetTracer": {
+    "version": "9.0.0",
+    "installDir": "C:/Program Files/Cisco Packet Tracer 9.0.0",
+    "executable": "bin/PacketTracer.exe",
+    "qt": "6.8.3"
+  },
+  "environment": {
+    "os": "Windows 10.0.19045 (x64)",
+    "screen": {
+      "width": 1920,
+      "height": 1080
+    }
+  },
+  "method": {
+    "cli": "Exact terminal text copied out of the device CLI window (tool/pt_reference_capture.py clipboard), kept word for word under cli/raw/, and split into entries at the prompt lines by tool/pt_reference_transcripts.py from the commands named in cli/capture-plan.json. Nothing was retyped or read by OCR.",
+    "inventory": "Derived from Packet Tracer's bundled local help (tool/pt_reference_commands.py, tool/pt_reference_features.py): command names, modes, argument syntax, labels and table data only. The help pages are not redistributed.",
+    "ui": "Not recorded. Step 1 stopped here when the goal moved from copying the workspace to improving on it: captures.ui is empty and no test reads a UI capture.",
+    "shots": "One capture of the empty main window is kept under ui/shots/ to look at. No test reads it."
+  },
+  "topologies": [
+    {
+      "id": "ospf-correct",
+      "file": "../labs/ospf-correct.pkt",
+      "devices": [
+        "R1",
+        "R2",
+        "SW1",
+        "SW2",
+        "PC1",
+        "PC2"
+      ]
+    }
+  ],
+  "captures": {
+    "inventory": [
+      {
+        "file": "inventory/commands.json",
+        "what": "65 command-reference pages: 4379 distinct commands with the modes each is listed in, per platform and IOS image."
+      },
+      {
+        "file": "inventory/features.json",
+        "what": "126 parsed help pages: headings, tool, tab and option names, table rows, 234 keyboard shortcuts, and the time, port and PDU colour constants."
+      }
+    ],
+    "ui": [],
+    "cli": [
+      {
+        "file": "cli/capture-plan.json",
+        "what": "The commands entered per device, in order, and the transcripts they appear in. The device captures below are rebuilt from it."
+      },
+      {
+        "file": "cli/ospf-correct/R1.json",
+        "device": "R1",
+        "deviceClass": "Router",
+        "model": "2811",
+        "image": "12.4(15)T1",
+        "entries": 55
+      },
+      {
+        "file": "cli/ospf-correct/SW1.json",
+        "device": "SW1",
+        "deviceClass": "Switch",
+        "model": "2960-24TT",
+        "entries": 41
+      },
+      {
+        "file": "cli/ospf-correct/PC1.json",
+        "device": "PC1",
+        "deviceClass": "Pc",
+        "model": "PC-PT",
+        "entries": 5
+      },
+      {
+        "file": "cli/ospf-correct/PC2.json",
+        "device": "PC2",
+        "deviceClass": "Pc",
+        "model": "PC-PT",
+        "entries": 3
+      }
+    ],
+    "simulation": []
+  }
+}

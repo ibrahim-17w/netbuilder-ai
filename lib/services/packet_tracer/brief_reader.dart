@@ -1,4 +1,5 @@
 import '../../models/network_intent.dart';
+import '../nlu/lexicon.dart';
 import 'endpoint_reference.dart';
 import 'catalog.dart';
 
@@ -1267,7 +1268,32 @@ class PtBriefRequest {
     final nodes = <NetNode>[];
     final names = <String, String>{};
     final labelOffsets = <String, int>{};
-    for (final node in base.nodes) {
+    // The planner text has its hardware clauses stripped, so a brief that
+    // names devices by model only ("ISR4331 and ISR4331, 4 pcs") reaches
+    // the base plan with the tiny-office default's switch still in it —
+    // a phantom nobody asked for, standing next to the queued routers.
+    // Drop router/switch base nodes the brief never named (no binding,
+    // no kind keyword in the planner text) when their kind is not among
+    // the queued model kinds either.
+    final modelTypes = {for (final m in _models) m.device.type};
+    final plannerLower = plannerText.toLowerCase();
+    bool isUnnamedDefault(NetNode node) {
+      if (node.type != 'router' && node.type != 'switch') return false;
+      if (modelTypes.contains(node.type)) return false;
+      if (_bindings.values.any(
+        (b) => b.name.toLowerCase() == node.name.toLowerCase(),
+      )) {
+        return false;
+      }
+      final kind = deviceKinds.where((k) => k.type == node.type).firstOrNull;
+      return kind == null ||
+          !kind.keywords.any((w) => plannerLower.contains(w));
+    }
+
+    final baseNodes = _models.isEmpty
+        ? base.nodes
+        : base.nodes.where((n) => !isUnnamedDefault(n)).toList();
+    for (final node in baseNodes) {
       final directBinding =
           bindingByName[node.name.toLowerCase()] ??
           _bindings[node.name.toLowerCase()];

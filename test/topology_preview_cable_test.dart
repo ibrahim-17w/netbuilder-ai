@@ -274,4 +274,44 @@ void main() {
       expect(payloadLink['dce'], isNull);
     },
   );
+
+  testWidgets('palette Auto between two routers lays a crossover, direct', (
+    tester,
+  ) async {
+    NetworkIntent? saved;
+    const plan = NetworkIntent(
+      projectName: 'Auto Cable Lab',
+      nodes: [
+        NetNode(name: 'R1', type: 'router', model: '2911'),
+        NetNode(name: 'R2', type: 'router', model: '2911'),
+      ],
+    );
+    await _pumpPreview(tester, plan, (intent) => saved = intent);
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+
+    // Palette Auto tile, then two device taps through the canvas
+    // callback: direct connect, no popup.
+    await tester.ensureVisible(find.text('Auto'));
+    await tester.tap(find.text('Auto'));
+    await tester.pumpAndSettle();
+    final canvas = tester.widget<TopologyCanvas>(find.byType(TopologyCanvas));
+    canvas.onNodeTap!.call('R1');
+    await tester.pumpAndSettle();
+    canvas.onNodeTap!.call('R2');
+    await tester.pumpAndSettle();
+
+    // No connection popup: Auto already connected with the PT-correct
+    // cable for a router-to-router pair.
+    expect(find.text('Add connection'), findsNothing);
+    await _save(tester);
+    expect(saved, isNotNull);
+    expect(saved!.links, hasLength(1));
+    expect(
+      saved!.links.single.cable,
+      'copper-cross',
+      reason: 'auto must not lay straight-through between two routers',
+    );
+    expect(_planLinks(saved!).single['cable'], 'copper-cross');
+  });
 }

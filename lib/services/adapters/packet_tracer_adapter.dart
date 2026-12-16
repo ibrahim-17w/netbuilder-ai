@@ -13,6 +13,36 @@ class PacketTracerAdapter {
   static Map<String, String> deviceConfigs(NetworkIntent intent) =>
       CiscoAdapter.render(intent);
 
+  /// Node JSON for the build payload, with a typed wireless profile
+  /// folded into serviceRules when the node carries none of its own —
+  /// the .pkt builder reads wireless rules from there. Existing
+  /// serviceRules always win.
+  static Map<String, dynamic> _nodeJsonWithTypedWireless(
+    NetworkIntent intent,
+    NetNode node,
+  ) {
+    final json = node.toJson();
+    final rules = Map<String, dynamic>.from(
+      (json['serviceRules'] as Map?) ?? const {},
+    );
+    if (rules['wireless'] is Map) return json;
+    final profile = intent.wirelessProfiles
+        .where((p) => p.device == node.name)
+        .firstOrNull;
+    if (profile == null) return json;
+    final security = profile.security.toLowerCase();
+    rules['wireless'] = {
+      'ssid': profile.ssid,
+      if (security.startsWith('wpa')) 'wpa2': true,
+      if (security.startsWith('wpa')) 'psk': profile.psk ?? '',
+      if (security == 'wep') 'wep': profile.psk ?? '',
+      if (profile.vlan != null) 'vlan': profile.vlan,
+      'broadcast': profile.broadcast,
+    };
+    json['serviceRules'] = rules;
+    return json;
+  }
+
   /// End-device network settings for Desktop > IP Configuration
   /// (PCs AND servers have no CLI in PT). Resolve the gateway on the
   /// attached router port, directly or through connected access switches.
@@ -472,7 +502,9 @@ class PacketTracerAdapter {
       'steps': [
         {
           'action': 'create_nodes',
-          'nodes': [for (final n in intent.nodes) n.toJson()],
+          'nodes': [
+            for (final n in intent.nodes) _nodeJsonWithTypedWireless(intent, n),
+          ],
         },
         {
           'action': 'create_links',

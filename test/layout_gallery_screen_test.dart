@@ -62,9 +62,7 @@ void main() {
         reason: 'style $style has no card',
       );
     }
-    for (final style in kLayoutStyles.where(
-      (s) => !hierarchical.contains(s),
-    )) {
+    for (final style in kLayoutStyles.where((s) => !hierarchical.contains(s))) {
       expect(
         find.text(layoutStyleLabel(style)),
         findsNothing,

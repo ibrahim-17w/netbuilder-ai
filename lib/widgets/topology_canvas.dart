@@ -294,32 +294,46 @@ String _effectiveCableId(NetLink link) {
 /// an x or a y coordinate, except for very short links (centres under
 /// ~40px apart) which stay a single straight segment between anchors.
 ///
-/// Returned in the same pre-transform coordinates as [a] and [b].
+/// [aEdgeOffset]/[bEdgeOffset] spread this link's plug along the device
+/// edge instead of stacking every cable on the edge midpoint;
+/// [laneOffset] shifts the shared midpoint channel so parallel runs do
+/// not draw exactly on top of each other. All default to the original
+/// single-lane geometry.
 @visibleForTesting
-List<Offset> ptLinkPath(Offset a, Offset b) {
+List<Offset> ptLinkPath(
+  Offset a,
+  Offset b, {
+  double aEdgeOffset = 0,
+  double bEdgeOffset = 0,
+  double laneOffset = 0,
+}) {
   final dx = b.dx - a.dx;
   final dy = b.dy - a.dy;
   final horizontalDominant = dx.abs() >= dy.abs();
 
-  Offset anchorFrom(Offset centre, double towardX, double towardY) =>
-      horizontalDominant
+  Offset anchorFrom(
+    Offset centre,
+    double towardX,
+    double towardY,
+    double edgeOffset,
+  ) => horizontalDominant
       ? Offset(
           centre.dx + (towardX >= 0 ? kNodeWidth / 2 : -kNodeWidth / 2),
-          centre.dy,
+          centre.dy + edgeOffset,
         )
       : Offset(
-          centre.dx,
+          centre.dx + edgeOffset,
           centre.dy + (towardY >= 0 ? kNodeHeight / 2 : -kNodeHeight / 2),
         );
 
-  final start = anchorFrom(a, dx, dy);
-  final end = anchorFrom(b, -dx, -dy);
+  final start = anchorFrom(a, dx, dy, aEdgeOffset);
+  final end = anchorFrom(b, -dx, -dy, bEdgeOffset);
 
   if (math.sqrt(dx * dx + dy * dy) < 40) return [start, end];
 
   if (horizontalDominant) {
     if (start.dy == end.dy) return [start, end];
-    final midX = (start.dx + end.dx) / 2;
+    final midX = (start.dx + end.dx) / 2 + laneOffset;
     return _withoutConsecutiveDuplicates([
       start,
       Offset(midX, start.dy),
@@ -328,7 +342,7 @@ List<Offset> ptLinkPath(Offset a, Offset b) {
     ]);
   }
   if (start.dx == end.dx) return [start, end];
-  final midY = (start.dy + end.dy) / 2;
+  final midY = (start.dy + end.dy) / 2 + laneOffset;
   return _withoutConsecutiveDuplicates([
     start,
     Offset(start.dx, midY),
@@ -576,7 +590,17 @@ class PtGlyphPainter extends CustomPainter {
     double strokeWidth = 1.4,
   }) {
     if (box.width <= 2 || box.height <= 2) return;
-    final ink = _GlyphInk(stroke, fill, strokeWidth);
+    // A soft contact shadow under the body makes every glyph read as an
+    // object lying on the workspace sheet rather than a flat sticker.
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(box.center.dx, box.bottom - box.height * 0.04),
+        width: box.width * 0.92,
+        height: math.max(3, box.height * 0.16),
+      ),
+      Paint()..color = const Color(0x1F1B3A4B),
+    );
+    final ink = _GlyphInk(stroke, fill, strokeWidth, box: box);
     switch (kind) {
       case PtGlyphKind.router:
         _router(canvas, box, ink);
@@ -1116,7 +1140,11 @@ class _GlyphInk {
   final Paint mark;
   final double width;
 
-  _GlyphInk(Color strokeColor, Color fillColor, this.width)
+  /// [box] is the glyph's own rectangle. When given, the body fill becomes
+  /// a top-lit vertical gradient (lighter at the top, a shade darker at the
+  /// base), which is what gives the flat Packet Tracer shapes their plastic
+  /// look without changing any outline or position.
+  _GlyphInk(Color strokeColor, Color fillColor, this.width, {Rect? box})
     : stroke = Paint()
         ..color = strokeColor
         ..style = PaintingStyle.stroke
@@ -1124,7 +1152,20 @@ class _GlyphInk {
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round,
       fill = Paint()..color = fillColor,
-      mark = Paint()..color = strokeColor;
+      mark = Paint()..color = strokeColor {
+    if (box != null && box.width > 0 && box.height > 0) {
+      fill.shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          Color.lerp(fillColor, Colors.white, 0.42)!,
+          fillColor,
+          Color.lerp(fillColor, kWorkspaceInk, 0.12)!,
+        ],
+        stops: const [0, 0.55, 1],
+      ).createShader(box);
+    }
+  }
 }
 
 /// Paints [value] centred at [centre]: a white stroke pass underneath and the
@@ -1419,6 +1460,10 @@ class TopologyCanvas extends StatefulWidget {
   final bool showLabels;
   final bool showGrid;
 
+  /// The cable/VLAN key strip under the sheet. The immersive workspace
+  /// hides it to give the sheet the height.
+  final bool showLegend;
+
   /// Secondary (right) click on a device, for a Packet Tracer-style menu.
   final void Function(String name, Offset globalPosition)? onNodeSecondaryTap;
 
@@ -1458,6 +1503,7 @@ class TopologyCanvas extends StatefulWidget {
     this.showLayoutTools = false,
     this.showLabels = true,
     this.showGrid = true,
+    this.showLegend = true,
     this.onNodeSecondaryTap,
   });
 
@@ -1657,11 +1703,12 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                   builder: (context, candidates, rejects) => canvas,
                 ),
         ),
-        TopologyLegend(
-          vlans: _vlansFor(widget.intent),
-          issues: widget.nodeIssues ?? const {},
-          links: widget.intent.links,
-        ),
+        if (widget.showLegend)
+          TopologyLegend(
+            vlans: _vlansFor(widget.intent),
+            issues: widget.nodeIssues ?? const {},
+            links: widget.intent.links,
+          ),
       ],
     );
   }
@@ -1677,6 +1724,7 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
       _frame = TopologyFrame.fromPositions(
         _positions,
         extraMargin: widget.workspaceMargin,
+        applyMinSheet: true,
       );
       _lastSize = viewport;
       _fit(viewport);
@@ -1765,6 +1813,7 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                                     ],
                                     showLabels: widget.showLabels,
                                     showGrid: widget.showGrid,
+                                    viewScale: _view.value.getMaxScaleOnAxis(),
                                   ),
                                 ),
                               );
@@ -2683,12 +2732,28 @@ class TopologyFrame {
   final Size size;
   const TopologyFrame(this.origin, this.size);
 
+  /// The smallest sheet the interactive canvas ever offers, in scene
+  /// units. The frame used to be exactly the devices' bounding box plus
+  /// padding (320x240 when empty), and node drags clamp inside the
+  /// frame - so there was almost nowhere to put a new device except on
+  /// top of the existing ones. Packet Tracer's workspace is a large
+  /// sheet you pan around; every lab now gets at least this much room,
+  /// centred on the devices it already has.
+  static const Size minSheetSize = Size(2400, 1800);
+
+  /// Only the interactive canvas asks for the minimum sheet; thumbnails
+  /// and fit-to-view framing frame the devices themselves.
   factory TopologyFrame.fromPositions(
     Map<String, Offset> positions, {
     double extraMargin = 0,
+    bool applyMinSheet = false,
   }) {
+    final minSize = applyMinSheet ? minSheetSize : Size.zero;
     if (positions.isEmpty) {
-      return const TopologyFrame(Offset.zero, Size(320, 240));
+      return TopologyFrame(
+        -minSize.center(Offset.zero),
+        minSize == Size.zero ? const Size(320, 240) : minSize,
+      );
     }
     final points = positions.values;
     final minX = points.map((p) => p.dx).reduce(math.min);
@@ -2697,10 +2762,13 @@ class TopologyFrame {
     final maxY = points.map((p) => p.dy).reduce(math.max);
     final padX = 64 + extraMargin;
     final padY = 72 + extraMargin;
-    return TopologyFrame(
-      Offset(minX - padX, minY - padY),
-      Size(maxX - minX + padX * 2, maxY - minY + padY * 2),
-    );
+    final width = math.max(minSize.width, maxX - minX + padX * 2);
+    final height = math.max(minSize.height, maxY - minY + padY * 2);
+    // Centre the minimum sheet on the devices, but never let the
+    // bounding-box padding shrink on the side the sheet grew from.
+    final originX = math.min((minX + maxX) / 2 - width / 2, minX - padX);
+    final originY = math.min((minY + maxY) / 2 - height / 2, minY - padY);
+    return TopologyFrame(Offset(originX, originY), Size(width, height));
   }
 }
 
@@ -2729,6 +2797,12 @@ class TopologyDiagramPainter extends CustomPainter {
   final bool showLabels;
   final bool showGrid;
 
+  /// On-screen scale of the scene (1 = scene units are screen pixels).
+  /// Below ~0.55 the 8px interface labels render as an unreadable smear
+  /// over the cables, so the painter drops them; device names stay.
+  /// Thumbnails/gallery painters leave the default and keep labels.
+  final double viewScale;
+
   const TopologyDiagramPainter({
     required this.intent,
     required this.positions,
@@ -2752,6 +2826,7 @@ class TopologyDiagramPainter extends CustomPainter {
     this.visibleRect,
     this.showLabels = true,
     this.showGrid = true,
+    this.viewScale = 1.0,
   });
 
   @override
@@ -2847,9 +2922,41 @@ class TopologyDiagramPainter extends CustomPainter {
         canvas.drawLine(quad(i / 16), quad((i + 1) / 16), paint);
       }
     }
-    for (final link in intent.wiredLinks) {
+    // Per-device plug slots and per-link lanes, assigned in link order:
+    // every cable used to leave from the exact edge midpoint and bend
+    // through the exact shared midpoint channel, so bundles of cables
+    // drew as one thick overlapping strand with stacked plugs.
+    final wired = intent.wiredLinks;
+    final plugCounts = <String, int>{};
+    for (final l in wired) {
+      plugCounts.update(l.a, (c) => c + 1, ifAbsent: () => 1);
+      plugCounts.update(l.b, (c) => c + 1, ifAbsent: () => 1);
+    }
+    final plugSeen = <String, int>{};
+    // Geometry per wired-link index, reused by the packet envelope below
+    // so it travels the cable as drawn, slots and lane included.
+    final linkGeometry = <int, ({double aSlot, double bSlot, double lane})>{};
+    double edgeSlot(String name) {
+      final total = plugCounts[name] ?? 1;
+      final index = plugSeen[name] ?? 0;
+      plugSeen[name] = index + 1;
+      if (total <= 1) return 0;
+      return ((index - (total - 1) / 2) * 7).clamp(-14.0, 14.0);
+    }
+
+    for (var linkIndex = 0; linkIndex < wired.length; linkIndex++) {
+      final link = wired[linkIndex];
       final a = positions[link.a];
       final b = positions[link.b];
+      // Slots are consumed in link order even for off-screen links, so a
+      // cable's plug never jumps position as the view pans.
+      final aSlot = edgeSlot(link.a);
+      final bSlot = edgeSlot(link.b);
+      linkGeometry[linkIndex] = (
+        aSlot: aSlot,
+        bSlot: bSlot,
+        lane: ((linkIndex % 5) - 2) * 5.0,
+      );
       if (a == null || b == null) continue;
       if (visibleRect != null &&
           !Rect.fromPoints(a, b).inflate(48).overlaps(visibleRect!)) {
@@ -2859,7 +2966,13 @@ class TopologyDiagramPainter extends CustomPainter {
       if (length < 1) continue;
       // One geometry for the cable and every overlay on it: the elbow
       // between the two device-box anchors.
-      final points = ptLinkPath(a, b);
+      final points = ptLinkPath(
+        a,
+        b,
+        aEdgeOffset: aSlot,
+        bEdgeOffset: bSlot,
+        laneOffset: ((linkIndex % 5) - 2) * 5.0,
+      );
       final style = ptCableStyle(_effectiveCableId(link));
       if (highlightedLinks.contains((link.a, link.b)) ||
           highlightedLinks.contains((link.b, link.a))) {
@@ -2907,6 +3020,7 @@ class TopologyDiagramPainter extends CustomPainter {
         );
       }
       _paintCable(canvas, points, style);
+      _paintCablePlugs(canvas, points, style);
       if (style.serialClock && points.length > 1) {
         final fromDce = link.dceEnd == 'a';
         _drawSerialClock(
@@ -2996,7 +3110,7 @@ class TopologyDiagramPainter extends CustomPainter {
           ),
         );
       }
-      if (showLabels && length > 125) {
+      if (showLabels && length > 125 && viewScale >= 0.55) {
         final total = _pathLength(points);
         if (total > 40) {
           final inset = math.min(30.0, total * 0.3);
@@ -3035,6 +3149,24 @@ class TopologyDiagramPainter extends CustomPainter {
       final kind = ptGlyphKind(node.type);
       final hasIssues = issues[node.name]?.isNotEmpty ?? false;
       final glyph = Rect.fromCenter(center: pos, width: 48, height: 34);
+      // A soft card under each device lifts it off the dot grid and gives
+      // the status lights and selection ring something to sit on.
+      final plate = RRect.fromRectAndRadius(
+        glyph.inflate(4.5),
+        const Radius.circular(9),
+      );
+      canvas.drawRRect(
+        plate.shift(const Offset(0, 1.5)),
+        Paint()..color = const Color(0x140E2A3A),
+      );
+      canvas.drawRRect(plate, Paint()..color = const Color(0xF2FFFDF7));
+      canvas.drawRRect(
+        plate,
+        Paint()
+          ..color = const Color(0x2E37474F)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1,
+      );
       if (dragging == node.name ||
           selected == node.name ||
           selectedNodes.contains(node.name)) {
@@ -3133,7 +3265,33 @@ class TopologyDiagramPainter extends CustomPainter {
       final a = positions[packet.a];
       final b = positions[packet.b];
       if (a != null && b != null) {
-        final points = ptLinkPath(a, b);
+        var aSlot = 0.0;
+        var bSlot = 0.0;
+        var lane = 0.0;
+        for (var i = 0; i < wired.length; i++) {
+          final l = wired[i];
+          final geo = linkGeometry[i];
+          if (geo == null) continue;
+          if (l.a == packet.a && l.b == packet.b) {
+            aSlot = geo.aSlot;
+            bSlot = geo.bSlot;
+            lane = geo.lane;
+            break;
+          }
+          if (l.a == packet.b && l.b == packet.a) {
+            aSlot = geo.bSlot;
+            bSlot = geo.aSlot;
+            lane = geo.lane;
+            break;
+          }
+        }
+        final points = ptLinkPath(
+          a,
+          b,
+          aEdgeOffset: aSlot,
+          bEdgeOffset: bSlot,
+          laneOffset: lane,
+        );
         final total = _pathLength(points);
         if (total > 1) {
           final at = _pointAlongPath(points, progress.clamp(0.0, 1.0) * total);
@@ -3210,11 +3368,63 @@ class TopologyDiagramPainter extends CustomPainter {
   /// The one cable stroke: solid kinds draw the elbow as a single rounded
   /// path; dashed kinds walk the same path carrying the dash phase across
   /// corners, so a dash never stretches or snaps at a bend.
+  /// The connector at each end of a cable: a small plug with a light rim,
+  /// drawn where the cable meets the device edge, the way a real patch lead
+  /// reads in a photograph. Geometry stays the elbow's exact anchors.
+  static void _paintCablePlugs(
+    Canvas canvas,
+    List<Offset> points,
+    PtCableStyle style,
+  ) {
+    if (points.length < 2) return;
+    final dark = Color.lerp(style.color, kWorkspaceInk, 0.45)!;
+    void plug(Offset anchor, Offset neighbour) {
+      final delta = neighbour - anchor;
+      final length = delta.distance;
+      if (length < 2) return;
+      final unit = delta / length;
+      final normal = Offset(-unit.dy, unit.dx);
+      final centre = anchor + unit * 1.4;
+      const halfLength = 3.0;
+      final halfWidth = math.max(2.0, style.width * 0.9 + 1.0);
+      final body = Path()
+        ..addPolygon([
+          centre + unit * halfLength + normal * halfWidth,
+          centre + unit * halfLength - normal * halfWidth,
+          centre - unit * halfLength - normal * halfWidth,
+          centre - unit * halfLength + normal * halfWidth,
+        ], true);
+      canvas.drawPath(body, Paint()..color = dark);
+      canvas.drawPath(
+        body,
+        Paint()
+          ..color = Colors.white.withValues(alpha: 0.65)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.8,
+      );
+    }
+
+    plug(points.first, points[1]);
+    plug(points.last, points[points.length - 2]);
+  }
+
   static void _paintCable(
     Canvas canvas,
     List<Offset> points,
     PtCableStyle style,
   ) {
+    // A faint shadow line under the cable gives the run some weight on the
+    // sheet; the cable's own stroke is drawn on top of it.
+    _strokeElbow(
+      canvas,
+      points,
+      Paint()
+        ..color = const Color(0x141B3A4B)
+        ..strokeWidth = style.width + 1.0
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
     final paint = Paint()
       ..color = style.color
       ..strokeWidth = style.width
@@ -3333,7 +3543,8 @@ class TopologyDiagramPainter extends CustomPainter {
       old.visibleRect != visibleRect ||
       old.issues != issues ||
       old.showLabels != showLabels ||
-      old.showGrid != showGrid;
+      old.showGrid != showGrid ||
+      old.viewScale != viewScale;
 }
 
 /// The lasso rectangle, drawn in scene coordinates. [scaleCompensation] keeps

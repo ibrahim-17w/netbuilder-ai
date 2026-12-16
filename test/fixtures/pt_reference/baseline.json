@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "generatedAt": "2026-12-14",
+  "appVersion": "1.3.1+8",
+  "overall": {
+    "total": 86,
+    "pass": 18,
+    "strictPass": 18
+  },
+  "groups": {
+    "Pc/command-prompt": {
+      "total": 8,
+      "pass": 0,
+      "strictPass": 0
+    },
+    "Router/global": {
+      "total": 1,
+      "pass": 0,
+      "strictPass": 0
+    },
+    "Router/interface": {
+      "total": 1,
+      "pass": 0,
+      "strictPass": 0
+    },
+    "Router/line": {
+      "total": 1,
+      "pass": 0,
+      "strictPass": 0
+    },
+    "Router/privileged": {
+      "total": 40,
+      "pass": 12,
+      "strictPass": 12
+    },
+    "Router/router": {
+      "total": 1,
+      "pass": 0,
+      "strictPass": 0
+    },
+    "Router/user": {
+      "total": 1,
+      "pass": 0,
+      "strictPass": 0
+    },
+    "Switch/global": {
+      "total": 1,
+      "pass": 0,
+      "strictPass": 0
+    },
+    "Switch/interface": {
+      "total": 1,
+      "pass": 0,
+      "strictPass": 0
+    },
+    "Switch/line": {
+      "total": 1,
+      "pass": 0,
+      "strictPass": 0
+    },
+    "Switch/privileged": {
+      "total": 29,
+      "pass": 6,
+      "strictPass": 6
+    },
+    "Switch/user": {
+      "total": 1,
+      "pass": 0,
+      "strictPass": 0
+    }
+  }
+}

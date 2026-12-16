@@ -116,8 +116,7 @@ class LayoutFamily {
 /// The 20 styles grouped into four families, every style in exactly one.
 /// Variants inside a family are spacing or reading-order choices of the same
 /// idea; the families are the drawings that read differently at a glance.
-const Map<String, LayoutFamily> kLayoutFamilies =
-    <String, LayoutFamily>{
+const Map<String, LayoutFamily> kLayoutFamilies = <String, LayoutFamily>{
   'hierarchical': LayoutFamily(
     'Hierarchical',
     'The classic tiers - core, switches, endpoints stacked top to bottom',
@@ -359,9 +358,7 @@ Map<String, List<double>> _snapTierRows(
   if (kTierSnapStyles.contains(style)) {
     final byTier = <int, List<String>>{};
     for (final name in spots.keys) {
-      byTier
-          .putIfAbsent(tier[name] ?? kTierHosts, () => <String>[])
-          .add(name);
+      byTier.putIfAbsent(tier[name] ?? kTierHosts, () => <String>[]).add(name);
     }
     for (final group in byTier.values) {
       if (group.length < 2) continue;
@@ -386,9 +383,7 @@ Map<String, List<double>> _snapTierRows(
   if (kColumnSnapStyles.contains(style)) {
     final byTier = <int, List<String>>{};
     for (final name in spots.keys) {
-      byTier
-          .putIfAbsent(tier[name] ?? kTierHosts, () => <String>[])
-          .add(name);
+      byTier.putIfAbsent(tier[name] ?? kTierHosts, () => <String>[]).add(name);
     }
     for (final group in byTier.values) {
       if (group.length < 2) continue;

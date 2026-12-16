@@ -931,6 +931,11 @@ extension _ChatScreenSend on _ChatScreenState {
       _status = 'Thinking...';
     });
     final token = _generation.begin();
+    // System notes gathered while this turn is being prepared (a design
+    // applied/refused) are held here and flushed AFTER the user's turn
+    // is committed below. Appending them during preparation put an
+    // assistant message ABOVE the user's own bubble in a fresh chat.
+    final pendingSystemNotes = <String>[];
     await _refreshArtifactClaims();
     if (!mounted ||
         !_generation.isCurrent(token) ||
@@ -1204,7 +1209,7 @@ extension _ChatScreenSend on _ChatScreenState {
                   }.contains(n.type),
                 )
                 .length;
-            _appendSystem(
+            pendingSystemNotes.add(
               'Not applied: "${named.name}" is built for '
               '${named.sizeLabel}; this plan has $hosts and that is outside '
               'its range. The plan is exactly what you described. Name a '
@@ -1248,7 +1253,9 @@ extension _ChatScreenSend on _ChatScreenState {
           _state.briefJson = jsonEncode(_brief.toJson());
           _activeBriefChanged = briefTurn.changed;
         }
-        if (_appliedDesign != null) _reportAppliedDesign(_appliedDesign!);
+        if (_appliedDesign != null) {
+          pendingSystemNotes.add(_appliedDesignBody(_appliedDesign!));
+        }
         if (requestOutcome != null) {
           _state.requestOutcomeJson = requestOutcome.encode();
         }
@@ -1466,6 +1473,11 @@ extension _ChatScreenSend on _ChatScreenState {
         _setState(() => _busy = false);
       }
       return;
+    }
+    // The user's turn is committed and visible now; the system notes
+    // gathered while preparing it belong BELOW it.
+    for (final note in pendingSystemNotes) {
+      _appendSystem(note);
     }
     var sessionSnapshotSaved = false;
     Object? sessionSnapshotError;

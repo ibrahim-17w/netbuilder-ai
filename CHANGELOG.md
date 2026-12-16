@@ -1,5 +1,125 @@
 # Changelog
 
+## 1.3.4 - 2026-12-16
+
+- **Palette sliders slide.** The cable and device model strips are
+  horizontal `ListView`s whose tiles were plain `Draggable`s, which
+  win the gesture arena over scrolling - a swipe picked the device
+  up instead of sliding the strip (measured: strip position identical
+  after a 260px swipe). Tiles are now `LongPressDraggable`s: swipe
+  scrolls, long-press drags onto the canvas, tap-to-place unchanged.
+- **Negation closes the holes it used to leak through.** The bare
+  "wireless" fallback added an AP even for "no wireless at all";
+  service roles provisioned a server for "we don't need DHCP" and
+  "without setting up DNS" because the negation cue only masked a
+  service named immediately after it. Bridge verbs (need/want/have/
+  setting up/configure) now carry the negation in both readers, the
+  shared negation vocabulary gained except/anything-but/other-than/
+  skip/omit/leave-out, and a stated external DNS address ("dns
+  8.8.8.8") no longer invents a local DNS server.
+- **Quantities obey limits, ranges and corrections.** "Fewer than /
+  under N" now caps the built count (the strict bound was applied to
+  the public quantity view but not to plan counts); ranges build
+  their lower end instead of silently taking the upper; "a couple
+  dozen" is 24 (the phrase bridge tokenised it to 12); "just N"
+  after "too many" corrects across the clause break; and "i meant"
+  joins the correction cues in both the slot pipeline and the
+  follow-up readers.
+- **Distribution over rooms and named devices.** Rooms are sites
+  (`siteCount`, the each-expansion and the per-site reader now agree),
+  trailing counts work ("a printer in every room, 2 rooms"), "every"
+  distributes like "each", and the antecedent can be a counted kind
+  ("each router has a switch and 3 PCs") or a named device list
+  ("R1, R2 and R3 with a switch each"). Two scope guards keep the
+  old HQ/branch sentences exact: a restated site count ends the
+  per-site spec only when its segment is nothing but that count.
+- **Labels name devices in any case, for every kind.** Label raises
+  were uppercase-only R/SW/PC/SRV; lowercase "r1, r2, sw1, sw2" lost
+  the routers entirely. Patterns are case-insensitive and extended
+  to AP/FW/WLC/PRN/LT/PH/WR, and ordinals raise counts ("the third
+  switch" implies three switches, like SW3 does).
+- **Shape words read plainly, with polarity.** Bare "mesh the
+  routers" meshes (the mesh-wifi exclusion is now clause-scoped),
+  "daisy-chain" wires the switch line the bus backbone already
+  knew how to cable, and a negated shape ("not a ring") is skipped
+  instead of closing the loop it ruled out.
+- **Mixed follow-ups land both halves.** "Sorry, i meant 1 router"
+  now reads as a count correction instead of replacing the lab,
+  and an inventory edit carrying a stated routing protocol
+  ("remove the firewall and use ospf instead of static") applies
+  the protocol too instead of stopping at the removal.
+- **Stated addressing, routes, VLANs, NAT and DHCP pools reach the
+  typed plan.** "Assign PC1 <ip>" / "PC1 static IP <ip>" land on the
+  addressing rows; a stated gateway replaces the derived .1 on LAN
+  router interfaces; default routes, "route to <net> via", and the
+  CLI `ip route` form become typed static routes (and a routed
+  network no longer poses as the LAN subnet); "Fa0/3 is in VLAN 20"
+  and "trunk allowing VLANs 10 and 20" become interface config;
+  static/dynamic NAT and an explicit "no pat" reach the adapter
+  (the derived edge PAT stands down); DHCP pools read in either
+  word order with a stated end address and lease time. One bug
+  worth naming: `deviceNear` treated dots inside IP addresses as
+  sentence breaks, exiling the named router from its own clause.
+
+## 1.3.3 - 2026-12-15
+
+- **A proper workspace sheet.** The canvas is now a large pan-around
+  sheet (minimum 2400x1800 scene units, centred on the lab) instead of
+  exactly the devices' bounding box plus padding, and node drags are
+  no longer clamped to that small box - there is room to place devices
+  anywhere. Status and edit toolbars are one-line strips (the edit row
+  scrolls horizontally instead of wrapping), and the device/cable
+  palette collapses to a slim bar on phones so the canvas gets the
+  height; wide screens start expanded.
+- **Cleaner cables.** Each cable plug takes its own slot along the
+  device edge instead of every cable stacking on the edge midpoint,
+  parallel runs take separate midpoint lanes instead of drawing one
+  shared strand, the cable shadow is lighter, and interface labels
+  step aside below 55% zoom instead of smearing over zoomed-out labs.
+  The simulated packet travels the same slotted geometry.
+- **The right cable in the popup.** The connection editor now opens
+  on the cable picked in the palette toolbar (it previously discarded
+  the choice and substituted its own first-fit guess), and both the
+  editor default and palette Auto-connect follow the Packet Tracer
+  rule for the pair - crossover between two routers/switches/hosts,
+  straight-through between a switch and anything else - instead of
+  always defaulting to copper straight-through.
+- **Live CLI correction.** The device terminal colours the typed line
+  in real time (green for a correct command or a correct start of
+  one, red the moment no command of the mode can start like that) and
+  shows the reason plus tappable corrected commands while typing,
+  not only after Enter refused the line. Escape/tap-away dismisses
+  the popup for that exact line.
+
+## 1.3.2 - 2026-12-15
+
+- **RIP routing works end to end.** The planner no longer silently
+  falls back to static, the generated config carries a real
+  `router rip` block, and "static NAT" no longer hijacks the routing
+  protocol.
+- **Security asks read negation like routing does.** "no SSH, use
+  Telnet" no longer enables SSH, "aaa is not needed" provisions no AAA
+  server, and "use both ssh and telnet" keeps both.
+- **Plain-English quantities fixed.** "both routers" is two,
+  noun-first inventories ("routers 2, switches 4"), "3 of them", bare
+  model names ("a 2911 and a 2960"), everyday place names (lobby, cafe,
+  stores), "a switch per 10 pcs" ratio sizing, and "one router each"
+  over counted buildings.
+- **Topology shapes are cabling now.** Ring closes the router loop,
+  mesh wires the chords the ports allow (and says what it had to skip),
+  bus chains the switches on one backbone with a head uplink.
+- **Typed per-device configuration.** Per-interface mode/VLAN/
+  shutdown/ACL settings, per-router routing instances (OSPF process
+  and areas, EIGRP/BGP numbers, RIP, named static routes), named ACLs,
+  NAT rules and wireless profiles compile into the generated config
+  and round-trip through saved plans.
+- **Device terminals answer more of Packet Tracer** (`show clock`,
+  history, flash, ip protocols, the OSPF detail shows, `disable`) —
+  parity against recorded PT output rose from 11/86 to 18/86.
+- **New analysis the assistant can act on:** packet-level PDU walks
+  and design-quality reports (single points of failure, blast radius,
+  capacity, bill of materials) on the canvas.
+
 ## 1.3.1 - 2026-12-12
 
 - **Device terminals, complete.** The CLI simulator learned the full

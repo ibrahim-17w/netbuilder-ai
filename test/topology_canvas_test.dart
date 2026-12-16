@@ -427,6 +427,74 @@ void main() {
       final path = ptLinkPath(const Offset(0, 0), const Offset(20, 20));
       expect(path, [const Offset(44, 0), const Offset(-24, 20)]);
     });
+
+    test('edge offsets spread plugs along the device edge', () {
+      expect(
+        ptLinkPath(
+          const Offset(0, 0),
+          const Offset(300, 100),
+          aEdgeOffset: -7,
+          bEdgeOffset: 7,
+        ),
+        [
+          const Offset(44, -7),
+          const Offset(150, -7),
+          const Offset(150, 107),
+          const Offset(256, 107),
+        ],
+      );
+      // Vertical-dominant: the edge runs horizontally.
+      expect(
+        ptLinkPath(
+          const Offset(0, 0),
+          const Offset(100, 300),
+          aEdgeOffset: 7,
+        ).first,
+        const Offset(7, 17),
+      );
+    });
+
+    test('lane offset shifts only the shared channel', () {
+      expect(
+        ptLinkPath(const Offset(0, 0), const Offset(300, 100), laneOffset: 10),
+        [
+          const Offset(44, 0),
+          const Offset(160, 0),
+          const Offset(160, 100),
+          const Offset(256, 100),
+        ],
+      );
+    });
+  });
+
+  group('TopologyFrame sheet size', () {
+    test('interactive sheet is at least the minimum, centred on devices', () {
+      final frame = TopologyFrame.fromPositions({
+        'R1': const Offset(100, 100),
+        'R2': const Offset(300, 200),
+      }, applyMinSheet: true);
+      expect(frame.size.width, greaterThanOrEqualTo(2400));
+      expect(frame.size.height, greaterThanOrEqualTo(1800));
+      // Both devices sit well inside the sheet, not at its corner.
+      final rect = frame.origin & frame.size;
+      expect(rect.contains(const Offset(100, 100)), isTrue);
+      expect(rect.contains(const Offset(300, 200)), isTrue);
+      expect((100 - frame.origin.dx).abs(), greaterThan(200));
+    });
+
+    test('empty interactive sheet still offers the full workspace', () {
+      final frame = TopologyFrame.fromPositions(const {}, applyMinSheet: true);
+      expect(frame.size, TopologyFrame.minSheetSize);
+    });
+
+    test('thumbnails keep the tight bounding-box frame', () {
+      final frame = TopologyFrame.fromPositions({
+        'R1': const Offset(100, 100),
+        'R2': const Offset(300, 200),
+      });
+      expect(frame.size.width, lessThan(2400));
+      expect(frame.size.height, lessThan(1800));
+    });
   });
 
   group('ptTopologyZones', () {

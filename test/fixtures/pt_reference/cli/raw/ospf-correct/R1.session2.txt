@@ -1,0 +1,152 @@
+System Bootstrap, Version 12.1(3r)T2, RELEASE SOFTWARE (fc1)
+Copyright (c) 2000 by cisco Systems, Inc.
+cisco 2811 (MPC860) processor (revision 0x200) with 60416K/5120K bytes of memory
+
+Readonly ROMMON initialized
+
+program load complete, entry point: 0x8000f000, size: 0xc940
+program load complete, entry point: 0x8000f000, size: 0xc940
+
+program load complete, entry point: 0x8000f000, size: 0x3ed1338
+Self decompressing the image :
+######################### [OK]
+              Restricted Rights Legend
+
+Use, duplication, or disclosure by the Government is
+subject to restrictions as set forth in subparagraph
+(c) of the Commercial Computer Software - Restricted
+Rights clause at FAR sec. 52.227-19 and subparagraph
+(c) (1) (ii) of the Rights in Technical Data and Computer
+Software clause at DFARS sec. 252.227-7013.
+
+           cisco Systems, Inc.
+           170 West Tasman Drive
+           San Jose, California 95134-1706
+
+
+
+Cisco IOS Software, 2800 Software (C2800NM-ADVIPSERVICESK9-M), Version 12.4(15)T1, RELEASE SOFTWARE (fc2)
+Technical Support: http://www.cisco.com/techsupport
+Copyright (c) 1986-2007 by Cisco Systems, Inc.
+Compiled Wed 18-Jul-07 06:21 by pt_rel_team
+Image text-base: 0x400A925C, data-base: 0x4372CE20
+
+This product contains cryptographic features and is subject to United
+States and local country laws governing import, export, transfer and
+use. Delivery of Cisco cryptographic products does not imply
+third-party authority to import, export, distribute or use encryption.
+Importers, exporters, distributors and users are responsible for
+compliance with U.S. and local country laws. By using this product you
+agree to comply with applicable laws and regulations. If you are unable
+to comply with U.S. and local laws, return this product immediately.
+
+A summary of U.S. laws governing Cisco cryptographic products may be found at:
+http://www.cisco.com/wwl/export/crypto/tool/stqrg.html
+
+If you require further assistance please contact us by sending email to
+export@cisco.com.
+cisco 2811 (MPC860) processor (revision 0x200) with 60416K/5120K bytes of memory
+Processor board ID JAD05190MTZ (4292891495)
+M860 processor: part number 0, mask 49
+2 FastEthernet/IEEE 802.3 interface(s)
+239K bytes of non-volatile configuration memory.
+62720K bytes of  ATA CompactFlash (Read/Write)
+Cisco IOS Software, 2800 Software (C2800NM-ADVIPSERVICESK9-M), Version 12.4(15)T1, RELEASE SOFTWARE (fc2)
+Technical Support: http://www.cisco.com/techsupport
+Copyright (c) 1986-2007 by Cisco Systems, Inc.
+Compiled Wed 18-Jul-07 06:21 by pt_rel_team
+
+Press RETURN to get started!
+
+
+%LINEPROTO-5-UPDOWN: Line protocol on Interface FastEthernet0/1, changed state to up
+
+%LINEPROTO-5-UPDOWN: Line protocol on Interface FastEthernet0/0, changed state to up
+
+00:00:45: %OSPF-5-ADJCHG: Process 1, Nbr 192.168.20.1 on FastEthernet0/1 from LOADING to FULL, Loading Done
+
+
+R1>enable
+R1# show
+% Incomplete command.
+R1# show ip
+% Incomplete command.
+R1# show ip bogus
+             ^
+% Invalid input detected at '^' marker.
+	
+R1# sh
+% Incomplete command.
+R1# xyzzy
+Translating "xyzzy"...domain server (255.255.255.255)
+% Unknown command or computer name, or unable to find computer address
+
+R1#
+R1#enable
+R1# ping 192.168.10.10
+
+Type escape sequence to abort.
+Sending 5, 100-byte ICMP Echos to 192.168.10.10, timeout is 2 seconds:
+!!!!!
+Success rate is 100 percent (5/5), round-trip min/avg/max = 0/0/3 ms
+
+R1#
+R1#enable
+R1# ping 192.168.10.10
+
+Type escape sequence to abort.
+Sending 5, 100-byte ICMP Echos to 192.168.10.10, timeout is 2 seconds:
+!!!!!
+Success rate is 100 percent (5/5), round-trip min/avg/max = 0/0/1 ms
+
+R1#
+R1#enable
+R1#ping 192.168.10.10
+
+Type escape sequence to abort.
+Sending 5, 100-byte ICMP Echos to 192.168.10.10, timeout is 2 seconds:
+!!!!!
+Success rate is 100 percent (5/5), round-trip min/avg/max = 0/0/1 ms
+
+R1#ping 192.168.99.99
+
+Type escape sequence to abort.
+Sending 5, 100-byte ICMP Echos to 192.168.99.99, timeout is 2 seconds:
+.....
+Success rate is 0 percent (0/5)
+
+R1#traceroute 192.168.20.10
+Type escape sequence to abort.
+Tracing the route to 192.168.20.10
+
+  1   10.0.0.2        0 msec    0 msec    0 msec    
+  2   *     *     *     
+  3   *     *     *     
+  4   *     *     *     
+  5   *     *     *     
+  6   *     *     *     
+  7   *     *     *     
+  8   *     *     *     
+  9   *     *     *     
+  10   *     *     *     
+  11   *     *     *     
+  12   *     *     *     
+  13   *     *     *     
+  14   *     *     *     
+  15   *     *     *     
+  16   *     *     *     
+  17   *     *     *     
+  18   *     *     *     
+  19   *     *     *     
+  20   *     *     *     
+  21   *     *     *     
+  22   *     *     *     
+  23   *     *     *     
+  24   *     *     *     
+  25   *     *     *     
+  26   *     *     *     
+  27   *     *     *     
+  28   *     *     *     
+  29   *     *     *     
+  30   *     *     *     
+R1#

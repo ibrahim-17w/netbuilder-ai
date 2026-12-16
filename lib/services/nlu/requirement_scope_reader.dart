@@ -73,7 +73,8 @@ class RequirementScopeReader {
     r'\b(?:(ground|first|second|third|fourth|fifth|sixth|seventh|eighth|'
     r'ninth|tenth|top|upper|lower|main|front|back|branch|left|right|north|'
     r'south|east|west)[ \t]+)?'
-    r'(floor|office|branch|site|building|classroom|room|department|location)'
+    r'(floor|office|branch|site|building|classroom|room|department|location|'
+    r'lobby|cafe|store|shop|warehouse|hall|reception)'
     r'(?:es|s)?(?:[ \t]+([a-z0-9][a-z0-9_-]*))?\b',
   );
   static const _notDesignators = {

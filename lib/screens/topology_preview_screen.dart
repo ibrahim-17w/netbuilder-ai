@@ -15,7 +15,9 @@ import '../services/layout_preference_service.dart';
 import '../services/adapters/packet_tracer_adapter.dart';
 import '../services/autopilot_service.dart';
 import '../services/config_explainer.dart';
+import '../services/design_quality_service.dart';
 import '../services/device_cli_simulator.dart';
+import '../services/packet_simulation_service.dart';
 import '../services/labs/dynamic_break_fix_generator.dart';
 import '../services/protocol_state.dart';
 import '../services/topology_edit_service.dart';
@@ -164,6 +166,11 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   bool _simEventsOpen = false;
   double _packetProgress = 0;
   String _paletteCategory = 'router';
+
+  // Null = follow the screen: expanded on wide screens, collapsed to a
+  // slim bar on phones so the canvas gets the height. An explicit tap
+  // wins either way.
+  bool? _paletteCollapsed;
   bool _immersive = false;
   bool _dirty = false;
   bool _saving = false;
@@ -174,6 +181,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   int _traceIndex = 0;
   Timer? _traceTimer;
   ReachabilityVerdict? _activeTrace;
+  PduTrace? _activePdu;
   bool _simOpen = false;
   String? _traceFrom;
   String? _traceTo;
@@ -189,6 +197,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     _poweredOff = poweredOffByNote(_intent);
     if (widget.startInEditMode) _mode = _PreviewMode.edit;
     _activeTrace = widget.initialTrace;
+    _refreshPdu();
     _simOpen = widget.initialTrace != null;
     _traceIndex = 0;
     _restoreRememberedLayout();
@@ -270,6 +279,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       // instead of drawing hops for devices that no longer exist.
       _traceTimer?.cancel();
       _activeTrace = null;
+      _activePdu = null;
       _traceFrom = null;
       _traceTo = null;
       _traceIndex = 0;
@@ -287,6 +297,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
           to: to,
           target: 'can $from ping $to',
         );
+        _refreshPdu();
         _traceIndex = 0;
         _packetProgress = 0;
       }
@@ -732,9 +743,17 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   /// editor. Returns null when no pair fits - the editor then opens and
   /// explains the mismatch, exactly as before.
   NetLink? _tryDirectConnect(String a, String b, String preferred) {
-    const autoOrder = [
-      'copper',
-      'copper-cross',
+    // Auto follows the Packet Tracer rule for the pair (crossover between
+    // two routers/switches/hosts, straight-through otherwise), not a fixed
+    // straight-through-first list: a router-to-router "auto" connect that
+    // silently lays copper straight-through is a dead link in PT.
+    final needsCross = NetLink.pairNeedsCrossover(
+      _nodeNamed(a)?.type ?? '',
+      _nodeNamed(b)?.type ?? '',
+    );
+    final autoOrder = [
+      needsCross ? 'copper-cross' : 'copper',
+      needsCross ? 'copper' : 'copper-cross',
       'fiber-single',
       'fiber-multi',
       'fiber',
@@ -791,6 +810,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       a: a,
       b: b,
       existing: existing,
+      // The palette's cable choice travels into the popup: when direct
+      // connect could not use it, the editor opens on it instead of
+      // substituting its own guess.
+      preferredCableId: existing == null ? preferredCableId : null,
     );
     if (link == null || !mounted) return;
     _change(
@@ -1382,6 +1405,73 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   /// viewer, saved) configuration with a plain-English explanation, and the
   /// assistant one tap away. Editing lives behind its button, exactly as
   /// the viewer's sheet makes editing a secondary act.
+  /// Plan-wide design quality: single points of failure, what breaks if
+  /// a device is removed, port/IP capacity, and the bill of materials.
+  /// Graph analysis over the plan as drawn — the report's own findings
+  /// say what it cannot prove.
+  void _showDesignQuality(BuildContext context) {
+    final report = DesignQualityService.analyze(_intent);
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Design quality report'),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final finding in report.findings)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: AppTheme.s6),
+                  child: Text(finding),
+                ),
+              if (report.singlePointsOfFailure.isNotEmpty) ...[
+                const SizedBox(height: AppTheme.s6),
+                Text(
+                  report.singlePointsOfFailure.length == 1
+                      ? 'Single point of failure'
+                      : 'Single points of failure',
+                  style: Theme.of(dialogContext).textTheme.titleSmall,
+                ),
+                for (final name in report.singlePointsOfFailure)
+                  Text('• $name'),
+              ],
+              if (report.capacity.isNotEmpty) ...[
+                const SizedBox(height: AppTheme.s10),
+                Text(
+                  'Capacity',
+                  style: Theme.of(dialogContext).textTheme.titleSmall,
+                ),
+                for (final line in report.capacity.take(12))
+                  Text(
+                    '${line.subject}: ${(line.utilization * 100).toStringAsFixed(0)}% — ${line.detail}',
+                  ),
+              ],
+              if (report.billOfMaterials.isNotEmpty) ...[
+                const SizedBox(height: AppTheme.s10),
+                Text(
+                  'Bill of materials',
+                  style: Theme.of(dialogContext).textTheme.titleSmall,
+                ),
+                for (final line in report.billOfMaterials)
+                  Text(
+                    '${line.count} × ${line.type}'
+                    '${line.model == null ? '' : ' (${line.model})'}',
+                  ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _showDevicePanel(String name) async {
     final node = _nodeNamed(name);
     if (node == null) return;
@@ -1562,6 +1652,14 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
               ),
             ] else
               const Text('No generated configuration for this device yet.'),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                icon: const Icon(Icons.fact_check_outlined, size: 18),
+                label: const Text('Design quality report'),
+                onPressed: () => _showDesignQuality(sheetContext),
+              ),
+            ),
             ExpansionTile(
               tilePadding: EdgeInsets.zero,
               title: const Text('CLI'),
@@ -2224,20 +2322,23 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
             children: [
               if (!_immersive)
                 AppToolbar(
-                  leading: Wrap(
-                    spacing: AppTheme.s6,
-                    runSpacing: AppTheme.s4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
+                  // One line, always: a wrapping status strip ate a
+                  // second row of canvas height on phones.
+                  leading: Row(
                     children: [
-                      Text(
-                        '${_intent.nodes.length} devices · '
-                        '${_intent.links.length} cables'
-                        '${_intent.routing.trim().isEmpty ? '' : ' · ${_intent.routing.toUpperCase()}'}'
-                        '${_intent.vlans.isEmpty ? '' : ' · ${_intent.vlans.length} VLANs'}',
-                        style: Theme.of(context).textTheme.labelLarge,
+                      Flexible(
+                        child: Text(
+                          '${_intent.nodes.length} devices · '
+                          '${_intent.links.length} cables'
+                          '${_intent.routing.trim().isEmpty ? '' : ' · ${_intent.routing.toUpperCase()}'}'
+                          '${_intent.vlans.isEmpty ? '' : ' · ${_intent.vlans.length} VLANs'}',
+                          style: Theme.of(context).textTheme.labelLarge,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 280),
+                      const SizedBox(width: AppTheme.s6),
+                      Expanded(
                         child: Text(
                           _editing
                               ? (_placing
@@ -2258,7 +2359,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                                           : 'Select the second device')
                                     : 'Select a device to edit')
                               : 'Pinch to zoom, drag canvas, tap for details',
-                          maxLines: 2,
+                          maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
@@ -2301,201 +2402,218 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                     horizontal: AppTheme.s12,
                     vertical: AppTheme.s6,
                   ),
-                  child: Wrap(
-                    spacing: AppTheme.s8,
-                    runSpacing: AppTheme.s6,
-                    children: _selectingGroup
-                        ? [
-                            OutlinedButton.icon(
-                              onPressed: _finishGroupSelection,
-                              icon: const Icon(Icons.done),
-                              label: Text('Done (${_selectedGroup.length})'),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: _selectedGroup.isEmpty
-                                  ? null
-                                  : _duplicateSelectedGroup,
-                              icon: const Icon(Icons.copy_outlined),
-                              label: const Text('Duplicate'),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: _selectedGroup.length < 2
-                                  ? null
-                                  : _autoWireSelectedGroup,
-                              icon: const Icon(Icons.cable_outlined),
-                              label: const Text('Auto-wire'),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: _selectedGroup.isEmpty
-                                  ? null
-                                  : _saveSelectedBlock,
-                              icon: const Icon(Icons.bookmark_add_outlined),
-                              label: const Text('Save as block'),
-                            ),
-                          ]
-                        : [
-                            OutlinedButton.icon(
-                              onPressed: _addDevice,
-                              icon: const Icon(Icons.add),
-                              label: const Text('Add device'),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: () => setState(() {
-                                _mode = _connecting
-                                    ? _PreviewMode.edit
-                                    : _PreviewMode.connect;
-                                _connectFrom = null;
-                              }),
-                              icon: const Icon(Icons.cable_outlined),
-                              label: Text(
-                                _connecting ? 'Cancel' : 'Connect cable',
-                              ),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: () => setState(() {
-                                _mode = _noting
-                                    ? _PreviewMode.edit
-                                    : _PreviewMode.note;
-                                _placingChoice = null;
-                                _rectCorner = null;
-                                _connectFrom = null;
-                              }),
-                              icon: const Icon(Icons.sticky_note_2_outlined),
-                              label: const Text('Note'),
-                              style: _noting
-                                  ? OutlinedButton.styleFrom(
-                                      backgroundColor: Theme.of(
-                                        context,
-                                      ).colorScheme.primaryContainer,
-                                    )
-                                  : null,
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: () => setState(() {
-                                _mode = _recting
-                                    ? _PreviewMode.edit
-                                    : _PreviewMode.rect;
-                                _placingChoice = null;
-                                _rectCorner = null;
-                                _connectFrom = null;
-                              }),
-                              icon: const Icon(Icons.crop_free_outlined),
-                              label: const Text('Rectangle'),
-                              style: _recting
-                                  ? OutlinedButton.styleFrom(
-                                      backgroundColor: Theme.of(
-                                        context,
-                                      ).colorScheme.primaryContainer,
-                                    )
-                                  : null,
-                            ),
-                            PopupMenuButton<String>(
-                              tooltip: 'More network tools',
-                              onSelected: (value) {
-                                switch (value) {
-                                  case 'connections':
-                                    _manageCables();
-                                    break;
-                                  case 'catalog':
-                                    PacketTracerCatalogSheet.show(context);
-                                    break;
-                                  case 'devices':
-                                    _openDeviceList();
-                                    break;
-                                  case 'select':
-                                    setState(() {
-                                      _mode = _PreviewMode.group;
-                                      _selectedGroup.clear();
-                                    });
-                                    break;
-                                  case 'remove':
-                                    setState(() {
-                                      _mode = _removing
-                                          ? _PreviewMode.edit
-                                          : _PreviewMode.remove;
-                                      _connectFrom = null;
-                                    });
-                                    break;
-                                  case 'path':
-                                    _openPathExplorer();
-                                    break;
-                                  case 'blocks':
-                                    _openReusableBlocks();
-                                    break;
-                                  case 'snap':
-                                    setState(() => _snapToGrid = !_snapToGrid);
-                                    break;
-                                  case 'labels':
-                                    setState(() => _showLabels = !_showLabels);
-                                    break;
-                                  case 'grid':
-                                    setState(() => _showGrid = !_showGrid);
-                                    break;
-                                }
-                              },
-                              itemBuilder: (context) => [
-                                const PopupMenuItem(
-                                  value: 'connections',
-                                  child: Text('Manage connections'),
+                  // One horizontally scrolling row, never a wrapped
+                  // second row: on a phone the wrap cost the canvas a
+                  // full button row of height.
+                  child: SizedBox(
+                    height: 44,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Wrap(
+                        spacing: AppTheme.s8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: _selectingGroup
+                            ? [
+                                OutlinedButton.icon(
+                                  onPressed: _finishGroupSelection,
+                                  icon: const Icon(Icons.done),
+                                  label: Text(
+                                    'Done (${_selectedGroup.length})',
+                                  ),
                                 ),
-                                const PopupMenuItem(
-                                  value: 'catalog',
-                                  child: Text('Device and cable catalog'),
+                                OutlinedButton.icon(
+                                  onPressed: _selectedGroup.isEmpty
+                                      ? null
+                                      : _duplicateSelectedGroup,
+                                  icon: const Icon(Icons.copy_outlined),
+                                  label: const Text('Duplicate'),
                                 ),
-                                const PopupMenuItem(
-                                  value: 'devices',
-                                  child: Text('Device list'),
+                                OutlinedButton.icon(
+                                  onPressed: _selectedGroup.length < 2
+                                      ? null
+                                      : _autoWireSelectedGroup,
+                                  icon: const Icon(Icons.cable_outlined),
+                                  label: const Text('Auto-wire'),
                                 ),
-                                const PopupMenuDivider(),
-                                const PopupMenuItem(
-                                  value: 'select',
-                                  child: Text('Select a device group'),
+                                OutlinedButton.icon(
+                                  onPressed: _selectedGroup.isEmpty
+                                      ? null
+                                      : _saveSelectedBlock,
+                                  icon: const Icon(Icons.bookmark_add_outlined),
+                                  label: const Text('Save as block'),
                                 ),
-                                const PopupMenuItem(
-                                  value: 'remove',
-                                  child: Text('Remove a device'),
+                              ]
+                            : [
+                                OutlinedButton.icon(
+                                  onPressed: _addDevice,
+                                  icon: const Icon(Icons.add),
+                                  label: const Text('Add device'),
                                 ),
-                                const PopupMenuItem(
-                                  value: 'path',
-                                  child: Text('Explore a network path'),
+                                OutlinedButton.icon(
+                                  onPressed: () => setState(() {
+                                    _mode = _connecting
+                                        ? _PreviewMode.edit
+                                        : _PreviewMode.connect;
+                                    _connectFrom = null;
+                                  }),
+                                  icon: const Icon(Icons.cable_outlined),
+                                  label: Text(
+                                    _connecting ? 'Cancel' : 'Connect cable',
+                                  ),
                                 ),
-                                const PopupMenuItem(
-                                  value: 'blocks',
-                                  child: Text('Reusable network blocks'),
+                                OutlinedButton.icon(
+                                  onPressed: () => setState(() {
+                                    _mode = _noting
+                                        ? _PreviewMode.edit
+                                        : _PreviewMode.note;
+                                    _placingChoice = null;
+                                    _rectCorner = null;
+                                    _connectFrom = null;
+                                  }),
+                                  icon: const Icon(
+                                    Icons.sticky_note_2_outlined,
+                                  ),
+                                  label: const Text('Note'),
+                                  style: _noting
+                                      ? OutlinedButton.styleFrom(
+                                          backgroundColor: Theme.of(
+                                            context,
+                                          ).colorScheme.primaryContainer,
+                                        )
+                                      : null,
                                 ),
-                                const PopupMenuDivider(),
-                                CheckedPopupMenuItem(
-                                  value: 'snap',
-                                  checked: _snapToGrid,
-                                  child: const Text('Snap to grid'),
+                                OutlinedButton.icon(
+                                  onPressed: () => setState(() {
+                                    _mode = _recting
+                                        ? _PreviewMode.edit
+                                        : _PreviewMode.rect;
+                                    _placingChoice = null;
+                                    _rectCorner = null;
+                                    _connectFrom = null;
+                                  }),
+                                  icon: const Icon(Icons.crop_free_outlined),
+                                  label: const Text('Rectangle'),
+                                  style: _recting
+                                      ? OutlinedButton.styleFrom(
+                                          backgroundColor: Theme.of(
+                                            context,
+                                          ).colorScheme.primaryContainer,
+                                        )
+                                      : null,
                                 ),
-                                CheckedPopupMenuItem(
-                                  value: 'labels',
-                                  checked: _showLabels,
-                                  child: const Text('Device labels'),
-                                ),
-                                CheckedPopupMenuItem(
-                                  value: 'grid',
-                                  checked: _showGrid,
-                                  child: const Text('Dot grid'),
+                                PopupMenuButton<String>(
+                                  tooltip: 'More network tools',
+                                  onSelected: (value) {
+                                    switch (value) {
+                                      case 'connections':
+                                        _manageCables();
+                                        break;
+                                      case 'catalog':
+                                        PacketTracerCatalogSheet.show(context);
+                                        break;
+                                      case 'devices':
+                                        _openDeviceList();
+                                        break;
+                                      case 'select':
+                                        setState(() {
+                                          _mode = _PreviewMode.group;
+                                          _selectedGroup.clear();
+                                        });
+                                        break;
+                                      case 'remove':
+                                        setState(() {
+                                          _mode = _removing
+                                              ? _PreviewMode.edit
+                                              : _PreviewMode.remove;
+                                          _connectFrom = null;
+                                        });
+                                        break;
+                                      case 'path':
+                                        _openPathExplorer();
+                                        break;
+                                      case 'blocks':
+                                        _openReusableBlocks();
+                                        break;
+                                      case 'snap':
+                                        setState(
+                                          () => _snapToGrid = !_snapToGrid,
+                                        );
+                                        break;
+                                      case 'labels':
+                                        setState(
+                                          () => _showLabels = !_showLabels,
+                                        );
+                                        break;
+                                      case 'grid':
+                                        setState(() => _showGrid = !_showGrid);
+                                        break;
+                                    }
+                                  },
+                                  itemBuilder: (context) => [
+                                    const PopupMenuItem(
+                                      value: 'connections',
+                                      child: Text('Manage connections'),
+                                    ),
+                                    const PopupMenuItem(
+                                      value: 'catalog',
+                                      child: Text('Device and cable catalog'),
+                                    ),
+                                    const PopupMenuItem(
+                                      value: 'devices',
+                                      child: Text('Device list'),
+                                    ),
+                                    const PopupMenuDivider(),
+                                    const PopupMenuItem(
+                                      value: 'select',
+                                      child: Text('Select a device group'),
+                                    ),
+                                    const PopupMenuItem(
+                                      value: 'remove',
+                                      child: Text('Remove a device'),
+                                    ),
+                                    const PopupMenuItem(
+                                      value: 'path',
+                                      child: Text('Explore a network path'),
+                                    ),
+                                    const PopupMenuItem(
+                                      value: 'blocks',
+                                      child: Text('Reusable network blocks'),
+                                    ),
+                                    const PopupMenuDivider(),
+                                    CheckedPopupMenuItem(
+                                      value: 'snap',
+                                      checked: _snapToGrid,
+                                      child: const Text('Snap to grid'),
+                                    ),
+                                    CheckedPopupMenuItem(
+                                      value: 'labels',
+                                      checked: _showLabels,
+                                      child: const Text('Device labels'),
+                                    ),
+                                    CheckedPopupMenuItem(
+                                      value: 'grid',
+                                      checked: _showGrid,
+                                      child: const Text('Dot grid'),
+                                    ),
+                                  ],
+                                  child: const Padding(
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 8,
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(Icons.tune, size: 18),
+                                        SizedBox(width: 6),
+                                        Text('More'),
+                                      ],
+                                    ),
+                                  ),
                                 ),
                               ],
-                              child: const Padding(
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 8,
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(Icons.tune, size: 18),
-                                    SizedBox(width: 6),
-                                    Text('More'),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
+                      ),
+                    ),
                   ),
                 ),
               if (!_immersive &&
@@ -2565,6 +2683,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                     showLayoutTools: _selectingGroup,
                     showLabels: _showLabels,
                     showGrid: _showGrid,
+                    showLegend: !_immersive,
                     selectedNodes: Set<String>.unmodifiable(_selectedGroup),
                     traceNodes: _activeTrace?.hopNodes ?? const [],
                     activeTraceIndex: (_activeTrace?.hopNodes.length ?? 0) >= 2
@@ -2692,6 +2811,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       _traceFrom = from;
                       _traceTo = to;
                       _activeTrace = verdict;
+                      _refreshPdu();
                       _traceIndex = 0;
                       _packetProgress = 0;
                     });
@@ -2703,11 +2823,22 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     );
   }
 
+  /// The packet-level PDU walk for the active trace, recomputed whenever
+  /// the verdict is (the events list reads it; simulation itself is pure
+  /// plan analysis in PacketSimulationService).
+  void _refreshPdu() {
+    final trace = _activeTrace;
+    _activePdu = trace == null
+        ? null
+        : PacketSimulationService.simulatePing(_intent, trace.from, trace.to);
+  }
+
   void _clearTrace() {
     _traceTimer?.cancel();
     setState(() {
       _traceTimer = null;
       _activeTrace = null;
+      _activePdu = null;
       _traceIndex = 0;
       _packetProgress = 0;
     });
@@ -2802,7 +2933,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
           ),
         ),
       );
-      return Draggable<String>(
+      // Long-press drag, not a plain Draggable: inside this horizontal
+      // strip a plain Draggable wins every swipe, so the cable slider
+      // could never be slid along. Swipe scrolls; long-press picks up.
+      return LongPressDraggable<String>(
         data: 'cable:$id',
         feedback: Material(
           color: Colors.transparent,
@@ -2857,7 +2991,9 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
           ),
         ),
       );
-      return Draggable<String>(
+      // Long-press drag for the same reason as the cable tiles: a plain
+      // Draggable swallows the swipe that should slide this strip.
+      return LongPressDraggable<String>(
         data: 'model:${device.model}',
         feedback: Material(
           color: Colors.transparent,
@@ -2893,15 +3029,59 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       type: _paletteCategory,
       availableOnly: true,
     );
+    // Collapsed by default on phones: three palette rows cost the
+    // canvas ~150px of height there. Wide screens start expanded.
+    final collapsed =
+        _paletteCollapsed ?? MediaQuery.sizeOf(context).width < 600;
+    final decoration = BoxDecoration(
+      color: AppPalette.panel(scheme),
+      border: Border(top: BorderSide(color: AppPalette.hairline(scheme))),
+    );
+    if (collapsed) {
+      return Container(
+        decoration: decoration,
+        padding: const EdgeInsets.symmetric(horizontal: AppTheme.s8),
+        child: InkWell(
+          onTap: () => setState(() => _paletteCollapsed = false),
+          child: SizedBox(
+            height: 40,
+            child: Row(
+              children: [
+                Icon(Icons.devices_outlined, size: 18, color: scheme.primary),
+                const SizedBox(width: AppTheme.s8),
+                const Text('Devices & cables'),
+                const Spacer(),
+                Icon(Icons.expand_more, color: scheme.onSurfaceVariant),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     return Container(
-      decoration: BoxDecoration(
-        color: AppPalette.panel(scheme),
-        border: Border(top: BorderSide(color: AppPalette.hairline(scheme))),
-      ),
+      decoration: decoration,
       padding: const EdgeInsets.symmetric(vertical: AppTheme.s6),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          Padding(
+            padding: const EdgeInsets.only(left: AppTheme.s12, right: 2),
+            child: Row(
+              children: [
+                Text(
+                  'Devices & cables',
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+                const Spacer(),
+                IconButton(
+                  tooltip: 'Collapse palette',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => setState(() => _paletteCollapsed = true),
+                  icon: const Icon(Icons.expand_less, size: 20),
+                ),
+              ],
+            ),
+          ),
           SizedBox(
             height: 52,
             child: ListView(
@@ -3170,6 +3350,52 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                           ),
                         ),
                       ),
+                    if (_activePdu != null) ...[
+                      const ListTile(
+                        dense: true,
+                        minTileHeight: 30,
+                        contentPadding: EdgeInsets.only(left: 12),
+                        title: Text(
+                          'Packet walk',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: Text(
+                          'PDU events derived from the plan\'s cables '
+                          'and addressing',
+                          style: TextStyle(fontSize: 11),
+                        ),
+                      ),
+                      for (final event in _activePdu!.events)
+                        ListTile(
+                          dense: true,
+                          minTileHeight: 30,
+                          contentPadding: const EdgeInsets.only(left: 12),
+                          leading: Icon(
+                            switch (event.kind) {
+                              PduKind.blocked => Icons.error_outline,
+                              PduKind.delivered => Icons.check_circle_outline,
+                              PduKind.routedHop => Icons.router_outlined,
+                              PduKind.dnsQuery ||
+                              PduKind.dnsReply => Icons.dns_outlined,
+                              PduKind.arpRequest ||
+                              PduKind.arpReply => Icons.cable_outlined,
+                              _ => Icons.send_outlined,
+                            },
+                            size: 16,
+                            color: event.kind == PduKind.blocked
+                                ? Theme.of(context).colorScheme.error
+                                : null,
+                          ),
+                          title: Text(
+                            '${event.kind.name} @ ${event.atDevice}: '
+                            '${event.detail}',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                    ],
                   ],
                 ),
               ),
@@ -3347,6 +3573,22 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel> {
   final List<String> _lines = [];
   final _focus = FocusNode();
 
+  // Typing assist for the line being typed, reassessed on every keystroke
+  // from the same session submitted lines run on, so the colour and the
+  // next-word hint can never disagree with what Enter would do.
+  CliAssist _assist = const CliAssist.empty();
+
+  // The corrected commands offered after an Enter on a wrong line. Frozen
+  // at that moment: going back to edit the line, Escape or tapping away
+  // puts them away again.
+  List<CliSuggestion> _corrections = const [];
+  bool _showCorrections = false;
+
+  // The exact line Escape/tap-away dismissed the live correction popup
+  // for. Editing the line (any different text) brings the live popup
+  // back; staying on the same text keeps it away.
+  String? _dismissedText;
+
   @override
   void initState() {
     super.initState();
@@ -3354,6 +3596,7 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel> {
       intent: widget.intent,
       deviceName: widget.deviceName,
     );
+    _controller.addListener(_onInputChanged);
     _lines.add(
       _session.isHost
           ? 'Packet Tracer PC Desktop - Command Prompt'
@@ -3363,34 +3606,38 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel> {
 
   @override
   void dispose() {
+    _controller.removeListener(_onInputChanged);
     _controller.dispose();
     _scroll.dispose();
     _focus.dispose();
     super.dispose();
   }
 
-  void _submit(String raw) {
-    final input = raw.trim();
-    _focus.requestFocus();
-    if (input.isEmpty) return;
-    final lower = input.toLowerCase();
-    if (lower == 'cls' || lower == 'clr') {
-      setState(() {
-        _lines.clear();
-        _controller.clear();
-      });
-      return;
-    }
-    final promptBefore = _session.prompt;
-    final reply = _session.handle(input);
+  void _onInputChanged() {
+    if (!mounted) return;
     setState(() {
-      _lines.add('$promptBefore $input');
-      _lines.addAll(reply.lines);
-      _controller.clear();
+      _assist = _session.assess(_controller.text);
+      // Editing the line is going back on it, so the corrected choices
+      // from a refused Enter no longer apply, and a popup dismissed for
+      // the old text may show for the new one.
+      _showCorrections = false;
+      _corrections = const [];
+      if (_controller.text != _dismissedText) _dismissedText = null;
     });
-    if (reply.updatedIntent != null) {
-      widget.onIntentChanged?.call(reply.updatedIntent!);
-    }
+  }
+
+  void _dismissCorrections() {
+    final hadLivePopup =
+        _assist.state == CliTyping.invalid && _assist.suggestions.isNotEmpty;
+    if (!_showCorrections && !hadLivePopup) return;
+    setState(() {
+      _showCorrections = false;
+      _corrections = const [];
+      _dismissedText = _controller.text;
+    });
+  }
+
+  void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
         _scroll.animateTo(
@@ -3402,6 +3649,85 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel> {
     });
   }
 
+  /// A wrong line that Enter refuses to run: echo it like any submitted
+  /// line, say so with the reason where it failed, and keep the closest
+  /// commands of this mode as tappable choices under the input. The typed
+  /// line stays in the field so it can be edited instead.
+  void _refuseLine(String input, String promptBefore, CliAssist assist) {
+    setState(() {
+      _lines.add('$promptBefore $input');
+      _lines.add('Wrong command.');
+      final problem = assist.problem;
+      if (problem != null && problem.isNotEmpty) _lines.add(problem);
+      _corrections = assist.suggestions;
+      _showCorrections = true;
+      // Pressing Enter on the line again asks for the corrections anew,
+      // even if Escape had put them away for this exact text.
+      _dismissedText = null;
+    });
+    _scrollToBottom();
+  }
+
+  /// A tapped corrected choice. A complete command runs through the
+  /// normal submit path, as if it had been typed; one that still needs
+  /// its argument (`ping <ip-or-hostname>`) is filled in with the
+  /// placeholder selected instead of running literally.
+  void _runSuggestion(CliSuggestion suggestion) {
+    final command = suggestion.command;
+    final open = command.indexOf('<');
+    if (open >= 0) {
+      final close = command.indexOf('>', open);
+      _controller.value = TextEditingValue(
+        text: command,
+        selection: close > open
+            ? TextSelection(baseOffset: open, extentOffset: close + 1)
+            : TextSelection.collapsed(offset: command.length),
+      );
+      _focus.requestFocus();
+      return;
+    }
+    _submit(command);
+  }
+
+  void _submit(String raw) {
+    final input = raw.trim();
+    _focus.requestFocus();
+    if (input.isEmpty) return;
+    final lower = input.toLowerCase();
+    if (lower == 'cls' || lower == 'clr') {
+      _controller.clear();
+      setState(() {
+        _lines.clear();
+        _showCorrections = false;
+        _corrections = const [];
+      });
+      return;
+    }
+    // Enter on a wrong line is refused, not run (`cls` above is valid in
+    // every mode, and a partial line still goes to the session, which
+    // answers incomplete). The submitted text is assessed here rather
+    // than read back from the field, so a tapped suggestion is judged
+    // on its own words.
+    final assist = _session.assess(input);
+    if (assist.state == CliTyping.invalid) {
+      _refuseLine(input, _session.prompt, assist);
+      return;
+    }
+    final promptBefore = _session.prompt;
+    final reply = _session.handle(input);
+    _controller.clear();
+    setState(() {
+      _lines.add('$promptBefore $input');
+      _lines.addAll(reply.lines);
+      _showCorrections = false;
+      _corrections = const [];
+    });
+    if (reply.updatedIntent != null) {
+      widget.onIntentChanged?.call(reply.updatedIntent!);
+    }
+    _scrollToBottom();
+  }
+
   @override
   Widget build(BuildContext context) {
     final textStyle = TextStyle(
@@ -3410,6 +3736,41 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel> {
       height: 1.45,
       color: const Color(0xFFD6DEE8),
     );
+    // Live colour for the line being typed only; the prompt and the
+    // printed history keep the console's plain colour.
+    // Real-time colour after every letter: green while the line is a
+    // finished command OR a correct start of one (partial), red as soon
+    // as no command of this mode can start like this.
+    final inputStyle = textStyle.copyWith(
+      color: switch (_assist.state) {
+        CliTyping.valid || CliTyping.partial => const Color(0xFF69DB7C),
+        CliTyping.invalid => const Color(0xFFFF6B6B),
+        CliTyping.empty => const Color(0xFFD6DEE8),
+      },
+    );
+    // Live correction popup: shown while typing an invalid line (not
+    // only after Enter refuses it), with the reason it is wrong. Frozen
+    // post-Enter choices remain the fallback when the live list is empty.
+    final liveDismissed =
+        _dismissedText != null && _controller.text == _dismissedText;
+    final shownSuggestions =
+        !liveDismissed && _assist.state == CliTyping.invalid
+        ? (_assist.suggestions.isNotEmpty
+              ? _assist.suggestions
+              : (_showCorrections ? _corrections : const <CliSuggestion>[]))
+        : (_showCorrections && !liveDismissed
+              ? _corrections
+              : const <CliSuggestion>[]);
+    final showLiveProblem =
+        !liveDismissed &&
+        _assist.state == CliTyping.invalid &&
+        (_assist.problem?.isNotEmpty ?? false);
+    // What can still follow the line: the words that finish a partial
+    // line, or the optional continuations of a whole one.
+    final showHint =
+        _assist.nextWords.isNotEmpty &&
+        (_assist.state == CliTyping.partial ||
+            _assist.state == CliTyping.valid);
     return Container(
       margin: const EdgeInsets.only(bottom: AppTheme.s8),
       decoration: BoxDecoration(
@@ -3417,55 +3778,123 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel> {
         borderRadius: BorderRadius.circular(AppTheme.rMd),
       ),
       padding: const EdgeInsets.all(AppTheme.s10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 240),
-            child: SingleChildScrollView(
-              controller: _scroll,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final line in _lines)
-                    SelectableText(line.isEmpty ? ' ' : line, style: textStyle),
-                ],
+      // Tapping away puts the corrected choices away (Escape and
+      // editing the line do the same); taps on the field or on a choice
+      // are won by those widgets below.
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: _dismissCorrections,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 240),
+              child: SingleChildScrollView(
+                controller: _scroll,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final line in _lines)
+                      SelectableText(
+                        line.isEmpty ? ' ' : line,
+                        style: textStyle,
+                      ),
+                  ],
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: AppTheme.s6),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              Text(_session.prompt, style: textStyle),
-              const SizedBox(width: AppTheme.s6),
-              Expanded(
-                child: TextField(
-                  controller: _controller,
-                  focusNode: _focus,
-                  style: textStyle,
-                  cursorColor: const Color(0xFFD6DEE8),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    filled: false,
-                    hintText: _session.isHost
-                        ? 'ipconfig · ping <device>'
-                        : 'show ip interface brief',
-                    hintStyle: textStyle.copyWith(
-                      color: const Color(0xFFD6DEE8).withValues(alpha: 0.45),
+            const SizedBox(height: AppTheme.s6),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Text(_session.prompt, style: textStyle),
+                const SizedBox(width: AppTheme.s6),
+                Expanded(
+                  child: CallbackShortcuts(
+                    bindings: {
+                      const SingleActivator(LogicalKeyboardKey.escape):
+                          _dismissCorrections,
+                    },
+                    child: TextField(
+                      controller: _controller,
+                      focusNode: _focus,
+                      style: inputStyle,
+                      cursorColor: const Color(0xFFD6DEE8),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        filled: false,
+                        hintText: _session.isHost
+                            ? 'ipconfig · ping <device>'
+                            : 'show ip interface brief',
+                        hintStyle: textStyle.copyWith(
+                          color: const Color(
+                            0xFFD6DEE8,
+                          ).withValues(alpha: 0.45),
+                        ),
+                        contentPadding: EdgeInsets.zero,
+                      ),
+                      onSubmitted: _submit,
                     ),
-                    contentPadding: EdgeInsets.zero,
                   ),
-                  onSubmitted: _submit,
+                ),
+              ],
+            ),
+            if (showHint) ...[
+              const SizedBox(height: AppTheme.s6),
+              Text(
+                _assist.nextWords.join(' · '),
+                style: textStyle.copyWith(
+                  color: const Color(0xFFD6DEE8).withValues(alpha: 0.45),
                 ),
               ),
             ],
-          ),
-        ],
+            if (showLiveProblem) ...[
+              const SizedBox(height: AppTheme.s6),
+              Text(
+                _assist.problem!,
+                style: textStyle.copyWith(
+                  fontSize: 11,
+                  color: const Color(0xFFFF6B6B),
+                ),
+              ),
+            ],
+            if (shownSuggestions.isNotEmpty) ...[
+              const SizedBox(height: AppTheme.s8),
+              for (final suggestion in shownSuggestions)
+                InkWell(
+                  onTap: () => _runSuggestion(suggestion),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: AppTheme.s6),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          suggestion.command,
+                          style: textStyle.copyWith(
+                            color: const Color(0xFF69DB7C),
+                          ),
+                        ),
+                        if (suggestion.description.isNotEmpty)
+                          Text(
+                            suggestion.description,
+                            style: textStyle.copyWith(
+                              fontSize: 11,
+                              color: const Color(
+                                0xFFD6DEE8,
+                              ).withValues(alpha: 0.55),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ],
+        ),
       ),
     );
   }

@@ -95,10 +95,13 @@ void main() {
       );
       expect(grade.allPassed, isTrue, reason: _failures(grade));
       expect(grade.earned, 100);
-      expect(
-        grade.results.map((row) => row.objective.id),
-        ['vlan-10', 'vlan-20', 'staff-access', 'guest-access', 'trunk'],
-      );
+      expect(grade.results.map((row) => row.objective.id), [
+        'vlan-10',
+        'vlan-20',
+        'staff-access',
+        'guest-access',
+        'trunk',
+      ]);
       final trunk = grade.results.firstWhere(
         (row) => row.objective.id == 'trunk',
       );
@@ -285,9 +288,7 @@ void main() {
         'hosts-path',
       ]);
       expect(
-        grade.results.every(
-          (row) => row.status == LabObjectiveStatus.passed,
-        ),
+        grade.results.every((row) => row.status == LabObjectiveStatus.passed),
         isTrue,
         reason: _failures(grade),
       );

@@ -1494,7 +1494,11 @@ Map<String, String> _serviceElements(
     final start = '${pool['startIp'] ?? ''}';
     final mask = '${pool['mask'] ?? '255.255.255.0'}';
     if (start.isEmpty) continue;
-    final (network, end) = _netAndLastIp(start, mask);
+    final (network, derivedEnd) = _netAndLastIp(start, mask);
+    // A stated pool end ("from .100 to .200") wins over the mask tail.
+    final statedEnd = '${pool['endIp'] ?? ''}'.trim();
+    final end = statedEnd.isNotEmpty ? statedEnd : derivedEnd;
+    final leaseDays = int.tryParse('${pool['leaseDays'] ?? ''}') ?? 0;
     var poolName = '${pool['poolName'] ?? ''}'.trim();
     if (poolName.isEmpty) poolName = 'pool${poolIndex + 1}';
     if (seen.contains(poolName)) poolName = '${poolName}_${poolIndex + 1}';
@@ -1509,7 +1513,7 @@ Map<String, String> _serviceElements(
       '<DNS_SERVER>${_svc('${pool['dnsServer'] ?? '0.0.0.0'}')}'
       '</DNS_SERVER><MAX_USERS>${_svc('${pool['maxUsers'] ?? '100'}')}'
       '</MAX_USERS><DOMAIN_NAME/><DHCP_POOL_LEASES/>'
-      '<LEASE_TIME>86400000</LEASE_TIME>'
+      '<LEASE_TIME>${leaseDays > 0 ? leaseDays * 86400000 : 86400000}</LEASE_TIME>'
       '<WLC_ADDRESS>0.0.0.0</WLC_ADDRESS></POOL>',
     );
     poolIndex++;

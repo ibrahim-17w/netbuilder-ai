@@ -891,6 +891,12 @@ const List<List<String>> _phraseBridge = [
   // Plain-English wordings that used to fall through the parser.
   ['half a dozen', '6'],
   ['half dozen', '6'],
+  // Before 'a couple of' below: "a couple of dozen" tokenised word by
+  // word became "2 12" and read as twelve; a couple of dozen is 24.
+  ['a couple of dozen', '24'],
+  ['couple of dozen', '24'],
+  ['a couple dozen', '24'],
+  ['couple dozen', '24'],
   ['a pair of', '2'],
   ['a couple of', '2'],
   ['point-to-point', 'serial link'],
@@ -1083,7 +1089,7 @@ bool subnetSitsAtASite(String text, String cidr) {
 /// office"), and a count of one is not an expansion.
 final RegExp _siteCountPhrase = RegExp(
   r'(\d{1,3})\s*(?:separate\s+|identical\s+|different\s+|remote\s+|branch\s+|physical\s+)?'
-  r'(?:offices?|branches|sites?|floors?|buildings?|classrooms?|departments?|locations?)\b',
+  r'(?:offices?|branches|sites?|floors?|buildings?|classrooms?|rooms?|departments?|locations?|stores?|shops?|warehouses?|lobbies|lobby|halls?|cafeterias?|cafes?)\b',
   caseSensitive: false,
 );
 
@@ -1095,7 +1101,7 @@ int? siteCount(String text) {
 }
 
 final RegExp _perSiteCue = RegExp(
-  r'\b(?:each|per\s+(?:site|office|branch|floor|building|location|classroom|department))\b',
+  r'\b(?:each|per\s+(?:site|office|branch|floor|building|location|classroom|department|room|store|shop))\b',
   caseSensitive: false,
 );
 
@@ -1150,6 +1156,26 @@ Map<String, int>? perSiteCounts(String text) {
   if (aside != null) clause = clause.substring(0, aside.start);
   final stop = clause.indexOf(_sentenceBreak);
   if (stop >= 0) clause = clause.substring(0, stop);
+  // A restated site count ends the per-site spec: "one access point
+  // per room, 4 ROOMS, 1 router, 2 switches" makes only the access
+  // point per-room; the inventory after the restated count is the
+  // global one and must not be multiplied with everything else.
+  {
+    var offset = 0;
+    for (final segment in clause.split(',')) {
+      // Only a segment that is NOTHING but the restated count ends the
+      // spec ("4 rooms" alone); "each of two branch offices needs 1
+      // router" introduces the spec in the same segment and stays.
+      if (RegExp(
+        r'^\s*(?:\d{1,3}\s+)?(?:offices?|branches|sites?|floors?|buildings?|rooms?|classrooms?|departments?|locations?|stores?|shops?|warehouses?|lobbies|lobby|halls?|cafeterias?|cafes?)\s*$',
+        caseSensitive: false,
+      ).hasMatch(segment)) {
+        clause = clause.substring(0, offset);
+        break;
+      }
+      offset += segment.length + 1;
+    }
+  }
   final lower = clause.toLowerCase();
   // The count often comes BEFORE the cue: "a server in each site", "3 pcs
   // per site". Read the run-up to the cue as well (same sentence, and never
@@ -1166,7 +1192,19 @@ Map<String, int>? perSiteCounts(String text) {
   final introduced = RegExp(
     r'\b(?:in|for|with|at|inside|within|to)\s+(?:the\s+|every\s+|its\s+)?$',
   ).hasMatch(runUpLower);
-  final before = perCue || introduced ? runUpLower : '';
+  // A bare "each" that closes its clause (end of text, or a comma /
+  // "and" starting the next per-site clause) distributes the counts
+  // just stated over the sites just counted: "2 sites 3 pcs each",
+  // "2 sites, 3 pcs each and 1 router each".
+  final afterCue = text.substring(cue.end).trimLeft();
+  final trailingEach =
+      cue.group(0)!.toLowerCase() == 'each' &&
+      (afterCue.isEmpty ||
+          afterCue.startsWith(',') ||
+          afterCue.startsWith(';') ||
+          afterCue.toLowerCase().startsWith('and ')) &&
+      _siteCountPhrase.hasMatch(runUpLower);
+  final before = perCue || introduced || trailingEach ? runUpLower : '';
 
   int countIn(List<String> words, String text) {
     for (final w in words) {
@@ -1759,7 +1797,11 @@ String _serviceSafePlannerText(String text) {
   final units = source.codeUnits.toList();
   final cuePattern = RegExp(
     r'\b(?:without|no|exclude|do\s+not|don.t|never)\s+'
-    r'(?:(?:add|use|enable|include|create)\s+)?',
+    // Bridge verbs between the cue and the service name: "don't NEED
+    // dhcp", "without SETTING UP dns", "no CONFIGURE dhcp". Anchored to
+    // provisioning verbs only, so "no need to CHANGE dhcp" (leave the
+    // service as it is) still does not mask the service word.
+    r'(?:(?:add|use|enable|include|create|need|want|have|setting\s+up|set\s+up|configur\w+|provision\w*|install\w*)\s+)?',
     caseSensitive: false,
   );
   final boundary = RegExp(
@@ -1776,7 +1818,7 @@ String _serviceSafePlannerText(String text) {
     // Carry the negative verb until the next action, not through an unrelated
     // condition such as "no need to change DHCP" or "no need for a DNS change".
     if (!RegExp(
-      r'^(?:a\s+|an\s+|the\s+)?(?:dns|dhcp|https?|web|ftp|tftp|ntp|snmp|syslog|aaa|tacacs|radius)\b',
+      r'^(?:(?:a|an|the|any|some)\s+)*(?:dns|dhcp|https?|web|ftp|tftp|ntp|snmp|syslog|aaa|tacacs|radius)\b',
       caseSensitive: false,
     ).hasMatch(clause)) {
       continue;
@@ -1792,6 +1834,21 @@ String _serviceSafePlannerText(String text) {
       for (var i = start; i < finish; i++) {
         units[i] = 32;
       }
+    }
+  }
+  // Trailing negation masks the same way: "aaa is not needed" must not
+  // provision an AAA server just because the cue follows the noun.
+  for (final trailing in RegExp(
+    r'\b(dns|dhcp|https?|web|ftp|tftp|ntp|snmp|syslog|aaa|tacacs|radius)\b'
+    r'(?:\s+servers?)?\s+(?:is|are|was|were)?\s*(?:not|never|no\s+longer)\s+'
+    r'(?:needed|required|wanted|used|enabled)\b',
+    caseSensitive: false,
+  ).allMatches(source)) {
+    final start = trailing.start;
+    final finish = trailing.start + trailing.group(1)!.length;
+    if (normalized.overlapsOpaqueSource(start: start, end: finish)) continue;
+    for (var i = start; i < finish; i++) {
+      units[i] = 32;
     }
   }
   return String.fromCharCodes(units);

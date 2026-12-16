@@ -231,7 +231,11 @@ void main() {
           for (final s in snap.spots)
             if (s.tier == kTierHosts) s.y,
         };
-        expect(hostYs.length, 1, reason: '$style hosts not on one row: $hostYs');
+        expect(
+          hostYs.length,
+          1,
+          reason: '$style hosts not on one row: $hostYs',
+        );
       }
     });
 

@@ -121,6 +121,45 @@ final List<GoldenCase> contract = [
     'ospf',
     true,
   ),
+  // RIP is a first-class routing protocol: lexicon, polarity ("no rip"),
+  // the generated `router rip` block and the reasoner all agree on it.
+  (
+    'configure rip, 2 routers 1 switch',
+    {'router': 2, 'switch': 1},
+    'rip',
+    false,
+  ),
+  ('rip for a simple lab', {'router': 1, 'switch': 1}, 'rip', false),
+  ('no rip, use ospf, 2 routers', {'router': 2}, 'ospf', false),
+  // --- quantity grammar the slot pipeline now reads -------------------------
+  // "both" quantifies the kind right after it; a number after the noun is
+  // an inventory ("routers 2, switches 4"); "N of them" resolves to the
+  // kind just named; a ratio sizes by division; "spread over" distributes
+  // the counted endpoints instead of inventing switches.
+  (
+    'Packet Tracer challenge: configure static routes on both routers',
+    {'router': 2},
+    null,
+    true,
+  ),
+  ('static routes on both routers', {'router': 2}, null, true),
+  (
+    'routers 2, switches 4, pcs 20',
+    {'router': 2, 'switch': 4, 'pc': 20},
+    null,
+    true,
+  ),
+  ('2960 switches 3 of them and 6 pcs', {'switch': 3, 'pc': 6}, null, true),
+  ('catalyst 2960 switches 2 of them', {'switch': 2}, null, true),
+  ('a switch per 10 pcs, 30 pcs total', {'switch': 3, 'pc': 30}, null, true),
+  ('6 pcs spread over 2 switches', {'switch': 2, 'pc': 6}, null, true),
+  ('3 stores each with a router and 2 pcs', {'router': 3, 'pc': 6}, null, true),
+  (
+    'a 2911 and a 2960 with 3 pcs',
+    {'router': 1, 'switch': 1, 'pc': 3},
+    null,
+    true,
+  ),
   // --- quantities stated across clauses ---------------------------------------
   (
     'the second floor needs 6 access points and the ground floor 4',
@@ -165,6 +204,22 @@ final List<GoldenCase> contract = [
     {'router': 2, 'switch': 2, 'pc': 20},
     null,
     true,
+  ),
+  // Everyday place names scope counts the way floors do, and a trailing
+  // "each" distributes the counts just stated over the sites just named.
+  (
+    'the lobby needs 3 access points and the cafe 2',
+    {'wireless': 5},
+    null,
+    false,
+  ),
+  ('2 sites 3 pcs each', {'pc': 6}, null, false),
+  // One-per-site wording multiplies over the counted places.
+  (
+    'a campus of 4 buildings, one router each, 20 pcs total',
+    {'router': 4},
+    null,
+    false,
   ),
   (
     'more than 1 router and 1 switch and 1 server',
@@ -1025,6 +1080,21 @@ final List<GoldenCase> contract = [
 
   // Bare model names are recognized by the hardware catalog.
   ('ISR4331 and ISR4331 in a branch office, 4 pcs', {'router': 2}, null, false),
+
+  // "Per room" multiplies by the room count, trailing or leading:
+  // rooms are sites for distribution purposes.
+  (
+    'one access point per room, 4 rooms',
+    {'router': 1, 'switch': 1, 'wireless': 4},
+    null,
+    false,
+  ),
+  (
+    '1 router, 4 rooms, each with a switch and 3 pcs',
+    {'router': 1, 'switch': 4, 'pc': 12},
+    null,
+    false,
+  ),
 ];
 
 // ===========================================================================
@@ -1036,15 +1106,6 @@ final List<GoldenCase> contract = [
 // instead. Every one of these is a bug, not a design choice. When a fix
 // lands the case goes red and moves up into `contract`.
 final List<GoldenCase> knownGaps = [
-  // --- "both" IS NOT A COUNT ---------------------------------------------------
-  // "both routers" names exactly two. The app builds one.
-  (
-    'Packet Tracer challenge: configure static routes on both routers',
-    {'router': 1},
-    null,
-    true,
-  ),
-
   // --- TYPOS SILENTLY DELETE DEVICES -------------------------------------------
   // A typo must never change a COUNT, let alone erase both kinds named. The
   // app keeps the one kind it could spell and loses the other.
@@ -1068,39 +1129,10 @@ final List<GoldenCase> knownGaps = [
     false,
   ),
 
-  // --- RIP IS NOT IN THE ROUTING LEXICON ---------------------------------------
-  // OSPF, EIGRP, BGP and static are all recognized. RIP - a core CCNA protocol
-  // - is not, so a brief that asks for it silently plans without it. The
-  // earlier "no ospf" case shows the fix is a lexicon entry, not a parser
-  // rewrite: rejection already leaves the routing at its default.
-  (
-    'configure rip, 2 routers 1 switch',
-    {'router': 2, 'switch': 1},
-    'static',
-    false,
-  ),
-  // --- SITE WORDS ARE A FIXED LIST, SO A NEW SITE NAME SILENTLY DROPS A COUNT -
-  // "the second floor" and "the ground floor" add up correctly, because those
-  // are the site words the app knows. "the lobby" and "the cafe" are just as
-  // clearly two places, and the second clause is dropped on the floor. A
-  // student naming rooms or floors the app has never heard gets a plan that
-  // silently under-builds.
-  (
-    'the lobby needs 3 access points and the cafe 2',
-    {'wireless': 3},
-    null,
-    false,
-  ),
-
   // --- A SECOND SITE NAMED IN PROSE DOES NOT PRODUCE A SECOND ROUTER ----------
   // "the branch router" is a distinct device at the far end of the VPN. The
   // plan carries one router and a VPN with nothing on the other side of it.
   ('1 router with ikev2 vpn to the branch router', {'router': 1}, null, false),
-
-  // --- "N OF THEM" DOES NOT RESOLVE BACK TO THE KIND --------------------------
-  // "3 of them" refers to the switches named one clause earlier. The parser
-  // reads the bare mention and stops at one switch.
-  ('2960 switches 3 of them and 6 pcs', {'switch': 1}, null, false),
 
   // --- A BARE MODEL NAME PRODUCES NO DEVICE AT ALL ---------------------------
   // The worst of the six. "ISR4331 and ISR4331" is two routers, written the
@@ -1109,30 +1141,6 @@ final List<GoldenCase> knownGaps = [
   // "Cisco 2911 routers", which works - so the failure is the bare model name
   // with no type word, not the model recognition itself.
 
-  // --- "ONE X EACH" DOES NOT MULTIPLY ACROSS THE SET -------------------------
-  // "a campus of 4 buildings, one router each" is four routers. The app
-  // builds one. This is the same missing multiplication as the wireless site
-  // case above, reached through a different phrase.
-  (
-    'a campus of 4 buildings, one router each, 20 pcs total',
-    {'router': 1},
-    null,
-    false,
-  ),
-
-  // --- THE NUMBER AFTER THE NOUN IS IGNORED ----------------------------------
-  // "routers 2, switches 4, pcs 20" is how an inventory is written on a
-  // whiteboard, in a ticket, and in half the CCNA labs. The parser reads the
-  // bare mention and stops at one of each. Note this is the OPPOSITE order
-  // from the contract cases, which all put the number first - the parser is
-  // not confused by the numbers, it only ever looks backwards from the noun.
-  (
-    'routers 2, switches 4, pcs 20',
-    {'router': 1, 'switch': 1, 'pc': 1},
-    null,
-    false,
-  ),
-
   // --- SITE COMPLETION ONLY FIRES FOR THE SITE WORDS IT KNOWS ----------------
   // "two branch offices, each with a router..." completes correctly in the
   // contract set. "stores", "sites" and "buildings" are not in that list, so
@@ -1140,62 +1148,17 @@ final List<GoldenCase> knownGaps = [
   // of endpoints with no infrastructure, which is exactly the failure the
   // completion pass exists to prevent.
   ('4 branch offices each 5 pcs', {'pc': 20}, null, false),
-  ('2 sites 3 pcs each', {'pc': 3}, null, false),
   ('campus network 2 buildings', {'router': 1, 'switch': 1}, null, false),
 
   // --- "EACH" DOES NOT MULTIPLY ACROSS TWO NAMED PLACES -----------------------
   ('hq and branch, each with a router', {'router': 1}, null, false),
-  (
-    '3 stores each with a router and 2 pcs',
-    {'router': 1, 'pc': 2},
-    null,
-    false,
-  ),
   ('two sites connected by a wan', {'router': 1, 'switch': 1}, null, false),
-
-  // --- "PER ROOM" DOES NOT MULTIPLY BY THE ROOM COUNT -------------------------
-  (
-    'one access point per room, 4 rooms',
-    {'router': 1, 'switch': 1, 'wireless': 1},
-    null,
-    false,
-  ),
 
   // --- A VAGUE "SMALL OFFICE X" MISSES THE DEFAULT ---------------------------
   // "build me something for the office" gets the tiny-office default. "small
   // office with 8 pcs" does not, even though it names the same thing plus a
   // count - so the user gets eight PCs and no router to put them behind.
   ('small office with 8 pcs', {'pc': 8}, null, false),
-
-  // --- BARE MODEL NAMES, EVEN TWO DIFFERENT ONES ------------------------------
-  // The second instance of the bare-model bug from above. "a 2911 and a 2960"
-  // names a router AND a switch in the way every gear list writes them, and
-  // the plan comes back with three PCs and nothing else.
-  ('a 2911 and a 2960 with 3 pcs', {'pc': 3}, null, false),
-  ('catalyst 2960 switches 2 of them', {'switch': 1}, null, false),
-
-  // --- RIP, AGAIN, IN ITS MOST NATURAL SENTENCE ------------------------------
-  // Filed once with a command-style brief; repeated here because "rip for a
-  // simple lab" is how a beginner actually asks for it.
-  ('rip for a simple lab', {'router': 1, 'switch': 1}, 'static', false),
-  ('static routes on both routers', {'router': 1}, null, false),
-
-  // --- NO RATIO RULE: "A SWITCH PER N PCS" IS NOT COMPUTED --------------------
-  // Sizing guidance written as a ratio is how network staff actually brief a
-  // build, and it needs arithmetic the parser does not do. Two counts are
-  // lost here, not one: the parser keeps the "10 pcs" it read first and drops
-  // the "30 pcs total" restatement, so both the endpoints AND the switch
-  // count are wrong. (The restated 30 now wins for the endpoints; the ratio
-  // still yields one switch instead of three.) The restatement case is already pinned in `contract`
-  // ("the second floor needs 6; the ground floor needs 4") - so a restated
-  // total is only honoured when it lands in a clause the site logic owns.
-  ('a switch per 10 pcs, 30 pcs total', {'switch': 1, 'pc': 30}, null, false),
-
-  // --- A MENTIONED COUNT CAN BE OVERCOUNTED ---------------------------------
-  // The inverse failure, and the more alarming one: the user asked for two
-  // switches and got three. Overbuilding is harder to notice than
-  // underbuilding, so nothing downstream catches it either.
-  ('6 pcs spread over 2 switches', {'switch': 3, 'pc': 6}, null, false),
 ];
 
 // ===========================================================================

@@ -1,0 +1,1152 @@
+{
+  "schema": 1,
+  "topology": "ospf-correct",
+  "device": "R1",
+  "deviceClass": "Router",
+  "model": "2811",
+  "image": "12.4(15)T1",
+  "entries": [
+    {
+      "kind": "config",
+      "at": [],
+      "mode": "user",
+      "command": "enable",
+      "lines": []
+    },
+    {
+      "kind": "show",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show version",
+      "lines": [
+        "Cisco IOS Software, 2800 Software (C2800NM-ADVIPSERVICESK9-M), Version 12.4(15)T1, RELEASE SOFTWARE (fc2)",
+        "Technical Support: http://www.cisco.com/techsupport",
+        "Copyright (c) 1986-2007 by Cisco Systems, Inc.",
+        "Compiled Wed 18-Jul-07 06:21 by pt_rel_team",
+        "",
+        "ROM: System Bootstrap, Version 12.1(3r)T2, RELEASE SOFTWARE (fc1)",
+        "Copyright (c) 2000 by cisco Systems, Inc.",
+        "",
+        "System returned to ROM by power-on",
+        "System image file is \"c2800nm-advipservicesk9-mz.124-15.T1.bin\"",
+        "",
+        "",
+        "This product contains cryptographic features and is subject to United",
+        "States and local country laws governing import, export, transfer and",
+        "use. Delivery of Cisco cryptographic products does not imply",
+        "third-party authority to import, export, distribute or use encryption.",
+        "Importers, exporters, distributors and users are responsible for",
+        "compliance with U.S. and local country laws. By using this product you",
+        "agree to comply with applicable laws and regulations. If you are unable",
+        "to comply with U.S. and local laws, return this product immediately.",
+        "",
+        "A summary of U.S. laws governing Cisco cryptographic products may be found at:",
+        "http://www.cisco.com/wwl/export/crypto/tool/stqrg.html",
+        "",
+        "If you require further assistance please contact us by sending email to",
+        "export@cisco.com.",
+        "",
+        "cisco 2811 (MPC860) processor (revision 0x200) with 60416K/5120K bytes of memory",
+        "Processor board ID JAD05190MTZ (4292891495)",
+        "M860 processor: part number 0, mask 49",
+        "2 FastEthernet/IEEE 802.3 interface(s)",
+        "239K bytes of NVRAM.",
+        "62720K bytes of processor board System flash (Read/Write)",
+        "",
+        "Configuration register is 0x2102"
+      ]
+    },
+    {
+      "kind": "config",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "enable",
+      "lines": []
+    },
+    {
+      "kind": "show",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show interfaces",
+      "lines": [
+        "FastEthernet0/0 is up, line protocol is up (connected)",
+        "  Hardware is Lance, address is 0f2c.4892.472e (bia 0f2c.4892.472e)",
+        "  Internet address is 192.168.10.1/24",
+        "  MTU 1500 bytes, BW 100000 Kbit, DLY 100 usec,",
+        "     reliability 255/255, txload 1/255, rxload 1/255",
+        "  Encapsulation ARPA, loopback not set",
+        "  Full-duplex, 100Mb/s, media type is RJ45",
+        "  ARP type: ARPA, ARP Timeout 04:00:00, ",
+        "  Last input 00:00:08, output 00:00:05, output hang never",
+        "  Last clearing of \"show interface\" counters never",
+        "  Input queue: 0/75/0 (size/max/drops); Total output drops: 0",
+        "  Queueing strategy: fifo",
+        "  Output queue :0/40 (size/max)",
+        "  5 minute input rate 0 bits/sec, 0 packets/sec",
+        "  5 minute output rate 51 bits/sec, 0 packets/sec",
+        "     0 packets input, 0 bytes, 0 no buffer",
+        "     Received 0 broadcasts, 0 runts, 0 giants, 0 throttles",
+        "     0 input errors, 0 CRC, 0 frame, 0 overrun, 0 ignored, 0 abort",
+        "     0 input packets with dribble condition detected",
+        "     410 packets output, 26164 bytes, 0 underruns",
+        "     0 output errors, 0 collisions, 1 interface resets",
+        "     0 babbles, 0 late collision, 0 deferred",
+        "     0 lost carrier, 0 no carrier",
+        "     0 output buffer failures, 0 output buffers swapped out",
+        "FastEthernet0/1 is up, line protocol is up (connected)",
+        "  Hardware is Lance, address is dfa9.4e59.2445 (bia dfa9.4e59.2445)",
+        "  Internet address is 10.0.0.1/30",
+        "  MTU 1500 bytes, BW 100000 Kbit, DLY 100 usec,",
+        "     reliability 255/255, txload 1/255, rxload 1/255",
+        "  Encapsulation ARPA, loopback not set",
+        "  Full-duplex, 100Mb/s, media type is RJ45",
+        "  ARP type: ARPA, ARP Timeout 04:00:00, ",
+        "  Last input 00:00:08, output 00:00:05, output hang never",
+        "  Last clearing of \"show interface\" counters never",
+        "  Input queue: 0/75/0 (size/max/drops); Total output drops: 0",
+        "  Queueing strategy: fifo",
+        "  Output queue :0/40 (size/max)",
+        "  5 minute input rate 54 bits/sec, 0 packets/sec",
+        "  5 minute output rate 54 bits/sec, 0 packets/sec",
+        "     421 packets input, 28712 bytes, 0 no buffer",
+        "     Received 0 broadcasts, 0 runts, 0 giants, 0 throttles",
+        "     0 input errors, 0 CRC, 0 frame, 0 overrun, 0 ignored, 0 abort",
+        "     0 input packets with dribble condition detected",
+        "     418 packets output, 28420 bytes, 0 underruns",
+        "     0 output errors, 0 collisions, 1 interface resets",
+        "     0 babbles, 0 late collision, 0 deferred",
+        "     0 lost carrier, 0 no carrier",
+        "     0 output buffer failures, 0 output buffers swapped out",
+        "Vlan1 is up, line protocol is down",
+        "  Hardware is CPU Interface, address is 000d.bd38.4baa (bia 000d.bd38.4baa)",
+        "  MTU 1500 bytes, BW 100000 Kbit, DLY 1000000 usec,",
+        "     reliability 255/255, txload 1/255, rxload 1/255",
+        "  Encapsulation ARPA, loopback not set",
+        "  ARP type: ARPA, ARP Timeout 04:00:00",
+        "  Last input 21:40:21, output never, output hang never",
+        "  Last clearing of \"show interface\" counters never",
+        "  Input queue: 0/75/0/0 (size/max/drops/flushes); Total output drops: 0",
+        "  Queueing strategy: fifo",
+        "  Output queue: 0/40 (size/max)",
+        "  5 minute input rate 0 bits/sec, 0 packets/sec",
+        "  5 minute output rate 0 bits/sec, 0 packets/sec",
+        "     1682 packets input, 530955 bytes, 0 no buffer",
+        "     Received 0 broadcasts (0 IP multicast)",
+        "     0 runts, 0 giants, 0 throttles",
+        "     0 input errors, 0 CRC, 0 frame, 0 overrun, 0 ignored",
+        "     563859 packets output, 0 bytes, 0 underruns",
+        "     0 output errors, 23 interface resets",
+        "     0 output buffer failures, 0 output buffers swapped out"
+      ]
+    },
+    {
+      "kind": "show",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show clock",
+      "lines": [
+        "*1:11:18.804 UTC Mon Mar 1 1993"
+      ]
+    },
+    {
+      "kind": "show",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show history",
+      "lines": [
+        "  enable",
+        "  show version",
+        "                                         terminal length 0",
+        "              ^",
+        "  enable",
+        "  show interfaces",
+        "  enable",
+        "  show clock",
+        "  show history"
+      ]
+    },
+    {
+      "kind": "show",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show users",
+      "lines": [
+        "    Line       User       Host(s)              Idle       Location",
+        "*  0 con 0                idle                 00:00:00 ",
+        "",
+        "  Interface    User               Mode         Idle     Peer Address"
+      ]
+    },
+    {
+      "kind": "show",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show flash",
+      "lines": [
+        "",
+        "System flash directory:",
+        "File  Length   Name/status",
+        "  3   50938004 c2800nm-advipservicesk9-mz.124-15.T1.bin",
+        "  2   28282    sigdef-category.xml",
+        "  1   227537   sigdef-default.xml",
+        "[51193823 bytes used, 12822561 available, 64016384 total]",
+        "63488K bytes of processor board System flash (Read/Write)"
+      ]
+    },
+    {
+      "kind": "show",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show ip interface brief",
+      "lines": [
+        "Interface              IP-Address      OK? Method Status                Protocol ",
+        "FastEthernet0/0        192.168.10.1    YES manual up                    up ",
+        "FastEthernet0/1        10.0.0.1        YES manual up                    up ",
+        "Vlan1                  unassigned      YES unset  up                    down"
+      ]
+    },
+    {
+      "kind": "show",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show ip route",
+      "lines": [
+        "Codes: C - connected, S - static, I - IGRP, R - RIP, M - mobile, B - BGP",
+        "       D - EIGRP, EX - EIGRP external, O - OSPF, IA - OSPF inter area",
+        "       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2",
+        "       E1 - OSPF external type 1, E2 - OSPF external type 2, E - EGP",
+        "       i - IS-IS, L1 - IS-IS level-1, L2 - IS-IS level-2, ia - IS-IS inter area",
+        "       * - candidate default, U - per-user static route, o - ODR",
+        "       P - periodic downloaded static route",
+        "",
+        "Gateway of last resort is not set",
+        "",
+        "     10.0.0.0/30 is subnetted, 1 subnets",
+        "C       10.0.0.0 is directly connected, FastEthernet0/1",
+        "C    192.168.10.0/24 is directly connected, FastEthernet0/0",
+        "O    192.168.20.0/24 [110/2] via 10.0.0.2, 01:10:33, FastEthernet0/1"
+      ]
+    },
+    {
+      "kind": "show",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show ip protocols",
+      "lines": [
+        "",
+        "Routing Protocol is \"ospf 1\"",
+        "  Outgoing update filter list for all interfaces is not set ",
+        "  Incoming update filter list for all interfaces is not set ",
+        "  Router ID 192.168.10.1",
+        "  Number of areas in this router is 1. 1 normal 0 stub 0 nssa",
+        "  Maximum path: 4",
+        "  Routing for Networks:",
+        "    10.0.0.0 0.0.0.3 area 0",
+        "    192.168.10.0 0.0.0.255 area 0",
+        "  Routing Information Sources:  ",
+        "    Gateway         Distance      Last Update ",
+        "    192.168.10.1         110      00:10:19",
+        "    192.168.20.1         110      00:10:20",
+        "  Distance: (default is 110)"
+      ]
+    },
+    {
+      "kind": "show",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show arp",
+      "lines": [
+        "Protocol  Address          Age (min)  Hardware Addr   Type   Interface",
+        "Internet  10.0.0.1                -   DFA9.4E59.2445  ARPA   FastEthernet0/1",
+        "Internet  10.0.0.2                70  8ED4.ED9A.35A2  ARPA   FastEthernet0/1",
+        "Internet  192.168.10.1            -   0F2C.4892.472E  ARPA   FastEthernet0/0"
+      ]
+    },
+    {
+      "kind": "show",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show cdp neighbors",
+      "lines": [
+        "Capability Codes: R - Router, T - Trans Bridge, B - Source Route Bridge",
+        "                  S - Switch, H - Host, I - IGMP, r - Repeater, P - Phone",
+        "Device ID    Local Intrfce   Holdtme    Capability   Platform    Port ID",
+        "SW1          Fas 0/0          153            S       2960        Fas 0/1",
+        "R2           Fas 0/1          153            R       C2800       Fas 0/1"
+      ]
+    },
+    {
+      "kind": "show",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show cdp neighbors detail",
+      "lines": [
+        "",
+        "Device ID: SW1",
+        "Entry address(es): ",
+        "Platform: cisco 2960, Capabilities: Switch",
+        "Interface: FastEthernet0/0, Port ID (outgoing port): FastEthernet0/1",
+        "Holdtime: 153",
+        "",
+        "Version :",
+        "Cisco IOS Software, C2960 Software (C2960-LANBASEK9-M), Version 15.0(2)SE4, RELEASE SOFTWARE (fc1)",
+        "Technical Support: http://www.cisco.com/techsupport",
+        "Copyright (c) 1986-2013 by Cisco Systems, Inc.",
+        "Compiled Wed 26-Jun-13 02:49 by mnguyen",
+        "",
+        "advertisement version: 2",
+        "Duplex: full",
+        "---------------------------",
+        "",
+        "Device ID: R2",
+        "Entry address(es): ",
+        "  IP address : 10.0.0.2",
+        "Platform: cisco C2800, Capabilities: Router",
+        "Interface: FastEthernet0/1, Port ID (outgoing port): FastEthernet0/1",
+        "Holdtime: 153",
+        "",
+        "Version :"
+      ]
+    },
+    {
+      "kind": "show",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show ip ospf neighbor",
+      "lines": [
+        "",
+        "",
+        "Neighbor ID     Pri   State           Dead Time   Address         Interface",
+        "192.168.20.1      1   FULL/DR         00:00:35    10.0.0.2        FastEthernet0/1"
+      ]
+    },
+    {
+      "kind": "show",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show ip ospf interface",
+      "lines": [
+        "",
+        "FastEthernet0/1 is up, line protocol is up",
+        "  Internet address is 10.0.0.1/30, Area 0",
+        "  Process ID 1, Router ID 192.168.10.1, Network Type BROADCAST, Cost: 1",
+        "  Transmit Delay is 1 sec, State BDR, Priority 1",
+        "  Designated Router (ID) 192.168.20.1, Interface address 10.0.0.2",
+        "  Backup Designated Router (ID) 192.168.10.1, Interface address 10.0.0.1",
+        "  Timer intervals configured, Hello 10, Dead 40, Wait 40, Retransmit 5",
+        "    Hello due in 00:00:05",
+        "  Index 1/1, flood queue length 0",
+        "  Next 0x0(0)/0x0(0)",
+        "  Last flood scan length is 1, maximum is 1",
+        "  Last flood scan time is 0 msec, maximum is 0 msec",
+        "  Neighbor Count is 1, Adjacent neighbor count is 1",
+        "    Adjacent with neighbor 192.168.20.1  (Designated Router)",
+        "  Suppress hello for 0 neighbor(s)",
+        "FastEthernet0/0 is up, line protocol is up",
+        "  Internet address is 192.168.10.1/24, Area 0",
+        "  Process ID 1, Router ID 192.168.10.1, Network Type BROADCAST, Cost: 1",
+        "  Transmit Delay is 1 sec, State DR, Priority 1",
+        "  Designated Router (ID) 192.168.10.1, Interface address 192.168.10.1",
+        "  No backup designated router on this network",
+        "  Timer intervals configured, Hello 10, Dead 40, Wait 40, Retransmit 5",
+        "    Hello due in 00:00:06",
+        "  Index 2/2, flood queue length 0",
+        "  Next 0x0(0)/0x0(0)",
+        "  Last flood scan length is 1, maximum is 1",
+        "  Last flood scan time is 0 msec, maximum is 0 msec",
+        "  Neighbor Count is 0, Adjacent neighbor count is 0",
+        "  Suppress hello for 0 neighbor(s)"
+      ]
+    },
+    {
+      "kind": "show",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show running-config",
+      "lines": [
+        "Building configuration...",
+        "",
+        "Current configuration : 680 bytes",
+        "!",
+        "version 12.4",
+        "no service timestamps log datetime msec",
+        "no service timestamps debug datetime msec",
+        "no service password-encryption",
+        "!",
+        "hostname R1",
+        "!",
+        "!",
+        "!",
+        "!",
+        "!",
+        "!",
+        "!",
+        "!",
+        "ip cef",
+        "no ipv6 cef",
+        "!",
+        "!",
+        "!",
+        "!",
+        "!",
+        "!",
+        "!",
+        "!",
+        "!",
+        "!",
+        "!",
+        "!",
+        "!",
+        "!",
+        "spanning-tree mode pvst",
+        "!",
+        "!",
+        "!",
+        "!",
+        "!",
+        "!",
+        "interface FastEthernet0/0",
+        " ip address 192.168.10.1 255.255.255.0",
+        " duplex auto",
+        " speed auto",
+        "!",
+        "interface FastEthernet0/1",
+        " ip address 10.0.0.1 255.255.255.252",
+        " duplex auto",
+        " speed auto",
+        "!",
+        "interface Vlan1",
+        " no ip address",
+        "!",
+        "router ospf 1",
+        " log-adjacency-changes",
+        " network 10.0.0.0 0.0.0.3 area 0",
+        " network 192.168.10.0 0.0.0.255 area 0",
+        "!",
+        "ip classless",
+        "!",
+        "ip flow-export version 9",
+        "!",
+        "!",
+        "!",
+        "!",
+        "!",
+        "!",
+        "!",
+        "!",
+        "line con 0",
+        "!",
+        "line aux 0",
+        "!",
+        "line vty 0 4",
+        " login",
+        "!",
+        "!",
+        "!",
+        "end"
+      ]
+    },
+    {
+      "kind": "show",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show startup-config",
+      "lines": [
+        "Using 264 bytes",
+        "hostname R1",
+        "!",
+        "interface FastEthernet0/1",
+        "ip address 10.0.0.1 255.255.255.252",
+        "no shutdown",
+        "exit",
+        "interface FastEthernet0/0",
+        "ip address 192.168.10.1 255.255.255.0",
+        "no shutdown",
+        "exit",
+        "router ospf 1",
+        "network 10.0.0.0 0.0.0.3 area 0",
+        "network 192.168.10.0 0.0.0.255 area 0",
+        "exit"
+      ]
+    },
+    {
+      "kind": "show",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show ip ospf database",
+      "lines": [
+        "            OSPF Router with ID (192.168.10.1) (Process ID 1)",
+        "",
+        "                Router Link States (Area 0)",
+        "",
+        "Link ID         ADV Router      Age         Seq#       Checksum Link count",
+        "192.168.10.1    192.168.10.1    1317        0x80000006 0x0012b9 2",
+        "192.168.20.1    192.168.20.1    1318        0x80000006 0x003e6e 2",
+        "",
+        "                Net Link States (Area 0)",
+        "Link ID         ADV Router      Age         Seq#       Checksum",
+        "10.0.0.2        192.168.20.1    1318        0x80000003 0x003747"
+      ]
+    },
+    {
+      "kind": "show",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show ip ospf border-routers",
+      "lines": [
+        "OSPF Process 1 internal Routing Table",
+        "",
+        "Codes: i - Intra-area route, I - Inter-area route"
+      ]
+    },
+    {
+      "kind": "help",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show ?",
+      "lines": [
+        "  aaa                Show AAA values",
+        "  access-lists       List access lists",
+        "  arp                Arp table",
+        "  cdp                CDP information",
+        "  class-map          Show QoS Class Map",
+        "  clock              Display the system clock",
+        "  controllers        Interface controllers status",
+        "  crypto             Encryption module",
+        "  debugging          State of each debugging option",
+        "  dhcp               Dynamic Host Configuration Protocol status",
+        "  dot11              IEEE 802.11 show information",
+        "  ephone             Show all or one ephone status",
+        "  file               Show filesystem information",
+        "  flash:             display information about flash: file system",
+        "  flow               Flow information",
+        "  frame-relay        Frame-Relay information",
+        "  history            Display the session command history",
+        "  hosts              IP domain-name, lookup style, nameservers, and host table",
+        "  interfaces         Interface status and configuration",
+        "  ip                 IP information",
+        "  ipv6               IPv6 information",
+        "  line               TTY line information"
+      ]
+    },
+    {
+      "kind": "help",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show ip ?",
+      "lines": [
+        "  access-lists  List access lists",
+        "  arp           IP ARP table",
+        "  bgp           BGP information",
+        "  cache         IP fast-switching route cache",
+        "  cef           Cisco Express Forwarding",
+        "  dhcp          Show items in the DHCP database",
+        "  eigrp         IP-EIGRP show commands",
+        "  inspect       CBAC (Context Based Access Control) information",
+        "  interface     IP interface status and configuration",
+        "  ips           IPS (Intrusion Prevention System) information",
+        "  nat           IP NAT information",
+        "  nbar          Network-Based Application Recognition",
+        "  ospf          OSPF information",
+        "  protocols     IP routing protocol process parameters and statistics",
+        "  rip           IP RIP show commands",
+        "  route         IP routing table",
+        "  ssh           Information on SSH"
+      ]
+    },
+    {
+      "kind": "show",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show ip",
+      "lines": [
+        "% Incomplete command."
+      ]
+    },
+    {
+      "kind": "help",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show ip ospf ?",
+      "lines": [
+        "  <1-65535>       Process ID number",
+        "  border-routers  Border and Boundary Router Information",
+        "  database        Database summary",
+        "  interface       Interface information",
+        "  neighbor        Neighbor list",
+        "  virtual-links   Virtual link information",
+        "  <cr>"
+      ]
+    },
+    {
+      "kind": "show",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show ip ospf",
+      "lines": [
+        " Routing Process \"ospf 1\" with ID 192.168.10.1",
+        " Supports only single TOS(TOS0) routes",
+        " Supports opaque LSA",
+        " SPF schedule delay 5 secs, Hold time between two SPFs 10 secs",
+        " Minimum LSA interval 5 secs. Minimum LSA arrival 1 secs",
+        " Number of external LSA 0. Checksum Sum 0x000000",
+        " Number of opaque AS LSA 0. Checksum Sum 0x000000",
+        " Number of DCbitless external and opaque AS LSA 0",
+        " Number of DoNotAge external and opaque AS LSA 0",
+        " Number of areas in this router is 1. 1 normal 0 stub 0 nssa",
+        " External flood list length 0",
+        "    Area BACKBONE(0)",
+        "        Number of interfaces in this area is 2",
+        "        Area has no authentication",
+        "        SPF algorithm executed 5 times",
+        "        Area ranges are",
+        "        Number of LSA 3. Checksum Sum 0x008271",
+        "        Number of opaque link LSA 0. Checksum Sum 0x000000",
+        "        Number of DCbitless LSA 0",
+        "        Number of indication LSA 0",
+        "        Number of DoNotAge LSA 0",
+        "        Flood list length 0"
+      ]
+    },
+    {
+      "kind": "help",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show ip ospf neighbor ?",
+      "lines": [
+        "  Ethernet         IEEE 802.3",
+        "  FastEthernet     FastEthernet IEEE 802.3",
+        "  GigabitEthernet  GigabitEthernet IEEE 802.3z",
+        "  Loopback         Loopback interface",
+        "  Serial           Serial",
+        "  detail           detail of all neighbors",
+        "  <cr>"
+      ]
+    },
+    {
+      "kind": "help",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show ip route ?",
+      "lines": [
+        "  WORD       Network to display information about or hostname",
+        "  bgp        Border Gateway Protocol (BGP)",
+        "  connected  Connected",
+        "  eigrp      Enhanced Interior Routing Protocol (EIGRP)",
+        "  ospf       Open Shortest Path First (OSPF)",
+        "  rip        Routing Information Protocol (RIP)",
+        "  static     Static routes",
+        "  summary    Summary of all routes",
+        "  |          Output Modifiers",
+        "  <cr>"
+      ]
+    },
+    {
+      "kind": "help",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show ip arp ?",
+      "lines": [
+        "  <cr>"
+      ]
+    },
+    {
+      "kind": "show",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show ip arp",
+      "lines": [
+        "Protocol  Address          Age (min)  Hardware Addr   Type   Interface",
+        "Internet  10.0.0.1                -   DFA9.4E59.2445  ARPA   FastEthernet0/1",
+        "Internet  10.0.0.2                110 8ED4.ED9A.35A2  ARPA   FastEthernet0/1",
+        "Internet  192.168.10.1            -   0F2C.4892.472E  ARPA   FastEthernet0/0"
+      ]
+    },
+    {
+      "kind": "help",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show ip ospf interface ?",
+      "lines": [
+        "  Ethernet         IEEE 802.3",
+        "  FastEthernet     FastEthernet IEEE 802.3",
+        "  GigabitEthernet  GigabitEthernet IEEE 802.3z",
+        "  Loopback         Loopback interface",
+        "  Serial           Serial",
+        "  brief            Brief interface information",
+        "  <cr>"
+      ]
+    },
+    {
+      "kind": "help",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show cdp neighbors ?",
+      "lines": [
+        "  detail  Show detailed information",
+        "  <cr>"
+      ]
+    },
+    {
+      "kind": "help",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show cdp ?",
+      "lines": [
+        "  entry      Information for specific neighbor entry",
+        "  interface  CDP interface status and configuration",
+        "  neighbors  CDP neighbor entries",
+        "  <cr>"
+      ]
+    },
+    {
+      "kind": "show",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show cdp",
+      "lines": [
+        "Global CDP information:",
+        "    Sending CDP packets every 60 seconds",
+        "    Sending a holdtime value of 180 seconds",
+        "    Sending CDPv2 advertisements is enabled"
+      ]
+    },
+    {
+      "kind": "config",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "configure terminal",
+      "lines": [
+        "Enter configuration commands, one per line.  End with CNTL/Z."
+      ]
+    },
+    {
+      "kind": "help",
+      "at": [
+        "enable",
+        "configure terminal"
+      ],
+      "mode": "global",
+      "command": "?",
+      "lines": [
+        "Configure commands:",
+        "  aaa                Authentication, Authorization and Accounting.",
+        "  access-list        Add an access list entry",
+        "  banner             Define a login banner",
+        "  bba-group          Configure BBA Group",
+        "  boot               Modify system boot parameters",
+        "  cdp                Global CDP configuration subcommands",
+        "  class-map          Configure Class Map",
+        "  clock              Configure time-of-day clock",
+        "  config-register    Define the configuration register",
+        "  crypto             Encryption module",
+        "  default            Set a command to its defaults",
+        "  dial-peer          Dial Map (Peer) configuration commands",
+        "  do                 To run exec commands in config mode",
+        "  dot11              IEEE 802.11 config commands",
+        "  enable             Modify enable password parameters",
+        "  end                Exit from configure mode",
+        "  ephone             define ethernet phone",
+        "  ephone-dn          Configure ephone phone lines (Directory Numbers)",
+        "  exit               Exit from configure mode",
+        "  flow               Global Flow configuration subcommands",
+        "  hostname           Set system's network name"
+      ]
+    },
+    {
+      "kind": "config",
+      "at": [
+        "enable",
+        "configure terminal"
+      ],
+      "mode": "global",
+      "command": "interface FastEthernet0/0",
+      "lines": []
+    },
+    {
+      "kind": "help",
+      "at": [
+        "enable",
+        "configure terminal",
+        "interface FastEthernet0/0"
+      ],
+      "mode": "interface",
+      "command": "?",
+      "lines": [
+        "  arp                Set arp type (arpa, probe, snap) or timeout",
+        "  bandwidth          Set bandwidth informational parameter",
+        "  cdp                CDP interface subcommands",
+        "  channel-group      Add this interface to an Etherchannel group",
+        "  crypto             Encryption/Decryption commands",
+        "  custom-queue-list  Assign a custom queue list to an interface",
+        "  delay              Specify interface throughput delay",
+        "  description        Interface specific description",
+        "  duplex             Configure duplex operation.",
+        "  exit               Exit from interface configuration mode",
+        "  fair-queue         Enable Fair Queuing on an Interface",
+        "  hold-queue         Set hold queue depth",
+        "  ip                 Interface Internet Protocol config commands",
+        "  ipv6               IPv6 interface subcommands",
+        "  lldp               LLDP interface subcommands",
+        "  mac-address        Manually set interface MAC address",
+        "  mtu                Set the interface Maximum Transmission Unit (MTU)",
+        "  no                 Negate a command or set its defaults",
+        "  pppoe              pppoe interface subcommands",
+        "  pppoe-client       pppoe client",
+        "  priority-group     Assign a priority group to an interface",
+        "  service-policy     Configure QoS Service Policy"
+      ]
+    },
+    {
+      "kind": "config",
+      "at": [
+        "enable",
+        "configure terminal",
+        "interface FastEthernet0/0"
+      ],
+      "mode": "interface",
+      "command": "exit",
+      "lines": []
+    },
+    {
+      "kind": "config",
+      "at": [
+        "enable",
+        "configure terminal"
+      ],
+      "mode": "global",
+      "command": "router ospf 1",
+      "lines": []
+    },
+    {
+      "kind": "help",
+      "at": [
+        "enable",
+        "configure terminal",
+        "router ospf 1"
+      ],
+      "mode": "router",
+      "command": "?",
+      "lines": [
+        "  area                   OSPF area parameters",
+        "  auto-cost              Calculate OSPF interface cost according to bandwidth",
+        "  default-information    Control distribution of default information",
+        "  distance               Define an administrative distance",
+        "  exit                   Exit from routing protocol configuration mode",
+        "  log-adjacency-changes  Log changes in adjacency state",
+        "  neighbor               Specify a neighbor router",
+        "  network                Enable routing on an IP network",
+        "  no                     Negate a command or set its defaults",
+        "  passive-interface      Suppress routing updates on an interface",
+        "  redistribute           Redistribute information from another routing protocol",
+        "  router-id              router-id for this OSPF process"
+      ]
+    },
+    {
+      "kind": "config",
+      "at": [
+        "enable",
+        "configure terminal",
+        "router ospf 1"
+      ],
+      "mode": "router",
+      "command": "exit",
+      "lines": []
+    },
+    {
+      "kind": "config",
+      "at": [
+        "enable",
+        "configure terminal"
+      ],
+      "mode": "global",
+      "command": "line console 0",
+      "lines": []
+    },
+    {
+      "kind": "help",
+      "at": [
+        "enable",
+        "configure terminal",
+        "line console 0"
+      ],
+      "mode": "line",
+      "command": "?",
+      "lines": [
+        "Line configuration commands:",
+        "  access-class   Filter connections based on an IP access list",
+        "  accounting     Accounting parameters",
+        "  databits       Set number of data bits per character",
+        "  default        Set a command to its defaults",
+        "  exec-timeout    Set the EXEC timeout",
+        "  exit           Exit from line configuration mode",
+        "  flowcontrol    Set the flow control",
+        "  history        Enable and control the command history function",
+        "  ipv6           IPv6 options",
+        "  logging        Modify message logging facilities",
+        "  login          Enable password checking",
+        "  motd-banner    Enable the display of the MOTD banner",
+        "  no             Negate a command or set its defaults",
+        "  parity         Set terminal parity",
+        "  password       Set a password",
+        "  privilege      Change privilege level for line",
+        "  session-limit  Set maximum number of sessions",
+        "  speed          Set the transmit and receive speeds",
+        "  stopbits       Set async line stop bits",
+        "  transport      Define transport protocols for line"
+      ]
+    },
+    {
+      "kind": "config",
+      "at": [
+        "enable",
+        "configure terminal",
+        "line console 0"
+      ],
+      "mode": "line",
+      "command": "end",
+      "lines": []
+    },
+    {
+      "kind": "config",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "disable",
+      "lines": []
+    },
+    {
+      "kind": "help",
+      "at": [],
+      "mode": "user",
+      "command": "?",
+      "lines": [
+        "Exec commands:",
+        "  <1-99>      Session number to resume",
+        "  connect     Open a terminal connection",
+        "  disable     Turn off privileged commands",
+        "  disconnect  Disconnect an existing network connection",
+        "  enable      Turn on privileged commands",
+        "  exit        Exit from the EXEC",
+        "  logout      Exit from the EXEC",
+        "  ping        Send echo messages",
+        "  resume      Resume an active network connection",
+        "  show        Show running system information",
+        "  ssh         Open a secure shell client connection",
+        "  telnet      Open a telnet connection",
+        "  terminal    Set terminal line parameters",
+        "  traceroute  Trace route to destination",
+        "%SYS-5-CONFIG_I: Configured from console by console"
+      ]
+    },
+    {
+      "kind": "show",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show",
+      "lines": [
+        "% Incomplete command."
+      ]
+    },
+    {
+      "kind": "help",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show clock ?",
+      "lines": [
+        "  detail  Display detailed information",
+        "  <cr>"
+      ]
+    },
+    {
+      "kind": "help",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show history ?",
+      "lines": [
+        "  <cr>"
+      ]
+    },
+    {
+      "kind": "show",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "show ip bogus",
+      "lines": [
+        "             ^",
+        "% Invalid input detected at '^' marker."
+      ]
+    },
+    {
+      "kind": "exec",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "sh",
+      "lines": [
+        "% Incomplete command."
+      ]
+    },
+    {
+      "kind": "exec",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "xyzzy",
+      "lines": [
+        "Translating \"xyzzy\"...domain server (255.255.255.255)",
+        "% Unknown command or computer name, or unable to find computer address"
+      ]
+    },
+    {
+      "kind": "exec",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "ping 192.168.10.10",
+      "lines": [
+        "",
+        "Type escape sequence to abort.",
+        "Sending 5, 100-byte ICMP Echos to 192.168.10.10, timeout is 2 seconds:",
+        "!!!!!",
+        "Success rate is 100 percent (5/5), round-trip min/avg/max = 0/0/3 ms"
+      ]
+    },
+    {
+      "kind": "exec",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "ping 192.168.99.99",
+      "lines": [
+        "",
+        "Type escape sequence to abort.",
+        "Sending 5, 100-byte ICMP Echos to 192.168.99.99, timeout is 2 seconds:",
+        ".....",
+        "Success rate is 0 percent (0/5)"
+      ]
+    },
+    {
+      "kind": "exec",
+      "at": [
+        "enable"
+      ],
+      "mode": "privileged",
+      "command": "traceroute 192.168.20.10",
+      "lines": [
+        "Type escape sequence to abort.",
+        "Tracing the route to 192.168.20.10",
+        "",
+        "  1   10.0.0.2        0 msec    0 msec    0 msec    ",
+        "  2   *     *     *     ",
+        "  3   *     *     *     ",
+        "  4   *     *     *     ",
+        "  5   *     *     *     ",
+        "  6   *     *     *     ",
+        "  7   *     *     *     ",
+        "  8   *     *     *     ",
+        "  9   *     *     *     ",
+        "  10   *     *     *     ",
+        "  11   *     *     *     ",
+        "  12   *     *     *     ",
+        "  13   *     *     *     ",
+        "  14   *     *     *     ",
+        "  15   *     *     *     ",
+        "  16   *     *     *     ",
+        "  17   *     *     *     ",
+        "  18   *     *     *     ",
+        "  19   *     *     *     ",
+        "  20   *     *     *     ",
+        "  21   *     *     *     ",
+        "  22   *     *     *     ",
+        "  23   *     *     *     ",
+        "  24   *     *     *     ",
+        "  25   *     *     *     ",
+        "  26   *     *     *     ",
+        "  27   *     *     *     ",
+        "  28   *     *     *     ",
+        "  29   *     *     *     ",
+        "  30   *     *     *     "
+      ]
+    }
+  ]
+}

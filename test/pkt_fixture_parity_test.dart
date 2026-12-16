@@ -46,19 +46,18 @@ void main() {
       LabEvidence.fromAudit(report).device(name)!;
 
   String? hostIp(Map<String, dynamic> report, String name) {
-    final port = evidenceOf(report, name).ports.firstWhere(
-      (p) => '${p['name'] ?? ''}'.isNotEmpty,
-    );
+    final port = evidenceOf(
+      report,
+      name,
+    ).ports.firstWhere((p) => '${p['name'] ?? ''}'.isNotEmpty);
     return port['ip'] as String?;
   }
 
-  Map<String, String?> interfaceIps(
-    Map<String, dynamic> report,
-    String name,
-  ) => {
-    for (final iface in configOf(report, name).interfaces.values)
-      iface.name: iface.ipCidr,
-  };
+  Map<String, String?> interfaceIps(Map<String, dynamic> report, String name) =>
+      {
+        for (final iface in configOf(report, name).interfaces.values)
+          iface.name: iface.ipCidr,
+      };
 
   List<String> ospfOf(Map<String, dynamic> report, String name) => [
     for (final net in configOf(report, name).ospfNetworks)
@@ -82,7 +81,7 @@ void main() {
     final actual = [
       for (final raw in report['links'] as List)
         '${raw['a']}:${raw['aIf']}->${raw['b']}:${raw['bIf']}'
-        '|${raw['medium']}|${raw['cable']}',
+            '|${raw['medium']}|${raw['cable']}',
     ];
     expect(actual.toSet(), links.map(key).toSet(), reason: 'links as a set');
     expect(actual.length, links.length, reason: 'link count');
@@ -93,17 +92,44 @@ void main() {
   group('lab fixtures', () {
     test('dhcp-correct: router pool, both PCs automatic', () async {
       final report = await auditOf('test/fixtures/labs/dhcp-correct.pkt');
-      expectInventory(report, [
-        ('R1', 'Router', '2811'),
-        ('SW1', 'Switch', '2960-24TT'),
-        ('PC1', 'Pc', 'PC-PT'),
-        ('PC2', 'Pc', 'PC-PT'),
-      ], [
-        ('R1', 'FastEthernet0/0', 'SW1', 'FastEthernet0/1', copper.$1, copper.$2),
-        ('SW1', 'FastEthernet0/2', 'PC1', 'FastEthernet0', copper.$1, copper.$2),
-        ('SW1', 'FastEthernet0/3', 'PC2', 'FastEthernet0', copper.$1, copper.$2),
-      ]);
-      expect(interfaceIps(report, 'R1'), {'FastEthernet0/0': '192.168.50.1/24'});
+      expectInventory(
+        report,
+        [
+          ('R1', 'Router', '2811'),
+          ('SW1', 'Switch', '2960-24TT'),
+          ('PC1', 'Pc', 'PC-PT'),
+          ('PC2', 'Pc', 'PC-PT'),
+        ],
+        [
+          (
+            'R1',
+            'FastEthernet0/0',
+            'SW1',
+            'FastEthernet0/1',
+            copper.$1,
+            copper.$2,
+          ),
+          (
+            'SW1',
+            'FastEthernet0/2',
+            'PC1',
+            'FastEthernet0',
+            copper.$1,
+            copper.$2,
+          ),
+          (
+            'SW1',
+            'FastEthernet0/3',
+            'PC2',
+            'FastEthernet0',
+            copper.$1,
+            copper.$2,
+          ),
+        ],
+      );
+      expect(interfaceIps(report, 'R1'), {
+        'FastEthernet0/0': '192.168.50.1/24',
+      });
       final pools = rowOf(report, 'R1')['dhcpPools'] as List;
       expect(pools, hasLength(1));
       final pool = (pools.single as Map).cast<String, dynamic>();
@@ -120,16 +146,41 @@ void main() {
 
     test('dhcp-incomplete: wrong pool gateway, PC2 static', () async {
       final report = await auditOf('test/fixtures/labs/dhcp-incomplete.pkt');
-      expectInventory(report, [
-        ('R1', 'Router', '2811'),
-        ('SW1', 'Switch', '2960-24TT'),
-        ('PC1', 'Pc', 'PC-PT'),
-        ('PC2', 'Pc', 'PC-PT'),
-      ], [
-        ('R1', 'FastEthernet0/0', 'SW1', 'FastEthernet0/1', copper.$1, copper.$2),
-        ('SW1', 'FastEthernet0/2', 'PC1', 'FastEthernet0', copper.$1, copper.$2),
-        ('SW1', 'FastEthernet0/3', 'PC2', 'FastEthernet0', copper.$1, copper.$2),
-      ]);
+      expectInventory(
+        report,
+        [
+          ('R1', 'Router', '2811'),
+          ('SW1', 'Switch', '2960-24TT'),
+          ('PC1', 'Pc', 'PC-PT'),
+          ('PC2', 'Pc', 'PC-PT'),
+        ],
+        [
+          (
+            'R1',
+            'FastEthernet0/0',
+            'SW1',
+            'FastEthernet0/1',
+            copper.$1,
+            copper.$2,
+          ),
+          (
+            'SW1',
+            'FastEthernet0/2',
+            'PC1',
+            'FastEthernet0',
+            copper.$1,
+            copper.$2,
+          ),
+          (
+            'SW1',
+            'FastEthernet0/3',
+            'PC2',
+            'FastEthernet0',
+            copper.$1,
+            copper.$2,
+          ),
+        ],
+      );
       final pools = rowOf(report, 'R1')['dhcpPools'] as List;
       final pool = (pools.single as Map).cast<String, dynamic>();
       expect(pool['gateway'], '192.168.60.1');
@@ -140,22 +191,61 @@ void main() {
 
     test('ospf-correct: single-area OSPF on both routers', () async {
       final report = await auditOf('test/fixtures/labs/ospf-correct.pkt');
-      expectInventory(report, [
-        ('R1', 'Router', '2811'),
-        ('R2', 'Router', '2811'),
-        ('SW1', 'Switch', '2960-24TT'),
-        ('SW2', 'Switch', '2960-24TT'),
-        ('PC1', 'Pc', 'PC-PT'),
-        ('PC2', 'Pc', 'PC-PT'),
-      ], [
-        // Both readers agree the fixture cables R1-R2 with a straight-through;
-        // that is the saved cable kind, whatever Packet Tracer would make of it.
-        ('R1', 'FastEthernet0/1', 'R2', 'FastEthernet0/1', copper.$1, copper.$2),
-        ('R1', 'FastEthernet0/0', 'SW1', 'FastEthernet0/1', copper.$1, copper.$2),
-        ('SW1', 'FastEthernet0/2', 'PC1', 'FastEthernet0', copper.$1, copper.$2),
-        ('R2', 'FastEthernet0/0', 'SW2', 'FastEthernet0/1', copper.$1, copper.$2),
-        ('SW2', 'FastEthernet0/2', 'PC2', 'FastEthernet0', copper.$1, copper.$2),
-      ]);
+      expectInventory(
+        report,
+        [
+          ('R1', 'Router', '2811'),
+          ('R2', 'Router', '2811'),
+          ('SW1', 'Switch', '2960-24TT'),
+          ('SW2', 'Switch', '2960-24TT'),
+          ('PC1', 'Pc', 'PC-PT'),
+          ('PC2', 'Pc', 'PC-PT'),
+        ],
+        [
+          // Both readers agree the fixture cables R1-R2 with a straight-through;
+          // that is the saved cable kind, whatever Packet Tracer would make of it.
+          (
+            'R1',
+            'FastEthernet0/1',
+            'R2',
+            'FastEthernet0/1',
+            copper.$1,
+            copper.$2,
+          ),
+          (
+            'R1',
+            'FastEthernet0/0',
+            'SW1',
+            'FastEthernet0/1',
+            copper.$1,
+            copper.$2,
+          ),
+          (
+            'SW1',
+            'FastEthernet0/2',
+            'PC1',
+            'FastEthernet0',
+            copper.$1,
+            copper.$2,
+          ),
+          (
+            'R2',
+            'FastEthernet0/0',
+            'SW2',
+            'FastEthernet0/1',
+            copper.$1,
+            copper.$2,
+          ),
+          (
+            'SW2',
+            'FastEthernet0/2',
+            'PC2',
+            'FastEthernet0',
+            copper.$1,
+            copper.$2,
+          ),
+        ],
+      );
       expect(interfaceIps(report, 'R1'), {
         'FastEthernet0/1': '10.0.0.1/30',
         'FastEthernet0/0': '192.168.10.1/24',
@@ -179,20 +269,59 @@ void main() {
 
     test('trunk-correct: explicit allow-list 10,20 both ends', () async {
       final report = await auditOf('test/fixtures/labs/trunk-correct.pkt');
-      expectInventory(report, [
-        ('SW1', 'Switch', '2960-24TT'),
-        ('SW2', 'Switch', '2960-24TT'),
-        ('PC-STAFF-1', 'Pc', 'PC-PT'),
-        ('PC-GUEST-1', 'Pc', 'PC-PT'),
-        ('PC-STAFF-2', 'Pc', 'PC-PT'),
-        ('PC-GUEST-2', 'Pc', 'PC-PT'),
-      ], [
-        ('SW1', 'FastEthernet0/1', 'PC-STAFF-1', 'FastEthernet0', copper.$1, copper.$2),
-        ('SW1', 'FastEthernet0/2', 'PC-GUEST-1', 'FastEthernet0', copper.$1, copper.$2),
-        ('SW2', 'FastEthernet0/1', 'PC-STAFF-2', 'FastEthernet0', copper.$1, copper.$2),
-        ('SW2', 'FastEthernet0/2', 'PC-GUEST-2', 'FastEthernet0', copper.$1, copper.$2),
-        ('SW1', 'FastEthernet0/24', 'SW2', 'FastEthernet0/24', copper.$1, copper.$2),
-      ]);
+      expectInventory(
+        report,
+        [
+          ('SW1', 'Switch', '2960-24TT'),
+          ('SW2', 'Switch', '2960-24TT'),
+          ('PC-STAFF-1', 'Pc', 'PC-PT'),
+          ('PC-GUEST-1', 'Pc', 'PC-PT'),
+          ('PC-STAFF-2', 'Pc', 'PC-PT'),
+          ('PC-GUEST-2', 'Pc', 'PC-PT'),
+        ],
+        [
+          (
+            'SW1',
+            'FastEthernet0/1',
+            'PC-STAFF-1',
+            'FastEthernet0',
+            copper.$1,
+            copper.$2,
+          ),
+          (
+            'SW1',
+            'FastEthernet0/2',
+            'PC-GUEST-1',
+            'FastEthernet0',
+            copper.$1,
+            copper.$2,
+          ),
+          (
+            'SW2',
+            'FastEthernet0/1',
+            'PC-STAFF-2',
+            'FastEthernet0',
+            copper.$1,
+            copper.$2,
+          ),
+          (
+            'SW2',
+            'FastEthernet0/2',
+            'PC-GUEST-2',
+            'FastEthernet0',
+            copper.$1,
+            copper.$2,
+          ),
+          (
+            'SW1',
+            'FastEthernet0/24',
+            'SW2',
+            'FastEthernet0/24',
+            copper.$1,
+            copper.$2,
+          ),
+        ],
+      );
       for (final sw in ['SW1', 'SW2']) {
         expect(rowOf(report, sw)['vlans'], [10, 20], reason: sw);
         final parsed = configOf(report, sw);
@@ -213,10 +342,7 @@ void main() {
       expect((report['links'] as List), hasLength(5));
       for (final sw in ['SW1', 'SW2']) {
         expect(rowOf(report, sw)['vlans'], [10, 20], reason: sw);
-        final trunk = configOf(
-          report,
-          sw,
-        ).interfaceNamed('FastEthernet0/24')!;
+        final trunk = configOf(report, sw).interfaceNamed('FastEthernet0/24')!;
         expect(trunk.isTrunk, isTrue);
         // No allow-list saved: Packet Tracer carries every VLAN.
         expect(trunk.trunkAllowed, isNull, reason: sw);
@@ -233,11 +359,17 @@ void main() {
       expect((report['links'] as List), hasLength(5));
       expect(rowOf(report, 'SW1')['vlans'], [10, 20]);
       expect(
-        configOf(report, 'SW1').interfaceNamed('FastEthernet0/24')!.trunkAllowed,
+        configOf(
+          report,
+          'SW1',
+        ).interfaceNamed('FastEthernet0/24')!.trunkAllowed,
         {10},
       );
       expect(
-        configOf(report, 'SW2').interfaceNamed('FastEthernet0/24')!.trunkAllowed,
+        configOf(
+          report,
+          'SW2',
+        ).interfaceNamed('FastEthernet0/24')!.trunkAllowed,
         {10, 20},
       );
     });
@@ -261,20 +393,45 @@ void main() {
   group('sidecar seeds', () {
     test('demo-lab: serial transit, R2 has no OSPF', () async {
       final report = await auditOf('sidecar/demo-lab.pkt');
-      expectInventory(report, [
-        ('R1', 'Router', '2811'),
-        ('R2', 'Router', '2811'),
-        ('SW1', 'Switch', '2960-24TT'),
-        ('PC1', 'Pc', 'PC-PT'),
-        ('PC2', 'Pc', 'PC-PT'),
-      ], [
-        // The serial LINK has no inner cable TYPE; both readers report the
-        // medium (eSerial) as the cable kind.
-        ('R1', 'Serial0/2/0', 'R2', 'Serial0/2/0', 'eSerial', 'eSerial'),
-        ('R1', 'FastEthernet0/0', 'SW1', 'FastEthernet0/1', copper.$1, copper.$2),
-        ('SW1', 'FastEthernet0/2', 'PC1', 'FastEthernet0', copper.$1, copper.$2),
-        ('SW1', 'FastEthernet0/3', 'PC2', 'FastEthernet0', copper.$1, copper.$2),
-      ]);
+      expectInventory(
+        report,
+        [
+          ('R1', 'Router', '2811'),
+          ('R2', 'Router', '2811'),
+          ('SW1', 'Switch', '2960-24TT'),
+          ('PC1', 'Pc', 'PC-PT'),
+          ('PC2', 'Pc', 'PC-PT'),
+        ],
+        [
+          // The serial LINK has no inner cable TYPE; both readers report the
+          // medium (eSerial) as the cable kind.
+          ('R1', 'Serial0/2/0', 'R2', 'Serial0/2/0', 'eSerial', 'eSerial'),
+          (
+            'R1',
+            'FastEthernet0/0',
+            'SW1',
+            'FastEthernet0/1',
+            copper.$1,
+            copper.$2,
+          ),
+          (
+            'SW1',
+            'FastEthernet0/2',
+            'PC1',
+            'FastEthernet0',
+            copper.$1,
+            copper.$2,
+          ),
+          (
+            'SW1',
+            'FastEthernet0/3',
+            'PC2',
+            'FastEthernet0',
+            copper.$1,
+            copper.$2,
+          ),
+        ],
+      );
       // The sidecar's device IPs come from port elements, which are empty in
       // this native-style save; the addresses live in the running-config,
       // and the Dart reader reports those.
@@ -302,18 +459,50 @@ void main() {
 
     test('prompt-star: 2911 star with two laptops', () async {
       final report = await auditOf('sidecar/pkt_seed/prompt-star.pkt');
-      expectInventory(report, [
-        ('R1', 'Router', '2911'),
-        ('SW1', 'Switch', '2960-24TT'),
-        ('PC1', 'Pc', 'PC-PT'),
-        ('LT1', 'Laptop', 'Laptop-PT'),
-        ('LT2', 'Laptop', 'Laptop-PT'),
-      ], [
-        ('R1', 'GigabitEthernet0/1', 'SW1', 'FastEthernet0/1', copper.$1, copper.$2),
-        ('SW1', 'FastEthernet0/2', 'PC1', 'FastEthernet0', copper.$1, copper.$2),
-        ('SW1', 'FastEthernet0/3', 'LT1', 'FastEthernet0', copper.$1, copper.$2),
-        ('SW1', 'FastEthernet0/4', 'LT2', 'FastEthernet0', copper.$1, copper.$2),
-      ]);
+      expectInventory(
+        report,
+        [
+          ('R1', 'Router', '2911'),
+          ('SW1', 'Switch', '2960-24TT'),
+          ('PC1', 'Pc', 'PC-PT'),
+          ('LT1', 'Laptop', 'Laptop-PT'),
+          ('LT2', 'Laptop', 'Laptop-PT'),
+        ],
+        [
+          (
+            'R1',
+            'GigabitEthernet0/1',
+            'SW1',
+            'FastEthernet0/1',
+            copper.$1,
+            copper.$2,
+          ),
+          (
+            'SW1',
+            'FastEthernet0/2',
+            'PC1',
+            'FastEthernet0',
+            copper.$1,
+            copper.$2,
+          ),
+          (
+            'SW1',
+            'FastEthernet0/3',
+            'LT1',
+            'FastEthernet0',
+            copper.$1,
+            copper.$2,
+          ),
+          (
+            'SW1',
+            'FastEthernet0/4',
+            'LT2',
+            'FastEthernet0',
+            copper.$1,
+            copper.$2,
+          ),
+        ],
+      );
       expect(interfaceIps(report, 'R1'), {
         'GigabitEthernet0/1': '192.168.1.1/24',
       });
@@ -325,17 +514,33 @@ void main() {
 
     test('resume-isr2911: single LAN behind an ISR', () async {
       final report = await auditOf('sidecar/pkt_seed/resume-isr2911.pkt');
-      expectInventory(report, [
-        ('R1', 'Router', '2911'),
-        ('SW1', 'Switch', '2960-24TT'),
-        ('PC1', 'Pc', 'PC-PT'),
-      ], [
-        ('R1', 'GigabitEthernet0/0', 'SW1', 'FastEthernet0/1', copper.$1, copper.$2),
-        ('SW1', 'FastEthernet0/2', 'PC1', 'FastEthernet0', copper.$1, copper.$2),
-      ]);
-      expect(interfaceIps(report, 'R1'), {
-        'GigabitEthernet0/0': '10.9.9.1/24',
-      });
+      expectInventory(
+        report,
+        [
+          ('R1', 'Router', '2911'),
+          ('SW1', 'Switch', '2960-24TT'),
+          ('PC1', 'Pc', 'PC-PT'),
+        ],
+        [
+          (
+            'R1',
+            'GigabitEthernet0/0',
+            'SW1',
+            'FastEthernet0/1',
+            copper.$1,
+            copper.$2,
+          ),
+          (
+            'SW1',
+            'FastEthernet0/2',
+            'PC1',
+            'FastEthernet0',
+            copper.$1,
+            copper.$2,
+          ),
+        ],
+      );
+      expect(interfaceIps(report, 'R1'), {'GigabitEthernet0/0': '10.9.9.1/24'});
       expect(hostIp(report, 'PC1'), '10.9.9.5');
     });
 
@@ -343,14 +548,32 @@ void main() {
       final report = await auditOf(
         'sidecar/pkt_seed/netbuilder-202609201923.pkt',
       );
-      expectInventory(report, [
-        ('R1', 'Router', '2911'),
-        ('R2', 'Router', '2911'),
-        ('SW1', 'Switch', '2960-24TT'),
-      ], [
-        ('R1', 'GigabitEthernet0/0', 'R2', 'GigabitEthernet0/0', copper.$1, copper.$2),
-        ('R1', 'GigabitEthernet0/1', 'SW1', 'FastEthernet0/1', copper.$1, copper.$2),
-      ]);
+      expectInventory(
+        report,
+        [
+          ('R1', 'Router', '2911'),
+          ('R2', 'Router', '2911'),
+          ('SW1', 'Switch', '2960-24TT'),
+        ],
+        [
+          (
+            'R1',
+            'GigabitEthernet0/0',
+            'R2',
+            'GigabitEthernet0/0',
+            copper.$1,
+            copper.$2,
+          ),
+          (
+            'R1',
+            'GigabitEthernet0/1',
+            'SW1',
+            'FastEthernet0/1',
+            copper.$1,
+            copper.$2,
+          ),
+        ],
+      );
       expect(interfaceIps(report, 'R1'), {
         'GigabitEthernet0/0': '10.0.0.1/30',
         'GigabitEthernet0/1': '192.168.1.1/24',
@@ -388,7 +611,9 @@ void main() {
     // (`<VLAN name="STAFF" number="10" .../>`); this fixture also spells the
     // VLANs as `vlan 10` config lines. Strip those lines: the database
     // entries alone must still define VLANs 10 and 20 for the grader.
-    final bytes = File('test/fixtures/labs/trunk-correct.pkt').readAsBytesSync();
+    final bytes = File(
+      'test/fixtures/labs/trunk-correct.pkt',
+    ).readAsBytesSync();
     final xml = utf8.decode(decryptPkt(bytes));
     final stripped = xml
         .replaceAll('<LINE>vlan 10</LINE>', '')

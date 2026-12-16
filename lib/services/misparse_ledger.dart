@@ -333,11 +333,11 @@ class MisparseLedger {
     }
     if (slot == 'routing') {
       final proto = v.toLowerCase().replaceAll(RegExp(r'[^a-z]'), '');
-      if (!const ['static', 'ospf', 'eigrp', 'bgp'].contains(proto)) {
+      if (!const ['static', 'ospf', 'eigrp', 'bgp', 'rip'].contains(proto)) {
         return null;
       }
       final hit = RegExp(
-        r'\b(?:ospf|eigrp|bgp|static)\b',
+        r'\b(?:ospf|eigrp|bgp|rip|static)\b',
         caseSensitive: false,
       ).firstMatch(original);
       if (hit != null) {

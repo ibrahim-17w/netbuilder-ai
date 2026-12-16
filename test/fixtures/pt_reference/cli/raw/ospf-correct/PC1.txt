@@ -1,0 +1,79 @@
+Cisco Packet Tracer PC Command Line 1.0
+C:\>ipconfig /all
+
+FastEthernet0 Connection:(default port)
+
+   Connection-specific DNS Suffix..: 
+   Physical Address................: 4B4F.DCE1.170E
+   Link-local IPv6 Address.........: FE80::2D0:D3FF:FE1B:A87D
+   IPv6 Address....................: ::
+   IPv4 Address....................: 192.168.10.10
+   Subnet Mask.....................: 255.255.255.0
+   Default Gateway.................: ::
+                                     192.168.10.1
+   DHCP Servers....................: 0.0.0.0
+   DHCPv6 IAID.....................: 
+   DHCPv6 Client DUID..............: 00-01-00-01-94-48-7C-B3-4B-4F-DC-E1-17-0E
+   DNS Servers.....................: ::
+                                     0.0.0.0
+
+Bluetooth Connection:
+
+   Connection-specific DNS Suffix..: 
+   Physical Address................: 7EEE.453B.AC50
+   Link-local IPv6 Address.........: ::
+   IPv6 Address....................: ::
+   IPv4 Address....................: 0.0.0.0
+   Subnet Mask.....................: 0.0.0.0
+   Default Gateway.................: ::
+                                     0.0.0.0
+   DHCP Servers....................: 0.0.0.0
+   DHCPv6 IAID.....................: 
+   DHCPv6 Client DUID..............: 00-01-00-01-94-48-7C-B3-4B-4F-DC-E1-17-0E
+   DNS Servers.....................: ::
+                                     0.0.0.0
+
+
+C:\>ping 192.168.10.1
+
+Pinging 192.168.10.1 with 32 bytes of data:
+
+Reply from 192.168.10.1: bytes=32 time<1ms TTL=255
+Reply from 192.168.10.1: bytes=32 time<1ms TTL=255
+Reply from 192.168.10.1: bytes=32 time<1ms TTL=255
+Reply from 192.168.10.1: bytes=32 time<1ms TTL=255
+
+Ping statistics for 192.168.10.1:
+    Packets: Sent = 4, Received = 4, Lost = 0 (0% loss),
+Approximate round trip times in milli-seconds:
+    Minimum = 0ms, Maximum = 0ms, Average = 0ms
+
+C:\>arp -a
+  Internet Address      Physical Address      Type
+  192.168.10.1          0f2c.4892.472e        dynamic
+
+C:\>ping 192.168.20.10
+
+Pinging 192.168.20.10 with 32 bytes of data:
+
+Request timed out.
+Reply from 192.168.20.10: bytes=32 time=13ms TTL=126
+Reply from 192.168.20.10: bytes=32 time=14ms TTL=126
+Reply from 192.168.20.10: bytes=32 time=12ms TTL=126
+
+Ping statistics for 192.168.20.10:
+    Packets: Sent = 4, Received = 3, Lost = 1 (25% loss),
+Approximate round trip times in milli-seconds:
+    Minimum = 12ms, Maximum = 14ms, Average = 13ms
+
+C:\>tracert 192.168.20.10
+
+Tracing route to 192.168.20.10 over a maximum of 30 hops: 
+
+  1   0 ms      1 ms      0 ms      192.168.10.1
+  2   3 ms      1 ms      0 ms      10.0.0.2
+  3   12 ms     15 ms     13 ms     192.168.20.10
+
+Trace complete.
+
+C:\>

@@ -191,9 +191,9 @@ class BriefSlotPipeline {
                     clause.text.substring(0, quantity.at - clause.start),
                   ),
               correction: quantity.correction,
-              minimum: RegExp(
-                r'(?:at\s+least|no\s+fewer\s+than|not\s+less\s+than|more\s+than|over|minimum\s+of)\s*$',
-              ).hasMatch(clause.text.substring(0, quantity.at - clause.start)),
+              minimum: _minimumBefore(
+                clause.text.substring(0, quantity.at - clause.start),
+              ),
               maximum: RegExp(
                 r'(?:at\s+most|no\s+more\s+than|not\s+more\s+than|up\s+to|under|below|fewer\s+than|less\s+than|maximum\s+of)\s*$',
               ).hasMatch(clause.text.substring(0, quantity.at - clause.start)),
@@ -235,10 +235,25 @@ class BriefSlotPipeline {
 
   static final _wifiWord = RegExp(r'\b(wifi|wi-fi|wireless|wlan)\b');
 
-  static final _routerLabel = RegExp(r'\bR(\d+)\b');
-  static final _switchLabel = RegExp(r'\bSW(\d+)\b');
-  static final _pcLabel = RegExp(r'\bPC(\d+)\b');
-  static final _serverLabel = RegExp(r'\bSRV(\d+)\b');
+  // Case-insensitive: a brief typed "r1, r2, sw1" names the same
+  // devices as "R1, R2, SW1" - the old uppercase-only patterns dropped
+  // every lowercase label outright.
+  static final _routerLabel = RegExp(r'\bR(\d+)\b', caseSensitive: false);
+  static final _switchLabel = RegExp(r'\bSW(\d+)\b', caseSensitive: false);
+  static final _pcLabel = RegExp(r'\bPC(\d+)\b', caseSensitive: false);
+  static final _serverLabel = RegExp(r'\bSRV(\d+)\b', caseSensitive: false);
+  // The other kinds' label prefixes (devicePrefixes): "AP1 and AP2",
+  // "FW1", "WLC1" used to vanish entirely - no label raise existed.
+  static final _apLabel = RegExp(r'\bAP(\d+)\b', caseSensitive: false);
+  static final _firewallLabel = RegExp(r'\bFW(\d+)\b', caseSensitive: false);
+  static final _wlcLabel = RegExp(r'\bWLC(\d+)\b', caseSensitive: false);
+  static final _printerLabel = RegExp(r'\bPRN(\d+)\b', caseSensitive: false);
+  static final _laptopLabel = RegExp(r'\bLT(\d+)\b', caseSensitive: false);
+  static final _phoneLabel = RegExp(r'\bPH(\d+)\b', caseSensitive: false);
+  static final _wirelessRouterLabel = RegExp(
+    r'\bWR(\d+)\b',
+    caseSensitive: false,
+  );
 
   /// Router-owned DHCP is not a request to provision a Server-PT.
   static bool routerDhcpRequested(String text) => RegExp(
@@ -309,9 +324,13 @@ class BriefSlotPipeline {
     }
     // An AAA/TACACS+/RADIUS ask with no server named still means an AAA
     // server exists to configure - without it the role had no owner.
+    // A refused AAA ("aaa is not needed") provisions nothing.
     if (serverCount == 0 &&
         !_serversExcluded(lower) &&
-        (lower.contains('aaa') || _tacacsOrRadius.hasMatch(lower))) {
+        (lower.contains('aaa') || _tacacsOrRadius.hasMatch(lower)) &&
+        !_roleMentionNegated(lower, 'aaa') &&
+        !_roleMentionNegated(lower, 'tacacs') &&
+        !_roleMentionNegated(lower, 'radius')) {
       serverCount = 1;
     }
     // A role with an explicit router owner is not server inventory. Other
@@ -323,7 +342,14 @@ class BriefSlotPipeline {
         _roleWords.keys.any(
           (word) =>
               !(word == 'dhcp' && routerDhcpRequested(lower)) &&
-              RegExp('\\b${RegExp.escape(word)}').hasMatch(lower),
+              // "dns 8.8.8.8" names an outside resolver, not a server
+              // to build: the address is the whole ask.
+              !(word == 'dns' &&
+                  RegExp(
+                    r'\bdns\b[^,;.]{0,24}?\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}',
+                  ).hasMatch(lower)) &&
+              RegExp('\\b${RegExp.escape(word)}').hasMatch(lower) &&
+              !_roleMentionNegated(lower, word),
         )) {
       serverCount = 1;
     }
@@ -345,9 +371,22 @@ class BriefSlotPipeline {
       if (n > 0) counts[kind.type] = n;
     }
 
-    // 'wireless' alone still means a wireless network: one AP
-    if ((counts['wireless'] ?? 0) == 0 && _wifiWord.hasMatch(lower)) {
+    // 'wireless' alone still means a wireless network: one AP - unless
+    // every wireless mention is negated ("no wireless at all", "wired
+    // only, not wifi"), which used to invent the AP it was excluding.
+    if ((counts['wireless'] ?? 0) == 0 &&
+        _wifiWord.hasMatch(lower) &&
+        !_wifiNegated(lower)) {
       counts['wireless'] = 1;
+    }
+
+    // Bare model names are devices: "a 2911 and a 2960", "ISR4331 and
+    // ISR4331". A mention the type word already counted never raises the
+    // total (see [_bareModelCounts]), and a restated model never exceeds
+    // a stated quantity, so this can only lift a count the quantity and
+    // bare-mention rules missed entirely.
+    for (final e in _bareModelCounts(lower).entries) {
+      if (e.value > (counts[e.key] ?? 0)) counts[e.key] = e.value;
     }
 
     // per-site clauses can only raise a count, never shrink the plan
@@ -410,6 +449,44 @@ class BriefSlotPipeline {
     raiseByLabel('switch', _switchLabel);
     raiseByLabel('pc', _pcLabel);
     raiseByLabel('server', _serverLabel);
+    raiseByLabel('wireless', _apLabel);
+    raiseByLabel('firewall', _firewallLabel);
+    raiseByLabel('wlc', _wlcLabel);
+    raiseByLabel('printer', _printerLabel);
+    raiseByLabel('laptop', _laptopLabel);
+    raiseByLabel('phone', _phoneLabel);
+    raiseByLabel('wireless-router', _wirelessRouterLabel);
+
+    // Ordinal references name a numbered device: "the third switch"
+    // only exists in a lab with three switches, exactly as SW3 does.
+    const ordinals = {
+      'first': 1,
+      'second': 2,
+      'third': 3,
+      'fourth': 4,
+      'fifth': 5,
+      'sixth': 6,
+      'seventh': 7,
+      'eighth': 8,
+    };
+    for (final m in RegExp(
+      r'\b(first|second|third|fourth|fifth|sixth|seventh|eighth)\s+'
+      r'(routers?|switch(?:es)?|pcs?|servers?)\b',
+      caseSensitive: false,
+    ).allMatches(lower)) {
+      final kindWord = m.group(2)!.toLowerCase();
+      final type =
+          _wordTypeForMention[kindWord] ??
+          (kindWord.startsWith('switch')
+              ? 'switch'
+              : kindWord.startsWith('router')
+              ? 'router'
+              : kindWord.startsWith('pc')
+              ? 'pc'
+              : 'server');
+      final n = ordinals[m.group(1)!.toLowerCase()]!;
+      if (n > (counts[type] ?? 0)) counts[type] = n;
+    }
 
     // Servers the brief names one by one ("DHCP1, DNS1, WEB1, AAA1, FTP1
     // and MAIL1") are the authoritative count as well as the names.
@@ -417,6 +494,49 @@ class BriefSlotPipeline {
     if (!records.any((r) => r.kind == 'server' && r.site == null && r.total) &&
         namedServers.length > (counts['server'] ?? 0)) {
       counts['server'] = namedServers.length;
+    }
+
+    // Ratio sizing: "a switch per 10 pcs, 30 pcs total" asks for one switch
+    // per ten PCs, so with thirty PCs the switch count is three - the restated
+    // total already won for the PCs above. This runs in the merge step, after
+    // every count (including totals and labels) is settled: kindA is sized
+    // as ceil(kindB total / N), but only when the brief states no kindA count
+    // of its own outside the ratio phrase itself. A bare "a switch" inside
+    // the phrase is the ratio's own wording, not that explicit count.
+    final ratioClauses = _clauses(lower);
+    for (final m in _ratioPerPattern.allMatches(lower)) {
+      final kindA = _wordTypeForMention[m.group(1)!.toLowerCase()];
+      final kindB = _wordTypeForMention[m.group(3)!.toLowerCase()];
+      if (kindA == null || kindB == null || kindA == kindB) continue;
+      final per = int.parse(m.group(2)!);
+      if (per <= 0) continue;
+      final clause = _clauseOf(ratioClauses, m.start);
+      final local = m.start - clause.start;
+      if (_negationBefore(clause.text, local) ||
+          _correctionBefore(clause.text, local)) {
+        continue;
+      }
+      final explicitOutside = records.any(
+        (r) =>
+            r.kind == kindA &&
+            !r.distribution &&
+            (r.at < m.start || r.at >= m.end || r.end > m.end),
+      );
+      final labelPattern = switch (kindA) {
+        'router' => _routerLabel,
+        'switch' => _switchLabel,
+        'pc' => _pcLabel,
+        'server' => _serverLabel,
+        _ => null,
+      };
+      if (explicitOutside ||
+          (labelPattern != null && labelPattern.hasMatch(normText))) {
+        continue;
+      }
+      final kindBTotal = counts[kindB] ?? _quantityTotal(records, kindB) ?? 0;
+      if (kindBTotal <= 0) continue;
+      final needed = (kindBTotal + per - 1) ~/ per;
+      if (needed > (counts[kindA] ?? 0)) counts[kindA] = needed;
     }
 
     // A brief of only servers describes a lab, not a row of floating boxes:
@@ -630,6 +750,33 @@ class BriefSlotPipeline {
         ),
   };
 
+  /// "`<kind> <N>`" ("routers 2, switches 4, pcs 20"): the whiteboard
+  /// inventory order, precompiled per keyword like [_keywordQty]. The
+  /// number is capped at three digits and may not be glued to an address
+  /// or a following fraction, so a model after its noun ("switch 2960")
+  /// never reads as a count.
+  static final Map<String, RegExp> _nounBeforeQty = {
+    for (final kind in deviceKinds)
+      for (final k in kind.keywords)
+        k: RegExp(
+          '\\b${RegExp.escape(k)}(?:es|s)?(?:\\s*[:=]\\s*|\\s+)(\\d{1,3})(?!\\d)(?![./]\\d)',
+          caseSensitive: false,
+        ),
+  };
+
+  /// "both `<kind>`": the pair quantifier, precompiled per keyword like
+  /// [_keywordQty]. Only the kind named right after "both" (past a short
+  /// adjective run) is counted - see the scan in [_quantityRecords].
+  static final Map<String, RegExp> _bothQty = {
+    for (final kind in deviceKinds)
+      for (final k in kind.keywords)
+        k: RegExp(
+          r'\bboth\s+(?:(?:core|edge|distribution|backbone|wan|hq|branch|main|central|access|multilayer|managed|unmanaged)\s+)*'
+          '${RegExp.escape(k)}(?:es|s)?\\b',
+          caseSensitive: false,
+        ),
+  };
+
   /// One quantity the brief stated for a device kind: the number, the kind
   /// it names, where it was said, and how it relates to the kind's other
   /// amounts (which site it belongs to, whether it corrects an earlier
@@ -648,6 +795,7 @@ class BriefSlotPipeline {
     final connector = RegExp(
       r'\b(?:connect(?:ed|ing|s)?|cable[ds]?|cabling|attach(?:ed|ing|es)?|'
       r'link(?:ed|ing|s)?|wire[ds]?|wiring|plug(?:ged|ging|s)?|'
+      r'spread(?:ing|s)?|distribut(?:e|es|ed|ing)|'
       r'hook(?:ed|ing|s)?(?:\s+up)?)\b[^.;]{0,24}$',
       caseSensitive: false,
     ).hasMatch(before);
@@ -713,10 +861,25 @@ class BriefSlotPipeline {
         // "more than 2 switches" asks for at least three: planning the
         // stated number would make the lab SMALLER than what was asked for.
         final moreThan = _moreThanBefore(clause.text, local);
+        // "5 to 10 pcs" is a range: build the lower end rather than
+        // silently taking the upper one (and building the most gear
+        // the user may not want). The stated range is still visible in
+        // the brief the plan quotes.
+        final rangeLower = _rangeLowerBefore(clause.text, local);
+        // "fewer than 3 switches" caps the count at two: the public
+        // quantity view already applied this, but the plan counts did
+        // not, so the built lab violated the cap it had recorded.
+        final stated = int.tryParse(m.group(1)!) ?? 1;
+        final value =
+            rangeLower ??
+            (moreThan
+                ? stated + 1
+                : _strictUpperBoundValue(stated, clause.text, local));
+        if (value <= 0) continue;
         records.add(
           _Qty(
             kind: type,
-            value: (int.tryParse(m.group(1)!) ?? 1) + (moreThan ? 1 : 0),
+            value: value,
             at: at,
             end: m.end,
             site: scopeReader.siteAt(at, end: m.end),
@@ -724,7 +887,9 @@ class BriefSlotPipeline {
             add: RegExp(
               r'\b(?:more|extra|additional|further)\b',
             ).hasMatch(m.group(0)!),
-            correction: _correctionBefore(clause.text, local),
+            correction:
+                _correctionBefore(clause.text, local) ||
+                _tooManyJustBefore(lower, at),
             role: m.groupCount > 1 ? m.group(2)?.trim() : null,
             distribution: _distributionAt(
               clause.text,
@@ -759,6 +924,44 @@ class BriefSlotPipeline {
           }
       }
     }
+    // "both <kind>" counts exactly two, but only when "both" directly
+    // quantifies the kind: "configure static routes on both routers" is two
+    // routers. A following kind joined by "and" is NOT swept in - "both
+    // routers and switches connect ..." still leaves the switches to the
+    // bare-mention rule (one). Reading the pair here, next to its noun,
+    // keeps a global both->2 rewrite out of "both ends/sides/VLANs" prose.
+    void scanBoth(String type, String keyword) {
+      for (final m in _bothQty[keyword]!.allMatches(lower)) {
+        final at = m.start;
+        if (_numberIsCredentialValueAt(lower, at)) continue;
+        final clause = _clauseOf(clauses, at);
+        final local = at - clause.start;
+        // "not both routers" states a pair to reject, not a count.
+        if (_negationBefore(clause.text, local)) continue;
+        if (records.any((r) => r.at == at)) continue;
+        records.add(
+          _Qty(
+            kind: type,
+            value: 2,
+            at: at,
+            end: m.end,
+            site: scopeReader.siteAt(at, end: m.end),
+            total: _explicitTotalAt(lower, scopeReader, at, m.end),
+            correction: _correctionBefore(clause.text, local),
+            // Deliberately not a distribution: "both routers" names the
+            // pair to build/configure, even inside a connect sentence.
+          ),
+        );
+      }
+    }
+
+    final bothSeen = <String>{};
+    for (final kind in deviceKinds) {
+      for (final k in kind.keywords) {
+        if (bothSeen.add('${kind.type}:$k')) scanBoth(kind.type, k);
+      }
+    }
+
     // The longest technical compound owns a quantity. Otherwise "2 analog
     // phones" becomes both 2 phones and 2 analog phones, and the fallback
     // "2 wireless" below can shadow "2 wireless controllers".
@@ -770,28 +973,254 @@ class BriefSlotPipeline {
         )
         .toSet();
     records.removeWhere(shadowed.contains);
-    final each = RegExp(r'\beach\b').firstMatch(lower);
+
+    // Noun-before-number: "routers 2, switches 4, pcs 20" is how an
+    // inventory is written on a whiteboard, but every pattern above looks
+    // BACKWARD from the noun, so this order read as one of each. The scan
+    // reuses the same clause/negation/correction rules as the number-first
+    // patterns, and refuses a noun a number-first record already owns
+    // ("3 routers 3 switches" - the "routers 3" reading is the same three
+    // routers, not another three). Candidates claim their noun span
+    // longest-first, so "wireless routers 2" is the wireless routers only.
+    final nounBeforeCandidates =
+        <
+          ({
+            String kind,
+            int value,
+            int at,
+            int end,
+            int nounFrom,
+            int nounTo,
+            String? site,
+            bool correction,
+            bool add,
+            bool total,
+          })
+        >[];
+    final nounBeforeSeen = <String>{};
+    for (final kind in deviceKinds) {
+      final modelDigits = {
+        for (final model in kind.models)
+          if (RegExp(r'^\d+$').hasMatch(model)) model,
+      };
+      for (final k in kind.keywords) {
+        if (!nounBeforeSeen.add('${kind.type}:$k')) continue;
+        for (final m in _nounBeforeQty[k]!.allMatches(lower)) {
+          final digits = m.group(1)!;
+          // "router 829" names the model, not 829 routers.
+          if (modelDigits.contains(digits)) continue;
+          final numberAt = m.start + m.group(0)!.lastIndexOf(digits);
+          if (_numberStartsMidToken(lower, numberAt, digits)) continue;
+          if (_numberIsCredentialValueAt(lower, numberAt)) continue;
+          if (_softwareControllerAt(lower, m.start)) continue;
+          if (RegExp(
+            r'\bvlans?\s+(?:\d+\s*(?:,|and|&)?\s*)*$',
+          ).hasMatch(lower.substring(0, numberAt))) {
+            continue;
+          }
+          // A number-first (or both) record already spanning this noun
+          // owns the count; the number after it belongs to the next item.
+          if (records.any(
+            (r) => r.kind == kind.type && r.at <= m.start && m.start < r.end,
+          )) {
+            continue;
+          }
+          // The digits themselves already start another kind's quantity:
+          // "firewall 2 pcs" is one firewall and two PCs, not two
+          // firewalls - the 2 belongs to the pcs named right after it.
+          if (records.any((r) => r.at == numberAt)) continue;
+          final clause = _clauseOf(clauses, m.start);
+          final numberLocal = numberAt - clause.start;
+          if (_negationBefore(clause.text, numberLocal)) continue;
+          var end = m.end;
+          var add = false;
+          final moreAfter = RegExp(
+            r'^\s+(more|extra|additional|further)\b',
+          ).firstMatch(lower.substring(m.end));
+          if (moreAfter != null) {
+            add = true;
+            end = m.end + moreAfter.end;
+          }
+          nounBeforeCandidates.add((
+            kind: kind.type,
+            value: int.parse(digits),
+            at: m.start,
+            end: end,
+            nounFrom: m.start,
+            nounTo: numberAt,
+            site: scopeReader.siteAt(m.start, end: m.end),
+            correction: _correctionBefore(clause.text, numberLocal),
+            add: add,
+            total: _explicitTotalAt(lower, scopeReader, m.start, m.end),
+          ));
+        }
+      }
+    }
+    nounBeforeCandidates.sort((a, b) {
+      final byLength = (b.nounTo - b.nounFrom).compareTo(a.nounTo - a.nounFrom);
+      if (byLength != 0) return byLength;
+      return a.at.compareTo(b.at);
+    });
+    final claimedNouns = <(int, int)>[];
+    for (final c in nounBeforeCandidates) {
+      final overlaps = claimedNouns.any(
+        (span) => c.nounFrom < span.$2 && span.$1 < c.nounTo,
+      );
+      if (overlaps) continue;
+      // The same noun read twice for one kind (keyword aliases) is one
+      // count, keyed like [_dedupeAt]: position plus site.
+      if (records.any(
+        (r) => r.kind == c.kind && r.at == c.at && r.site == c.site,
+      )) {
+        continue;
+      }
+      claimedNouns.add((c.nounFrom, c.nounTo));
+      records.add(
+        _Qty(
+          kind: c.kind,
+          value: c.value,
+          at: c.at,
+          end: c.end,
+          site: c.site,
+          correction: c.correction,
+          add: c.add,
+          total: c.total,
+        ),
+      );
+    }
+
+    final each = RegExp(r'\b(each|every)\b').firstMatch(lower);
     if (each != null) {
       final explicit = RegExp(
         r'^\s+of\s+(\d+)',
       ).firstMatch(lower.substring(each.end));
       final before = lower.substring(0, each.start);
-      final preceding = RegExp(
-        r'(\d+)\s+(?:branch\s+)?(?:offices?|branches|sites?|floors?|buildings?)',
-      ).allMatches(before).toList();
+      final placeCount = RegExp(
+        r'(\d+)\s+(?:branch\s+)?(?:offices?|branches|sites?|floors?|buildings?|rooms?|stores?|shops?|lobbies|lobby|cafes?|cafeterias?|warehouses?|halls?)',
+      );
+      final preceding = placeCount.allMatches(before).toList();
+      final stop0 = lower.indexOf(RegExp(r'[.;\n]'), each.end);
+      final sentenceEnd = stop0 < 0 ? lower.length : stop0;
+      // "a printer in every room, 2 rooms": the count trails the list.
+      final trailing = placeCount.firstMatch(
+        lower.substring(each.end, sentenceEnd),
+      );
+      // "each router has ...": the antecedent is a counted kind.
+      final eachKindWord = RegExp(
+        r'^\s+((?:core|edge|access|distribution|main|central)\s+)?'
+        r'(routers?|switch(?:es)?|pcs?|servers?)\b',
+      ).firstMatch(lower.substring(each.end));
+      int? eachKindRepetitions;
+      String? antecedentKind;
+      if (eachKindWord != null) {
+        final word = eachKindWord.group(2)!;
+        final type =
+            _wordTypeForMention[word] ??
+            (word.startsWith('switch')
+                ? 'switch'
+                : word.startsWith('router')
+                ? 'router'
+                : word.startsWith('pc')
+                ? 'pc'
+                : 'server');
+        antecedentKind = type;
+        final beforeRecords = records
+            .where((r) => r.kind == type && r.at < each.start)
+            .toList();
+        eachKindRepetitions = _quantityTotal(beforeRecords, type);
+      }
+      // "R1, R2 and R3 ... with a switch each": the antecedent is the
+      // named device list itself.
+      final namedLabels = <String>{
+        for (final pattern in [
+          _routerLabel,
+          _switchLabel,
+          _pcLabel,
+          _serverLabel,
+          _apLabel,
+          _firewallLabel,
+        ])
+          for (final m in pattern.allMatches(before))
+            '${pattern.pattern}:${m.group(1)}',
+      };
       final repetitions = explicit != null
           ? int.parse(explicit.group(1)!)
           : preceding.isNotEmpty
           ? int.parse(preceding.last.group(1)!)
+          : trailing != null
+          ? int.parse(trailing.group(1)!)
+          : (eachKindRepetitions != null && eachKindRepetitions > 1)
+          ? eachKindRepetitions
+          : namedLabels.length > 1
+          ? namedLabels.length
           : NetworkIntent.siteCount(lower) ?? 1;
       if (repetitions > 1 && repetitions <= 25) {
         final stop = lower.indexOf(RegExp(r'[.;\n]'), each.end);
         final end = stop < 0 ? lower.length : stop;
         // A trailing site qualifier is already owned by the shared reader;
-        // only quantities in the repeated site's list are expanded.
-        final candidates = records
-            .where((r) => r.at >= each.end && r.at < end)
+        // only quantities in the repeated site's list are expanded. The
+        // list ends where a trailing counted place begins ("every room,
+        // 2 ROOMS, 1 router..."): inventory after that is global. A
+        // count that INTRODUCES the list ("each of 2 branch offices
+        // needs...") is not that restatement - no comma precedes it.
+        final trailingIsRestatement =
+            trailing != null &&
+            lower.substring(each.end, each.end + trailing.start).contains(',');
+        final itemEnd = trailingIsRestatement ? each.end + trailing.start : end;
+        var candidates = records
+            .where((r) => r.at >= each.end && r.at < itemEnd)
             .toList();
+        if (candidates.isEmpty) {
+          // "a switch each": the quantity sits right before the word.
+          final justBefore = records
+              .where(
+                (r) =>
+                    r.end <= each.start &&
+                    r.end >= each.start - 30 &&
+                    !r.distribution &&
+                    // The antecedent's own total ("9 pcs, every pc...")
+                    // is the multiplier, never the thing multiplied.
+                    r.kind != antecedentKind &&
+                    // Same sentence: "20 PCs. Each..." must not pull the
+                    // previous sentence's total into this list.
+                    !RegExp(
+                      r'[.;\n]',
+                    ).hasMatch(lower.substring(r.end, each.start)),
+              )
+              .toList();
+          if (justBefore.isNotEmpty) {
+            candidates = [justBefore.last];
+          } else {
+            // "a printer in every room": a bare kind before the word,
+            // with no quantity record of its own, still distributes.
+            final windowStart = (each.start - 48).clamp(0, lower.length);
+            final window = lower.substring(windowStart, each.start);
+            String? bareKind;
+            Match? bareHit;
+            for (final entry in _mentionByWord.entries) {
+              final type = _wordTypeForMention[entry.key];
+              if (type == null || type == antecedentKind) continue;
+              final hit = entry.value.allMatches(window).lastOrNull;
+              if (hit != null &&
+                  (bareHit == null || hit.start > bareHit.start)) {
+                bareKind = type;
+                bareHit = hit;
+              }
+            }
+            if (bareKind != null && bareHit != null) {
+              final at = windowStart + bareHit.start;
+              candidates = [
+                _Qty(
+                  kind: bareKind,
+                  value: 1,
+                  at: at,
+                  end: windowStart + bareHit.end,
+                  site: scopeReader.siteAt(at, end: windowStart + bareHit.end),
+                ),
+              ];
+            }
+          }
+        }
         final site = candidates.isEmpty ? null : candidates.first.site;
         final repeated = candidates.where((r) => r.site == site).toList();
         records.removeWhere((r) => repeated.contains(r));
@@ -817,6 +1246,103 @@ class BriefSlotPipeline {
     }
     records.sort((a, b) => a.at.compareTo(b.at));
     _dedupeAt(records);
+
+    // "N of them" anaphora: "2960 switches 3 of them and 6 pcs" counts
+    // three switches. The clause DOES name a device (the switches), so the
+    // elliptical scan below skips it - this shape is handled explicitly.
+    // The kind is the most recent counted kind in the clause chain, or a
+    // kind named in the few words right after "them" ("3 of them are
+    // switches"), or the most recent kind mentioned at all. A noun-first
+    // record for the same number right before ("switches 3 of them") is
+    // the same count, not a second one, and is not recorded twice.
+    for (final m in RegExp(r'\b(\d{1,3})\s+of\s+them\b').allMatches(lower)) {
+      final at = m.start;
+      final digits = m.group(1)!;
+      if (_numberStartsMidToken(lower, at, digits)) continue;
+      if (_numberIsCredentialValueAt(lower, at)) continue;
+      if (RegExp(
+        r'\bvlans?\s+(?:\d+\s*(?:,|and|&)?\s*)*$',
+      ).hasMatch(lower.substring(0, at))) {
+        continue;
+      }
+      final clause = _clauseOf(clauses, at);
+      final local = at - clause.start;
+      if (_negationBefore(clause.text, local)) continue;
+      final value = int.parse(digits);
+
+      String? followingKind(String tail) {
+        final window = tail.length > 28 ? tail.substring(0, 28) : tail;
+        String? best;
+        var bestAt = 1 << 30;
+        for (final entry in _mentionByWord.entries) {
+          final type = _wordTypeForMention[entry.key];
+          if (type == null) continue;
+          final hit = entry.value.firstMatch(window);
+          if (hit != null && hit.start < bestAt) {
+            bestAt = hit.start;
+            best = type;
+          }
+        }
+        return bestAt <= 20 ? best : null;
+      }
+
+      String? resolved;
+      final tail = clause.text.substring(
+        (m.end - clause.start).clamp(0, clause.text.length),
+      );
+      resolved = followingKind(tail);
+      if (resolved == null) {
+        _Qty? last;
+        for (final r in records) {
+          if (r.at < at && r.value > 0 && !r.distribution) {
+            if (last == null || r.at > last.at) last = r;
+          }
+        }
+        resolved = last?.kind;
+      }
+      if (resolved == null) {
+        var bestAt = -1;
+        for (final entry in _mentionByWord.entries) {
+          final type = _wordTypeForMention[entry.key];
+          if (type == null) continue;
+          for (final hit in entry.value.allMatches(lower)) {
+            if (hit.start >= at) continue;
+            if (hit.start <= bestAt) continue;
+            if (_shadowedByLongerKeyword(
+              lower,
+              entry.key,
+              hit.start,
+              hit.end,
+            )) {
+              continue;
+            }
+            if (_softwareControllerAt(lower, hit.start)) continue;
+            bestAt = hit.start;
+            resolved = type;
+          }
+        }
+      }
+      if (resolved == null) continue;
+      final sameNumberJustBefore = records.any(
+        (r) =>
+            r.kind == resolved &&
+            r.value == value &&
+            r.end <= at &&
+            at - r.end <= 20,
+      );
+      if (sameNumberJustBefore) continue;
+      records.add(
+        _Qty(
+          kind: resolved,
+          value: value,
+          at: at,
+          end: m.end,
+          site: scopeReader.siteAt(at, end: m.end),
+          total: _explicitTotalAt(lower, scopeReader, at, m.end),
+          correction: _correctionBefore(clause.text, local),
+        ),
+      );
+    }
 
     // Everyday words that name a device: "15 staff", "8 guest laptops",
     // "3 websites". Without this those counts were simply dropped, so the
@@ -1196,8 +1722,8 @@ class BriefSlotPipeline {
   /// "actually", "make it", "use" - the number that follows restates or
   /// replaces what was counted before instead of adding to it.
   static final RegExp _correctionCue = RegExp(
-    r'\b(actually|rather|no\s+wait|i\s+mean|correction|use|set\s+it\s+to|'
-    r'make\s+it)\b',
+    r'\b(actually|rather|no\s+wait|i\s+mean|i\s+meant|meant|correction|use|set\s+it\s+to|'
+    r'make\s+it|change\s+it\s+to|switch\s+it\s+to|corrected\s+to)\b',
   );
 
   /// True when a correction cue stands IN FRONT of the number, in the same
@@ -1252,12 +1778,64 @@ class BriefSlotPipeline {
 
   static final RegExp _moreThanTail = RegExp(r'\b(?:more\s+than|over)\s*$');
 
+  /// True when a distribution phrase ("spread over", "distributed across",
+  /// "across") directly governs the number: "6 pcs spread over 2 switches"
+  /// states exactly two switches - the PCs are spread over them - not "over
+  /// 2" as in more than 2. Without this guard the more-than rule below read
+  /// the "over" as a lower bound and built a third switch nobody asked for.
+  /// A bare "over 2 switches" with no such phrase keeps its floor meaning.
+  static final RegExp _distributionPrepTail = RegExp(
+    r'\b(?:spread|distribute[ds]?|distributing|across)\b[^,;.]{0,20}$',
+    caseSensitive: false,
+  );
+
+  static bool _distributionPrepBefore(String head) =>
+      _distributionPrepTail.hasMatch(head);
+
   /// "more than 2", "over 2" directly in front of a number: the stated
   /// value is a lower bound, so the count is read as one more than stated.
   static bool _moreThanBefore(String clause, int at) {
     final head = clause.substring(0, at.clamp(0, clause.length));
+    if (_distributionPrepBefore(head)) return false;
     return _moreThanTail.hasMatch(head);
   }
+
+  /// The lower end of a range directly in front of this number:
+  /// "5 to 10 pcs", "5-10 pcs". Only a standalone short number counts -
+  /// an address tail ("10.0.0.5 to ...") never reaches here because the
+  /// quantity patterns demand a device noun right after the number.
+  static int? _rangeLowerBefore(String clause, int at) {
+    final head = clause.substring(0, at.clamp(0, clause.length));
+    final m = RegExp(
+      r'(?<![\d.])(\d{1,3})\s*(?:to|\u2013|\u2014|-)\s*$',
+    ).firstMatch(head);
+    if (m == null) return null;
+    return int.tryParse(m.group(1)!);
+  }
+
+  /// "a dozen switches is too many, JUST 2 switches": the correction
+  /// sits in the NEXT clause from the rejected amount, so the
+  /// clause-local cue check cannot see it. A "just + number" whose brief
+  /// already rejected a pile with "too many" is a correction.
+  static bool _tooManyJustBefore(String lower, int at) {
+    final from = (at - 90).clamp(0, lower.length);
+    final head = lower.substring(from, at.clamp(0, lower.length));
+    final tooMany = head.lastIndexOf('too many');
+    if (tooMany < 0) return false;
+    final just = head.lastIndexOf('just');
+    return just > tooMany &&
+        RegExp(r'^\s*$').hasMatch(head.substring(just + 4));
+  }
+
+  /// A stated floor ("at least 2", "more than 2", "over 2") in front of a
+  /// quantity, for the public [ExtractedQuantity] view. A distribution
+  /// phrase ("spread over 2 switches") is an exact count, not a floor.
+  static bool _minimumBefore(String head) =>
+      !_distributionPrepBefore(head) &&
+      RegExp(
+        r'(?:at\s+least|no\s+fewer\s+than|not\s+less\s+than|more\s+than|over|minimum\s+of)\s*$',
+        caseSensitive: false,
+      ).hasMatch(head);
 
   static final RegExp _howManyWord = RegExp(
     r'how\s+many',
@@ -1278,6 +1856,187 @@ class BriefSlotPipeline {
       for (final w in kind.keywords)
         w: RegExp('\\b${RegExp.escape(w)}(?:es|s)?\\b'),
   };
+
+  /// Normalized bare-model token -> device kind, built from the models
+  /// lists in lexicon.dart. Only models with digits survive ("2911",
+  /// "asa5505"); template names without digits ("PC-PT") are not bare
+  /// inventory words. Brand prefixes ("isr4331") also register their bare
+  /// digits ("4331") so both spellings land on the same kind.
+  static final Map<String, String> _bareModelTypes = () {
+    final map = <String, String>{};
+    bool brandCore(String norm, StringBuffer core) {
+      for (final prefix in const ['catalyst', 'cisco', 'isr', 'asa']) {
+        if (norm.startsWith(prefix) &&
+            norm.length > prefix.length &&
+            RegExp(r'^\d').hasMatch(norm.substring(prefix.length))) {
+          core.write(norm.substring(prefix.length));
+          return true;
+        }
+      }
+      return false;
+    }
+
+    for (final kind in deviceKinds) {
+      for (final model in kind.models) {
+        final norm = model
+            .toLowerCase()
+            .replaceAll('-', '')
+            .replaceAll(' ', '');
+        if (!RegExp(r'^(?:[a-z]+\d+|\d+)[a-z0-9]*$').hasMatch(norm)) {
+          continue;
+        }
+        map[norm] = kind.type;
+        final core = StringBuffer();
+        if (brandCore(norm, core)) map[core.toString()] = kind.type;
+      }
+    }
+    return map;
+  }();
+
+  /// Mention word -> device kind, for resolving anaphora ("3 of them") and
+  /// bare model neighbours back to the kind a brief was just talking about.
+  static final Map<String, String> _wordTypeForMention = {
+    'router': 'router',
+    'switch': 'switch',
+    'pc': 'pc',
+    'computer': 'pc',
+    'workstation': 'pc',
+    'hosts': 'pc',
+    'server': 'server',
+    for (final kind in deviceKinds)
+      for (final w in kind.keywords) w: kind.type,
+  };
+
+  static final RegExp _mentionSeparator = RegExp(
+    r'\b(?:and|but|or|with|plus)\b|[,;.]',
+    caseSensitive: false,
+  );
+
+  /// "`<kindA> per <N> <kindB>`" ("a switch per 10 pcs"), both kinds from the
+  /// mention vocabulary, longest phrase first so "access points" wins over
+  /// "pc" fragments. Group 1 is kindA's phrase, group 2 the divisor, group
+  /// 3 kindB's phrase.
+  static final RegExp _ratioPerPattern = RegExp(() {
+    final words = _wordTypeForMention.keys.toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    final alt = words.map(RegExp.escape).join('|');
+    return r'(?:\b(?:a|an|one|\d{1,3})\s+)?\b(' +
+        alt +
+        r')(?:es|s)?\s+per\s+(\d{1,3})\s+(' +
+        alt +
+        r')(?:es|s)?\b';
+  }());
+
+  /// The device kind named right next to a span (either side, a few words
+  /// at most, with no conjunction or clause break between), or null.
+  /// "2911 routers" touches router; "2911 and a 2960 with 3 pcs" touches
+  /// nothing, because every kind word sits past a separator.
+  static String? _touchingKindWord(String lower, int from, int to) {
+    String? best;
+    var bestGap = 1 << 30;
+    for (final entry in _mentionByWord.entries) {
+      final type = _wordTypeForMention[entry.key];
+      if (type == null) continue;
+      for (final hit in entry.value.allMatches(lower)) {
+        final int gap;
+        final String between;
+        if (hit.end <= from) {
+          gap = from - hit.end;
+          between = lower.substring(hit.end, from);
+        } else if (hit.start >= to) {
+          gap = hit.start - to;
+          between = lower.substring(to, hit.start);
+        } else {
+          continue;
+        }
+        if (gap > 28 || gap >= bestGap) continue;
+        if (_mentionSeparator.hasMatch(between)) continue;
+        bestGap = gap;
+        best = type;
+      }
+    }
+    return best;
+  }
+
+  /// Devices a brief names by bare model alone: "a 2911 and a 2960",
+  /// "ISR4331 and ISR4331". Each mention is one device (a digit right
+  /// before it - "2 ISR4331" - says how many), unless a type word right
+  /// next to it already counts that same device ("Cisco 2911 routers",
+  /// "2960 switches"), in which case the quantity/bare-mention rules own
+  /// it and the model must not add a second copy.
+  static Map<String, int> _bareModelCounts(String lower) {
+    final tokens = RegExp(
+      r'[a-z0-9]+(?:-[a-z0-9]+)*',
+      caseSensitive: false,
+    ).allMatches(lower).toList();
+    final clauses = _clauses(lower);
+    final counts = <String, int>{};
+
+    String? adjacentPrev(int i) {
+      if (i <= 0) return null;
+      final gap = lower.substring(tokens[i - 1].end, tokens[i].start);
+      if (!RegExp(r'^\s*$').hasMatch(gap)) return null;
+      return tokens[i - 1].group(0)!.toLowerCase();
+    }
+
+    for (var i = 0; i < tokens.length; i++) {
+      final token = tokens[i];
+      final norm = token.group(0)!.toLowerCase().replaceAll('-', '');
+      var type = _bareModelTypes[norm];
+      if (type == null) {
+        for (final prefix in const ['catalyst', 'cisco', 'isr', 'asa']) {
+          if (norm.startsWith(prefix) &&
+              norm.length > prefix.length &&
+              RegExp(r'^\d').hasMatch(norm.substring(prefix.length))) {
+            type = _bareModelTypes[norm.substring(prefix.length)];
+            break;
+          }
+        }
+      }
+      if (type == null) continue;
+      // Glued to an address or a port path ("10.0.0.2960", "g0/2960") the
+      // digits are part of that token, not a model mention.
+      if (token.start > 0 &&
+          (lower[token.start - 1] == '.' || lower[token.start - 1] == '/')) {
+        continue;
+      }
+      if (RegExp(r'^[./]\d').hasMatch(lower.substring(token.end))) {
+        continue;
+      }
+      final prev = adjacentPrev(i);
+      if (prev == 'vlan') continue;
+      if (_numberIsCredentialValueAt(lower, token.start)) continue;
+      final clause = _clauseOf(clauses, token.start);
+      if (_negationBefore(clause.text, token.start - clause.start)) {
+        continue;
+      }
+
+      int? digitBefore;
+      if (prev != null && RegExp(r'^\d{1,3}$').hasMatch(prev)) {
+        final beforePrev = adjacentPrev(i - 1);
+        if (!const {
+          'vlan',
+          'area',
+          'chapter',
+          'port',
+          'interface',
+          'ssid',
+        }.contains(beforePrev)) {
+          digitBefore = int.parse(prev);
+        }
+      }
+
+      final touching = _touchingKindWord(lower, token.start, token.end);
+      if (touching != null) {
+        // The type word beside the model owns this device - unless a
+        // digit before the model counts several of them ("2 2911
+        // routers"), which the bare-mention rule would flatten to one.
+        if (!(touching == type && digitBefore != null)) continue;
+      }
+      counts[type] = (counts[type] ?? 0) + (digitBefore ?? 1);
+    }
+    return counts;
+  }
 
   /// True when a "... controller" word names a software role rather than a
   /// controller appliance: "domain controller", "Active Directory domain
@@ -1365,7 +2124,8 @@ class BriefSlotPipeline {
   }
 
   static final RegExp _negationTail = RegExp(
-    r'\b(?:not|no|never|instead\s+of|rather\s+than|without)\b'
+    r'\b(?:not|no|never|instead\s+of|rather\s+than|without|except|'
+    r'anything\s+but|other\s+than|skip|omit|leave\s+out|excluding)\b'
     r'[^,;.]{0,14}$',
   );
 
@@ -1390,6 +2150,54 @@ class BriefSlotPipeline {
     return true;
   }
 
+  /// True when every wireless/wifi mention sits under a negation:
+  /// "no wireless at all" excludes the AP the bare word would add,
+  /// while "wireless for the laptops, no wired-only rule" keeps it.
+  static bool _wifiNegated(String lower) {
+    final clauses = _clauses(lower);
+    var sawMention = false;
+    for (final m in _wifiWord.allMatches(lower)) {
+      sawMention = true;
+      final clause = _clauseOf(clauses, m.start);
+      if (!_negationBefore(clause.text, m.start - clause.start)) return false;
+    }
+    return sawMention;
+  }
+
+  /// True when this service word's mention is the thing being refused:
+  /// "we don't NEED dhcp", "without SETTING UP dns", "dhcp is NOT
+  /// needed". A negated role must not provision the server that would
+  /// have run it. Only the first mention in its clause is judged -
+  /// "no dhcp, but dns please" keeps dns.
+  static bool _roleMentionNegated(String lower, String word) {
+    final pattern = RegExp('\\b${RegExp.escape(word)}', caseSensitive: false);
+    final m = pattern.firstMatch(lower);
+    if (m == null) return false;
+    final clauses = _clauses(lower);
+    final clause = _clauseOf(clauses, m.start);
+    final local = m.start - clause.start;
+    if (_negationBefore(clause.text, local)) return true;
+    final head = clause.text.substring(0, local.clamp(0, clause.text.length));
+    if (RegExp(
+      r"(?:don'?t|do\s+not|without|never|not|no|skip|omit|excluding)\b[^,;.]{0,25}$",
+      caseSensitive: false,
+    ).hasMatch(head)) {
+      // "no need to change dhcp" refuses a change, not the service:
+      // the head trails "to <verb>", so the service is that verb's
+      // object, not the thing being refused.
+      if (RegExp(r'\bto\s+\w+\s*$', caseSensitive: false).hasMatch(head)) {
+        return false;
+      }
+      return true;
+    }
+    final tail = clause.text.substring(local.clamp(0, clause.text.length));
+    return RegExp(
+      r'^\w+(?:\s+servers?)?\s+(?:is|are|was|were)?\s*(?:not|never|no\s+longer)\s+'
+      r'(?:needed|required|wanted|used|enabled)\b',
+      caseSensitive: false,
+    ).hasMatch(tail);
+  }
+
   /// The elliptical shapes' own pieces, hoisted out of [_ellipse] so the
   /// pattern is compiled once instead of on every call.
   static final String _ellipseAdjacent =
@@ -1399,6 +2207,11 @@ class BriefSlotPipeline {
   static const String _ellipseSiteWord =
       r'(?:floor|office|branch|site|'
       r'building|classroom|room|'
+      // Everyday place nouns the site list in parser.dart does not know:
+      // "the lobby 2", "the cafe 2" are elliptical counts just like
+      // "the ground floor 4". (The first clause's site label still comes
+      // from RequirementScopeReader - see the integrator remainder.)
+      r'store|shop|lobby|cafeteria|cafe|warehouse|hall|'
       'department|location)(?:es|s)?';
   static final RegExp _ellipseNumberFirst = RegExp(
     '^\\s*(?:and\\s+)?(\\d{1,3})\\s*(?:(more|extra|additional|further)\\s*)?'

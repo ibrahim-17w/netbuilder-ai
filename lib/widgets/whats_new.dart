@@ -8,6 +8,98 @@ import '../services/settings_service.dart';
 const List<({String version, String date, List<String> changes})>
 kChangelogEntries = [
   (
+    version: '1.3.4',
+    date: 'December 2026',
+    changes: [
+      'The device and cable sliders at the bottom of the canvas slide '
+          'properly now: a swipe scrolls the strip instead of picking '
+          'the device up - press and hold a tile to drag it onto the '
+          'canvas, tap to place as before',
+      'English understanding, another pass: "no wireless", "skip the '
+          'firewall" and "everything except the printer" no longer '
+          'invent the device they exclude, and "we don\'t need DHCP" '
+          'no longer builds a DHCP server',
+      'Counts read limits and ranges the way they are meant: "fewer '
+          'than 3 switches" builds two, "5 to 10 PCs" builds five, '
+          '"a couple dozen" is twenty-four, and "just 2" after "too '
+          'many" corrects the count it replaces',
+      'Distribution over rooms and named devices works: "4 rooms, '
+          'each with a switch and 3 PCs", "a printer in every room, '
+          '2 rooms", "R1, R2 and R3 with a switch each" all multiply '
+          'the right way - and r1, ap1, fw1 style labels (any case) '
+          'name real devices now',
+      'Shapes read plain words: "mesh the routers" meshes, '
+          '"daisy-chain the switches" lines them up, and "not a ring" '
+          'no longer closes the loop it ruled out',
+      'Follow-ups land both halves: "sorry, I meant 1 router" keeps '
+          'the standing lab, and "remove the firewall and use OSPF" '
+          'removes and re-routes in one turn',
+      'Stated addressing and routes are honoured: "assign PC1 '
+          '192.168.1.50, gateway 192.168.1.254", default routes, '
+          '"SW1 Fa0/3 is in VLAN 20", trunk allow-lists, static NAT '
+          'and DHCP pool ranges with lease times all reach the plan '
+          '- and a routed network no longer poses as your LAN',
+    ],
+  ),
+  (
+    version: '1.3.3',
+    date: 'December 2026',
+    changes: [
+      'The workspace is a proper sheet now: a large pan-around canvas '
+          'with room to place devices anywhere, compact one-line '
+          'toolbars, and a palette that collapses to a slim bar on '
+          'phones so the canvas gets the height',
+      'Cables draw cleaner: each plug sits in its own slot on the '
+          'device edge, parallel runs take separate lanes instead of '
+          'one shared strand, and interface labels step aside when '
+          'zoomed far out instead of smearing over the cables',
+      'Connect two devices and the cable is the right one: the popup '
+          'opens on the cable you picked in the palette (never a '
+          'substitute), and Auto picks crossover vs straight-through '
+          'by the Packet Tracer rule for the pair - router to router '
+          'is crossover, router to switch is straight',
+      'Device terminals now correct you live: the line turns green '
+          'while it is a correct command '
+          'or a correct start of one, red the moment it cannot be, '
+          'with the reason and the closest commands offered as '
+          'tappable corrections while you type',
+    ],
+  ),
+  (
+    version: '1.3.2',
+    date: 'December 2026',
+    changes: [
+      'RIP routing works end to end: the planner no longer silently '
+          'falls back to static, the generated config carries a real '
+          'router rip block, and "static NAT" no longer hijacks the '
+          'routing protocol',
+      'Security asks read negation like routing does: "no SSH, use '
+          'Telnet" no longer enables SSH, "aaa is not needed" provisions '
+          'no AAA server, and "use both ssh and telnet" keeps both',
+      'Plain-English quantities fixed: "both routers" is two, '
+          'noun-first inventories ("routers 2, switches 4"), "3 of them", '
+          'bare model names ("a 2911 and a 2960"), everyday place names '
+          '(lobby, cafe, stores), "a switch per 10 pcs" ratio sizing, '
+          'and "one router each" over counted buildings',
+      'Topology shapes are cabling now: ring closes the router loop, '
+          'mesh wires the chords the ports allow (and says what it had '
+          'to skip), bus chains the switches on one backbone with a '
+          'head uplink',
+      'Typed per-device configuration: per-interface mode/VLAN/shutdown/'
+          'ACL settings, per-router routing instances (OSPF process and '
+          'areas, EIGRP/BGP numbers, RIP, named static routes), named '
+          'ACLs, NAT rules and wireless profiles compile into the '
+          'generated config and round-trip through saved plans',
+      'Device terminals answer more of Packet Tracer (show clock, '
+          'history, flash, ip protocols, the OSPF detail shows, '
+          'disable) — parity against recorded PT output rose from '
+          '11/86 to 18/86',
+      'New analysis the assistant can act on: packet-level PDU walks '
+          'and design-quality reports (single points of failure, blast '
+          'radius, capacity, bill of materials) on the canvas',
+    ],
+  ),
+  (
     version: '1.3.1',
     date: 'December 2026',
     changes: [

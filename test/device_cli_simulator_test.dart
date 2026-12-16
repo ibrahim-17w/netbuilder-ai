@@ -431,11 +431,26 @@ void main() {
       );
     });
 
-    test('unknown commands name the first word', () {
+    test('an unknown first word is tried as a computer name, as in Packet '
+        'Tracer', () {
       final s = sessionOn('R1');
       expect(s.handle('frobnicate now').lines, [
-        "% Unrecognized command: 'frobnicate'",
+        'Translating "frobnicate"...domain server (255.255.255.255)',
+        '% Unknown command or computer name, or unable to find computer address',
       ]);
+    });
+
+    test('a word no command continues with gets the ^ marker', () {
+      // The recorded Packet Tracer output for exactly this line.
+      expect(sessionOn('R1').handle('show ip bogus').lines, [
+        '             ^',
+        "% Invalid input detected at '^' marker.",
+      ]);
+      expect(
+        sessionOn('SW1').handle('show ip bogus').lines.first,
+        '      '
+        '       ^',
+      );
     });
 
     test('help lists the commands for this device kind', () {
@@ -471,10 +486,14 @@ void main() {
       expect(cdp, contains('SW1'));
     });
 
-    test('ambiguous prefixes say so instead of guessing', () {
+    test('a prefix of one keyword is incomplete, of several it is '
+        'ambiguous', () {
       final s = sessionOn('R1');
-      expect(s.handle('e').lines, ['% Ambiguous command']);
-      expect(s.handle('show').lines, ['% Ambiguous command']);
+      expect(s.handle('e').lines, ['% Ambiguous command.']);
+      // However many commands start with it, `show` can only become show.
+      expect(s.handle('show').lines, ['% Incomplete command.']);
+      expect(s.handle('sh').lines, ['% Incomplete command.']);
+      expect(s.handle('show ip').lines, ['% Incomplete command.']);
     });
 
     test('hostname works in config mode, refused elsewhere', () {
@@ -558,7 +577,12 @@ void main() {
 
     test('show users and show access-lists on a plain plan', () {
       final s = sessionOn('R1');
-      expect(s.handle('show users').lines, ['User Mode.']);
+      expect(s.handle('show users').lines, [
+        '    Line       User       Host(s)              Idle       Location',
+        '*  0 con 0                idle                 00:00:00 ',
+        '',
+        '  Interface    User               Mode         Idle     Peer Address',
+      ]);
       expect(
         joined(s.handle('show access-lists')),
         contains('(no access-lists)'),
@@ -806,6 +830,285 @@ void main() {
       expect(text, contains('ipconfig /all'));
       expect(text, contains('tracert <ip-or-hostname>'));
       expect(text, contains('arp -a'));
+    });
+  });
+
+  group('typing assistance', () {
+    test('a whole command is valid, with or without abbreviations', () {
+      final s = sessionOn('R1');
+      expect(s.assess('').state, CliTyping.empty);
+      expect(s.assess('   ').state, CliTyping.empty);
+      s.handle('enable');
+
+      final full = s.assess('show ip interface brief');
+      expect(full.state, CliTyping.valid);
+      expect(full.command, 'show ip interface brief');
+      expect(
+        full.description,
+        'IP interface status and configuration, in brief',
+      );
+      expect(s.assess('sh ip int br').state, CliTyping.valid);
+      expect(s.assess('  show   ip  int br ').state, CliTyping.valid);
+      // A whole command that can still be extended says what the extension is.
+      expect(s.assess('show ip route').nextWords, [
+        'connected',
+        'ospf',
+        'static',
+      ]);
+      expect(s.assess('show cdp neighbors').nextWords, ['detail']);
+    });
+
+    test('a start of a command is unfinished, and says what comes next', () {
+      final s = sessionOn('R1');
+      s.handle('enable');
+
+      final ip = s.assess('show ip');
+      expect(ip.state, CliTyping.partial);
+      expect(ip.nextWords, [
+        'arp',
+        'dhcp',
+        'interface',
+        'ospf',
+        'protocols',
+        'route',
+      ]);
+      expect(ip.command, isNull); // more than one command can come of it
+      expect(s.assess('show ip ').nextWords, [
+        'arp',
+        'dhcp',
+        'interface',
+        'ospf',
+        'protocols',
+        'route',
+      ]);
+      // `int` now spells a whole command (`show ip interface`, the IP detail),
+      // so it is valid rather than an unfinished word.
+      final ipDetail = s.assess('show ip int');
+      expect(ipDetail.state, CliTyping.valid);
+      expect(ipDetail.command, 'show ip interface');
+      // One command is left, and it is named as it is written in full.
+      final run = s.assess('show runn');
+      expect(run.state, CliTyping.valid); // a full abbreviation, as in IOS
+      expect(run.command, 'show running-config');
+      final cdp = s.assess('show cdp');
+      expect(cdp.state, CliTyping.partial);
+      expect(cdp.command, 'show cdp neighbors');
+      expect(cdp.nextWords, ['neighbors']);
+      // A command that needs an argument is not finished without it.
+      expect(s.assess('ping').state, CliTyping.partial);
+      expect(s.assess('ping').nextWords, ['<ip-or-hostname>']);
+      expect(s.assess('enable').state, CliTyping.valid);
+      expect(s.assess('cls').state, CliTyping.valid);
+      expect(s.assess('show ip ?').state, CliTyping.valid);
+    });
+
+    test('arguments are checked as they are typed', () {
+      final s = sessionOn('R1');
+      s.handle('enable');
+      expect(s.assess('ping PC1').state, CliTyping.valid);
+      expect(s.assess('ping 192.168.1.10').state, CliTyping.valid);
+      // On its way: an address with fewer than four parts is not judged.
+      expect(s.assess('ping 192.168.1.').state, CliTyping.valid);
+      expect(
+        s.assess('ping 300.1.1.1').problem,
+        "'300.1.1.1' is not a valid IPv4 address",
+      );
+
+      s.handle('configure terminal');
+      s.handle('interface Gi0/0');
+      expect(s.assess('ip address').nextWords, ['<ip>', '<mask>']);
+      expect(s.assess('ip address 10.0.0.1').nextWords, ['<mask>']);
+      expect(
+        s.assess('ip address 10.0.0.1 255.255.255.0').state,
+        CliTyping.valid,
+      );
+      expect(
+        s.assess('ip address 10.0.0.1 999.0.0.0').problem,
+        "'999.0.0.0' is not a valid IPv4 address or mask",
+      );
+      expect(s.assess('no ip address').state, CliTyping.valid);
+      expect(s.assess('no').nextWords, [
+        'description',
+        'ip',
+        'shutdown',
+        'switchport',
+      ]);
+    });
+
+    test('an interface name is checked against the device', () {
+      final s = sessionOn('R1');
+      s.handle('enable');
+      s.handle('configure terminal');
+      // Any spelling the device itself accepts, in any case.
+      expect(s.assess('interface gi0/0').state, CliTyping.valid);
+      expect(s.assess('interface GigabitEthernet0/0 ').state, CliTyping.valid);
+
+      final wrong = s.assess('interface gi0/9');
+      expect(wrong.state, CliTyping.invalid);
+      expect(wrong.problem, "R1 has no interface 'gi0/9'");
+      expect(
+        [for (final fix in wrong.suggestions) fix.command],
+        ['interface Gi0/0', 'interface Gi0/1', 'interface Gi0/2'],
+      );
+    });
+
+    test('a command of another mode says which mode and how to get there', () {
+      final s = sessionOn('R1');
+      expect(
+        s.assess('reload').problem,
+        "'reload' is a privileged EXEC command. Type enable first.",
+      );
+      expect(
+        s.assess('configure terminal').problem,
+        "'configure terminal' is a configuration command. "
+        'Type enable, then configure terminal.',
+      );
+      s.handle('enable');
+      expect(
+        s.assess('interface Gi0/0').problem,
+        "'interface Gi0/0' is a configuration command. "
+        'Type configure terminal first.',
+      );
+      s.handle('configure terminal');
+      expect(
+        s.assess('reload').problem,
+        "'reload' is a privileged EXEC command. Type end first.",
+      );
+      s.handle('interface Gi0/0');
+      expect(
+        s.assess('hostname R5').problem,
+        "'hostname R5' is a configuration command. Type exit first.",
+      );
+      // Commands of the mode itself are never reported this way.
+      expect(s.assess('ip address 10.0.0.1 255.255.255.0').problem, isNull);
+    });
+
+    test('a wrong line is told where it stops, and offered the closest '
+        'commands', () {
+      final s = sessionOn('R1');
+      s.handle('enable');
+
+      final swapped = s.assess('shwo ip route');
+      expect(swapped.state, CliTyping.invalid);
+      expect(
+        swapped.problem,
+        "'shwo' is not a command of privileged EXEC mode",
+      );
+      expect(swapped.suggestions.first.command, 'show ip route');
+      expect(swapped.suggestions.first.description, 'IP routing table');
+
+      final tail = s.assess('show ip rouet');
+      expect(tail.problem, "'rouet' does not follow 'show ip'");
+      expect(
+        [for (final fix in tail.suggestions) fix.command],
+        ['show ip route'],
+      );
+      expect(
+        s.assess('show version extra').problem,
+        "'extra' does not follow 'show version'",
+      );
+      // Nothing is anywhere near an arbitrary word.
+      expect(
+        s.assess('xyzzy').problem,
+        "'xyzzy' is not a command of privileged EXEC mode",
+      );
+      expect(s.assess('xyzzy').suggestions, isEmpty);
+    });
+
+    test('a host command prompt checks its own commands', () {
+      final pc = sessionOn('PC1');
+      expect(pc.assess('ipconfig /all').state, CliTyping.valid);
+      expect(pc.assess('arp -a').state, CliTyping.valid);
+      expect(pc.assess('tracert 192.168.1.1').state, CliTyping.valid);
+      expect(pc.assess('arp').nextWords, ['-a']);
+      expect(
+        pc.assess('ipconfig /x').problem,
+        "'/x' does not go with ipconfig: it takes /all, /release or /renew",
+      );
+      expect(
+        pc.assess('show ip route').problem,
+        "'show' is not a host command here - try ipconfig",
+      );
+      expect(pc.assess('shwo').state, CliTyping.invalid);
+    });
+  });
+
+  group('? lists the commands of the current mode', () {
+    // Packet Tracer's layout: two spaces, the keyword, then the description
+    // two columns past the longest keyword.
+    String row(String keyword, String text, {int width = 12}) =>
+        '  ${keyword.padRight(width)}$text';
+
+    test('a bare ? lists only the mode it is typed in', () {
+      final s = sessionOn('R1');
+      final user = s.handle('?').lines;
+      expect(user, [
+        'Exec commands:',
+        row('disable', 'Turn off privileged commands', width: 12),
+        row('enable', 'Turn on privileged commands', width: 12),
+        row('exit', 'Exit from the EXEC', width: 12),
+        row('help', 'Description of the interactive help system', width: 12),
+        row('logout', 'Exit from the EXEC', width: 12),
+        row('ping', 'Send echo messages', width: 12),
+        row('quit', 'Close the terminal', width: 12),
+        row('show', 'Show running system information', width: 12),
+        row('traceroute', 'Trace route to destination', width: 12),
+      ]);
+      expect(user.any((line) => line.contains('hostname')), isFalse);
+
+      s.handle('enable');
+      s.handle('configure terminal');
+      final config = s.handle('?').lines;
+      expect(config.first, 'Configure commands:');
+      expect(
+        config.any(
+          (line) =>
+              line.startsWith('  hostname') &&
+              line.contains("Set system's network name"),
+        ),
+        isTrue,
+      );
+      expect(
+        config.any(
+          (line) =>
+              line.startsWith('  interface') &&
+              line.contains('Select an interface to configure'),
+        ),
+        isTrue,
+      );
+      // `enable` appears here only as `enable secret`/`enable password`
+      // (global configuration commands); privileged-only `reload` stays out.
+      expect(config.any((line) => line.startsWith('  reload')), isFalse);
+      // `help` still lists every mode, for an overview.
+      expect(joined(s.handle('help')), contains('Interface configuration:'));
+    });
+
+    test('? after a word lists what can follow it', () {
+      final s = sessionOn('R1');
+      s.handle('enable');
+      // Both recorded from Packet Tracer word for word.
+      expect(s.handle('show cdp neighbors ?').lines, [
+        row('detail', 'Show detailed information', width: 8),
+        '  <cr>',
+      ]);
+      expect(s.handle('show ip arp ?').lines, ['  <cr>']);
+      expect(s.handle('show ip ?').lines, [
+        row('arp', 'IP ARP table', width: 11),
+        row('dhcp', 'DHCP information', width: 11),
+        row('interface', 'IP interface status and configuration', width: 11),
+        row('ospf', 'OSPF information', width: 11),
+        row(
+          'protocols',
+          'IP routing protocol process parameters and statistics',
+          width: 11,
+        ),
+        row('route', 'IP routing table', width: 11),
+      ]);
+      // Glued to the word being typed, ? spells that word out instead.
+      expect(s.handle('show ip int?').lines, [
+        row('interface', 'IP interface status and configuration', width: 11),
+      ]);
+      expect(s.prompt, 'R1#'); // asking does not change anything
     });
   });
 }

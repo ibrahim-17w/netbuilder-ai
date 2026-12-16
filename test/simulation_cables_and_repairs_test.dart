@@ -116,6 +116,11 @@ void main() {
           vlans: plan.vlans,
           routing: plan.routing,
           security: plan.security,
+          interfaces: plan.interfaces,
+          routingInstances: plan.routingInstances,
+          accessLists: plan.accessLists,
+          natRules: plan.natRules,
+          wirelessProfiles: plan.wirelessProfiles,
         ).revision,
         plan.revision,
       );

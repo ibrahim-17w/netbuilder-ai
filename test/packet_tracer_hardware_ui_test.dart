@@ -184,4 +184,81 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('router to router defaults to copper crossover, not straight', (
+    tester,
+  ) async {
+    const intent = NetworkIntent(
+      projectName: 'rr-default',
+      nodes: [
+        NetNode(name: 'R1', type: 'router', model: '2911'),
+        NetNode(name: 'R2', type: 'router', model: '2911'),
+      ],
+    );
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: PacketTracerConnectionEditor(intent: intent, a: 'R1', b: 'R2'),
+        ),
+      ),
+    );
+    expect(
+      tester
+          .widget<DropdownButtonFormField<String>>(
+            find.byType(DropdownButtonFormField<String>),
+          )
+          .initialValue,
+      'copper-cross',
+      reason:
+          'Packet Tracer rule: two routers take a crossover cable; '
+          'straight-through between them stays down',
+    );
+  });
+
+  testWidgets('the palette cable choice is the popup default', (tester) async {
+    NetLink? saved;
+    const intent = NetworkIntent(
+      projectName: 'preferred-cable',
+      nodes: [
+        NetNode(name: 'R1', type: 'router', model: '2911'),
+        NetNode(name: 'SW1', type: 'switch', model: '2960-24TT'),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: FilledButton(
+              onPressed: () async {
+                saved = await PacketTracerConnectionEditor.show(
+                  context,
+                  intent: intent,
+                  a: 'R1',
+                  b: 'SW1',
+                  preferredCableId: 'copper-cross',
+                );
+              },
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<DropdownButtonFormField<String>>(
+            find.byType(DropdownButtonFormField<String>),
+          )
+          .initialValue,
+      'copper-cross',
+      reason:
+          'the user picked crossover in the palette; the popup must '
+          'open on crossover, not substitute straight-through',
+    );
+    await tester.tap(find.text('Add connection'));
+    await tester.pumpAndSettle();
+    expect(saved?.cable, 'copper-cross');
+  });
 }

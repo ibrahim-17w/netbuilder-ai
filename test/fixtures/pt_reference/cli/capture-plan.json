@@ -1,0 +1,81 @@
+{
+  "schema": 1,
+  "topology": "ospf-correct",
+  "purpose": "The commands that were entered in Packet Tracer 9.0.0 for each device, in order, and where their exact terminal text is kept. tool/pt_reference_transcripts.py rebuilds the fixtures from these two things.",
+  "conventions": {
+    "wake": "Every pasted batch opens with one empty line, so a console left at 'Press RETURN to get started' wakes up before the first command.",
+    "leadingSpace": "Every pasted command after the first carries one leading space: Packet Tracer now and then drops the first character after a help listing, and a dropped space is harmless.",
+    "pad": "A command listed under pad was followed by 120 spaces in the same paste, which steps a '--More--' prompt through. It is never used on a '?' command, because the spaces then land inside the pending line.",
+    "pasteStops": "A pasted batch stops at the first slow command (a name lookup, a ping). Those commands were typed instead, or sent one paste at a time.",
+    "retries": "When the echo check showed a command had not arrived intact, it was repeated at the start of a later batch. Both attempts are recorded here; the earlier, damaged one is dropped from the fixtures because its text does not match any command in this plan.",
+    "raw": "One transcript per device console session, in capture order, under cli/raw/<topology>/."
+  },
+  "devices": {
+    "R1": {
+      "deviceClass": "Router",
+      "model": "2811",
+      "image": "12.4(15)T1",
+      "cli": "ios",
+      "raw": [
+        "cli/raw/ospf-correct/R1.session1.txt",
+        "cli/raw/ospf-correct/R1.session2.txt"
+      ],
+      "batches": [
+        {"session": 1, "name": "identity", "commands": ["enable", "show version"], "pad": ["show version"]},
+        {"session": 1, "name": "interfaces", "commands": ["enable", "show interfaces"], "pad": ["show interfaces"]},
+        {"session": 1, "name": "status", "commands": ["enable", "show clock", "show history", "show users", "show flash", "show ip interface brief", "show ip route", "show ip protocols", "show arp"]},
+        {"session": 1, "name": "ospf-and-cdp", "commands": ["enable", "show cdp neighbors", "show cdp neighbors detail", "show ip ospf", "show ip ospf neighbor", "show ip ospf interface"]},
+        {"session": 1, "name": "running-config", "commands": ["enable", "show running-config"], "pad": ["show running-config"]},
+        {"session": 1, "name": "startup-and-lsdb", "commands": ["enable", "show startup-config", "show ip ospf database", "show ip ospf border-routers"], "pad": ["show startup-config"]},
+        {"session": 1, "name": "help-ip", "commands": ["enable", "show ip ?", "show ip ospf ?"]},
+        {"session": 1, "name": "help-ospf-route-arp", "commands": ["enable", "show ip ospf neighbor ?", "show ip route ?", "show ip arp ?"]},
+        {"session": 1, "name": "help-ospf-interface-cdp", "commands": ["enable", "show ip ospf interface ?", "show cdp neighbors ?", "show cdp ?"]},
+        {"session": 1, "name": "help-global-config", "commands": ["configure terminal", "?"]},
+        {"session": 1, "name": "help-interface", "commands": ["interface FastEthernet0/0", "?"]},
+        {"session": 1, "name": "help-router", "commands": ["exit", "router ospf 1", "?"]},
+        {"session": 1, "name": "help-line", "commands": ["exit", "line console 0", "?"]},
+        {"session": 1, "name": "help-user", "commands": ["end", "disable", "?"]},
+        {"session": 1, "name": "help-show", "commands": ["enable", "show ?"], "note": "Packet Tracer swallowed the Enter after the help listing; one extra Enter was pasted afterwards."},
+        {"session": 1, "name": "help-clock-history-ip", "commands": ["show clock ?", "show history ?", "show ip ?"]},
+        {"session": 2, "name": "errors", "commands": ["enable", "show", "show ip", "show ip bogus", "sh", "xyzzy"], "note": "The paste stopped at the name lookup triggered by xyzzy."},
+        {"session": 2, "name": "ping-pc1", "commands": ["enable", "ping 192.168.10.10"], "note": "Typed twice more before the traceroute: once as enable + ping, once as the ping alone."},
+        {"session": 2, "name": "ping-and-traceroute", "commands": ["ping 192.168.10.10", "ping 192.168.99.99", "traceroute 192.168.20.10"], "note": "Typed. 192.168.99.99 is unreachable on purpose."}
+      ]
+    },
+    "SW1": {
+      "deviceClass": "Switch",
+      "model": "2960-24TT",
+      "image": null,
+      "cli": "ios",
+      "raw": ["cli/raw/ospf-correct/SW1.txt"],
+      "batches": [
+        {"session": 1, "name": "basics", "commands": ["enable", "show version", "show vlan brief", "show interfaces status", "show interfaces trunk", "show mac address-table", "show ip interface brief", "show cdp neighbors"]},
+        {"session": 1, "name": "config-and-tree", "commands": ["enable", "show version", "show running-config", "show spanning-tree", "show vtp status"], "note": "show spanning-tree lost its first letter on the way in and was rejected; it is repeated in the next batch."},
+        {"session": 1, "name": "tree-startup-port", "commands": ["enable", "show spanning-tree", "show startup-config", "show interfaces FastEthernet0/1"]},
+        {"session": 1, "name": "port-and-errors", "commands": ["enable", "show interfaces FastEthernet0/1 switchport", "show history", "show users", "show flash", "show", "show ip", "show ip bogus", "sh", "xyzzy"]},
+        {"session": 1, "name": "help-show", "commands": ["enable", "show ?", "show ip ?", "show interfaces ?", "show vlan ?", "show mac address-table ?", "show spanning-tree ?"], "note": "show ip ? was typed onto the end of the pending line and show vlan ? lost its first letter; both are repeated in the next batch."},
+        {"session": 1, "name": "help-config-modes", "commands": ["enable", "show ip ?", "show vlan ?", "configure terminal", "?", "interface FastEthernet0/1", "?", "exit", "line console 0", "?", "end", "disable", "?", "enable"]}
+      ]
+    },
+    "PC1": {
+      "deviceClass": "Pc",
+      "model": "PC-PT",
+      "image": null,
+      "cli": "command-prompt",
+      "raw": ["cli/raw/ospf-correct/PC1.txt"],
+      "batches": [
+        {"session": 1, "name": "host-commands", "commands": ["ipconfig /all", "ping 192.168.10.1", "arp -a", "ping 192.168.20.10", "tracert 192.168.20.10"], "note": "Typed: this command prompt takes neither paste nor copy."}
+      ]
+    },
+    "PC2": {
+      "deviceClass": "Pc",
+      "model": "PC-PT",
+      "image": null,
+      "cli": "command-prompt",
+      "raw": ["cli/raw/ospf-correct/PC2.txt"],
+      "batches": [
+        {"session": 1, "name": "host-commands", "commands": ["ipconfig /all", "ping 192.168.10.10", "tracert 192.168.10.10"], "note": "Typed."}
+      ]
+    }
+  }
+}

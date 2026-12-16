@@ -24,15 +24,23 @@ class RoutingConstraintReader {
   const RoutingConstraintReader._();
 
   static final _protocol = RegExp(
-    r'\b(?:ospf|eigrp|bgp|static(?:\s+(?:routing|routes?))?)\b',
+    r'\b(?:ospf|eigrp|bgp|rip(?:v\d)?|static(?:\s+(?:routing|routes?))?)\b',
     caseSensitive: false,
   );
   static final _replacement = RegExp(
-    r'\b(?:replace|substitute|swap)\s+(ospf|eigrp|bgp|static)'
+    r'\b(?:replace|substitute|swap)\s+(ospf|eigrp|bgp|rip(?:v\d)?|static)'
     r'(?:\s+(?:routing|routes?))?\s+(?:with|by|for)\s+'
-    r'(ospf|eigrp|bgp|static)(?:\s+(?:routing|routes?))?\b',
+    r'(ospf|eigrp|bgp|rip(?:v\d)?|static)(?:\s+(?:routing|routes?))?\b',
     caseSensitive: false,
   );
+
+  static String _normalizeProtocol(String raw) {
+    final lower = raw.toLowerCase();
+    if (lower.startsWith('rip')) return 'rip';
+    if (lower.startsWith('static')) return 'static';
+    return lower;
+  }
+
   static final _negative = RegExp(
     r"\b(?:do\s+not|don['’]?t|never|must\s+not|should\s+not|"
     r'not|no|without|avoid|drop|remove|instead\s+of|rather\s+than)\b',
@@ -56,11 +64,21 @@ class RoutingConstraintReader {
     final negative = _negative.allMatches(prefix).lastOrNull;
     if (negative == null) return false;
     final tail = prefix.substring(negative.end);
-    return !RegExp(
-      r'\b(?:but|however)\b|\band\s+(?:add|use|run|configure|enable|'
-      r'put|set|change|keep|preserve)\b',
+    // The negation is spent once the rejected protocol's own trailing
+    // qualifier has passed ("no ospf needed, use rip"), and a later
+    // action verb starts a fresh positive ask — but a verb directly
+    // after the negation is the negated action itself ("do not use").
+    if (RegExp(r'\b(?:needed|required|wanted)\b').hasMatch(tail)) {
+      return false;
+    }
+    final action = RegExp(
+      r'\b(?:use|using|run|running|configure|enable|add|put|set|change|'
+      r'keep|preserve)\b',
       caseSensitive: false,
-    ).hasMatch(tail);
+    );
+    if (action.matchAsPrefix(tail.trimLeft()) != null) return true;
+    if (action.hasMatch(tail)) return false;
+    return !RegExp(r'\b(?:but|however)\b').hasMatch(tail);
   }
 
   static List<RoutingConstraint> read(String text) {
@@ -70,12 +88,12 @@ class RoutingConstraintReader {
       final raw = match.group(0)!.toLowerCase();
       if (raw == 'static' &&
           RegExp(
-            r'^\s+(?:ip(?:s|v4|v6)?|addresses|addressing|pcs?|servers?|hosts?)\b',
+            r'^\s+(?:ip(?:s|v4|v6)?|addresses|addressing|pcs?|servers?|hosts?|nat\b)\b',
             caseSensitive: false,
           ).hasMatch(text.substring(match.end))) {
         continue;
       }
-      final protocol = raw.startsWith('static') ? 'static' : raw;
+      final protocol = _normalizeProtocol(raw);
       final replacement = replacements
           .where((r) => r.start <= match.start && r.end >= match.end)
           .firstOrNull;
@@ -95,12 +113,26 @@ class RoutingConstraintReader {
       if (replacement != null) {
         final negativeReplacement = negatedAt(text, replacement.start);
         final source =
-            protocol == replacement.group(1)!.toLowerCase() &&
+            protocol == _normalizeProtocol(replacement.group(1)!) &&
             match.start <
                 replacement.start +
                     replacement.group(0)!.lastIndexOf(replacement.group(2)!);
         forbidden = negativeReplacement ? !source : source;
         instructed = !forbidden;
+      }
+      if (replacement == null && !forbidden) {
+        // Trailing negation: "ospf is not needed" rejects the protocol
+        // it follows, the mirror of the prefix cues above.
+        final tail = text.substring(match.end);
+        final tailClause = tail.split(RegExp(r'[,;.\n!?]')).first;
+        if (RegExp(
+          r'^\s+(?:(?:is|are|was|were|be)\s+)?(?:not|never|no\s+longer)\s+'
+          r'(?:needed|required|wanted|used)\b',
+          caseSensitive: false,
+        ).hasMatch(tailClause)) {
+          forbidden = true;
+          instructed = false;
+        }
       }
       result.add(
         RoutingConstraint(

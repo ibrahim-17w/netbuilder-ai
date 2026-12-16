@@ -1,4 +1,5 @@
 import '../../models/network_intent.dart';
+import '../../models/typed_plan_config.dart';
 import '../network_tools.dart';
 import '../plan_config_composer.dart';
 
@@ -26,8 +27,11 @@ class CiscoAdapter {
             _isDot1qAddress(intent, a)) {
           continue;
         }
+        final ifaceCfg = intent.interfaceConfigFor(n.name, a.iface);
         sb.writeln('interface ${a.iface}');
-        sb.writeln(' description to-${_peerOf(intent, n.name, a.iface)}');
+        sb.writeln(
+          ' description ${ifaceCfg?.description ?? 'to-${_peerOf(intent, n.name, a.iface)}'}',
+        );
         sb.writeln(
           ' ip address ${_netHost(a.ipCidr)} ${_mask(_prefix(a.ipCidr))}',
         );
@@ -37,7 +41,16 @@ class CiscoAdapter {
           // must agree with the cable the executor picks.
           sb.writeln(' clock rate 64000');
         }
-        sb.writeln(' no shutdown');
+        if (ifaceCfg?.natSide != null) {
+          sb.writeln(' ip nat ${ifaceCfg!.natSide}');
+        }
+        if (ifaceCfg?.aclIn != null) {
+          sb.writeln(' ip access-group ${ifaceCfg!.aclIn} in');
+        }
+        if (ifaceCfg?.aclOut != null) {
+          sb.writeln(' ip access-group ${ifaceCfg!.aclOut} out');
+        }
+        sb.writeln(ifaceCfg?.shutdown == true ? ' shutdown' : ' no shutdown');
         sb.writeln('exit');
       }
       if (n.type == 'router' && intent.security.interVlanRouting) {
@@ -54,7 +67,16 @@ class CiscoAdapter {
         _renderSpanningTree(sb, intent, n);
         _renderEtherChannel(sb, intent, n);
       }
-      if (n.type == 'router' && intent.routing == 'ospf') {
+      final typedRouting = n.type == 'router'
+          ? intent.routingInstanceFor(n.name)
+          : null;
+      if (typedRouting != null) {
+        _renderTypedRouting(sb, intent, n, typedRouting, addrs);
+      }
+      _renderTypedAccessListsAndNat(sb, intent, n);
+      if (typedRouting == null &&
+          n.type == 'router' &&
+          intent.routing == 'ospf') {
         sb.writeln('router ospf 1');
         for (final a in addrs) {
           // proper network + wildcard from the SUBNET, not the host IP
@@ -64,7 +86,9 @@ class CiscoAdapter {
         }
         sb.writeln('exit');
       }
-      if (n.type == 'router' && intent.routing == 'eigrp') {
+      if (typedRouting == null &&
+          n.type == 'router' &&
+          intent.routing == 'eigrp') {
         // One process, one autonomous-system number: every router in the
         // plan speaks the same AS so the neighbours actually form.
         sb.writeln('router eigrp 10');
@@ -82,7 +106,28 @@ class CiscoAdapter {
         }
         sb.writeln('exit');
       }
-      if (n.type == 'router' && intent.routing == 'bgp') {
+      if (typedRouting == null &&
+          n.type == 'router' &&
+          intent.routing == 'rip') {
+        sb.writeln('router rip');
+        sb.writeln(' version 2');
+        sb.writeln(' no auto-summary');
+        final nets = <String>{};
+        for (final a in addrs) {
+          // RIP speaks classful-ish network statements with a wildcard;
+          // dedupe so two interfaces on one subnet never repeat a line.
+          nets.add(
+            ' network ${_netBase(a.ipCidr)} ${_wildcard(_prefix(a.ipCidr))}',
+          );
+        }
+        for (final net in nets) {
+          sb.writeln(net);
+        }
+        sb.writeln('exit');
+      }
+      if (typedRouting == null &&
+          n.type == 'router' &&
+          intent.routing == 'bgp') {
         // iBGP between the plan's routers, AS 65001, one neighbour per
         // transit peer; the LANs are advertised into the table.
         sb.writeln('router bgp 65001');
@@ -164,6 +209,206 @@ class CiscoAdapter {
     return out;
   }
 
+  /// A router's typed routing instance (see typed_plan_config.dart).
+  /// Stated networks/neighbors win; anything unstated falls back to the
+  /// same addressing/link derivations the legacy global blocks use, so a
+  /// typed instance that only sets a process id renders exactly like the
+  /// legacy plan for that protocol.
+  static void _renderTypedRouting(
+    StringBuffer sb,
+    NetworkIntent intent,
+    NetNode device,
+    RoutingInstanceConfig cfg,
+    List<InterfaceAddr> addrs,
+  ) {
+    void staticRoutes() {
+      for (final route in cfg.staticRoutes) {
+        final ad = route.administrativeDistance;
+        sb.writeln(
+          'ip route ${route.prefix} ${_mask(route.prefixLength)} '
+          '${route.nextHop}${ad == null ? '' : ' $ad'}',
+        );
+      }
+    }
+
+    List<String> derivedNetworks({bool excludeTransit = false}) {
+      final nets = <String>{};
+      for (final a in addrs) {
+        if (excludeTransit && _onTransitLink(intent, device.name, a.iface)) {
+          continue;
+        }
+        nets.add('${_netBase(a.ipCidr)} ${_wildcard(_prefix(a.ipCidr))}');
+      }
+      return nets.toList();
+    }
+
+    switch (cfg.protocol) {
+      case 'ospf':
+        sb.writeln('router ospf ${cfg.processId ?? 1}');
+        final area = cfg.ospfAreas.isEmpty ? 0 : cfg.ospfAreas.first;
+        final networks = cfg.networks.isNotEmpty
+            ? cfg.networks
+            : derivedNetworks();
+        for (final net in networks) {
+          sb.writeln(
+            net.contains('area') ? ' network $net' : ' network $net area $area',
+          );
+        }
+        sb.writeln('exit');
+      case 'eigrp':
+        sb.writeln(
+          'router eigrp ${cfg.autonomousSystem ?? cfg.processId ?? 10}',
+        );
+        sb.writeln(' no auto-summary');
+        for (final net
+            in cfg.networks.isNotEmpty ? cfg.networks : derivedNetworks()) {
+          sb.writeln(' network $net');
+        }
+        sb.writeln('exit');
+      case 'rip':
+        sb.writeln('router rip');
+        sb.writeln(' version 2');
+        sb.writeln(' no auto-summary');
+        for (final net
+            in cfg.networks.isNotEmpty ? cfg.networks : derivedNetworks()) {
+          sb.writeln(' network $net');
+        }
+        sb.writeln('exit');
+      case 'bgp':
+        final asn = cfg.autonomousSystem ?? cfg.processId ?? 65001;
+        sb.writeln('router bgp $asn');
+        sb.writeln(' bgp log-neighbor-changes');
+        final neighborLines = <String>{};
+        if (cfg.neighbors.isNotEmpty) {
+          for (final entry in cfg.neighbors) {
+            if (entry.contains(' ')) {
+              neighborLines.add(' $entry');
+            } else if (entry.contains('.')) {
+              neighborLines.add(' neighbor $entry remote-as $asn');
+            } else {
+              for (final l in intent.links) {
+                final peer = l.a == device.name
+                    ? l.b
+                    : (l.b == device.name ? l.a : null);
+                if (peer == null || peer != entry) continue;
+                final peerIp = _linkLocalIp(intent, l, peer);
+                if (peerIp != null) {
+                  neighborLines.add(' neighbor $peerIp remote-as $asn');
+                }
+              }
+            }
+          }
+        } else {
+          for (final l in intent.links) {
+            final peer = l.a == device.name
+                ? l.b
+                : (l.b == device.name ? l.a : null);
+            if (peer == null ||
+                !intent.nodes.any(
+                  (x) => x.name == peer && x.type == 'router',
+                )) {
+              continue;
+            }
+            final peerIp = _linkLocalIp(intent, l, peer);
+            if (peerIp != null) {
+              neighborLines.add(' neighbor $peerIp remote-as $asn');
+            }
+          }
+        }
+        final nets = cfg.networks.isNotEmpty
+            ? cfg.networks
+            : [
+                for (final a in addrs)
+                  if (!_onTransitLink(intent, device.name, a.iface))
+                    '${_netBase(a.ipCidr)} mask ${_mask(_prefix(a.ipCidr))}',
+              ];
+        for (final p in neighborLines) {
+          sb.writeln(p);
+        }
+        for (final net in nets) {
+          sb.writeln(' network $net');
+        }
+        sb.writeln('exit');
+      default:
+        break;
+    }
+    // Explicit static routes ride alongside any dynamic protocol, and
+    // are the whole routing story for a static typed instance. The
+    // automatic per-LAN static routes are suppressed for typed devices
+    // (see _renderStaticRoutes).
+    staticRoutes();
+  }
+
+  /// Typed ACL definitions and NAT rules for one device. A dynamic or
+  /// PAT rule binds through a list reference: the rule's `inside` when
+  /// it names a number or one of this device's typed ACLs, else the
+  /// device's first typed ACL; with no list to bind through, only the
+  /// pool definition (dynamic) renders and PAT is left to the legacy
+  /// edge NAT — a typed PAT rule suppresses that renderer for the
+  /// device so the interface is never overloaded twice.
+  static void _renderTypedAccessListsAndNat(
+    StringBuffer sb,
+    NetworkIntent intent,
+    NetNode device,
+  ) {
+    for (final acl in intent.accessLists) {
+      if (acl.device != device.name) continue;
+      sb.writeln(
+        'ip access-list ${acl.extended ? 'extended' : 'standard'} ${acl.name}',
+      );
+      for (final rule in acl.rules) {
+        final eq = rule.eqPort == null ? '' : ' eq ${rule.eqPort}';
+        sb.writeln(
+          ' ${rule.action} ${rule.protocol ?? 'ip'} '
+          '${rule.source} ${rule.destination}$eq',
+        );
+      }
+      sb.writeln('exit');
+    }
+    String? natListFor(NatRuleConfig nat) {
+      if (RegExp(r'^\d+$').hasMatch(nat.inside.trim())) {
+        return nat.inside.trim();
+      }
+      final named = intent.accessLists.where(
+        (a) => a.device == device.name && a.name == nat.inside.trim(),
+      );
+      if (named.isNotEmpty) return named.first.name;
+      final any = intent.accessLists.where((a) => a.device == device.name);
+      return any.isEmpty ? null : any.first.name;
+    }
+
+    for (final nat in intent.natRules) {
+      if (nat.device != device.name) continue;
+      if (nat.kind == 'static') {
+        sb.writeln('ip nat inside source static ${nat.inside} ${nat.outside}');
+      } else if (nat.kind == 'dynamic' && nat.poolName != null) {
+        final tokens = (nat.poolNetwork ?? '').trim().split(RegExp(r'\s+'));
+        final start = tokens.isEmpty ? '' : tokens.first;
+        final end = tokens.length >= 2 ? tokens[1] : start;
+        if (start.isNotEmpty) {
+          sb.writeln(
+            'ip nat pool ${nat.poolName} $start $end '
+            'netmask ${_mask(nat.poolPrefixLength ?? 24)}',
+          );
+          final listRef = natListFor(nat);
+          if (listRef != null) {
+            sb.writeln(
+              'ip nat inside source list $listRef pool ${nat.poolName}',
+            );
+          }
+        }
+      } else if (nat.kind == 'pat' && nat.overloadInterface != null) {
+        final listRef = natListFor(nat);
+        if (listRef != null) {
+          sb.writeln(
+            'ip nat inside source list $listRef interface '
+            '${nat.overloadInterface} overload',
+          );
+        }
+      }
+    }
+  }
+
   /// Static routing between the routers of a multi-router plan.
   ///
   /// A two-site plan with no routing protocol gets each router an address on
@@ -178,6 +423,9 @@ class CiscoAdapter {
     NetworkIntent intent,
     NetNode device,
   ) {
+    // A typed routing instance states this router's routes explicitly;
+    // the automatic per-LAN routes would double them.
+    if (intent.routingInstanceFor(device.name) != null) return;
     if (intent.routing != 'static' && intent.routing != 'none') return;
     // The IPSec block below writes the route to the remote VPN LAN itself.
     if (intent.security.requested && intent.security.ipsecVpn) return;
@@ -280,9 +528,56 @@ class CiscoAdapter {
     NetworkIntent intent,
     NetNode device,
   ) {
-    if (intent.vlans.isEmpty) return;
+    final typedHere = intent.interfaces.where((c) => c.device == device.name);
+    if (intent.vlans.isEmpty && typedHere.isEmpty) return;
     final vlans = _vlansForSwitch(intent, device);
-    final nativeVlan = vlans.contains(99) ? 99 : vlans.first;
+    // A typed-only switch (no plan VLANs) reaches here for its stated
+    // ports; the inferred trunk lines below simply never fire.
+    final nativeVlan = vlans.contains(99)
+        ? 99
+        : vlans.isEmpty
+        ? 1
+        : vlans.first;
+    bool typedStated(InterfaceConfig c) =>
+        c.mode != null ||
+        c.accessVlan != null ||
+        c.nativeVlan != null ||
+        c.trunkAllowedVlans.isNotEmpty ||
+        c.shutdown != null ||
+        c.description != null ||
+        c.aclIn != null ||
+        c.aclOut != null;
+
+    void renderTypedPort(InterfaceConfig typedPort, String ifaceLabel) {
+      sb.writeln('interface $ifaceLabel');
+      if (typedPort.description != null) {
+        sb.writeln(' description ${typedPort.description}');
+      }
+      if (typedPort.mode != null) {
+        sb.writeln(' switchport mode ${typedPort.mode}');
+      }
+      if (typedPort.accessVlan != null) {
+        sb.writeln(' switchport access vlan ${typedPort.accessVlan}');
+      }
+      if (typedPort.nativeVlan != null) {
+        sb.writeln(' switchport trunk native vlan ${typedPort.nativeVlan}');
+      }
+      if (typedPort.trunkAllowedVlans.isNotEmpty) {
+        sb.writeln(
+          ' switchport trunk allowed vlan '
+          '${typedPort.trunkAllowedVlans.join(',')}',
+        );
+      }
+      if (typedPort.aclIn != null) {
+        sb.writeln(' ip access-group ${typedPort.aclIn} in');
+      }
+      if (typedPort.aclOut != null) {
+        sb.writeln(' ip access-group ${typedPort.aclOut} out');
+      }
+      sb.writeln(typedPort.shutdown == true ? ' shutdown' : ' no shutdown');
+      sb.writeln('exit');
+    }
+
     // Every link this switch has, with the interface it uses.
     for (final l in intent.links) {
       final String? myIf;
@@ -295,6 +590,13 @@ class CiscoAdapter {
         myIf = l.a == device.name ? l.aIf : l.bIf;
       }
       if (myIf == null) continue;
+      // A typed interface config states this port outright; the inferred
+      // access/trunk logic below only fills ports nobody stated.
+      final typedPort = intent.interfaceConfigFor(device.name, myIf);
+      if (typedPort != null && typedStated(typedPort)) {
+        renderTypedPort(typedPort, myIf);
+        continue;
+      }
       final otherNode = intent.nodes.firstWhere(
         (n) => n.name == other,
         orElse: () => const NetNode(name: '', type: ''),
@@ -323,6 +625,22 @@ class CiscoAdapter {
         }
         sb.writeln('exit');
       }
+    }
+    // Typed ports with no cable still render: the brief stated them, so
+    // the shutdown/mode the user asked for must not silently vanish
+    // just because nothing is plugged in yet.
+    final linkedKeys = <String>{
+      for (final l in intent.links) ...[
+        if (l.a == device.name) NetworkIntent.ifaceKey(l.aIf),
+        if (l.b == device.name) NetworkIntent.ifaceKey(l.bIf),
+      ],
+    };
+    for (final config in typedHere) {
+      if (!typedStated(config)) continue;
+      if (linkedKeys.contains(NetworkIntent.ifaceKey(config.iface))) {
+        continue;
+      }
+      renderTypedPort(config, config.iface);
     }
   }
 
@@ -450,6 +768,30 @@ class CiscoAdapter {
     NetworkIntent intent,
     NetNode device,
   ) {
+    // Typed channel-groups state their members per device; render those
+    // (with matching duplex — PT's 2960 template defaults Fa0/23 full
+    // and Fa0/24 half, which flaps `%EC-5-CANNOT_BUNDLE2` until both
+    // sides agree) and skip the legacy first-pair bundle for this device.
+    final typedMembers = intent.interfaces
+        .where((c) => c.device == device.name && c.channelGroup != null)
+        .toList();
+    if (typedMembers.isNotEmpty) {
+      final firstSwitch = intent.nodes
+          .where((n) => n.type == 'switch')
+          .firstOrNull;
+      final initiator = firstSwitch?.name == device.name;
+      for (final member in typedMembers) {
+        final protocol = (member.channelProtocol ?? 'lacp').toLowerCase();
+        final mode = protocol == 'pagp'
+            ? (initiator ? 'desirable' : 'auto')
+            : (initiator ? 'active' : 'passive');
+        sb.writeln('interface ${member.iface}');
+        sb.writeln(' duplex full');
+        sb.writeln(' channel-group ${member.channelGroup} mode $mode');
+        sb.writeln('exit');
+      }
+      return;
+    }
     if (!intent.security.etherChannel) return;
     final switches = intent.nodes.where((n) => n.type == 'switch').toList();
     if (switches.length < 2) return;
@@ -478,6 +820,10 @@ class CiscoAdapter {
       if (!isPeerLink) continue;
       final myIf = l.a == device.name ? l.aIf : l.bIf;
       sb.writeln('interface $myIf');
+      // Matching duplex on every member: PT's template defaults differ
+      // per port (Fa0/23 full vs Fa0/24 half), which suspends the bundle
+      // with %EC-5-CANNOT_BUNDLE2 flapping before it forms.
+      sb.writeln(' duplex full');
       sb.writeln(' channel-group 1 mode $mode');
       sb.writeln('exit');
     }
@@ -1158,6 +1504,15 @@ class CiscoAdapter {
     NetworkIntent intent,
     NetNode device,
   ) {
+    // A typed PAT rule on this device owns the overload; rendering the
+    // derived edge NAT as well would overload the interface twice.
+    // A 'none' rule is the brief's explicit "no pat / no nat": the
+    // derived overload must not appear either.
+    if (intent.natRules.any(
+      (r) => r.device == device.name && (r.kind == 'pat' || r.kind == 'none'),
+    )) {
+      return;
+    }
     // An edge interface is one whose peer is not a router (cloud, modem,
     // server, switch on a WAN handoff).  Transit to other routers is not an
     // edge, and a firewall transit is already NATed by the ASA itself.

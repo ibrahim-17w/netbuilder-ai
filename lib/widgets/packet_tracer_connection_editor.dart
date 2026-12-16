@@ -7,12 +7,18 @@ class PacketTracerConnectionEditor extends StatefulWidget {
   final NetworkIntent intent;
   final String a, b;
   final NetLink? existing;
+
+  /// The cable the user already picked in the palette toolbar, when the
+  /// direct connect could not use it. The popup must open on THAT cable,
+  /// not silently substitute another one.
+  final String? preferredCableId;
   const PacketTracerConnectionEditor({
     super.key,
     required this.intent,
     required this.a,
     required this.b,
     this.existing,
+    this.preferredCableId,
   });
   static Future<NetLink?> show(
     BuildContext context, {
@@ -20,6 +26,7 @@ class PacketTracerConnectionEditor extends StatefulWidget {
     required String a,
     required String b,
     NetLink? existing,
+    String? preferredCableId,
   }) => showModalBottomSheet<NetLink>(
     context: context,
     isScrollControlled: true,
@@ -31,6 +38,7 @@ class PacketTracerConnectionEditor extends StatefulWidget {
         a: a,
         b: b,
         existing: existing,
+        preferredCableId: preferredCableId,
       ),
     ),
   );
@@ -56,8 +64,38 @@ class _PacketTracerConnectionEditorState
     _b = TextEditingController(text: widget.existing?.bIf ?? '');
     if (!_unknownCable) {
       if (widget.existing == null) {
-        for (final cable in _catalog.cables.where((c) => c.templateAvailable)) {
-          _cable = cable.id;
+        // Default cable, in priority order: the one the user picked in the
+        // palette (honoured even when no free port pair fits it yet, so the
+        // popup never shows a different cable than the one chosen), then
+        // the Packet Tracer rule for this device pair (crossover between
+        // two routers/switches/hosts, straight-through otherwise - the
+        // same rule wiredLinks applies), then the other copper kind, then
+        // any remaining template-backed kind that physically fits.
+        final needsCross = NetLink.pairNeedsCrossover(
+          node(widget.a).type,
+          node(widget.b).type,
+        );
+        final copperFirst = needsCross ? 'copper-cross' : 'copper';
+        final copperSecond = needsCross ? 'copper' : 'copper-cross';
+        final forced = widget.preferredCableId;
+        final forcedCable = forced != null && forced != 'auto'
+            ? _catalog.cable(forced)
+            : null;
+        final candidates = <String>[
+          if (forcedCable != null) forcedCable.id,
+          copperFirst,
+          copperSecond,
+          for (final c in _catalog.cables.where((c) => c.templateAvailable))
+            c.id,
+        ];
+        final tried = <String>{};
+        _cable = 'copper';
+        for (final id in candidates) {
+          if (!tried.add(id)) continue;
+          final cable = _catalog.cable(id);
+          if (cable == null) continue;
+          _cable = id;
+          if (forcedCable != null && id == forcedCable.id) break;
           final compatible = ports(widget.a).any(
             (a) => ports(widget.b).any(
               (b) =>

@@ -16,7 +16,10 @@ import 'package:net_builder/screens/layout_gallery_screen.dart';
 import 'package:net_builder/services/ai_provider.dart';
 import 'package:net_builder/services/layout_intent.dart';
 import 'package:net_builder/services/layout_preference_service.dart';
+import 'package:net_builder/services/adapters/packet_tracer_adapter.dart';
 import 'package:net_builder/services/memory_service.dart';
+import 'package:net_builder/services/pkt/pkt_engine_builder.dart';
+import 'package:net_builder/services/pkt/template_library.dart';
 import 'package:net_builder/services/provider_chat_service.dart';
 import 'package:net_builder/services/request_understanding/request_route_selector.dart';
 import 'package:net_builder/services/session_state.dart';
@@ -4325,6 +4328,130 @@ end
         expect(find.text('Build .pkt'), findsNothing);
       },
     );
+  });
+
+  // The full harvest brief, typed into the real composer: the app must
+  // plan it, commit it, offer the build guide, and the committed plan
+  // must compile into a complete offline .pkt. (Engine-driven live
+  // builds need a desktop Packet Tracer, which a widget test has not;
+  // the manual WPA2 step is asserted as the documented warning.)
+  testWidgets('the harvest prompt builds end to end in the chat', (
+    tester,
+  ) async {
+    _wide(tester);
+    final store = _FakeStore(transcripts: const {'harvest': []});
+    await tester.pumpWidget(_chat(store, initialProject: 'harvest'));
+    await tester.pumpAndSettle();
+    const prompt =
+        'build me a harvest lab: 2 routers, 2 switches, 1 firewall, '
+        '1 access point, 1 server, 2 pcs and 1 laptop. '
+        'ospf between the routers in area 0 and the HQ LAN in area 1. '
+        'etherchannel lacp between the two switches. '
+        'hsrp on the HQ LAN with virtual ip 192.168.1.254. '
+        'extended acl on R1 Gi0/0 blocking guest pcs from the server http port. '
+        'static nat for the server to 203.0.113.10. '
+        'dynamic nat pool and pat overload on R1 toward the internet cloud. '
+        'site-to-site ipsec vpn between R1 and R2 with pre-shared key HarvestKey. '
+        'dhcp relay on the router lan pointing at the server. '
+        'wireless ssid HarvestNet with wpa2-psk passphrase Harvest1!, '
+        'the laptop connects wirelessly. verify pc1 can ping pc2 and the '
+        'laptop can ping the server.';
+    await tester.enterText(_composer(), prompt);
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+    await tester.pumpAndSettle();
+    // The app planned the lab and is asking for approval + a design.
+    expect(find.textContaining('Current lab:'), findsWidgets);
+    expect(find.textContaining('2 routers'), findsWidgets);
+    // The app's own next steps: approve the brief, then use the layout.
+    // Bounded pumps, not pumpAndSettle: the gallery/engine banner keeps
+    // frames scheduled indefinitely in a widget test.
+    Future<void> settleBriefly() async {
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+    }
+
+    if (find.text('Approve').evaluate().isNotEmpty) {
+      await tester.tap(find.text('Approve').first);
+      await settleBriefly();
+    }
+    if (find.byType(LayoutGalleryScreen).evaluate().isNotEmpty) {
+      await tester.tap(find.text('Use this layout'));
+      await settleBriefly();
+    }
+    // Approving produced the build guide (offline path in this harness:
+    // no desktop engine answers at 127.0.0.1:5005).
+    expect(find.textContaining('Build guide'), findsWidgets);
+    // Regression: a design-applied system note gathered while preparing
+    // the turn must render BELOW the user's own bubble, never above it.
+    // The conversation is a lazy ListView that has auto-scrolled to the
+    // build guide by now, so the user bubble may not even be mounted to
+    // measure. The logged transcript order is the order the list renders
+    // in (its itemBuilder index), so assert there instead of on pixels.
+    final logged = store.logged;
+    final userIndex = logged.indexWhere(
+      (m) => m.text.contains('build me a harvest lab'),
+    );
+    final appliedIndex = logged.indexWhere(
+      (m) => m.text.contains('Applied the'),
+    );
+    if (appliedIndex >= 0) {
+      expect(userIndex, isNonNegative, reason: 'the user turn was logged');
+      expect(
+        appliedIndex,
+        greaterThan(userIndex),
+        reason: 'assistant system notes belong after the user turn',
+      );
+    }
+    final saved = SessionState.decode(store.savedState ?? '{}');
+    expect(saved.intentJson, isNotEmpty, reason: 'the chat committed a plan');
+    final plan = NetworkIntent.fromJson(jsonDecode(saved.intentJson));
+    int countOf(String type) => plan.nodes.where((n) => n.type == type).length;
+    expect(countOf('router'), 2);
+    expect(countOf('switch'), 2);
+    expect(countOf('pc'), 2);
+    expect(countOf('server'), 1);
+    expect(countOf('laptop'), 1);
+    expect(countOf('firewall'), 1);
+    expect(countOf('wireless'), 1);
+    expect(plan.routing, 'ospf', reason: '"static nat" must not hijack it');
+    expect(plan.security.ipsecVpn, isTrue);
+    expect(plan.security.hsrp, isTrue);
+    expect(plan.security.etherChannel, isTrue);
+    expect(plan.security.etherChannelProtocol, 'lacp');
+    expect(plan.security.extendedAcl, isTrue);
+    expect(plan.wirelessProfiles.single.ssid, 'HarvestNet');
+    expect(plan.wirelessProfiles.single.security, 'wpa2');
+
+    // The plan the chat committed compiles into a complete offline .pkt.
+    // runAsync: template loading is real IO, not fake-async time.
+    final built = await tester.runAsync(() async {
+      final library = await PktTemplateLibrary.loadBundled();
+      return buildPkt(
+        plan: PacketTracerAdapter.autopilotPlan(plan),
+        library: library,
+        project: 'harvest',
+      );
+    });
+    expect(built, isNotNull);
+    expect(built!.complete, isTrue);
+    expect(built.deviceCount, built.plannedDevices);
+    expect(built.linkCount, built.plannedLinks);
+    expect(
+      built.warnings.join(' '),
+      contains('WPA2-PSK must be confirmed'),
+      reason: 'the one honest manual step must stay visible',
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    // Drain any one-shot timers the flow scheduled (gallery/engine
+    // banner) so no fake-async timer outlives the test.
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(seconds: 5));
+    }
+    expect(tester.takeException(), isNull);
   });
 
   group('the chat holds up under accessibility settings', () {

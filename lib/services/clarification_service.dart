@@ -122,7 +122,7 @@ class ClarificationService {
     if (text.trim().endsWith('?')) return null;
     final match = RegExp(
       r'^\s*(?:please\s+)?remember\s+(?:to\s+(?:use|prefer)\s+)?'
-      r'(ospf|eigrp|bgp|static)\s+for\s+future\s+'
+      r'(ospf|eigrp|bgp|rip|static)\s+for\s+future\s+'
       r'(?:(home|office|school|clinic|hospitality|industrial)\s+)?'
       r'labs?\s*[.!]?\s*$',
       caseSensitive: false,
@@ -599,7 +599,7 @@ class ClarificationService {
 
   static BriefFact? _resolveRouting(String t) {
     final replacement = RegExp(
-      r'\breplace\s+(ospf|eigrp|bgp|static)\s+(?:with|by)\s+(ospf|eigrp|bgp|static)\b',
+      r'\breplace\s+(ospf|eigrp|bgp|rip|static)\s+(?:with|by)\s+(ospf|eigrp|bgp|rip|static)\b',
     ).firstMatch(t);
     if (replacement != null &&
         !RegExp(

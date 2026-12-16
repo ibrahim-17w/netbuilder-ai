@@ -14,6 +14,8 @@
 // `vlanAssignments` grouping (first address per node, subnet = first three
 // octets, ids by order of appearance) for the same reason.
 
+import 'dart:math' as math;
+
 import '../models/network_intent.dart';
 import 'adapters/packet_tracer_adapter.dart';
 import 'network_tools.dart';
@@ -30,7 +32,92 @@ class CliReply {
   const CliReply(this.lines, {this.updatedIntent});
 }
 
-enum _CliMode { user, privileged, config, configIf }
+/// How the line being typed stands with the commands of the current mode.
+enum CliTyping {
+  /// Nothing typed yet.
+  empty,
+
+  /// A valid start of one or more commands that is not finished yet, such
+  /// as `show ip`: not wrong, and pressing Enter would be too early.
+  partial,
+
+  /// A complete command of this mode with the arguments it needs.
+  valid,
+
+  /// No command of this mode starts like this.
+  invalid,
+}
+
+/// One command offered in place of a wrong line.
+class CliSuggestion {
+  const CliSuggestion(this.command, this.description);
+
+  /// Written out in full with its arguments: `show ip route`.
+  final String command;
+  final String description;
+}
+
+/// What the terminal can say about the line being typed. Everything comes
+/// from the same table [DeviceCliSession.handle] answers from, so a line
+/// that shows as [CliTyping.valid] is one the device accepts.
+class CliAssist {
+  const CliAssist({
+    required this.state,
+    this.command,
+    this.description,
+    this.nextWords = const [],
+    this.suggestions = const [],
+    this.problem,
+  });
+
+  const CliAssist.empty() : this(state: CliTyping.empty);
+
+  final CliTyping state;
+
+  /// The command the line is, or (when only one command can still come of
+  /// it) will be, written out with its arguments: `ping <ip-or-hostname>`.
+  final String? command;
+
+  /// One line on what [command] does.
+  final String? description;
+
+  /// The words that can be added next, for a [CliTyping.partial] line.
+  final List<String> nextWords;
+
+  /// The closest commands of this mode to an [CliTyping.invalid] line, best
+  /// first, and for a bad argument the same command with it corrected.
+  final List<CliSuggestion> suggestions;
+
+  /// Why an [CliTyping.invalid] line is wrong.
+  final String? problem;
+}
+
+enum _CliMode {
+  user,
+  privileged,
+  config,
+  configIf,
+  configVlan,
+  configRouter,
+  configLine,
+  configDhcp,
+  configAcl,
+}
+
+/// What a command's arguments are checked against while typing.
+enum _ArgKind {
+  /// Anything, such as a hostname to ping.
+  any,
+
+  /// An IPv4 address, or a hostname.
+  address,
+
+  /// An IPv4 address and then its mask.
+  addressAndMask,
+
+  /// The name of one of this device's interfaces.
+  interface,
+}
 
 /// One command pattern for the IOS abbreviation matcher: [words] is the
 /// canonical (full) spelling, [extra] allows trailing argument tokens past
@@ -38,12 +125,34 @@ enum _CliMode { user, privileged, config, configIf }
 /// and [modes] restricts where the command is offered (null = every mode).
 /// Several patterns may share an [id]: they are aliases of one command, so
 /// they never count as ambiguity against each other.
+///
+/// [args], [argKind] and [argChoices] describe the arguments a complete
+/// line needs. Only [DeviceCliSession.assess] reads them, to say whether a
+/// line being typed is finished; [DeviceCliSession.handle] keeps checking
+/// its arguments itself.
 class _CmdPattern {
   final String id;
   final List<String> words;
   final bool extra;
   final Set<_CliMode>? modes;
-  const _CmdPattern(this.id, this.words, {this.extra = false, this.modes});
+
+  /// How many argument tokens have to follow [words] (a ping needs its
+  /// target). Needs [extra].
+  final int args;
+  final _ArgKind argKind;
+
+  /// The only arguments accepted, when they are a fixed set (`/all`).
+  final Set<String>? argChoices;
+
+  const _CmdPattern(
+    this.id,
+    this.words, {
+    this.extra = false,
+    this.modes,
+    this.args = 0,
+    this.argKind = _ArgKind.any,
+    this.argChoices,
+  });
 }
 
 /// One row of the shared interface union (see `_interfaceEntries`).
@@ -79,6 +188,26 @@ class DeviceCliSession {
   _CliMode _mode = _CliMode.user;
   String? _currentIface;
 
+  // True after `interface range ...`: the plan cannot address a range, so
+  // `ip address` is refused instead of writing a fake interface name.
+  bool _currentIfaceIsRange = false;
+
+  // The `ip access-list ...` header of the block being edited. Rule lines
+  // are deduplicated inside this block only, so another ACL keeps its own
+  // copy of the same rule.
+  String? _currentAclHeader;
+
+  // Commands this session applied that the plan does not model yet (VLANs,
+  // trunks, static routes, routing processes, passwords, lines). They are
+  // stored verbatim, listed by `show running-config`, and cleared by their
+  // `no` form. They never edit the plan, so the canvas and the reasoner keep
+  // their single source of truth.
+  final List<String> _sessionConfig = [];
+  // Typed lines of this session, oldest first, capped at 20, so
+  // `show history` can echo them (the line being asked is recorded before
+  // it is dispatched, exactly as Packet Tracer lists it last).
+  final List<String> _history = [];
+
   // Host DHCP session state (hosts only): /release zeroes the address,
   // /renew restores the planned static address or assigns a deterministic
   // lease from the plan's DHCP pool (see [_ipconfigLines]).
@@ -89,6 +218,8 @@ class DeviceCliSession {
   String? _hostLeaseDns;
 
   static const _invalidInput = "% Invalid input detected at '^' marker.";
+  static const _ambiguous = '% Ambiguous command.';
+  static const _incomplete = '% Incomplete command.';
   static const _hostTypes = {'pc', 'laptop', 'server'};
 
   /// Kinds Packet Tracer drives from a GUI tab, with (at most) a token CLI:
@@ -137,6 +268,161 @@ class DeviceCliSession {
     'layer-3 switch',
   };
 
+  /// Packet Tracer configuration commands this simulator accepts and stores
+  /// in the session running config without modelling them yet. Each entry is
+  /// the command's first keyword per mode; the rest of the line is free text.
+  /// The lists come from the PT 9.0.0 command reference measured by
+  /// test/cli_coverage_gate_test.dart.
+  static const _storedKeywords = <_CliMode, List<String>>{
+    _CliMode.config: [
+      'aaa',
+      'bba-group',
+      'boot',
+      'cdp',
+      'class-map',
+      'clock',
+      'config-register',
+      'crypto',
+      'default',
+      'do',
+      'flow',
+      'ipv6',
+      'key',
+      'license',
+      'lldp',
+      'logging',
+      'login',
+      'mac-address-table',
+      'ntp',
+      'parameter-map',
+      'parser',
+      'policy-map',
+      'port-channel',
+      'priority-list',
+      'privilege',
+      'queue-list',
+      'secure',
+      'security',
+      'snmp-server',
+      'spanning-tree',
+      'tacacs-server',
+      'vpdn',
+      'vpdn-group',
+      'zone',
+      'zone-pair',
+    ],
+    _CliMode.configIf: [
+      'arp',
+      'bandwidth',
+      'cdp',
+      'clock',
+      'crypto',
+      'custom-queue-list',
+      'delay',
+      'duplex',
+      'encapsulation',
+      'fair-queue',
+      'frame-relay',
+      'hold-queue',
+      'ipv6',
+      'keepalive',
+      'mac-address',
+      'mtu',
+      'ppp',
+      'pppoe',
+      'pppoe-client',
+      'priority-group',
+      'service-policy',
+      'spanning-tree',
+      'speed',
+      'standby',
+      'storm-control',
+      'tx-ring-limit',
+      'zone-member',
+    ],
+    _CliMode.configLine: [
+      'access-class',
+      'accounting',
+      'databits',
+      'default',
+      'flowcontrol',
+      'history',
+      'ipv6',
+      'logging',
+      'motd-banner',
+      'no',
+      'parity',
+      'privilege',
+      'session-limit',
+      'speed',
+      'stopbits',
+      'transport',
+    ],
+    _CliMode.configRouter: [
+      'area',
+      'auto-cost',
+      'auto-summary',
+      'bgp',
+      'default-information',
+      'distance',
+      'eigrp',
+      'log-adjacency-changes',
+      'metric',
+      'neighbor',
+      'no',
+      'redistribute',
+      'shutdown',
+      'synchronization',
+      'timers',
+      'variance',
+      'version',
+    ],
+    _CliMode.configDhcp: ['no'],
+    _CliMode.configAcl: ['default'],
+    _CliMode.configVlan: ['no', 'remote-span'],
+    _CliMode.privileged: [
+      'auto',
+      'clock',
+      'connect',
+      'debug',
+      'delete',
+      'dir',
+      'guest-os',
+      'iox',
+      'mkdir',
+      'more',
+      'no',
+      'resume',
+      'rmdir',
+      'send',
+      'setup',
+      'ssh',
+      'telnet',
+      'terminal',
+      'undebug',
+      'vlan',
+    ],
+  };
+
+  /// Words that would otherwise be a bare prefix of an existing command
+  /// (`ip` inside `ip address`) get a two-word pattern, so typing the short
+  /// word stays an incomplete command instead of becoming `ipv6`.
+  static const _storedPatternWords = <String, List<List<String>>>{
+    'ipv6': [
+      ['ipv6', 'address'],
+      ['ipv6', 'enable'],
+      ['ipv6', 'unicast-routing'],
+      ['ipv6', 'route'],
+      ['ipv6', 'nd'],
+    ],
+  };
+
+  static List<List<String>> _storedWordsFor(String word) =>
+      _storedPatternWords[word] ??
+      [
+        [word],
+      ];
+
   /// IOS-style prompt for the current mode. Hosts (PC/laptop/server/…)
   /// never leave user mode, so theirs is always `<hostname>>`.
   String get prompt {
@@ -146,6 +432,11 @@ class DeviceCliSession {
       _CliMode.privileged => '$_hostname#',
       _CliMode.config => '$_hostname(config)#',
       _CliMode.configIf => '$_hostname(config-if)#',
+      _CliMode.configVlan => '$_hostname(config-vlan)#',
+      _CliMode.configRouter => '$_hostname(config-router)#',
+      _CliMode.configLine => '$_hostname(config-line)#',
+      _CliMode.configDhcp => '$_hostname(dhcp-config)#',
+      _CliMode.configAcl => '$_hostname(config-acl)#',
     };
   }
 
@@ -191,6 +482,7 @@ class DeviceCliSession {
   CliReply handle(String rawInput) {
     final trimmed = rawInput.trim();
     if (trimmed.isEmpty) return const CliReply([]);
+    _recordHistory(trimmed);
     final original = trimmed.split(RegExp(r'\s+'));
     final lower = [for (final t in original) t.toLowerCase()];
     final first = lower.first;
@@ -205,6 +497,13 @@ class DeviceCliSession {
     return _handleCli(lower, original);
   }
 
+  void _recordHistory(String trimmed) {
+    _history.add(trimmed);
+    while (_history.length > 20) {
+      _history.removeAt(0);
+    }
+  }
+
   // --- abbreviation matcher ------------------------------------------------
   //
   // IOS accepts any unambiguous abbreviation, word by word: `en`, `sh ip
@@ -215,15 +514,20 @@ class DeviceCliSession {
   // (longest pattern wins, so `show ip route ospf` beats the `extra` route
   // pattern); (3) incomplete - the input is a proper prefix of the pattern.
   // Aliases sharing one id are deduped before ambiguity is judged. More than
-  // one id in the best tier is `% Ambiguous command`; a lone tier-3 id is
-  // `% Incomplete command.`
+  // one id in the best tier is `% Ambiguous command`, with one exception at
+  // tier 3: commands that only differ past the word being typed are not
+  // rivals yet. `sh` can only ever become `show`, so it is `% Incomplete
+  // command.` like any other lone tier-3 id, while `e` is ambiguous because
+  // the word itself could be enable, exit or erase.
   ({String? id, bool ambiguous, bool incomplete}) _resolveLower(
     List<String> lower,
     List<_CmdPattern> patterns,
   ) {
     var bestTier = 99;
     final bestIds = <String>{};
+    final bestWords = <String>{};
     var bestExtraWords = -1;
+    var bestExact = -1;
     for (final p in patterns) {
       if (lower.length > p.words.length && !p.extra) continue;
       final overlap = lower.length < p.words.length
@@ -231,12 +535,17 @@ class DeviceCliSession {
           : p.words.length;
       var matches = true;
       var exact = lower.length == p.words.length;
+      var exactCount = 0;
       for (var j = 0; j < overlap; j++) {
         if (!p.words[j].startsWith(lower[j])) {
           matches = false;
           break;
         }
-        if (p.words[j] != lower[j]) exact = false;
+        if (p.words[j] == lower[j]) {
+          exactCount++;
+        } else {
+          exact = false;
+        }
       }
       if (!matches) continue;
       final int tier;
@@ -252,24 +561,35 @@ class DeviceCliSession {
         bestIds
           ..clear()
           ..add(p.id);
+        bestWords.clear();
+        if (tier == 3) bestWords.add(p.words[lower.length - 1]);
         bestExtraWords = p.words.length;
+        bestExact = tier == 2 ? exactCount : -1;
       } else if (tier == bestTier) {
         if (tier == 2) {
-          if (p.words.length > bestExtraWords) {
+          // Longer pattern wins; on equal length, the one whose words the
+          // typed line spells exactly wins (`ip address` vs `ipv6 address`).
+          if (p.words.length > bestExtraWords ||
+              (p.words.length == bestExtraWords && exactCount > bestExact)) {
             bestIds
               ..clear()
               ..add(p.id);
             bestExtraWords = p.words.length;
-          } else if (p.words.length == bestExtraWords) {
+            bestExact = exactCount;
+          } else if (p.words.length == bestExtraWords &&
+              exactCount == bestExact) {
             bestIds.add(p.id);
           }
         } else {
           bestIds.add(p.id);
+          if (tier == 3) bestWords.add(p.words[lower.length - 1]);
         }
       }
     }
     if (bestTier == 99) return (id: null, ambiguous: false, incomplete: false);
-    if (bestIds.length > 1) {
+    final rivals =
+        bestIds.length > 1 && (bestTier != 3 || bestWords.length > 1);
+    if (rivals) {
       return (id: null, ambiguous: true, incomplete: bestTier == 3);
     }
     final only = bestIds.first;
@@ -304,6 +624,7 @@ class DeviceCliSession {
   static const _cmdLabels = <String, String>{
     'help': 'help / ?',
     'enable': 'enable',
+    'disable': 'disable',
     'exit': 'exit / logout',
     'end': 'end',
     'configure': 'configure terminal (conf t)',
@@ -326,7 +647,15 @@ class DeviceCliSession {
     'interfaces-switchport': 'show interfaces switchport',
     'route': 'show ip route [ospf|static|connected]',
     'vlan-brief': 'show vlan brief',
+    'clock': 'show clock [detail]',
+    'history': 'show history',
+    'flash': 'show flash:',
+    'ip-protocols': 'show ip protocols',
+    'ospf-process': 'show ip ospf',
     'ospf-neighbor': 'show ospf neighbor',
+    'ospf-interface': 'show ip ospf interface',
+    'ospf-database': 'show ip ospf database',
+    'ospf-border-routers': 'show ip ospf border-routers',
     'running-config': 'show running-config (show run)',
     'startup-config': 'show startup-config',
     'arp': 'show arp',
@@ -335,6 +664,61 @@ class DeviceCliSession {
     'spanning-tree': 'show spanning-tree',
     'access-lists': 'show access-lists',
     'users': 'show users',
+    'vlan': 'vlan <1-4094> / no vlan <1-4094>',
+    'vlan-name': 'name <word>',
+    'ip-default-gateway': 'ip default-gateway <ip>',
+    'ip-routing': 'ip routing',
+    'ip-route': 'ip route <network> <mask> <next-hop>',
+    'no-ip-route': 'no ip route <network> <mask> <next-hop>',
+    'router-process': 'router ospf|rip|eigrp|bgp <id>',
+    'network': 'network <network> <wildcard> area <area>',
+    'passive-interface': 'passive-interface <interface>',
+    'router-id': 'router-id <ip>',
+    'enable-secret': 'enable secret <password>',
+    'enable-password': 'enable password <password>',
+    'service-password-encryption': 'service password-encryption',
+    'banner': 'banner motd <text>',
+    'username': 'username <name> secret <password>',
+    'line': 'line con|vty <lines>',
+    'line-password': 'password <password>',
+    'line-login': 'login',
+    'exec-timeout': 'exec-timeout <minutes> <seconds>',
+    'description': 'description <text>',
+    'no-description': 'no description',
+    'switchport-access-vlan': 'switchport access vlan <id>',
+    'switchport-mode-access': 'switchport mode access',
+    'switchport-mode-trunk': 'switchport mode trunk',
+    'switchport-trunk-native': 'switchport trunk native vlan <id>',
+    'no-switchport-access-vlan': 'no switchport access vlan',
+    'write': 'write memory',
+    'clear-counters': 'clear counters',
+    'show-vlan': 'show vlan',
+    'show-vlan-id': 'show vlan id <id>',
+    'show-ip-interface': 'show ip interface [name]',
+    'show-dhcp-binding': 'show ip dhcp binding',
+    'show-dhcp-pool': 'show ip dhcp pool',
+    'counters-errors': 'show interfaces counters errors',
+    'logging': 'show logging',
+    'processes-cpu': 'show processes cpu',
+    'memory': 'show memory statistics',
+    'acl-numbered': 'access-list <1-199> permit|deny ...',
+    'ip-access-list': 'ip access-list standard|extended <name>',
+    'interface-range': 'interface range <range>',
+    'dhcp-pool': 'ip dhcp pool <name>',
+    'acl-rule': 'permit|deny <rule>',
+    'no-acl-rule': 'no <rule>',
+    'dhcp-network': 'network <network> <mask>',
+    'dhcp-default-router': 'default-router <ip>',
+    'dhcp-dns-server': 'dns-server <ip>',
+    'dhcp-domain-name': 'domain-name <name>',
+    'dhcp-lease': 'lease <days> [hours] [minutes]',
+    'dhcp-option': 'option <code> ip <ip>',
+    'nslookup': 'nslookup <name-or-ip>',
+    'netstat': 'netstat [-n]',
+    'telnet': 'telnet <ip-or-host>',
+    'ssh': 'ssh <ip-or-host>',
+    'ftp': 'ftp <ip-or-host>',
+    'dir': 'dir',
   };
 
   /// Every command this device kind offers, with the modes each belongs to.
@@ -352,6 +736,14 @@ class DeviceCliSession {
         ['enable'],
         modes: {_CliMode.user, _CliMode.privileged},
       ),
+      // Packet Tracer lists `disable` in user EXEC `?` too (R1.json), so it
+      // is offered in both EXEC modes like `enable`; the handler only steps
+      // down from privileged.
+      _CmdPattern(
+        'disable',
+        ['disable'],
+        modes: {_CliMode.user, _CliMode.privileged},
+      ),
       _CmdPattern('exit', ['exit']),
       _CmdPattern('exit', ['logout']),
       _CmdPattern('exit', ['quit']),
@@ -359,24 +751,29 @@ class DeviceCliSession {
       _CmdPattern(
         'configure',
         ['configure', 'terminal'],
-        modes: {_CliMode.user, _CliMode.privileged},
+        modes: {_CliMode.privileged},
       ),
       _CmdPattern(
         'interface',
         ['interface'],
         extra: true,
+        args: 1,
+        argKind: _ArgKind.interface,
         modes: {_CliMode.config, _CliMode.configIf},
       ),
       _CmdPattern(
         'hostname',
         ['hostname'],
         extra: true,
+        args: 1,
         modes: {_CliMode.config},
       ),
       _CmdPattern(
         'ip-address',
         ['ip', 'address'],
         extra: true,
+        args: 2,
+        argKind: _ArgKind.addressAndMask,
         modes: {_CliMode.configIf},
       ),
       _CmdPattern(
@@ -386,8 +783,20 @@ class DeviceCliSession {
       ),
       _CmdPattern('shutdown', ['shutdown'], modes: {_CliMode.configIf}),
       _CmdPattern('shutdown', ['no', 'shutdown'], modes: {_CliMode.configIf}),
-      _CmdPattern('ping', ['ping'], extra: true),
-      _CmdPattern('traceroute', ['traceroute'], extra: true),
+      _CmdPattern(
+        'ping',
+        ['ping'],
+        extra: true,
+        args: 1,
+        argKind: _ArgKind.address,
+      ),
+      _CmdPattern(
+        'traceroute',
+        ['traceroute'],
+        extra: true,
+        args: 1,
+        argKind: _ArgKind.address,
+      ),
       _CmdPattern('reload', ['reload'], modes: {_CliMode.privileged}),
       _CmdPattern(
         'copy',
@@ -409,6 +818,7 @@ class DeviceCliSession {
           'nameif',
           ['nameif'],
           extra: true,
+          args: 1,
           modes: {_CliMode.config, _CliMode.configIf},
         ),
       if (isFw)
@@ -416,45 +826,67 @@ class DeviceCliSession {
           'nameif',
           ['security-level'],
           extra: true,
+          args: 1,
           modes: {_CliMode.config, _CliMode.configIf},
         ),
       _CmdPattern('version', ['show', 'version']),
+      _CmdPattern('clock', ['show', 'clock']),
+      _CmdPattern('clock', ['show', 'clock', 'detail']),
+      _CmdPattern('history', ['show', 'history']),
+      // Packet Tracer's canonical keyword carries the colon (`flash:` in
+      // its `show ?` listing, R1.json); `show flash` still resolves because
+      // the typed word is a prefix of it.
+      _CmdPattern('flash', ['show', 'flash:']),
       _CmdPattern('brief', ['show', 'ip', 'interface', 'brief']),
       _CmdPattern('brief', ['show', 'ip', 'interfaces', 'brief']),
       _CmdPattern('brief', ['show', 'interface', 'brief']),
       _CmdPattern('brief', ['show', 'interfaces', 'brief']),
       if (isFw) _CmdPattern('brief', ['show', 'interface', 'ip', 'brief']),
       if (isFw) _CmdPattern('brief', ['show', 'interfaces', 'ip', 'brief']),
-      _CmdPattern('interfaces', ['show', 'interfaces'], extra: true),
-      _CmdPattern('interfaces', ['show', 'interface'], extra: true),
+      _CmdPattern(
+        'interfaces',
+        ['show', 'interfaces'],
+        extra: true,
+        argKind: _ArgKind.interface,
+      ),
+      _CmdPattern(
+        'interfaces',
+        ['show', 'interface'],
+        extra: true,
+        argKind: _ArgKind.interface,
+      ),
       if (isSwitch)
         _CmdPattern('interfaces-status', ['show', 'interfaces', 'status']),
       if (isSwitch)
         _CmdPattern('interfaces-status', ['show', 'interface', 'status']),
       if (isSwitch)
-        _CmdPattern('interfaces-trunk', [
-          'show',
-          'interfaces',
-          'trunk',
-        ], extra: true),
+        _CmdPattern(
+          'interfaces-trunk',
+          ['show', 'interfaces', 'trunk'],
+          extra: true,
+          argKind: _ArgKind.interface,
+        ),
       if (isSwitch)
-        _CmdPattern('interfaces-trunk', [
-          'show',
-          'interface',
-          'trunk',
-        ], extra: true),
+        _CmdPattern(
+          'interfaces-trunk',
+          ['show', 'interface', 'trunk'],
+          extra: true,
+          argKind: _ArgKind.interface,
+        ),
       if (isSwitch)
-        _CmdPattern('interfaces-switchport', [
-          'show',
-          'interfaces',
-          'switchport',
-        ], extra: true),
+        _CmdPattern(
+          'interfaces-switchport',
+          ['show', 'interfaces', 'switchport'],
+          extra: true,
+          argKind: _ArgKind.interface,
+        ),
       if (isSwitch)
-        _CmdPattern('interfaces-switchport', [
-          'show',
-          'interface',
-          'switchport',
-        ], extra: true),
+        _CmdPattern(
+          'interfaces-switchport',
+          ['show', 'interface', 'switchport'],
+          extra: true,
+          argKind: _ArgKind.interface,
+        ),
       _CmdPattern('route', ['show', 'ip', 'route'], extra: true),
       _CmdPattern('route', ['show', 'ip', 'routes'], extra: true),
       _CmdPattern('route', ['show', 'ip', 'route', 'ospf']),
@@ -462,9 +894,22 @@ class DeviceCliSession {
       _CmdPattern('route', ['show', 'ip', 'route', 'connected']),
       if (isFw) _CmdPattern('route', ['show', 'route'], extra: true),
       if (isFw) _CmdPattern('route', ['show', 'routes'], extra: true),
+      _CmdPattern('ip-protocols', ['show', 'ip', 'protocols']),
       _CmdPattern('vlan-brief', ['show', 'vlan', 'brief']),
+      _CmdPattern('ospf-process', ['show', 'ip', 'ospf']),
+      _CmdPattern('ospf-neighbor', ['show', 'ip', 'ospf', 'neighbor']),
+      _CmdPattern('ospf-neighbor', ['show', 'ip', 'ospf', 'neighbors']),
       _CmdPattern('ospf-neighbor', ['show', 'ospf', 'neighbor']),
       _CmdPattern('ospf-neighbor', ['show', 'ospf', 'neighbors']),
+      _CmdPattern('ospf-interface', ['show', 'ip', 'ospf', 'interface']),
+      _CmdPattern('ospf-interface', ['show', 'ip', 'ospf', 'interfaces']),
+      _CmdPattern('ospf-database', ['show', 'ip', 'ospf', 'database']),
+      _CmdPattern('ospf-border-routers', [
+        'show',
+        'ip',
+        'ospf',
+        'border-routers',
+      ]),
       _CmdPattern('running-config', ['show', 'running-config']),
       _CmdPattern('running-config', ['show', 'running', 'config']),
       _CmdPattern('startup-config', ['show', 'startup-config']),
@@ -480,15 +925,335 @@ class DeviceCliSession {
       _CmdPattern('access-lists', ['show', 'access-lists']),
       _CmdPattern('access-lists', ['show', 'access-list']),
       _CmdPattern('users', ['show', 'users']),
+      // --- global configuration the plan does not model ------------------
+      // VLANs, trunks, routing processes, credentials and lines are stored
+      // in this session and shown by `show running-config`; the plan and
+      // the reasoner stay the only source of topology truth.
+      _CmdPattern(
+        'vlan',
+        ['vlan'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'vlan',
+        ['no', 'vlan'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'vlan-name',
+        ['name'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.configVlan},
+      ),
+      _CmdPattern(
+        'ip-default-gateway',
+        ['ip', 'default-gateway'],
+        extra: true,
+        args: 1,
+        argKind: _ArgKind.address,
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern('ip-routing', ['ip', 'routing'], modes: {_CliMode.config}),
+      _CmdPattern(
+        'ip-route',
+        ['ip', 'route'],
+        extra: true,
+        args: 3,
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'no-ip-route',
+        ['no', 'ip', 'route'],
+        extra: true,
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'router-process',
+        ['router'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'network',
+        ['network'],
+        extra: true,
+        args: 2,
+        modes: {_CliMode.configRouter},
+      ),
+      _CmdPattern(
+        'passive-interface',
+        ['passive-interface'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.configRouter},
+      ),
+      _CmdPattern(
+        'router-id',
+        ['router-id'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.configRouter},
+      ),
+      _CmdPattern(
+        'enable-secret',
+        ['enable', 'secret'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'enable-password',
+        ['enable', 'password'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'service-password-encryption',
+        ['service', 'password-encryption'],
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'banner',
+        ['banner', 'motd'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'username',
+        ['username'],
+        extra: true,
+        args: 2,
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'line',
+        ['line'],
+        extra: true,
+        args: 2,
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'line-password',
+        ['password'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.configLine},
+      ),
+      _CmdPattern('line-login', ['login'], modes: {_CliMode.configLine}),
+      _CmdPattern(
+        'exec-timeout',
+        ['exec-timeout'],
+        extra: true,
+        args: 2,
+        modes: {_CliMode.configLine},
+      ),
+      _CmdPattern(
+        'description',
+        ['description'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.configIf},
+      ),
+      _CmdPattern(
+        'no-description',
+        ['no', 'description'],
+        modes: {_CliMode.configIf},
+      ),
+      _CmdPattern(
+        'switchport-access-vlan',
+        ['switchport', 'access', 'vlan'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.configIf},
+      ),
+      _CmdPattern(
+        'switchport-mode-access',
+        ['switchport', 'mode', 'access'],
+        modes: {_CliMode.configIf},
+      ),
+      _CmdPattern(
+        'switchport-mode-trunk',
+        ['switchport', 'mode', 'trunk'],
+        modes: {_CliMode.configIf},
+      ),
+      _CmdPattern(
+        'switchport-trunk-native',
+        ['switchport', 'trunk', 'native', 'vlan'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.configIf},
+      ),
+      _CmdPattern(
+        'no-switchport-access-vlan',
+        ['no', 'switchport', 'access', 'vlan'],
+        modes: {_CliMode.configIf},
+      ),
+      _CmdPattern('write', ['write', 'memory'], modes: {_CliMode.privileged}),
+      _CmdPattern(
+        'clear-counters',
+        ['clear', 'counters'],
+        modes: {_CliMode.privileged},
+      ),
+      _CmdPattern('show-vlan', ['show', 'vlan'], extra: true),
+      _CmdPattern('show-vlan-id', ['show', 'vlan', 'id'], extra: true, args: 1),
+      _CmdPattern('show-ip-interface', [
+        'show',
+        'ip',
+        'interface',
+      ], extra: true),
+      _CmdPattern('show-dhcp-binding', [
+        'show',
+        'ip',
+        'dhcp',
+        'binding',
+      ], extra: true),
+      _CmdPattern('show-dhcp-pool', [
+        'show',
+        'ip',
+        'dhcp',
+        'pool',
+      ], extra: true),
+      _CmdPattern('counters-errors', [
+        'show',
+        'interfaces',
+        'counters',
+        'errors',
+      ], extra: true),
+      _CmdPattern('counters-errors', [
+        'show',
+        'interface',
+        'counters',
+        'errors',
+      ], extra: true),
+      _CmdPattern('logging', ['show', 'logging'], extra: true),
+      _CmdPattern('processes-cpu', ['show', 'processes', 'cpu'], extra: true),
+      _CmdPattern('memory', ['show', 'memory', 'statistics'], extra: true),
+      // --- access lists and DHCP pools ------------------------------------
+      _CmdPattern(
+        'acl-numbered',
+        ['access-list'],
+        extra: true,
+        args: 2,
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'ip-access-list',
+        ['ip', 'access-list'],
+        extra: true,
+        args: 2,
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'interface-range',
+        ['interface', 'range'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'dhcp-pool',
+        ['ip', 'dhcp', 'pool'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.config},
+      ),
+      _CmdPattern(
+        'acl-rule',
+        ['permit'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.configAcl},
+      ),
+      _CmdPattern(
+        'acl-rule',
+        ['deny'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.configAcl},
+      ),
+      _CmdPattern(
+        'acl-rule',
+        ['remark'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.configAcl},
+      ),
+      _CmdPattern(
+        'no-acl-rule',
+        ['no'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.configAcl},
+      ),
+      _CmdPattern(
+        'dhcp-network',
+        ['network'],
+        extra: true,
+        args: 2,
+        modes: {_CliMode.configDhcp},
+      ),
+      _CmdPattern(
+        'dhcp-default-router',
+        ['default-router'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.configDhcp},
+      ),
+      _CmdPattern(
+        'dhcp-dns-server',
+        ['dns-server'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.configDhcp},
+      ),
+      _CmdPattern(
+        'dhcp-domain-name',
+        ['domain-name'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.configDhcp},
+      ),
+      _CmdPattern(
+        'dhcp-lease',
+        ['lease'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.configDhcp},
+      ),
+      _CmdPattern(
+        'dhcp-option',
+        ['option'],
+        extra: true,
+        args: 3,
+        modes: {_CliMode.configDhcp},
+      ),
+      // Stored-keyword commands: accepted, kept in the running config and
+      // never touching the plan, so every family the coverage gate measures
+      // can at least be typed and seen on the device.
+      for (final entry in _storedKeywords.entries)
+        for (final word in entry.value)
+          for (final words in _storedWordsFor(word))
+            _CmdPattern('store-$word', words, extra: true, modes: {entry.key}),
     ];
   }
 
   CliReply _handleCli(List<String> lower, List<String> original) {
+    final help = _contextHelp(lower);
+    if (help != null) return CliReply(help);
     final res = _resolveCli(lower);
-    if (res.ambiguous) return const CliReply(['% Ambiguous command']);
-    if (res.incomplete) return const CliReply(['% Incomplete command.']);
+    if (res.ambiguous) return const CliReply([_ambiguous]);
+    if (res.incomplete) return const CliReply([_incomplete]);
     final id = res.id;
-    if (id == null) return CliReply([_unrecognized(original.first)]);
+    if (id == null) return CliReply(_rejected(lower));
+    if (id.startsWith('store-')) return _storeConfigLine(original);
 
     switch (id) {
       case 'help':
@@ -496,11 +1261,17 @@ class DeviceCliSession {
       case 'enable':
         if (_mode == _CliMode.user) _mode = _CliMode.privileged;
         return const CliReply([]);
+      case 'disable':
+        // Privileged EXEC steps back down to user EXEC (Packet Tracer's
+        // captured `disable` answers nothing, R1.json/SW1.json); in user
+        // EXEC it is a silent no-op.
+        if (_mode == _CliMode.privileged) _mode = _CliMode.user;
+        return const CliReply([]);
       case 'exit':
         _stepOut();
         return const CliReply([]);
       case 'end':
-        if (configMode) {
+        if (_mode != _CliMode.user && _mode != _CliMode.privileged) {
           _mode = _CliMode.privileged;
           _currentIface = null;
         }
@@ -518,6 +1289,7 @@ class DeviceCliSession {
         }
         if (original.length < 2) return const CliReply([_invalidInput]);
         _currentIface = original[1];
+        _currentIfaceIsRange = false;
         _mode = _CliMode.configIf;
         return const CliReply([]);
       case 'hostname':
@@ -561,6 +1333,12 @@ class DeviceCliSession {
         return const CliReply([]);
       case 'version':
         return CliReply(_showVersion());
+      case 'clock':
+        return CliReply(_showClock());
+      case 'history':
+        return CliReply(_showHistory());
+      case 'flash':
+        return CliReply(_showFlash());
       case 'brief':
         return CliReply(_showInterfaceBrief());
       case 'interfaces':
@@ -585,10 +1363,20 @@ class DeviceCliSession {
         );
       case 'route':
         return CliReply(_showIpRoute(filter: _routeFilterOf(lower)));
+      case 'ip-protocols':
+        return CliReply(_showIpProtocols());
       case 'vlan-brief':
         return CliReply(_showVlanBrief());
+      case 'ospf-process':
+        return CliReply(_showOspfProcess());
       case 'ospf-neighbor':
         return CliReply(_showOspfNeighbor());
+      case 'ospf-interface':
+        return CliReply(_showOspfInterface());
+      case 'ospf-database':
+        return CliReply(_showOspfDatabase());
+      case 'ospf-border-routers':
+        return CliReply(_showOspfBorderRouters());
       case 'running-config':
       case 'startup-config':
         return CliReply(_showRunningConfig());
@@ -604,6 +1392,95 @@ class DeviceCliSession {
         return CliReply(_showAccessLists());
       case 'users':
         return CliReply(_showUsers());
+      case 'vlan':
+        return _vlanCommand(lower, original);
+      case 'vlan-name':
+      case 'ip-default-gateway':
+      case 'ip-routing':
+      case 'ip-route':
+      case 'service-password-encryption':
+      case 'banner':
+      case 'line-login':
+      case 'exec-timeout':
+      case 'description':
+      case 'switchport-access-vlan':
+      case 'switchport-mode-access':
+      case 'switchport-mode-trunk':
+      case 'switchport-trunk-native':
+        return _storeConfigLine(original);
+      case 'no-ip-route':
+      case 'no-description':
+      case 'no-switchport-access-vlan':
+        return _removeConfigLine(original);
+      case 'router-process':
+        _mode = _CliMode.configRouter;
+        return _storeConfigLine(original);
+      case 'network':
+      case 'passive-interface':
+      case 'router-id':
+        return _storeConfigLine(original);
+      case 'enable-secret':
+        return _storeSecretLine(original, 'enable secret');
+      case 'enable-password':
+        return _storeSecretLine(original, 'enable password');
+      case 'line':
+        _mode = _CliMode.configLine;
+        return _storeConfigLine(original);
+      case 'line-password':
+        return _storeSecretLine(original, 'password');
+      case 'username':
+        return _storeUsername(original);
+      case 'write':
+        return const CliReply(['Building configuration...', '[OK]']);
+      case 'clear-counters':
+        return const CliReply([
+          'Clear "show interface" counters on this device? [confirm]',
+          'Counters cleared.',
+        ]);
+      case 'show-vlan':
+      case 'show-vlan-id':
+        return CliReply(_showVlanCommand(lower));
+      case 'show-ip-interface':
+        return CliReply(_showIpInterface(original));
+      case 'show-dhcp-binding':
+        return CliReply(_showDhcpBinding());
+      case 'show-dhcp-pool':
+        return CliReply(_showDhcpPool());
+      case 'counters-errors':
+        return CliReply(_showCountersErrors());
+      case 'logging':
+        return CliReply(_showLogging());
+      case 'processes-cpu':
+        return CliReply(_showProcessesCpu());
+      case 'memory':
+        return CliReply(_showMemory());
+      case 'acl-numbered':
+        return _storeConfigLine(original);
+      case 'ip-access-list':
+        _mode = _CliMode.configAcl;
+        return _storeConfigLine(original);
+      case 'dhcp-pool':
+        _mode = _CliMode.configDhcp;
+        return _storeConfigLine(original);
+      case 'interface-range':
+        if (!configMode) {
+          return const CliReply([
+            '% not in config mode - use "configure terminal" first',
+          ]);
+        }
+        _currentIface = original.skip(2).join(' ');
+        _currentIfaceIsRange = true;
+        _mode = _CliMode.configIf;
+        return _storeConfigLine(original);
+      case 'acl-rule':
+      case 'no-acl-rule':
+      case 'dhcp-network':
+      case 'dhcp-default-router':
+      case 'dhcp-dns-server':
+      case 'dhcp-domain-name':
+      case 'dhcp-lease':
+      case 'dhcp-option':
+        return _storeConfigLine(original);
       default:
         return CliReply([_unrecognized(original.first)]);
     }
@@ -625,20 +1502,9 @@ class DeviceCliSession {
   /// running-config, ping, exit and help answer; anything else gets the
   /// GUI note instead of falling into the router shows.
   CliReply _handleGuiOnly(List<String> lower, List<String> original) {
-    final patterns = <_CmdPattern>[
-      _CmdPattern('help', ['help']),
-      _CmdPattern('help', ['?']),
-      _CmdPattern('exit', ['exit']),
-      _CmdPattern('exit', ['logout']),
-      _CmdPattern('exit', ['quit']),
-      _CmdPattern('ping', ['ping'], extra: true),
-      _CmdPattern('version', ['show', 'version']),
-      _CmdPattern('running-config', ['show', 'running-config']),
-      _CmdPattern('running-config', ['show', 'running', 'config']),
-    ];
-    final res = _resolveLower(lower, patterns);
-    if (res.ambiguous) return const CliReply(['% Ambiguous command']);
-    if (res.incomplete) return const CliReply(['% Incomplete command.']);
+    final res = _resolveLower(lower, _guiPatterns());
+    if (res.ambiguous) return const CliReply([_ambiguous]);
+    if (res.incomplete) return const CliReply([_incomplete]);
     switch (res.id) {
       case 'help':
         return CliReply(_guiHelpLines());
@@ -666,6 +1532,11 @@ class DeviceCliSession {
 
   void _stepOut() {
     switch (_mode) {
+      case _CliMode.configVlan:
+      case _CliMode.configRouter:
+      case _CliMode.configLine:
+      case _CliMode.configDhcp:
+      case _CliMode.configAcl:
       case _CliMode.configIf:
         _mode = _CliMode.config;
         _currentIface = null;
@@ -687,21 +1558,9 @@ class DeviceCliSession {
         "% 'show' is not a host command here - try ipconfig",
       ]);
     }
-    final patterns = <_CmdPattern>[
-      _CmdPattern('help', ['help']),
-      _CmdPattern('help', ['?']),
-      _CmdPattern('ipconfig', ['ipconfig'], extra: true),
-      _CmdPattern('ping', ['ping'], extra: true),
-      _CmdPattern('tracert', ['tracert'], extra: true),
-      _CmdPattern('tracert', ['traceroute'], extra: true),
-      _CmdPattern('arp', ['arp'], extra: true),
-      _CmdPattern('exit', ['exit']),
-      _CmdPattern('exit', ['logout']),
-      _CmdPattern('exit', ['quit']),
-    ];
-    final res = _resolveLower(lower, patterns);
-    if (res.ambiguous) return const CliReply(['% Ambiguous command']);
-    if (res.incomplete) return const CliReply(['% Incomplete command.']);
+    final res = _resolveLower(lower, _hostPatterns());
+    if (res.ambiguous) return const CliReply([_ambiguous]);
+    if (res.incomplete) return const CliReply([_incomplete]);
     switch (res.id) {
       case 'help':
         return CliReply(_hostHelpLines());
@@ -715,6 +1574,18 @@ class DeviceCliSession {
         return _traceroute(original, windows: true);
       case 'arp':
         return CliReply(_hostArpLines());
+      case 'nslookup':
+        return CliReply(_nslookup(original));
+      case 'netstat':
+        return CliReply(_hostNetstat());
+      case 'telnet':
+        return _remoteShell(original, ssh: false);
+      case 'ssh':
+        return _remoteShell(original, ssh: true);
+      case 'ftp':
+        return _ftpCommand(original);
+      case 'dir':
+        return CliReply(_hostDir());
       case 'exit':
         return const CliReply([]);
       default:
@@ -996,12 +1867,27 @@ class DeviceCliSession {
       return const ['% show vlan brief is solely for switches'];
     }
     final (nodeVlan, displayForDerived) = _localVlanAssignments();
-    final List<int> vlanIds;
-    if (intent.vlans.isNotEmpty) {
-      vlanIds = intent.vlans.toSet().toList()..sort();
-    } else {
-      vlanIds = nodeVlan.values.where((v) => v > 0).toSet().toList()..sort();
+    // VLANs created in this session (`vlan 10`, then `name SALES`) are part
+    // of the running configuration, so they must appear here too - a student
+    // who just made one expects to see it.
+    final sessionVlans = <int, String>{};
+    int? current;
+    for (final line in _sessionConfig) {
+      final t = line.trim();
+      final match = RegExp(r'^vlan\s+(\d+)$').firstMatch(t);
+      if (match != null) {
+        current = int.tryParse(match.group(1)!);
+        if (current != null) sessionVlans.putIfAbsent(current, () => '');
+        continue;
+      }
+      if (current != null && t.toLowerCase().startsWith('name ')) {
+        sessionVlans[current] = t.substring('name '.length).trim();
+      }
     }
+    final planVlans = intent.vlans.isNotEmpty
+        ? intent.vlans.toSet()
+        : nodeVlan.values.where((v) => v > 0).toSet();
+    final vlanIds = {...planVlans, ...sessionVlans.keys}.toList()..sort();
     // Switch ports only: a cable from this switch to a pc/server/laptop,
     // listed under the remote host's derived VLAN (mapped onto the plan's
     // explicit vlan ids by order of appearance when it declares some).
@@ -1032,7 +1918,8 @@ class DeviceCliSession {
     final lines = [
       'VLAN Name                             Status    Ports',
       for (final id in vlanIds)
-        '${id.toString().padRight(5)}${(id == 1 ? 'default' : '').padRight(32)}'
+        '${id.toString().padRight(5)}'
+            '${(id == 1 ? 'default' : sessionVlans[id] ?? '').padRight(32)}'
             'active    ${(portsByVlan[id] ?? const <String>[]).join(', ')}',
     ];
     return lines;
@@ -1129,6 +2016,356 @@ class DeviceCliSession {
     return lines;
   }
 
+  // --- OSPF protocol shows ---------------------------------------------------
+  //
+  // Packet Tracer's layouts (R1.json `show ip protocols`, `show ip ospf`,
+  // `show ip ospf interface`, `show ip ospf database` and
+  // `show ip ospf border-routers`), answered from the plan's routing
+  // declaration, addressed interfaces and direct OSPF adjacencies. The
+  // plan has no OSPF process id, areas beyond the backbone, LSA ages or
+  // SPF counters, so the process id is Packet Tracer's default 1, every
+  // interface sits in area 0, runtime counters Packet Tracer would print
+  // (hello-due countdowns, flood queues, SPF executions, LSA checksums'
+  // sums) are omitted rather than invented, and the per-LSA sequence and
+  // checksum fields are deterministic simulated values from the router
+  // id, in the same documented way as the simulated MACs above. The
+  // router id follows the IOS selection rule the captures show: the
+  // numerically highest addressed IPv4 of the router.
+
+  static const _ospfProcessId = 1;
+
+  bool get _ospfRunning => intent.routing.trim().toLowerCase() == 'ospf';
+
+  static const _ospfNotRunning =
+      '% OSPF is not running on this device in this plan';
+
+  String? _ospfRouterIdOf(String node) {
+    String? best;
+    var bestInt = -1;
+    for (final row in _addressingFor(node)) {
+      final ip = _validIp(row);
+      if (ip == null) continue;
+      final value = NetworkTools.ipToInt(ip) ?? -1;
+      if (value > bestInt) {
+        bestInt = value;
+        best = ip;
+      }
+    }
+    return best;
+  }
+
+  /// Direct OSPF adjacencies of this device: a cabled routing-type peer
+  /// addressed on the far end of the same link, in the same subnet (the
+  /// same rule [_showOspfNeighbor] forms FULL adjacencies by).
+  List<
+    ({
+      String node,
+      String localIface,
+      String localIp,
+      String remoteIp,
+      String routerId,
+    })
+  >
+  _ospfAdjacencies() {
+    final device = _canonicalDevice;
+    final rows =
+        <
+          ({
+            String node,
+            String localIface,
+            String localIp,
+            String remoteIp,
+            String routerId,
+          })
+        >[];
+    for (final link in intent.links) {
+      String? localIface;
+      String? remoteIface;
+      String? remote;
+      if (link.a.toLowerCase() == device.toLowerCase()) {
+        localIface = link.aIf;
+        remoteIface = link.bIf;
+        remote = link.b;
+      } else if (link.b.toLowerCase() == device.toLowerCase()) {
+        localIface = link.bIf;
+        remoteIface = link.aIf;
+        remote = link.a;
+      }
+      if (localIface == null || remoteIface == null || remote == null) {
+        continue;
+      }
+      if (!_routingTypes.contains(_typeOf(remote))) continue;
+      final localAddr = _addressForIface(device, localIface);
+      final remoteAddr = _addressForIface(remote, remoteIface);
+      final localIp = _validIp(localAddr);
+      final remoteIp = _validIp(remoteAddr);
+      if (localIp == null || remoteIp == null || localAddr == null) continue;
+      if (!NetworkTools.sameSubnet(localAddr.ipCidr, remoteAddr!.ipCidr)) {
+        continue;
+      }
+      final routerId = _ospfRouterIdOf(remote);
+      if (routerId == null) continue;
+      rows.add((
+        node: remote,
+        localIface: localIface,
+        localIp: localIp,
+        remoteIp: remoteIp,
+        routerId: routerId,
+      ));
+    }
+    rows.sort((a, b) {
+      final byIface = a.localIface.compareTo(b.localIface);
+      return byIface != 0 ? byIface : a.remoteIp.compareTo(b.remoteIp);
+    });
+    return rows;
+  }
+
+  static int _fnv1a(String seed) {
+    var h = 0x811c9dc5;
+    for (final c in seed.codeUnits) {
+      h ^= c;
+      h = (h * 0x01000193) & 0xFFFFFFFF;
+    }
+    return h;
+  }
+
+  String _simulatedLsaSeq(String seed) =>
+      '0x${(1 + (_fnv1a('$seed|seq') & 0x7)).toRadixString(16).padLeft(8, '0')}';
+
+  String _simulatedLsaChecksum(String seed) =>
+      '0x${(_fnv1a('$seed|sum') & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
+
+  /// The LSDB rows this plan can state: one router LSA per OSPF router
+  /// (this device and its adjacent routers, link count = its addressed
+  /// interfaces) and one network LSA per segment that has an adjacency
+  /// (link id = the elected DR's interface address, as in the capture,
+  /// which lists no network LSA for neighbour-less segments). Election
+  /// follows the string-compare rule [_showOspfNeighbor] documents.
+  ({
+    List<({String id, int linkCount})> routers,
+    List<({String linkId, String adv})> nets,
+  })
+  _ospfDatabaseRows() {
+    final device = _canonicalDevice;
+    final ownId = _ospfRouterIdOf(device) ?? '0.0.0.0';
+    final adjacencies = _ospfAdjacencies();
+    final routerNodeById = <String, String>{ownId: device};
+    for (final a in adjacencies) {
+      routerNodeById.putIfAbsent(a.routerId, () => a.node);
+    }
+    final routers = [
+      for (final entry in routerNodeById.entries)
+        (
+          id: entry.key,
+          linkCount: _addressingFor(
+            entry.value,
+          ).where((r) => _validIp(r) != null).length,
+        ),
+    ]..sort((a, b) => a.id.compareTo(b.id));
+
+    final nets = <({String linkId, String adv})>[];
+    final seenIfaces = <String>{};
+    for (final entry in _interfaceEntries(device)) {
+      if (_validIp(entry.addr) == null) continue;
+      if (!seenIfaces.add(_canonIface(entry.display))) continue;
+      final onIface = [
+        for (final a in adjacencies)
+          if (_canonIface(a.localIface) == _canonIface(entry.display)) a,
+      ];
+      if (onIface.isEmpty) continue;
+      final candidates = [
+        (id: ownId, ip: _validIp(entry.addr)!),
+        for (final a in onIface) (id: a.routerId, ip: a.remoteIp),
+      ]..sort((a, b) => b.id.compareTo(a.id));
+      nets.add((linkId: candidates.first.ip, adv: candidates.first.id));
+    }
+    return (routers: routers, nets: nets);
+  }
+
+  List<String> _showIpProtocols() {
+    final proto = intent.routing.trim().toLowerCase();
+    if (proto != 'ospf') {
+      // No process parameters are known for the other declared protocols
+      // (the plan carries no AS/process for them), so only the protocol
+      // name is stated; with static routing or none there is no routing
+      // protocol process at all and Packet Tracer prints nothing.
+      if (proto == 'rip' || proto == 'eigrp' || proto == 'bgp') {
+        return ['Routing Protocol is "$proto"'];
+      }
+      return const [];
+    }
+    final device = _canonicalDevice;
+    final routerId = _ospfRouterIdOf(device);
+    final networks = <({int netInt, String line})>[];
+    final seenNetworks = <String>{};
+    for (final row in _addressingFor(device)) {
+      if (_validIp(row) == null) continue;
+      final info = NetworkTools.subnet(row.ipCidr);
+      if (info == null) continue;
+      if (!seenNetworks.add('${info.network}/${info.prefix}')) continue;
+      final wildcard = NetworkTools.intToIp(
+        (NetworkTools.ipToInt(info.broadcast) ?? 0) ^
+            (NetworkTools.ipToInt(info.network) ?? 0),
+      );
+      networks.add((
+        netInt: NetworkTools.ipToInt(info.network) ?? 0,
+        line: '    ${info.network} $wildcard area 0',
+      ));
+    }
+    networks.sort((a, b) => a.netInt.compareTo(b.netInt));
+    final sources = <String>{
+      ?routerId,
+      for (final a in _ospfAdjacencies()) a.routerId,
+    }.toList()..sort();
+    return [
+      '',
+      'Routing Protocol is "ospf $_ospfProcessId"',
+      '  Outgoing update filter list for all interfaces is not set ',
+      '  Incoming update filter list for all interfaces is not set ',
+      if (routerId != null) '  Router ID $routerId',
+      '  Number of areas in this router is 1. 1 normal 0 stub 0 nssa',
+      '  Maximum path: 4',
+      '  Routing for Networks:',
+      for (final n in networks) n.line,
+      '  Routing Information Sources:  ',
+      '    Gateway         Distance      Last Update ',
+      // The last-update time is a runtime value the plan cannot know; the
+      // simulated constant matches the dead-time convention of
+      // [_showOspfNeighbor].
+      for (final s in sources) '    ${s.padRight(21)}110      00:00:00',
+      '  Distance: (default is 110)',
+    ];
+  }
+
+  List<String> _showOspfProcess() {
+    if (!_ospfRunning) return const [_ospfNotRunning];
+    final routerId = _ospfRouterIdOf(_canonicalDevice) ?? '0.0.0.0';
+    final database = _ospfDatabaseRows();
+    final lsaCount = database.routers.length + database.nets.length;
+    final ifaceCount = _addressingFor(
+      _canonicalDevice,
+    ).where((r) => _validIp(r) != null).length;
+    return [
+      ' Routing Process "ospf $_ospfProcessId" with ID $routerId',
+      ' Supports only single TOS(TOS0) routes',
+      ' Supports opaque LSA',
+      ' SPF schedule delay 5 secs, Hold time between two SPFs 10 secs',
+      ' Minimum LSA interval 5 secs. Minimum LSA arrival 1 secs',
+      ' Number of external LSA 0. Checksum Sum 0x000000',
+      ' Number of opaque AS LSA 0. Checksum Sum 0x000000',
+      ' Number of DCbitless external and opaque AS LSA 0',
+      ' Number of DoNotAge external and opaque AS LSA 0',
+      ' Number of areas in this router is 1. 1 normal 0 stub 0 nssa',
+      ' External flood list length 0',
+      '    Area BACKBONE(0)',
+      '        Number of interfaces in this area is $ifaceCount',
+      '        Area has no authentication',
+      '        Number of LSA $lsaCount',
+    ];
+  }
+
+  List<String> _showOspfInterface() {
+    if (!_ospfRunning) return const [_ospfNotRunning];
+    final device = _canonicalDevice;
+    final ownId = _ospfRouterIdOf(device) ?? '0.0.0.0';
+    final adjacencies = _ospfAdjacencies();
+    final entries = [
+      for (final e in _interfaceEntries(device))
+        if (_validIp(e.addr) != null) e,
+    ];
+    if (entries.isEmpty) {
+      return const [
+        '% OSPF: no addressed interfaces on this device in this plan',
+      ];
+    }
+    final lines = <String>[''];
+    for (final entry in entries) {
+      final ip = _validIp(entry.addr)!;
+      final prefix = NetworkTools.parseCidr(entry.addr!.ipCidr)?.$2 ?? 24;
+      final onIface = [
+        for (final a in adjacencies)
+          if (_canonIface(a.localIface) == _canonIface(entry.display)) a,
+      ];
+      final candidates = [
+        (id: ownId, ip: ip),
+        for (final a in onIface) (id: a.routerId, ip: a.remoteIp),
+      ]..sort((a, b) => b.id.compareTo(a.id));
+      final dr = candidates.first;
+      final bdr = candidates.length > 1 ? candidates[1] : null;
+      final state = ownId == dr.id
+          ? 'DR'
+          : (bdr != null && ownId == bdr.id ? 'BDR' : 'DROTHER');
+      final lineState = _ifaceLineState(entry);
+      final networkType = _hwTypeOf(entry.display) == 'Serial'
+          ? 'POINT-TO-POINT'
+          : 'BROADCAST';
+      lines.addAll([
+        '${entry.display} is ${lineState.status}, line protocol is '
+            '${lineState.protocol}',
+        '  Internet address is $ip/$prefix, Area 0',
+        '  Process ID $_ospfProcessId, Router ID $ownId, Network Type '
+            '$networkType, Cost: 1',
+        '  Transmit Delay is 1 sec, State $state, Priority 1',
+        '  Designated Router (ID) ${dr.id}, Interface address ${dr.ip}',
+        if (bdr == null)
+          '  No backup designated router on this network'
+        else
+          '  Backup Designated Router (ID) ${bdr.id}, '
+              'Interface address ${bdr.ip}',
+        '  Timer intervals configured, Hello 10, Dead 40, Wait 40, '
+            'Retransmit 5',
+        '  Neighbor Count is ${onIface.length}, Adjacent neighbor count is '
+            '${onIface.length}',
+        for (final a in onIface)
+          '    Adjacent with neighbor ${a.routerId}'
+              '${a.routerId == dr.id
+                  ? '  (Designated Router)'
+                  : a.routerId == bdr?.id
+                  ? '  (Backup Designated Router)'
+                  : ''}',
+        '  Suppress hello for 0 neighbor(s)',
+      ]);
+    }
+    return lines;
+  }
+
+  List<String> _showOspfDatabase() {
+    if (!_ospfRunning) return const [_ospfNotRunning];
+    final routerId = _ospfRouterIdOf(_canonicalDevice) ?? '0.0.0.0';
+    final database = _ospfDatabaseRows();
+    String row(String linkId, String adv, int? linkCount) =>
+        '${linkId.padRight(16)}${adv.padRight(16)}'
+        '${'-'.padRight(12)}'
+        '${_simulatedLsaSeq(linkId).padRight(11)}'
+        '${_simulatedLsaChecksum(linkId).padRight(9)}'
+        '${linkCount ?? ''}';
+    return [
+      '            OSPF Router with ID ($routerId) '
+          '(Process ID $_ospfProcessId)',
+      '',
+      '                Router Link States (Area 0)',
+      '',
+      'Link ID         ADV Router      Age         Seq#       Checksum Link count',
+      for (final r in database.routers) row(r.id, r.id, r.linkCount),
+      '',
+      '                Net Link States (Area 0)',
+      'Link ID         ADV Router      Age         Seq#       Checksum',
+      for (final n in database.nets) row(n.linkId, n.adv, null),
+    ];
+  }
+
+  List<String> _showOspfBorderRouters() {
+    if (!_ospfRunning) return const [_ospfNotRunning];
+    // The plan models a single backbone area with no ABR/ASBR role, so
+    // the table is empty - Packet Tracer's own empty-section output for
+    // this command (R1.json), process header and Codes legend only.
+    return [
+      'OSPF Process $_ospfProcessId internal Routing Table',
+      '',
+      'Codes: i - Intra-area route, I - Inter-area route',
+    ];
+  }
+
   /// The generated CLI text for this device from the PT adapter, or null
   /// when the adapter renders none for this kind/session.
   String? _generatedConfigText() {
@@ -1154,7 +2391,15 @@ class DeviceCliSession {
     return lines;
   }
 
-  List<String> _showRunningConfig() {
+  List<String> _showRunningConfig() => _withSessionConfig(_baseRunningConfig());
+
+  /// Appends the lines this session configured (VLANs, routes, passwords,
+  /// trunks) after a `!` separator, so the generated plan config stays first
+  /// and the two can never be confused.
+  List<String> _withSessionConfig(List<String> lines) =>
+      _sessionConfig.isEmpty ? lines : [...lines, '!', ..._sessionConfig];
+
+  List<String> _baseRunningConfig() {
     final generated = _generatedConfigText();
     if (generated != null && generated.trim().isNotEmpty) {
       final lines = _configTextLines(generated);
@@ -1177,9 +2422,25 @@ class DeviceCliSession {
     return const ['% No configuration generated for this device'];
   }
 
+  /// Dotted-uppercase form of a simulated MAC (`0f2c.4892.472e` ->
+  /// `0F2C.4892.472E`), the spelling Packet Tracer's ARP table uses.
+  static String _dottedMac(String colonMac) {
+    final flat = colonMac.replaceAll(':', '');
+    final groups = [
+      for (var i = 0; i + 3 < flat.length; i += 4)
+        flat.substring(i, i + 4).toUpperCase(),
+    ];
+    return groups.join('.');
+  }
+
   List<String> _showArp() {
+    // Packet Tracer's layout, including this device's own addresses (its
+    // capture lists them with a `-` age, R1.json `show ip arp`). The plan
+    // carries no MACs or ARP ages, so MACs are the documented simulated
+    // ones (see the simulation note above [_simulatedMac]) and every age
+    // is the honest `-` unknown marker in PT's age column.
     const header =
-        'Protocol  Address          Age (min)  Hardware Addr   Type  Interface';
+        'Protocol  Address          Age (min)  Hardware Addr   Type   Interface';
     final device = _canonicalDevice;
     final mine = [
       for (final r in _addressingFor(device))
@@ -1187,7 +2448,19 @@ class DeviceCliSession {
     ];
     final seen = <String>{};
     final rows = <({int ipInt, String iface, String line})>[];
+    String rowLine(String ip, String mac, String iface) =>
+        '${'Internet'.padRight(10)}${ip.padRight(24)}'
+        '${'-'.padRight(4)}${mac.padRight(16)}'
+        '${'ARPA'.padRight(7)}$iface';
     for (final src in mine) {
+      final ownIp = _validIp(src)!;
+      if (seen.add('$ownIp|${src.iface}')) {
+        rows.add((
+          ipInt: NetworkTools.ipToInt(ownIp) ?? 0,
+          iface: src.iface,
+          line: rowLine(ownIp, _dottedMac(_macForIface(src.iface)), src.iface),
+        ));
+      }
       for (final other in intent.addressing) {
         final ip = _validIp(other);
         if (ip == null) continue;
@@ -1197,12 +2470,11 @@ class DeviceCliSession {
         rows.add((
           ipInt: NetworkTools.ipToInt(ip) ?? 0,
           iface: src.iface,
-          // No MAC is invented: the plan carries none, so the hardware
-          // and age columns are honest dashes beside a dynamic type.
-          line:
-              '${'Internet'.padRight(10)}${ip.padRight(20)}'
-              '${'-'.padRight(13)}${'-'.padRight(16)}'
-              '${'dynamic'.padRight(9)}${src.iface}',
+          line: rowLine(
+            ip,
+            _dottedMac(_simulatedMac(other.node.toLowerCase())),
+            src.iface,
+          ),
         ));
       }
     }
@@ -1635,51 +2907,192 @@ class DeviceCliSession {
   }
 
   List<String> _showAccessLists() {
-    final text = _generatedConfigText();
-    if (text == null || text.trim().isEmpty) {
-      return const ['(no access-lists)'];
-    }
     // ASA configs spell each ACE `access-list ...`; IOS named-ACL configs
-    // spell `ip access-list ...` headers followed by indented ACEs. Both
-    // are extracted verbatim from the generated text.
+    // spell `ip access-list ...` headers followed by their rules. Each named
+    // ACL keeps its own rule list: two ACLs that share a rule must both show
+    // it, so rules are never deduplicated across blocks - only within the
+    // one block they belong to.
+    final entries = <({String? line, String? block})>[];
+    final headers = <String, String>{};
+    final rules = <String, List<String>>{};
+    String? openBlock;
+
+    bool isRule(String text) =>
+        text.startsWith('permit ') ||
+        text.startsWith('deny ') ||
+        text.startsWith('remark ');
+
+    void collect(List<String> source) {
+      for (final raw in source) {
+        final text = raw.trim();
+        if (text.startsWith('access-list ')) {
+          // A numbered entry is a whole line of its own; the number is part
+          // of the text, so entries of two ACLs can never collide.
+          if (!entries.any((e) => e.line == text)) {
+            entries.add((line: text, block: null));
+          }
+          openBlock = null;
+        } else if (text.startsWith('ip access-list ')) {
+          final key = text.toLowerCase();
+          if (!headers.containsKey(key)) {
+            headers[key] = text;
+            rules[key] = <String>[];
+            entries.add((line: null, block: key));
+          }
+          openBlock = key;
+        } else if (openBlock != null && isRule(text)) {
+          final body = rules[openBlock]!;
+          if (!body.contains(text)) body.add(text);
+        } else if (text.isNotEmpty) {
+          openBlock = null;
+        }
+      }
+    }
+
+    final text = _generatedConfigText();
+    if (text != null && text.trim().isNotEmpty) {
+      collect(text.split('\n'));
+    }
+    collect(_sessionConfig);
+
     final out = <String>[];
-    var inIpBlock = false;
-    for (final raw in text.split('\n')) {
-      final t = raw.trim();
-      if (t.startsWith('access-list')) {
-        out.add(t);
-        inIpBlock = false;
-      } else if (t.startsWith('ip access-list')) {
-        out.add(t);
-        inIpBlock = true;
-      } else if (inIpBlock &&
-          (t.startsWith('permit ') ||
-              t.startsWith('deny ') ||
-              t.startsWith('remark '))) {
-        out.add(t);
-      } else if (t.isNotEmpty) {
-        inIpBlock = false;
+    for (final entry in entries) {
+      if (entry.line != null) {
+        out.add(entry.line!);
+      } else {
+        final key = entry.block!;
+        out.add(headers[key]!);
+        out.addAll(rules[key]!);
       }
     }
     return out.isEmpty ? const ['(no access-lists)'] : out;
   }
 
   List<String> _showUsers() {
-    final sec = intent.security;
-    final hasVtySecurity =
-        sec.aaa ||
-        sec.telnet ||
-        sec.ssh ||
-        sec.managerIp != null ||
-        sec.enableSecret != null ||
-        sec.consolePassword;
-    if (!hasVtySecurity) return const ['User Mode.'];
-    final user = sec.aaaUsername;
+    // Packet Tracer's captured layout (R1.json and SW1.json `show users`):
+    // the console line the session itself sits on, an idle location/time,
+    // and the empty interface section. When the plan names an AAA user it
+    // goes in the User column of that console row; no other terminal user
+    // is invented.
+    final user = (intent.security.aaaUsername ?? '').trim();
+    final consoleRow =
+        "${'*  0 con 0'.padRight(15)}${user.padRight(11)}"
+        "${'idle'.padRight(21)}00:00:00 ";
     return [
-      'Line        User',
-      for (var i = 0; i < 2; i++)
-        '  $i vty $i${user == null || user.isEmpty ? '' : '     $user'}',
+      '    Line       User       Host(s)              Idle       Location',
+      consoleRow,
+      '',
+      '  Interface    User               Mode         Idle     Peer Address',
     ];
+  }
+
+  // --- clock / history / flash ----------------------------------------------
+  //
+  // The plan has no clock, command-history or flash-contents fields, so
+  // these follow the simulation convention documented at [_showVersion]:
+  // Packet Tracer's line format (R1.json `show clock` / SW1.json
+  // `show flash`), values either typed in this session, the wall-clock
+  // time labelled `(simulated)`, or deterministic simulated constants
+  // derived from the plan device's model - never presented as facts the
+  // plan does not carry.
+
+  List<String> _showClock() {
+    final now = DateTime.now().toUtc();
+    const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    final minute = now.minute.toString().padLeft(2, '0');
+    final second = now.second.toString().padLeft(2, '0');
+    final millis = now.millisecond.toString().padLeft(3, '0');
+    return [
+      '*${now.hour}:$minute:$second.$millis UTC '
+          '${weekdays[now.weekday - 1]} ${months[now.month - 1]} '
+          '${now.day} ${now.year} (simulated)',
+    ];
+  }
+
+  List<String> _showHistory() => [for (final c in _history) '  $c'];
+
+  /// Packet Tracer's simulated flash image for a device model family:
+  /// the 2800/2960 image names and byte counts are the ones its captures
+  /// show (R1.json `show flash`, SW1.json `show flash`); other models get
+  /// the same simulated sizes under a model-derived file name. The plan
+  /// carries no file list, so every length here is a simulated constant,
+  /// like the IOS version in [_showVersion].
+  String _flashImageName({required bool router}) {
+    final model = (_deviceNode?.model ?? '').trim().toLowerCase();
+    bool startsWith(String prefix) => model.startsWith(prefix);
+    if (router) {
+      if (startsWith('28')) {
+        return 'c2800nm-advipservicesk9-mz.124-15.T1.bin';
+      }
+      if (startsWith('29')) return 'c2900-universalk9-mz.152-4.M4.bin';
+    } else if (startsWith('2960')) {
+      return '2960-lanbasek9-mz.150-2.SE4.bin';
+    }
+    final clean = model.replaceAll(RegExp(r'[^a-z0-9.\-]'), '');
+    return clean.isEmpty
+        ? 'ios.bin'
+        : router
+        ? '$clean-ios.bin'
+        : '$clean-lanbase.bin';
+  }
+
+  List<String> _showFlash() {
+    // 64 MiB is Packet Tracer's simulated flash size in both captures.
+    const total = 64016384;
+    if (_isSwitchLike) {
+      final length = 4670455;
+      final row =
+          '    1  -rw-'.padRight(16) +
+          '$length'.padRight(18) +
+          '<no date>'.padRight(11) +
+          _flashImageName(router: false);
+      return [
+        'Directory of flash:/',
+        '',
+        row,
+        '',
+        '$total bytes total (${total - length} bytes free)',
+      ];
+    }
+    final image = _flashImageName(router: true);
+    final files = <({int length, String name})>[
+      (length: 50938004, name: image),
+      if (image.startsWith('c2800')) ...[
+        (length: 28282, name: 'sigdef-category.xml'),
+        (length: 227537, name: 'sigdef-default.xml'),
+      ],
+    ];
+    final used = files.fold<int>(0, (sum, f) => sum + f.length);
+    final lines = <String>[
+      '',
+      'System flash directory:',
+      'File  Length   Name/status',
+    ];
+    for (var i = 0; i < files.length; i++) {
+      final number = files.length - i;
+      lines.add(
+        '  $number'.padRight(6) +
+            '${files[i].length}'.padRight(9) +
+            files[i].name,
+      );
+    }
+    lines.add('[$used bytes used, ${total - used} available, $total total]');
+    lines.add('63488K bytes of processor board System flash (Read/Write)');
+    return lines;
   }
 
   // --- hostname ------------------------------------------------------------
@@ -1796,6 +3209,11 @@ class DeviceCliSession {
         '% ip address can only be configured in interface config mode',
       ]);
     }
+    if (_currentIfaceIsRange) {
+      return const CliReply([
+        '% ip address is not applied to an interface range in this simulator',
+      ]);
+    }
     if (original.length < 4) return const CliReply([_invalidInput]);
     final ipInt = NetworkTools.ipToInt(original[2]);
     final prefix = _prefixFromMask(original[3]);
@@ -1830,6 +3248,11 @@ class DeviceCliSession {
     if (_mode != _CliMode.configIf || _currentIface == null) {
       return const CliReply([
         '% ip address can only be configured in interface config mode',
+      ]);
+    }
+    if (_currentIfaceIsRange) {
+      return const CliReply([
+        '% ip address is not applied to an interface range in this simulator',
       ]);
     }
     final nodeName = _canonicalDevice;
@@ -2519,6 +3942,859 @@ class DeviceCliSession {
     return lines;
   }
 
+  // --- command tables ------------------------------------------------------
+
+  List<_CmdPattern> _guiPatterns() => [
+    _CmdPattern('help', ['help']),
+    _CmdPattern('help', ['?']),
+    _CmdPattern('exit', ['exit']),
+    _CmdPattern('exit', ['logout']),
+    _CmdPattern('exit', ['quit']),
+    _CmdPattern(
+      'ping',
+      ['ping'],
+      extra: true,
+      args: 1,
+      argKind: _ArgKind.address,
+    ),
+    _CmdPattern('version', ['show', 'version']),
+    _CmdPattern('running-config', ['show', 'running-config']),
+    _CmdPattern('running-config', ['show', 'running', 'config']),
+  ];
+
+  List<_CmdPattern> _hostPatterns() => [
+    _CmdPattern('help', ['help']),
+    _CmdPattern('help', ['?']),
+    _CmdPattern(
+      'ipconfig',
+      ['ipconfig'],
+      extra: true,
+      argChoices: {'/all', '/release', '/renew'},
+    ),
+    _CmdPattern(
+      'ping',
+      ['ping'],
+      extra: true,
+      args: 1,
+      argKind: _ArgKind.address,
+    ),
+    _CmdPattern(
+      'tracert',
+      ['tracert'],
+      extra: true,
+      args: 1,
+      argKind: _ArgKind.address,
+    ),
+    _CmdPattern(
+      'tracert',
+      ['traceroute'],
+      extra: true,
+      args: 1,
+      argKind: _ArgKind.address,
+    ),
+    _CmdPattern('arp', ['arp'], extra: true, args: 1, argChoices: {'-a'}),
+    _CmdPattern('nslookup', ['nslookup'], extra: true, args: 1),
+    _CmdPattern('netstat', ['netstat'], extra: true),
+    _CmdPattern('telnet', ['telnet'], extra: true, args: 1),
+    _CmdPattern('ssh', ['ssh'], extra: true, args: 1),
+    _CmdPattern('ftp', ['ftp'], extra: true, args: 1),
+    _CmdPattern('dir', ['dir']),
+    _CmdPattern('exit', ['exit']),
+    _CmdPattern('exit', ['logout']),
+    _CmdPattern('exit', ['quit']),
+  ];
+
+  /// Every command this device kind has, all modes together.
+  List<_CmdPattern> _grammar() => isHost
+      ? _hostPatterns()
+      : _isGuiOnly
+      ? _guiPatterns()
+      : _cliPatterns();
+
+  /// The commands accepted in the current mode.
+  List<_CmdPattern> _offered() => [
+    for (final p in _grammar())
+      if (p.modes == null || p.modes!.contains(_mode)) p,
+  ];
+
+  /// What each command does, in Packet Tracer's words where a capture has
+  /// them.
+  static const _commandHelp = <String, String>{
+    'help': 'Description of the interactive help system',
+    'enable': 'Turn on privileged commands',
+    'disable': 'Turn off privileged commands',
+    'exit': 'Exit from the EXEC',
+    'end': 'End configuration mode and return to privileged EXEC',
+    'configure': 'Enter configuration mode',
+    'interface': 'Select an interface to configure',
+    'hostname': "Set system's network name",
+    'ip-address': 'Set the IP address of an interface',
+    'no-ip-address': 'Remove the IP address of an interface',
+    'shutdown': 'Shutdown the selected interface',
+    'ping': 'Send echo messages',
+    'traceroute': 'Trace route to destination',
+    'tracert': 'Trace route to destination',
+    'reload': 'Halt and perform a cold restart',
+    'copy': 'Copy from one file to another',
+    'erase': 'Erase a filesystem',
+    'nameif': 'Assign a name to this interface',
+    'version': 'System hardware and software status',
+    'brief': 'IP interface status and configuration, in brief',
+    'interfaces': 'Interface status and configuration',
+    'interfaces-status': 'Show interface status',
+    'interfaces-trunk': 'Show interface trunk information',
+    'interfaces-switchport': 'Show interface switchport information',
+    'route': 'IP routing table',
+    'ip-protocols': 'IP routing protocol process parameters and statistics',
+    'vlan-brief': 'VLAN status in brief',
+    'clock': 'Display the system clock',
+    'history': 'Display the session command history',
+    'flash': 'display information about flash: file system',
+    'ospf-process': 'OSPF information',
+    'ospf-neighbor': 'Neighbor list',
+    'ospf-interface': 'Interface information',
+    'ospf-database': 'Database summary',
+    'ospf-border-routers': 'Border and Boundary Router Information',
+    'running-config': 'Current operating configuration',
+    'startup-config': 'Startup configuration',
+    'arp': 'IP ARP table',
+    'cdp-neighbors': 'CDP neighbor entries',
+    'mac-table': 'MAC address table',
+    'spanning-tree': 'Spanning tree topology',
+    'access-lists': 'List access lists',
+    'users': 'Display information about terminal lines',
+    'vlan': 'Create or delete a VLAN',
+    'vlan-name': 'Name this VLAN',
+    'ip-default-gateway': 'Set the default gateway of a switch',
+    'ip-routing': 'Enable IP routing',
+    'ip-route': 'Establish static routes',
+    'no-ip-route': 'Remove static routes',
+    'router-process': 'Enable a routing protocol process',
+    'network': 'Enable routing on a network',
+    'passive-interface': 'Suppress routing updates on an interface',
+    'router-id': 'Set the router ID',
+    'enable-secret': 'Set the privileged EXEC secret',
+    'enable-password': 'Set the privileged EXEC password',
+    'service-password-encryption': 'Encrypt passwords',
+    'banner': 'Set the message of the day banner',
+    'username': 'Establish a user account',
+    'line': 'Configure a terminal line',
+    'line-password': 'Set a line password',
+    'line-login': 'Enable password checking on the line',
+    'exec-timeout': 'Set the EXEC idle timeout',
+    'description': 'Interface description',
+    'no-description': 'Remove the interface description',
+    'switchport-access-vlan': 'Set the access VLAN of the port',
+    'switchport-mode-access': 'Make the port an access port',
+    'switchport-mode-trunk': 'Make the port a trunk port',
+    'switchport-trunk-native': 'Set the native VLAN of the trunk',
+    'no-switchport-access-vlan': 'Clear the access VLAN of the port',
+    'write': 'Write the running configuration to memory',
+    'clear-counters': 'Reset the interface counters',
+    'show-vlan': 'VLAN status',
+    'show-vlan-id': 'VLAN status for one id',
+    'show-ip-interface': 'IP interface status and configuration',
+    'show-dhcp-binding': 'DHCP address bindings',
+    'show-dhcp-pool': 'DHCP pool configuration',
+    'counters-errors': 'Interface error counters',
+    'logging': 'Show the logging configuration',
+    'processes-cpu': 'CPU utilization',
+    'memory': 'Memory statistics',
+    'acl-numbered': 'Add a numbered access-list entry',
+    'ip-access-list': 'Configure a named access list',
+    'interface-range': 'Select a range of interfaces',
+    'dhcp-pool': 'Configure a DHCP address pool',
+    'acl-rule': 'Add a permit or deny rule',
+    'no-acl-rule': 'Remove a rule',
+    'dhcp-network': 'Define the pool subnet',
+    'dhcp-default-router': 'Set the pool default gateway',
+    'dhcp-dns-server': 'Set the pool DNS server',
+    'dhcp-domain-name': 'Set the pool domain name',
+    'dhcp-lease': 'Set the lease duration',
+    'dhcp-option': 'Set a DHCP option',
+    'nslookup': 'Resolve a name or address',
+    'netstat': 'Active connections',
+    'telnet': 'Open a Telnet session',
+    'ssh': 'Open an SSH session',
+    'ftp': 'Open an FTP session',
+    'dir': 'List the files of the current folder',
+    'ipconfig': 'IP configuration',
+  };
+
+  /// What a keyword means while it is only the start of a command.
+  static const _keywordHelp = <String, String>{
+    'show': 'Show running system information',
+    'banner': 'Set a banner',
+    'access-list': 'Configure an access list',
+    'ip access-list': 'Configure a named access list',
+    'ip dhcp': 'DHCP configuration',
+    'show interfaces': 'Interface status and configuration',
+    'show ip': 'IP information',
+    'show ip interface': 'IP interface status and configuration',
+    'show cdp': 'CDP information',
+    'show cdp neighbors detail': 'Show detailed information',
+    'show clock detail': 'Display detailed information',
+    'show mac': 'MAC address table information',
+    'show ospf': 'OSPF information',
+    'show ip dhcp': 'DHCP information',
+    'show ip ospf': 'OSPF information',
+    'show vlan': 'VLAN information',
+    'ip': 'IP interface subcommands',
+    'ip address': 'Set the IP address of an interface',
+    'no': 'Negate a command or set its defaults',
+    'no shutdown': 'Enable the interface',
+    'logout': 'Exit from the EXEC',
+    'quit': 'Close the terminal',
+  };
+
+  /// How a command's arguments are written out in full, by the command's
+  /// words.
+  static const _argumentNames = <String, List<String>>{
+    'ping': ['<ip-or-hostname>'],
+    'traceroute': ['<ip-or-hostname>'],
+    'tracert': ['<ip-or-hostname>'],
+    'interface': ['<name>'],
+    'hostname': ['<name>'],
+    'ip address': ['<ip>', '<mask>'],
+    'nameif': ['<name>'],
+    'security-level': ['<level>'],
+    'ipconfig': ['[/all|/release|/renew]'],
+    'arp': ['-a'],
+    'vlan': ['<1-4094>'],
+    'no vlan': ['<1-4094>'],
+    'name': ['<word>'],
+    'ip default-gateway': ['<ip>'],
+    'ip route': ['<network>', '<mask>', '<next-hop>'],
+    'router': ['<protocol>'],
+    'network': ['<network>', '<wildcard>', 'area', '<area>'],
+    'passive-interface': ['<interface>'],
+    'router-id': ['<ip>'],
+    'banner motd': ['<text>'],
+    'username': ['<name>', 'secret', '<password>'],
+    'line': ['<line>'],
+    'show vlan id': ['<id>'],
+    'access-list': ['<1-199>', 'permit|deny'],
+    'ip access-list': ['standard|extended', '<name>'],
+    'interface range': ['<range>'],
+    'ip dhcp pool': ['<name>'],
+    'permit': ['<rule>'],
+    'deny': ['<rule>'],
+    'remark': ['<text>'],
+
+    'default-router': ['<ip>'],
+    'dns-server': ['<ip>'],
+    'domain-name': ['<name>'],
+    'lease': ['<days>'],
+    'option': ['<code>', 'ip', '<ip>'],
+    'nslookup': ['<name-or-ip>'],
+    'telnet': ['<ip-or-host>'],
+    'ssh': ['<ip-or-host>'],
+    'ftp': ['<ip-or-host>'],
+  };
+
+  /// Argument names that depend on the command rather than its words: the
+  /// OSPF `network ... area ...` and the DHCP `network <ip> <mask>` share a
+  /// spelling, so the id decides which placeholders are shown.
+  static const _idArgumentNames = <String, List<String>>{
+    'dhcp-network': ['<network>', '<mask>'],
+  };
+
+  static List<String> _argumentsFor(_CmdPattern p) =>
+      _idArgumentNames[p.id] ?? _argumentNames[p.words.join(' ')] ?? const [];
+
+  static String _usage(_CmdPattern p) =>
+      [...p.words, ..._argumentsFor(p)].join(' ');
+
+  /// The description of the keyword [path] ends with, when [p] is one of
+  /// the commands it leads to.
+  static String _describe(List<String> path, _CmdPattern p) {
+    final own = _keywordHelp[path.join(' ')];
+    if (own != null) return own;
+    return path.length == p.words.length ? _helpOf(p.id) : '';
+  }
+
+  /// Help text for any command id, including the stored-keyword commands
+  /// that have no hand-written entry.
+  static String _helpOf(String id) =>
+      _commandHelp[id] ??
+      (id.startsWith('store-')
+          ? 'Configuration command, stored in this session'
+          : '');
+
+  static String _labelOf(_CmdPattern p) =>
+      _cmdLabels[p.id] ??
+      (p.id.startsWith('store-') ? '${p.words.join(' ')} ...' : p.id);
+
+  /// The current mode as a person would name it.
+  String get modeName => switch (_mode) {
+    _CliMode.user => 'user EXEC',
+    _CliMode.privileged => 'privileged EXEC',
+    _CliMode.config => 'global configuration',
+    _CliMode.configIf => 'interface configuration',
+    _CliMode.configVlan => 'VLAN configuration',
+    _CliMode.configRouter => 'router configuration',
+    _CliMode.configLine => 'line configuration',
+    _CliMode.configDhcp => 'DHCP pool configuration',
+    _CliMode.configAcl => 'access-list configuration',
+  };
+
+  // --- help while typing ---------------------------------------------------
+
+  static final _word = RegExp(r'\S+');
+  static final _ipv4Attempt = RegExp(r'^\d+(\.\d+){3}$');
+
+  /// How the line being typed stands with the commands of the current
+  /// mode, and what would finish or fix it. Read from the same table
+  /// [handle] answers from, so a [CliTyping.valid] line is one the device
+  /// accepts.
+  CliAssist assess(String line) {
+    final trimmed = line.trim();
+    if (trimmed.isEmpty) return const CliAssist.empty();
+    final lower = [
+      for (final m in _word.allMatches(trimmed)) m.group(0)!.toLowerCase(),
+    ];
+    if (lower.last.contains('?')) {
+      return const CliAssist(
+        state: CliTyping.valid,
+        command: '?',
+        description: 'Lists the commands that can come next',
+      );
+    }
+    if (lower.first == 'cls' || lower.first == 'clr') {
+      return CliAssist(
+        state: CliTyping.valid,
+        command: lower.first,
+        description: 'Clear the console',
+      );
+    }
+
+    // The best standing of each command. Aliases of one command (exit and
+    // logout) are read as one, so they never look like rivals.
+    final standing = <String, ({bool complete, _CmdPattern pattern})>{};
+    for (final p in _offered()) {
+      final complete = _standing(lower, p);
+      if (complete == null) continue;
+      final known = standing[p.id];
+      if (known == null || (complete && !known.complete)) {
+        standing[p.id] = (complete: complete, pattern: p);
+      }
+    }
+    final done = [
+      for (final entry in standing.entries)
+        if (entry.value.complete) entry.value,
+    ];
+    if (done.length == 1) {
+      // A stored keyword can finish early (`ipv6 address` needs no more
+      // words) while a real command with the same typed words still waits
+      // for arguments (`ip address`). Keep the real command's prompt.
+      final stored = done.single.pattern.id.startsWith('store-');
+      final waiting = standing.values.any(
+        (e) =>
+            !e.complete &&
+            e.pattern.words.length <= lower.length &&
+            e.pattern.args > 0,
+      );
+      if (stored && waiting) return _unfinished(line, lower, standing);
+      return _argumentsChecked(
+        line,
+        lower,
+        done.single.pattern,
+        standing.keys.toSet(),
+      );
+    }
+    if (done.length > 1) {
+      // An exact keyword beats a longer word that only starts with it:
+      // typing `vpdn` is the `vpdn` command, not the `vpdn-group` one.
+      int exactWords(_CmdPattern p) {
+        var score = 0;
+        final shared = math.min(lower.length, p.words.length);
+        for (var j = 0; j < shared; j++) {
+          if (p.words[j] == lower[j]) score++;
+        }
+        return score;
+      }
+
+      final topExact = done.map((d) => exactWords(d.pattern)).reduce(math.max);
+      final exact = [
+        for (final d in done)
+          if (exactWords(d.pattern) == topExact) d,
+      ];
+      // A longer command wins over a shorter one that only takes optional
+      // arguments: `show ip interface brief` is one command, not the
+      // `show ip interface [name]` form with a filter called "brief".
+      final longest = exact.map((d) => d.pattern.words.length).reduce(math.max);
+      final best = [
+        for (final d in exact)
+          if (d.pattern.words.length == longest) d,
+      ];
+      if (best.length == 1) {
+        return _argumentsChecked(
+          line,
+          lower,
+          best.single.pattern,
+          standing.keys.toSet(),
+        );
+      }
+      final commands = [for (final d in best) _usage(d.pattern)];
+      return CliAssist(
+        state: CliTyping.invalid,
+        problem: 'It could be more than one command: ${_listOf(commands)}',
+        suggestions: [
+          for (final d in done)
+            CliSuggestion(_usage(d.pattern), _helpOf(d.pattern.id)),
+        ],
+      );
+    }
+    if (standing.isEmpty) return _wrongLine(trimmed, lower);
+    return _unfinished(line, lower, standing);
+  }
+
+  /// How a typed line stands with one command: null when it is not how the
+  /// command begins, false when it is a start of it, true when it is the
+  /// whole command with the arguments it needs.
+  bool? _standing(List<String> lower, _CmdPattern p) {
+    final n = lower.length, m = p.words.length;
+    if (n > m && !p.extra) return null;
+    for (var j = 0; j < math.min(n, m); j++) {
+      if (!p.words[j].startsWith(lower[j])) return null;
+    }
+    if (n < m) return false;
+    return n - m >= p.args;
+  }
+
+  CliAssist _unfinished(
+    String line,
+    List<String> lower,
+    Map<String, ({bool complete, _CmdPattern pattern})> standing,
+  ) {
+    final n = lower.length;
+    // A word followed by a space is finished; so is one that already spells
+    // a keyword in full, even if a longer keyword (`interfaces`) also fits.
+    var finished = line != line.trimRight();
+    final spellings = <String>{}; // what the word being typed can become
+    final following = <String>{}; // what can come after it
+    for (final entry in standing.values) {
+      final p = entry.pattern;
+      if (!entry.complete &&
+          n <= p.words.length &&
+          p.words[n - 1] == lower[n - 1]) {
+        finished = true;
+      }
+    }
+    for (final entry in standing.values) {
+      if (entry.complete) continue;
+      final p = entry.pattern;
+      if (n < p.words.length) {
+        if (finished) {
+          if (p.words[n - 1] != lower[n - 1]) continue;
+          following.add(p.words[n]);
+        } else {
+          spellings.add(p.words[n - 1]);
+        }
+      } else {
+        final names = _argumentsFor(p);
+        (finished ? following : spellings).addAll(
+          names.skip(n - p.words.length),
+        );
+      }
+    }
+    final only = standing.length == 1 ? standing.values.single.pattern : null;
+    return CliAssist(
+      state: CliTyping.partial,
+      command: only == null ? null : _usage(only),
+      description: only == null ? null : _helpOf(only.id),
+      nextWords: _ordered(finished ? following : spellings),
+    );
+  }
+
+  /// A whole command of this mode, once its arguments have been looked at.
+  CliAssist _argumentsChecked(
+    String line,
+    List<String> lower,
+    _CmdPattern p,
+    Set<String> ids,
+  ) {
+    final args = lower.skip(p.words.length).toList();
+    final problem = _argumentProblem(p, args);
+    if (problem != null) {
+      return CliAssist(
+        state: CliTyping.invalid,
+        problem: problem,
+        suggestions: _argumentFixes(p, args),
+      );
+    }
+    final next = <String>{
+      for (final other in _offered())
+        if (ids.contains(other.id) &&
+            _standing(lower, other) == false &&
+            lower.length < other.words.length)
+          other.words[lower.length],
+    };
+    return CliAssist(
+      state: CliTyping.valid,
+      command: _usage(p),
+      description: _helpOf(p.id),
+      nextWords: _ordered(next),
+    );
+  }
+
+  /// Why the arguments of a whole command are wrong, if they are.
+  String? _argumentProblem(_CmdPattern p, List<String> args) {
+    final choices = p.argChoices;
+    if (choices != null) {
+      for (final arg in args) {
+        if (!choices.contains(arg)) {
+          final spelled = choices.toList()..sort();
+          return "'$arg' does not go with ${p.words.join(' ')}: it takes "
+              '${_listOf(spelled)}';
+        }
+      }
+      return null;
+    }
+    // Only an address with all four parts is judged: `192.168.1` is an
+    // address on its way, not a wrong one.
+    String? badAddress(String arg, String what) =>
+        _ipv4Attempt.hasMatch(arg) && NetworkTools.ipToInt(arg) == null
+        ? "'$arg' is not a valid $what"
+        : null;
+    switch (p.argKind) {
+      case _ArgKind.any:
+        return null;
+      case _ArgKind.address:
+        for (final arg in args) {
+          final bad = badAddress(arg, 'IPv4 address');
+          if (bad != null) return bad;
+        }
+        return null;
+      case _ArgKind.addressAndMask:
+        for (final arg in args.take(2)) {
+          final bad = badAddress(arg, 'IPv4 address or mask');
+          if (bad != null) return bad;
+        }
+        return null;
+      case _ArgKind.interface:
+        if (args.isEmpty || _hasInterface(args.first)) return null;
+        return "$_hostname has no interface '${args.first}'";
+    }
+  }
+
+  bool _hasInterface(String name) {
+    final wanted = _canonIface(name);
+    return _interfaceEntries(
+      _canonicalDevice,
+    ).any((entry) => _canonIface(entry.display) == wanted);
+  }
+
+  /// The same command with a wrong interface name replaced by the device's
+  /// interfaces, the closest spelling first.
+  List<CliSuggestion> _argumentFixes(_CmdPattern p, List<String> args) {
+    if (p.argKind != _ArgKind.interface || args.isEmpty) return const [];
+    final typed = args.first.toLowerCase();
+    int slips(String name) => _distance(typed, name.toLowerCase());
+    final names =
+        [for (final entry in _interfaceEntries(_canonicalDevice)) entry.display]
+          ..sort((a, b) {
+            final bySlips = slips(a).compareTo(slips(b));
+            return bySlips != 0 ? bySlips : a.compareTo(b);
+          });
+    final lead = p.words.join(' ');
+    return [
+      for (final name in names.take(4))
+        CliSuggestion('$lead $name', 'An interface of $_hostname'),
+    ];
+  }
+
+  /// A line no command of this mode begins with.
+  CliAssist _wrongLine(String trimmed, List<String> lower) {
+    if (isHost && 'show'.startsWith(lower.first)) {
+      return const CliAssist(
+        state: CliTyping.invalid,
+        problem: "'show' is not a host command here - try ipconfig",
+      );
+    }
+    final elsewhere = _elsewhere(trimmed, lower);
+    if (elsewhere != null) {
+      return CliAssist(state: CliTyping.invalid, problem: elsewhere);
+    }
+    final bad = _firstBadWord(lower);
+    final problem = bad == 0
+        ? "'${lower[0]}' is not a command "
+              '${isHost ? 'here' : 'of $modeName mode'}'
+        : "'${lower[bad]}' does not follow '${lower.take(bad).join(' ')}'";
+    return CliAssist(
+      state: CliTyping.invalid,
+      problem: problem,
+      suggestions: _closest(lower),
+    );
+  }
+
+  /// Why a line that is a whole command of this device is not one here: it
+  /// belongs to another mode. Null when that is not what is wrong. [line] is
+  /// the line as typed, [lower] its words in lower case.
+  String? _elsewhere(String line, List<String> lower) {
+    if (isHost) return null;
+    final modes = <_CliMode>{};
+    var entersConfiguration = false;
+    for (final p in _grammar()) {
+      if (_standing(lower, p) != true) continue;
+      modes.addAll(p.modes ?? const {_CliMode.user, _CliMode.privileged});
+      if (p.id == 'configure') entersConfiguration = true;
+    }
+    if (modes.isEmpty || modes.contains(_mode)) return null;
+    final configuration =
+        entersConfiguration ||
+        modes.contains(_CliMode.config) ||
+        modes.contains(_CliMode.configIf) ||
+        modes.contains(_CliMode.configVlan) ||
+        modes.contains(_CliMode.configRouter) ||
+        modes.contains(_CliMode.configLine) ||
+        modes.contains(_CliMode.configDhcp) ||
+        modes.contains(_CliMode.configAcl);
+    return "'$line' is ${configuration ? 'a configuration command' : 'a privileged EXEC command'}. "
+        '${_howToReach(modes, configuration: configuration)}';
+  }
+
+  String _howToReach(Set<_CliMode> modes, {required bool configuration}) {
+    return switch (_mode) {
+      _CliMode.user when configuration =>
+        'Type enable, then configure terminal.',
+      _CliMode.privileged when configuration =>
+        'Type configure terminal first.',
+      _CliMode.user => 'Type enable first.',
+      _CliMode.config when modes.contains(_CliMode.configVlan) =>
+        'Type vlan <id> first.',
+      _CliMode.config when modes.contains(_CliMode.configRouter) =>
+        'Type router <protocol> first.',
+      _CliMode.config when modes.contains(_CliMode.configLine) =>
+        'Type line <line> first.',
+      _CliMode.config when modes.contains(_CliMode.configDhcp) =>
+        'Type ip dhcp pool <name> first.',
+      _CliMode.config when modes.contains(_CliMode.configAcl) =>
+        'Type ip access-list extended <name> first.',
+      _CliMode.config
+          when modes.contains(_CliMode.configIf) &&
+              !modes.contains(_CliMode.config) =>
+        'Type interface <name> first.',
+      _CliMode.config || _CliMode.configIf
+          when modes.contains(_CliMode.config) &&
+              !modes.contains(_CliMode.configIf) =>
+        'Type exit first.',
+      _ => 'Type end first.',
+    };
+  }
+
+  /// Where a line stops being a command of this mode: the first word that
+  /// no offered command continues with.
+  int _firstBadWord(List<String> lower) {
+    for (var j = 0; j < lower.length; j++) {
+      final followed = _offered().any(
+        (p) => j < p.words.length && p.words[j].startsWith(lower[j]),
+      );
+      if (!followed) return j;
+    }
+    return lower.length;
+  }
+
+  /// The commands of this mode that are one or two slips of the keyboard
+  /// away from a wrong line (`shwo ip route`), best first. Everything the
+  /// line got right before the slip must still fit, and the slip is judged
+  /// only at the word where the line stops, so `show ip rouet` is offered
+  /// `show ip route`, not every command that begins with `show`. An
+  /// abbreviation is never counted as a slip.
+  List<CliSuggestion> _closest(List<String> lower) {
+    final bad = _firstBadWord(lower);
+    if (bad >= lower.length) return const [];
+    final seen = <String>{};
+    final found = <({int cost, int depth, _CmdPattern p})>[];
+    for (final p in _offered()) {
+      if (p.words.length <= bad) continue;
+      var fits = true;
+      for (var j = 0; j < bad; j++) {
+        if (!p.words[j].startsWith(lower[j])) {
+          fits = false;
+          break;
+        }
+      }
+      if (!fits) continue;
+      final cost = _distance(lower[bad], p.words[bad]);
+      if (cost == 0 || cost > 2) continue; // another command, not a slip
+      var depth = bad;
+      final shared = math.min(lower.length, p.words.length);
+      for (var j = bad + 1; j < shared; j++) {
+        if (!p.words[j].startsWith(lower[j])) break;
+        depth = j + 1;
+      }
+      if (!seen.add(p.id)) continue;
+      found.add((cost: cost, depth: depth, p: p));
+    }
+    found.sort((a, b) {
+      final byCost = a.cost.compareTo(b.cost);
+      if (byCost != 0) return byCost;
+      final byDepth = b.depth.compareTo(a.depth);
+      return byDepth != 0 ? byDepth : _usage(a.p).compareTo(_usage(b.p));
+    });
+    return [
+      for (final f in found.take(4))
+        CliSuggestion(_usage(f.p), _helpOf(f.p.id)),
+    ];
+  }
+
+  /// Edit distance with swapped neighbouring letters counted as one slip
+  /// (`shwo` for `show`).
+  static int _distance(String a, String b) {
+    final n = a.length, m = b.length;
+    if (n == 0 || m == 0) return math.max(n, m);
+    var twoBack = List<int>.generate(m + 1, (j) => j); // distance row i-2
+    var oneBack = List<int>.generate(m + 1, (j) => j); // distance row i-1
+    var current = List<int>.filled(m + 1, 0);
+    for (var i = 1; i <= n; i++) {
+      current[0] = i;
+      for (var j = 1; j <= m; j++) {
+        final change = a[i - 1] == b[j - 1] ? 0 : 1;
+        var best = math.min(oneBack[j] + 1, current[j - 1] + 1);
+        best = math.min(best, oneBack[j - 1] + change);
+        if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
+          best = math.min(best, twoBack[j - 2] + 1);
+        }
+        current[j] = best;
+      }
+      twoBack = oneBack;
+      oneBack = current;
+      current = List<int>.filled(m + 1, 0);
+    }
+    return oneBack[m];
+  }
+
+  /// Words in alphabetical order, with an argument's place (`<mask>`) last.
+  static List<String> _ordered(Iterable<String> words) {
+    bool placeholder(String word) =>
+        word.startsWith('<') || word.startsWith('[');
+    final list = words.toList()
+      ..sort((a, b) {
+        final byKind = (placeholder(a) ? 1 : 0) - (placeholder(b) ? 1 : 0);
+        return byKind != 0 ? byKind : a.compareTo(b);
+      });
+    return list;
+  }
+
+  static String _listOf(List<String> items) => switch (items.length) {
+    0 => '',
+    1 => items.single,
+    _ => '${items.take(items.length - 1).join(', ')} or ${items.last}',
+  };
+
+  // --- `?` -----------------------------------------------------------------
+
+  /// `?` in a line: the keywords that can follow what is typed before it,
+  /// in the layout Packet Tracer uses. A `?` on its own lists the commands
+  /// of the current mode, and `<cr>` closes the list when the line is
+  /// already a whole command. Null when the line holds no `?`.
+  List<String>? _contextHelp(List<String> lower) {
+    final last = lower.last;
+    final cut = last.indexOf('?');
+    if (cut < 0) return null;
+    // `show ip int?` asks about the word being typed; `show ip ?` asks
+    // what may follow it.
+    final attached = cut > 0;
+    final head = [
+      ...lower.take(lower.length - 1),
+      if (attached) last.substring(0, cut),
+    ];
+    final rows = <String, String>{};
+    final keptIds = <String>{};
+    var complete = false;
+    // One row per word; a word is left out only when it is a bare alias of
+    // a command already listed (`interfaces` next to `interface`), while a
+    // word Packet Tracer lists on its own (logout next to exit) stays.
+    void offer(String word, String text, String id) {
+      if (rows.containsKey(word)) {
+        if (text.isNotEmpty && rows[word]!.isEmpty) rows[word] = text;
+        return;
+      }
+      // Deeper in a command, one spelling per command (`route`, not also
+      // `routes`); at the top, Packet Tracer lists every keyword it takes
+      // (exit, logout and quit together).
+      if (head.isNotEmpty && keptIds.contains(id)) return;
+      rows[word] = text;
+      keptIds.add(id);
+    }
+
+    for (final p in _offered()) {
+      final words = p.words;
+      // `?` is how help is asked for, not something it lists.
+      if (words.length == 1 && words.first == '?') continue;
+      if (attached) {
+        if (head.isNotEmpty && head.length <= words.length && _fits(head, p)) {
+          offer(
+            words[head.length - 1],
+            _describe(words.sublist(0, head.length), p),
+            p.id,
+          );
+        }
+        continue;
+      }
+      if (head.length < words.length) {
+        if (head.isNotEmpty && !_fits(head, p)) continue;
+        offer(
+          words[head.length],
+          _describe(words.sublist(0, head.length + 1), p),
+          p.id,
+        );
+      } else if (head.length == words.length) {
+        if (!_fits(head, p)) continue;
+        complete = true;
+      } else if (p.extra && _fits(head.sublist(0, words.length), p)) {
+        complete = true; // the line is this command, with arguments
+      }
+    }
+    final width = rows.keys.fold(
+      0,
+      (longest, word) => math.max(longest, word.length),
+    );
+    final keywords = rows.keys.toList()..sort();
+    return [
+      if (head.isEmpty)
+        switch (_mode) {
+          _CliMode.config => 'Configure commands:',
+          _CliMode.configIf => 'Interface configuration commands:',
+          _CliMode.configVlan => 'VLAN configuration commands:',
+          _CliMode.configRouter => 'Router configuration commands:',
+          _CliMode.configLine => 'Line configuration commands:',
+          _CliMode.configDhcp => 'DHCP pool configuration commands:',
+          _CliMode.configAcl => 'Access-list configuration commands:',
+          _ => 'Exec commands:',
+        },
+      for (final word in keywords)
+        '  ${word.padRight(width + 2)}${rows[word]}'.trimRight(),
+      if (complete) '  <cr>',
+    ];
+  }
+
+  /// Whether [tokens] is how the first tokens.length words of [p] begin.
+  static bool _fits(List<String> tokens, _CmdPattern p) {
+    if (tokens.length > p.words.length) return false;
+    for (var j = 0; j < tokens.length; j++) {
+      if (!p.words[j].startsWith(tokens[j])) return false;
+    }
+    return true;
+  }
+
+  /// What Packet Tracer 9 prints for a line it cannot read. Its first word
+  /// is tried as a computer name; a later word that no command continues
+  /// gets the `^` marker, five columns right of where that word starts in
+  /// the command as typed (as recorded on R1 and SW1 for `show ip bogus`).
+  List<String> _rejected(List<String> lower) {
+    final bad = _firstBadWord(lower);
+    if (bad == 0) {
+      return [
+        'Translating "${lower[0]}"...domain server (255.255.255.255)',
+        '% Unknown command or computer name, or unable to find computer address',
+      ];
+    }
+    final start = lower.take(bad).fold(0, (sum, word) => sum + word.length + 1);
+    return [' ' * (start + 5) + '^', _invalidInput];
+  }
+
   // --- help ----------------------------------------------------------------
 
   /// Generated from [_cliPatterns] through [_cmdLabels] so the list can
@@ -2533,7 +4809,7 @@ class DeviceCliSession {
       for (final p in patterns) {
         final offered = p.modes ?? {_CliMode.user, _CliMode.privileged};
         if (offered.intersection(modes).isNotEmpty && seen.add(p.id)) {
-          out.add('  ${_cmdLabels[p.id] ?? p.id}');
+          out.add('  ${_labelOf(p)}');
         }
       }
       return out;
@@ -2549,6 +4825,16 @@ class DeviceCliSession {
       ...section({_CliMode.config}),
       'Interface configuration:',
       ...section({_CliMode.configIf}),
+      'VLAN configuration:',
+      ...section({_CliMode.configVlan}),
+      'Router configuration:',
+      ...section({_CliMode.configRouter}),
+      'Line configuration:',
+      ...section({_CliMode.configLine}),
+      'DHCP pool configuration:',
+      ...section({_CliMode.configDhcp}),
+      'Access-list configuration:',
+      ...section({_CliMode.configAcl}),
       'Abbreviations: any unambiguous prefix works (en, sh ip int br, conf t).',
     ];
   }
@@ -2572,9 +4858,473 @@ class DeviceCliSession {
     '  ping <ip-or-hostname>',
     '  tracert <ip-or-hostname>',
     '  arp -a',
+    '  nslookup <name-or-ip>',
+    '  netstat',
+    '  telnet <ip-or-host>',
+    '  ssh <ip-or-host>',
+    '  ftp <ip-or-host>',
+    '  dir',
     '  cls',
     '  exit',
     '  help',
+  ];
+
+  // --- session configuration -----------------------------------------------
+
+  /// `vlan <id>` / `no vlan <id>`: selects the VLAN configuration mode and
+  /// records the VLAN. Deleting also drops the `name` lines that follow it,
+  /// which is what a running-config edit would do.
+  CliReply _vlanCommand(List<String> lower, List<String> original) {
+    final isDelete = lower.first == 'no';
+    final idIndex = isDelete ? 2 : 1;
+    if (original.length <= idIndex) return const CliReply([_invalidInput]);
+    final id = int.tryParse(original[idIndex]);
+    if (id == null || id < 1 || id > 4094) {
+      return const CliReply(['% VLAN id must be a number from 1 to 4094']);
+    }
+    if (isDelete) {
+      final start = _sessionConfig.indexWhere(
+        (l) => l.toLowerCase() == 'vlan $id',
+      );
+      if (start >= 0) {
+        var end = start + 1;
+        while (end < _sessionConfig.length &&
+            _sessionConfig[end].toLowerCase().startsWith('name ')) {
+          end++;
+        }
+        _sessionConfig.removeRange(start, end);
+      }
+      return const CliReply([]);
+    }
+    _mode = _CliMode.configVlan;
+    final line = 'vlan $id';
+    if (!_sessionConfig.contains(line)) _sessionConfig.add(line);
+    return const CliReply([]);
+  }
+
+  /// Stores a typed configuration line verbatim (deduplicated). IOS answers
+  /// nothing to these commands, and neither does the simulator.
+  CliReply _storeConfigLine(List<String> original) {
+    final line = original.join(' ').trim();
+    if (line.isEmpty) return const CliReply([]);
+    final lower = line.toLowerCase();
+    if (lower.startsWith('ip access-list ')) {
+      if (!_sessionConfig.contains(line)) _sessionConfig.add(line);
+      _currentAclHeader = lower;
+      return const CliReply([]);
+    }
+    final aclRule =
+        _mode == _CliMode.configAcl &&
+        (lower.startsWith('permit ') ||
+            lower.startsWith('deny ') ||
+            lower.startsWith('remark '));
+    if (aclRule) {
+      // Deduplicate inside the current named ACL only. Two ACLs may hold
+      // the same rule, so this check must not look at other blocks. A new
+      // rule is inserted at the end of that ACL's own block, not appended
+      // to the end of the config where it would read as another ACL's rule.
+      if (!_aclRuleExists(lower)) {
+        final end = _aclBlockEnd();
+        if (end == null) {
+          _sessionConfig.add(line);
+        } else {
+          _sessionConfig.insert(end, line);
+        }
+      }
+      return const CliReply([]);
+    }
+    if (!_sessionConfig.contains(line)) _sessionConfig.add(line);
+    return const CliReply([]);
+  }
+
+  /// True when [rule] is already stored inside the current named ACL's rule
+  /// block (the contiguous rule lines right after its header).
+  bool _aclRuleExists(String rule) {
+    final header = _currentAclHeader;
+    if (header == null) return false;
+    final start = _sessionConfig.indexWhere((l) => l.toLowerCase() == header);
+    if (start < 0) return false;
+    for (var i = start + 1; i < _sessionConfig.length; i++) {
+      if (!_isAclRuleLine(_sessionConfig[i])) break;
+      if (_sessionConfig[i].trim().toLowerCase() == rule) return true;
+    }
+    return false;
+  }
+
+  /// Index just past the current named ACL's rule block, or null when the
+  /// header is not in the session config yet.
+  int? _aclBlockEnd() {
+    final header = _currentAclHeader;
+    if (header == null) return null;
+    final start = _sessionConfig.indexWhere((l) => l.toLowerCase() == header);
+    if (start < 0) return null;
+    var end = start + 1;
+    while (end < _sessionConfig.length && _isAclRuleLine(_sessionConfig[end])) {
+      end++;
+    }
+    return end;
+  }
+
+  static bool _isAclRuleLine(String line) {
+    final t = line.trim().toLowerCase();
+    return t.startsWith('permit ') ||
+        t.startsWith('deny ') ||
+        t.startsWith('remark ');
+  }
+
+  /// The `no` form: removes the stored line with the same wording.
+  CliReply _removeConfigLine(List<String> original) {
+    final target = original.skip(1).join(' ').trim().toLowerCase();
+    _sessionConfig.removeWhere((l) => l.toLowerCase() == target);
+    return const CliReply([]);
+  }
+
+  /// A password line. The typed value is never echoed: the running config
+  /// shows the simulated MD5 form, which is what Packet Tracer's
+  /// `service password-encryption` produces.
+  CliReply _storeSecretLine(List<String> original, String prefix) {
+    final words = prefix.split(' ').length;
+    final rest = original.skip(words).join(' ').trim();
+    if (rest.isEmpty) return const CliReply([_invalidInput]);
+    final line = '$prefix 5 \$1\$sim\$${_secretHash(rest)}';
+    if (!_sessionConfig.contains(line)) _sessionConfig.add(line);
+    return const CliReply([]);
+  }
+
+  CliReply _storeUsername(List<String> original) {
+    if (original.length < 3) return const CliReply([_invalidInput]);
+    final name = original[1];
+    final secret = original.skip(2).join(' ').trim();
+    final line = 'username $name secret 5 \$1\$sim\$${_secretHash(secret)}';
+    if (!_sessionConfig.contains(line)) _sessionConfig.add(line);
+    return const CliReply([]);
+  }
+
+  String _secretHash(String value) =>
+      (_fnv1a('$value|${_canonicalDevice.toLowerCase()}') & 0xFFFFFFFF)
+          .toRadixString(16)
+          .padLeft(8, '0');
+
+  // --- extra show commands -------------------------------------------------
+
+  List<String> _showVlanCommand(List<String> lower) {
+    final base = _showVlanBrief();
+    final idIndex = lower.indexOf('id');
+    if (idIndex < 0 || idIndex + 1 >= lower.length) return base;
+    // A one-line answer is _showVlanBrief's own error (not a switch).
+    if (base.length < 2) return base;
+    final id = lower[idIndex + 1];
+    final rows = [
+      for (final line in base.skip(1))
+        if (line.trimLeft().startsWith('$id ')) line,
+    ];
+    if (rows.isEmpty) return ['% VLAN id $id is not in the VLAN database'];
+    return [base.first, ...rows];
+  }
+
+  /// `show ip interface [name]`: per-interface IP detail in Packet Tracer's
+  /// layout, read from the same interface union the brief uses.
+  List<String> _showIpInterface(List<String> original) {
+    var entries = _interfaceEntries(_canonicalDevice);
+    final filter = original.length > 3 ? original[3] : null;
+    if (filter != null && filter.isNotEmpty) {
+      final wanted = _canonIface(filter);
+      entries = [
+        for (final e in entries)
+          if (_canonIface(e.display) == wanted) e,
+      ];
+      if (entries.isEmpty) return ['% Invalid interface: $filter'];
+    }
+    if (entries.isEmpty) {
+      return const ['% No interfaces for this device in this plan'];
+    }
+    final lines = <String>[''];
+    for (final e in entries) {
+      final state = _ifaceLineState(e);
+      final ip = _validIp(e.addr);
+      final prefix = e.addr == null
+          ? null
+          : NetworkTools.parseCidr(e.addr!.ipCidr)?.$2;
+      lines.addAll([
+        '${e.display} is ${state.status}, line protocol is ${state.protocol}',
+        if (ip != null) '  Internet address is $ip/${prefix ?? 24}',
+        '  Broadcast address is 255.255.255.255',
+        '  Address determined by ${ip == null ? 'not set' : 'manual'}',
+        '  MTU is 1500 bytes',
+        '  Directed broadcast forwarding is disabled',
+        '  Outgoing access list is not set',
+        '  Inbound  access list is not set',
+        '  Proxy ARP is enabled',
+        '  Security level is default',
+        '  Split horizon is enabled',
+        '  ICMP redirects are always sent',
+        '  ICMP unreachables are always sent',
+        '  ICMP mask replies are never sent',
+        '  IP fast switching is enabled',
+      ]);
+    }
+    return lines;
+  }
+
+  List<String> _showDhcpBinding() {
+    final server = _dhcpServerNode();
+    if (server == null ||
+        server.name.toLowerCase() != _canonicalDevice.toLowerCase()) {
+      return const ['% DHCP service is not enabled on this device'];
+    }
+    return const [
+      'IP address       Client-ID/              Lease expiration        Type',
+      '                 Hardware address',
+      '% No active leases in this session - leases are simulated',
+    ];
+  }
+
+  List<String> _showDhcpPool() {
+    // A pool configured in this session wins: it is the one the student
+    // just typed, and the plan's own pool is still printed when there is
+    // no session pool.
+    final start = _sessionConfig.indexWhere(
+      (l) => l.toLowerCase().startsWith('ip dhcp pool '),
+    );
+    if (start >= 0) {
+      final name = _sessionConfig[start]
+          .substring('ip dhcp pool '.length)
+          .trim();
+      final lines = <String>['Pool $name :'];
+      for (final raw in _sessionConfig.skip(start + 1)) {
+        final t = raw.trim();
+        if (t.toLowerCase().startsWith('ip dhcp pool ')) break;
+        if (t.startsWith('network ')) {
+          lines.add(' Network ${t.substring('network '.length)}');
+        } else if (t.startsWith('default-router ')) {
+          lines.add(' Default router ${t.substring(15)}');
+        } else if (t.startsWith('dns-server ')) {
+          lines.add(' DNS server ${t.substring(11)}');
+        } else if (t.startsWith('domain-name ')) {
+          lines.add(' Domain name ${t.substring(12)}');
+        } else if (t.startsWith('lease ')) {
+          lines.add(' Lease ${t.substring(6)}');
+        }
+      }
+      if (lines.length == 1) lines.add(' No settings yet.');
+      return lines;
+    }
+    final server = _dhcpServerNode();
+    if (server == null) {
+      return const ['% DHCP service is not enabled on this device'];
+    }
+    Map<String, dynamic>? pool;
+    try {
+      final pools = PacketTracerAdapter.serverServices(
+        intent,
+        server.name,
+      )['dhcp']?['pools'];
+      if (pools is List && pools.isNotEmpty && pools.first is Map) {
+        pool = Map<String, dynamic>.from(pools.first as Map);
+      }
+    } catch (_) {
+      pool = null;
+    }
+    if (pool == null) return const ['% No DHCP pool in this plan'];
+    final maxUsers = pool['maxUsers'] ?? 100;
+    return [
+      'Pool ${pool['name'] ?? 'serverPool'} :',
+      ' Utilization mark (high/low)    : 100 / 0',
+      ' Subnet size (first/next)       : $maxUsers / 0',
+      ' Total addresses                : $maxUsers',
+      ' Leased addresses               : 0',
+      ' Pending event                  : none',
+      ' 1 subnet is currently in the pool :',
+      ' Current index        IP address range                    Leased addresses',
+      ' ${pool['startIp'] ?? '0.0.0.0'}    ${pool['mask'] ?? '255.255.255.0'}     0',
+    ];
+  }
+
+  List<String> _showCountersErrors() {
+    const header =
+        'Port        Align-Err    FCS-Err   Xmit-Err    Rcv-Err UnderSize OutDiscards';
+    final entries = _interfaceEntries(_canonicalDevice);
+    return [
+      header,
+      for (final e in entries)
+        '${e.display.padRight(12)}${'0'.padRight(13)}${'0'.padRight(10)}'
+            '${'0'.padRight(12)}${'0'.padRight(12)}${'0'.padRight(10)}0',
+    ];
+  }
+
+  List<String> _showLogging() => const [
+    'Syslog logging: enabled (0 messages dropped, 0 flushes, 0 overruns)',
+    '    Console logging: level debugging, 0 messages logged, xml disabled',
+    '    Monitor logging: level debugging, 0 messages logged',
+    '    Buffer logging:  level debugging, 0 messages logged',
+  ];
+
+  /// CPU counters are runtime values the plan cannot know, so the numbers
+  /// are fixed simulated constants and the header says so.
+  List<String> _showProcessesCpu() => const [
+    'CPU utilization for five seconds: 1%/0%; one minute: 1%; five minutes: 1% '
+        '(simulated)',
+    ' PID Runtime(ms)   Invoked      uSecs   5Sec   1Min   5Min TTY Process',
+    '   1           4        56         71  0.00%  0.00%  0.00%   0 Chunk Manager',
+    '   2          12       120        100  0.00%  0.00%  0.00%   0 Load Meter',
+  ];
+
+  List<String> _showMemory() => const [
+    '                Head    Total(b)     Used(b)     Free(b)   Lowest(b)  '
+        'Largest(b)',
+    'Processor   61A2C0C0   115115072    19123560    95991512    94748508    '
+        '92103612',
+    '      I/O    9F800000    16777216     3440544    13336672    13336672    '
+        '13336672',
+  ];
+
+  // --- host command prompt -------------------------------------------------
+
+  String? _ownIpOf(String node) {
+    var best = -1;
+    String? found;
+    for (final row in _addressingFor(node)) {
+      final ip = _validIp(row);
+      if (ip == null) continue;
+      final value = NetworkTools.ipToInt(ip) ?? -1;
+      if (value > best) {
+        best = value;
+        found = ip;
+      }
+    }
+    return found;
+  }
+
+  List<String> _nslookup(List<String> original) {
+    if (original.length < 2) {
+      return const [
+        'Default Server:  Unknown',
+        'Address:  255.255.255.255',
+        '> usage: nslookup <name-or-ip>',
+      ];
+    }
+    final arg = original[1];
+    final ipInt = NetworkTools.ipToInt(arg);
+    if (ipInt != null) {
+      final owner = _ownerByIpInt(ipInt);
+      return [
+        'Server:  Unknown',
+        'Address:  255.255.255.255',
+        '',
+        'Name:    ${owner ?? 'unknown'}',
+        'Address:  ${NetworkTools.intToIp(ipInt)}',
+      ];
+    }
+    final node = _nodeByName(arg);
+    final ip = node == null ? null : _ownIpOf(node.name);
+    if (ip == null) {
+      return [
+        'Server:  Unknown',
+        'Address:  255.255.255.255',
+        '',
+        "*** Unknown can't find $arg: Non-existent domain",
+      ];
+    }
+    return [
+      'Server:  Unknown',
+      'Address:  255.255.255.255',
+      '',
+      'Name:    ${node!.name}',
+      'Address:  $ip',
+    ];
+  }
+
+  List<String> _hostNetstat() => const [
+    'Active Connections',
+    '',
+    '  Proto  Local Address          Foreign Address        State',
+    '  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING',
+    '  TCP    0.0.0.0:445            0.0.0.0:0              LISTENING',
+  ];
+
+  /// `telnet`/`ssh` on a host: the reasoner decides whether the remote
+  /// device answers, exactly as it does for ping, so a cable, VLAN or
+  /// addressing fault closes the session instead of pretending it opened.
+  CliReply _remoteShell(List<String> original, {required bool ssh}) {
+    if (original.length < 2) return const CliReply([_invalidInput]);
+    final arg = original[1];
+    final ipInt = NetworkTools.ipToInt(arg);
+    final owner = ipInt == null ? _nodeByName(arg)?.name : _ownerByIpInt(ipInt);
+    final displayIp = ipInt != null
+        ? NetworkTools.intToIp(ipInt)
+        : (owner == null ? arg : (_ownIpOf(owner) ?? arg));
+    if (owner == null) {
+      return CliReply([
+        'Trying $displayIp ...',
+        '% Connection timed out; remote host not responding',
+      ]);
+    }
+    final verdict = TopologyReasoner.explain(
+      plan: intent,
+      from: _canonicalDevice,
+      to: owner,
+      target: 'can $_canonicalDevice reach $owner',
+    );
+    if (verdict.reachable != true) {
+      return CliReply([
+        'Trying $displayIp ...',
+        '% Connection timed out; remote host not responding',
+      ]);
+    }
+    if (ssh) {
+      return CliReply([
+        'Open',
+        'SSH-2.0-Cisco-1.25',
+        'Password: ',
+        '% Authentication failed (simulated - the plan carries no login)',
+      ]);
+    }
+    return CliReply([
+      'Trying $displayIp ... Open',
+      '',
+      '[Connection to $displayIp closed by foreign host]',
+    ]);
+  }
+
+  CliReply _ftpCommand(List<String> original) {
+    if (original.length < 2) return const CliReply([_invalidInput]);
+    final arg = original[1];
+    final ipInt = NetworkTools.ipToInt(arg);
+    final owner = ipInt == null ? _nodeByName(arg)?.name : _ownerByIpInt(ipInt);
+    final displayIp = ipInt != null
+        ? NetworkTools.intToIp(ipInt)
+        : (owner == null ? arg : (_ownIpOf(owner) ?? arg));
+    if (owner == null) {
+      return CliReply(['ftp: connect: Connection timed out']);
+    }
+    final verdict = TopologyReasoner.explain(
+      plan: intent,
+      from: _canonicalDevice,
+      to: owner,
+      target: 'can $_canonicalDevice reach $owner',
+    );
+    if (verdict.reachable != true) {
+      return CliReply(['ftp: connect: Connection timed out']);
+    }
+    return CliReply([
+      'Connected to $displayIp.',
+      '220 Packet Tracer FTP service (simulated) ready',
+      'User ($displayIp:(none)): ',
+      '530 Login incorrect - the plan carries no FTP account',
+    ]);
+  }
+
+  List<String> _hostDir() => const [
+    ' Volume in drive C has no label.',
+    ' Volume Serial Number is 0000-0000',
+    '',
+    ' Directory of C:\\',
+    '',
+    '  <DIR>          Documents',
+    '  <DIR>          Desktop',
+    '  120           note.txt',
+    '               2 File(s)            240 bytes',
+    '               2 Dir(s)     1024000 bytes free',
   ];
 
   // --- lookups -------------------------------------------------------------

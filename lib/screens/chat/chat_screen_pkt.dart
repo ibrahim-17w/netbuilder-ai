@@ -2986,7 +2986,7 @@ extension _ChatScreenPkt on _ChatScreenState {
   /// made the design better is just a suggestion; showing 62/100 becoming
   /// 88/100 is evidence, and it is the same review the build path uses, so
   /// the two numbers are always comparable.
-  void _reportAppliedDesign(
+  String _appliedDesignBody(
     ({NetworkDesign design, List<String> added, List<String> skipped}) applied,
   ) {
     final before = DesignReviewer.review(_previousIntent ?? _lastIntent!);
@@ -3012,7 +3012,7 @@ extension _ChatScreenPkt on _ChatScreenState {
     // Everything the design added is now in the standing plan, so the next
     // build compiles it and the preview draws it.
     body.writeln('- Say "build it" to compile this into a .pkt.');
-    _appendSystem(body.toString().trimRight());
+    return body.toString().trimRight();
   }
 
   void _writeVerification(

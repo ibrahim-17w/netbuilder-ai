@@ -1,0 +1,358 @@
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:net_builder/models/network_intent.dart';
+import 'package:net_builder/services/device_cli_simulator.dart';
+
+/// A small plan for the extended command set: one router, one switch, one
+/// PC, one subnet. The commands below are configuration the plan does not
+/// model, so they must live in the session's running config only.
+NetworkIntent buildIntent() => NetworkIntent(
+  projectName: 'cli-extended',
+  nodes: const [
+    NetNode(name: 'R1', type: 'router', model: '2911'),
+    NetNode(name: 'SW1', type: 'switch', model: '2960'),
+    NetNode(name: 'PC1', type: 'pc', model: 'PC-PT'),
+  ],
+  links: const [
+    NetLink(a: 'R1', aIf: 'Gi0/0', b: 'SW1', bIf: 'Fa0/1'),
+    NetLink(a: 'SW1', aIf: 'Fa0/2', b: 'PC1', bIf: 'f0'),
+  ],
+  addressing: const [
+    InterfaceAddr(node: 'R1', iface: 'Gi0/0', ipCidr: '192.168.1.1/24'),
+    InterfaceAddr(node: 'PC1', iface: 'f0', ipCidr: '192.168.1.10/24'),
+  ],
+  routing: 'none',
+);
+
+DeviceCliSession session(String device) =>
+    DeviceCliSession(intent: buildIntent(), deviceName: device);
+
+String joined(CliReply reply) => reply.lines.join('\n');
+
+void main() {
+  group('VLAN and trunk configuration', () {
+    test('vlan, name, switchport and description reach the running config', () {
+      final s = session('SW1');
+      s.handle('enable');
+      s.handle('configure terminal');
+      expect(s.prompt, 'SW1(config)#');
+
+      s.handle('vlan 10');
+      expect(s.prompt, 'SW1(config-vlan)#');
+      s.handle('name SALES');
+      s.handle('exit');
+      expect(s.prompt, 'SW1(config)#');
+
+      s.handle('interface Fa0/1');
+      expect(s.prompt, 'SW1(config-if)#');
+      s.handle('switchport mode trunk');
+      s.handle('description uplink to R1');
+      s.handle('end');
+      expect(s.prompt, 'SW1#');
+
+      final run = s.handle('show running-config').lines;
+      expect(run, contains('vlan 10'));
+      expect(run, contains('name SALES'));
+      expect(run, contains('switchport mode trunk'));
+      expect(run, contains('description uplink to R1'));
+
+      // The new VLAN is visible to the VLAN shows, named as typed.
+      expect(s.handle('show vlan id 10').lines, contains(contains('SALES')));
+      expect(s.handle('show vlan brief').lines.join('\n'), contains('SALES'));
+    });
+
+    test('no vlan removes the VLAN and its name', () {
+      final s = session('SW1');
+      s.handle('enable');
+      s.handle('configure terminal');
+      s.handle('vlan 20');
+      s.handle('name VOICE');
+      s.handle('exit');
+      s.handle('no vlan 20');
+      final run = s.handle('show running-config').lines;
+      expect(run, isNot(contains('vlan 20')));
+      expect(run, isNot(contains('name VOICE')));
+      expect(
+        s.handle('show vlan id 20').lines.single,
+        contains('is not in the VLAN database'),
+      );
+    });
+  });
+
+  group('routing and credentials', () {
+    test('router process, network and static route are kept', () {
+      final s = session('R1');
+      s.handle('enable');
+      s.handle('configure terminal');
+      s.handle('router ospf 1');
+      expect(s.prompt, 'R1(config-router)#');
+      s.handle('network 192.168.1.0 0.0.0.255 area 0');
+      s.handle('router-id 1.1.1.1');
+      s.handle('exit');
+      s.handle('ip route 0.0.0.0 0.0.0.0 192.168.1.254');
+      s.handle('ip default-gateway 192.168.1.254');
+      s.handle('end');
+      final run = s.handle('show running-config').lines;
+      expect(run, contains('router ospf 1'));
+      expect(run, contains('network 192.168.1.0 0.0.0.255 area 0'));
+      expect(run, contains('router-id 1.1.1.1'));
+      expect(run, contains('ip route 0.0.0.0 0.0.0.0 192.168.1.254'));
+      expect(run, contains('ip default-gateway 192.168.1.254'));
+    });
+
+    test('passwords are stored masked, never echoed in clear', () {
+      final s = session('R1');
+      s.handle('enable');
+      s.handle('configure terminal');
+      s.handle('enable secret C1sco!');
+      s.handle('username admin secret L4bPass');
+      s.handle('line con 0');
+      expect(s.prompt, 'R1(config-line)#');
+      s.handle('password C0nsole');
+      s.handle('login');
+      s.handle('end');
+      final run = s.handle('show running-config').lines.join('\n');
+      expect(run, contains('enable secret 5 '));
+      expect(run, contains('username admin secret 5 '));
+      expect(run, contains('password 5 '));
+      expect(run, isNot(contains('C1sco!')));
+      expect(run, isNot(contains('L4bPass')));
+      expect(run, isNot(contains('C0nsole')));
+    });
+  });
+
+  group('more shows', () {
+    test('show ip interface prints the plan address per interface', () {
+      final s = session('R1');
+      s.handle('enable');
+      final lines = s.handle('show ip interface Gi0/0').lines;
+      expect(lines, contains('  Internet address is 192.168.1.1/24'));
+    });
+
+    test('show ip dhcp binding is honest without a DHCP service', () {
+      final s = session('R1');
+      expect(
+        s.handle('show ip dhcp binding').lines.single,
+        contains('not enabled'),
+      );
+      expect(
+        s.handle('show ip dhcp pool').lines.single,
+        contains('not enabled'),
+      );
+    });
+
+    test('show vlan on a router is refused like Packet Tracer', () {
+      final s = session('R1');
+      expect(
+        s.handle('show vlan').lines.single,
+        contains('solely for switches'),
+      );
+    });
+  });
+
+  group('access lists and DHCP pools', () {
+    test('numbered and named ACLs reach show access-lists', () {
+      final s = session('R1');
+      s.handle('enable');
+      s.handle('configure terminal');
+      s.handle('access-list 10 permit 192.168.1.0 0.0.0.255');
+      s.handle('ip access-list extended LAB');
+      expect(s.prompt, 'R1(config-acl)#');
+      s.handle('permit tcp any any eq 80');
+      s.handle('deny ip any any');
+      s.handle('exit');
+      s.handle('end');
+      final out = s.handle('show access-lists').lines;
+      expect(out, contains('access-list 10 permit 192.168.1.0 0.0.0.255'));
+      expect(out, contains('ip access-list extended LAB'));
+      expect(out, contains('permit tcp any any eq 80'));
+      expect(out, contains('deny ip any any'));
+    });
+
+    test('two named ACLs keep their own copy of a shared rule', () {
+      final s = session('R1');
+      s.handle('enable');
+      s.handle('configure terminal');
+      s.handle('ip access-list extended LAB');
+      s.handle('permit ip any any');
+      s.handle('deny tcp any any eq 23');
+      s.handle('exit');
+      s.handle('ip access-list extended WAN');
+      s.handle('permit ip any any');
+      s.handle('end');
+
+      final out = s.handle('show access-lists').lines;
+      final lab = out.indexOf('ip access-list extended LAB');
+      final wan = out.indexOf('ip access-list extended WAN');
+      expect(lab, isNonNegative);
+      expect(wan, isNonNegative);
+      expect(lab, lessThan(wan));
+
+      // The shared rule is kept once per ACL, not collapsed to one line.
+      expect(out.where((l) => l == 'permit ip any any').length, 2);
+
+      // Each ACL's rules stay grouped under its own header.
+      final labBlock = out.sublist(lab + 1, wan);
+      expect(labBlock, contains('permit ip any any'));
+      expect(labBlock, contains('deny tcp any any eq 23'));
+      final wanBlock = out.sublist(wan + 1);
+      expect(wanBlock, contains('permit ip any any'));
+      expect(wanBlock, isNot(contains('deny tcp any any eq 23')));
+    });
+
+    test('a rule repeated inside one ACL is kept once', () {
+      final s = session('R1');
+      s.handle('enable');
+      s.handle('configure terminal');
+      s.handle('ip access-list extended LAB');
+      s.handle('permit ip any any');
+      s.handle('permit ip any any');
+      s.handle('deny tcp any any eq 23');
+      s.handle('permit ip any any');
+      s.handle('end');
+
+      final shown = s.handle('show access-lists').lines;
+      expect(shown.where((l) => l == 'permit ip any any').length, 1);
+      expect(shown.where((l) => l == 'deny tcp any any eq 23').length, 1);
+
+      // The running config holds the same single copy.
+      final run = s.handle('show running-config').lines;
+      expect(run.where((l) => l == 'permit ip any any').length, 1);
+    });
+
+    test('re-entering an ACL puts new rules inside its own block', () {
+      final s = session('R1');
+      s.handle('enable');
+      s.handle('configure terminal');
+      s.handle('ip access-list extended LAB');
+      s.handle('permit ip any any');
+      s.handle('exit');
+      s.handle('ip access-list extended WAN');
+      s.handle('permit ip any any');
+      s.handle('exit');
+      // Re-enter LAB after making WAN: a repeated rule stays out, a new rule
+      // must land under LAB and not at the end of the config.
+      s.handle('ip access-list extended LAB');
+      s.handle('permit ip any any');
+      s.handle('deny tcp any any eq 23');
+      s.handle('end');
+
+      final run = s.handle('show running-config').lines;
+      final lab = run.indexOf('ip access-list extended LAB');
+      final wan = run.indexOf('ip access-list extended WAN');
+      expect(lab, isNonNegative);
+      expect(wan, isNonNegative);
+      expect(lab, lessThan(wan));
+
+      // LAB's block holds its shared rule once and its new rule, and the
+      // block ends where WAN's header begins.
+      final labBlock = run.sublist(lab + 1, wan);
+      expect(labBlock.where((l) => l == 'permit ip any any').length, 1);
+      expect(labBlock, contains('deny tcp any any eq 23'));
+      expect(labBlock.any((l) => l.startsWith('ip access-list')), isFalse);
+
+      // WAN keeps its own rule and does not gain LAB's new rule.
+      final wanBlock = run.sublist(wan + 1);
+      expect(wanBlock, contains('permit ip any any'));
+      expect(wanBlock, isNot(contains('deny tcp any any eq 23')));
+
+      final shown = s.handle('show access-lists').lines;
+      expect(shown.where((l) => l == 'permit ip any any').length, 2);
+      expect(shown.where((l) => l == 'deny tcp any any eq 23').length, 1);
+    });
+
+    test(
+      'a DHCP pool stores its settings and show ip dhcp pool reads them',
+      () {
+        final s = session('R1');
+        s.handle('enable');
+        s.handle('configure terminal');
+        s.handle('ip dhcp pool LAN');
+        expect(s.prompt, 'R1(dhcp-config)#');
+        s.handle('network 192.168.1.0 255.255.255.0');
+        s.handle('default-router 192.168.1.1');
+        s.handle('dns-server 8.8.8.8');
+        s.handle('lease 7');
+        s.handle('exit');
+        s.handle('end');
+        final out = s.handle('show ip dhcp pool').lines.join('\n');
+        expect(out, contains('Pool LAN'));
+        expect(out, contains('Network 192.168.1.0 255.255.255.0'));
+        expect(out, contains('Default router 192.168.1.1'));
+      },
+    );
+
+    test('an interface range takes port commands and refuses ip address', () {
+      final s = session('SW1');
+      s.handle('enable');
+      s.handle('configure terminal');
+      s.handle('interface range Fa0/1 - 5');
+      expect(s.prompt, 'SW1(config-if)#');
+      s.handle('switchport mode access');
+      expect(
+        s.handle('ip address 192.168.1.5 255.255.255.0').lines.single,
+        contains('not applied to an interface range'),
+      );
+      s.handle('end');
+      final run = s.handle('show running-config').lines.join('\n');
+      expect(run, contains('interface range Fa0/1 - 5'));
+      expect(run, contains('switchport mode access'));
+    });
+  });
+
+  group('PC command prompt', () {
+    test('nslookup resolves a plan device and reports an unknown name', () {
+      final pc = session('PC1');
+      expect(
+        joined(pc.handle('nslookup R1')),
+        contains('Address:  192.168.1.1'),
+      );
+      expect(
+        joined(pc.handle('nslookup nowhere')),
+        contains("can't find nowhere"),
+      );
+    });
+
+    test('telnet opens to a reachable device and times out otherwise', () {
+      final pc = session('PC1');
+      expect(joined(pc.handle('telnet R1')), contains('Open'));
+      expect(
+        joined(pc.handle('telnet 8.8.8.8')),
+        contains('Connection timed out'),
+      );
+      expect(joined(pc.handle('ssh R1')), contains('SSH-2.0'));
+    });
+
+    test('netstat, dir and ftp answer on the PC prompt', () {
+      final pc = session('PC1');
+      expect(joined(pc.handle('netstat')), contains('Active Connections'));
+      expect(joined(pc.handle('dir')), contains('Directory of C:'));
+      expect(joined(pc.handle('ftp R1')), contains('220 Packet Tracer FTP'));
+    });
+
+    test('assess knows the new host commands while typing', () {
+      final pc = session('PC1');
+      expect(pc.assess('nslookup R1').state, CliTyping.valid);
+      expect(pc.assess('telnet R1').state, CliTyping.valid);
+      expect(pc.assess('dir').state, CliTyping.valid);
+    });
+  });
+
+  group('typing assistance for the new modes', () {
+    test('config router and interface commands assess as valid', () {
+      final s = session('R1');
+      s.handle('enable');
+      s.handle('configure terminal');
+      expect(s.assess('router ospf 1').state, CliTyping.valid);
+      s.handle('router ospf 1');
+      expect(
+        s.assess('network 10.0.0.0 0.0.0.255 area 0').state,
+        CliTyping.valid,
+      );
+      s.handle('exit');
+      s.handle('interface Gi0/0');
+      expect(s.assess('switchport mode access').state, CliTyping.valid);
+      expect(s.assess('description uplink').state, CliTyping.valid);
+    });
+  });
+}
