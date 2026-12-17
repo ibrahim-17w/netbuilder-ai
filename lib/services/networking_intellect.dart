@@ -51,6 +51,135 @@ class IntellectAnswer {
 /// explainers keep their pinned answers.
 class NetworkingIntellect {
   const NetworkingIntellect._();
+  // Hoisted hot-path patterns (perf): constructed once instead of per call.
+  static final RegExp _rx1 = RegExp(r'\b(?:export|improve|suggestions?)\b');
+  static final RegExp _rx2 = RegExp(r'\bvalidate\b');
+  static final RegExp _rx3 = RegExp(
+    r'\bhow\s+(?:do|can|would|should)\s+(?:i|we|you)\b',
+  );
+  static final RegExp _rx4 = RegExp(r'\bduplicates?\b');
+  static final RegExp _rx5 = RegExp(r'\b(?:any|find|check|show|list)\b');
+  static final RegExp _rx6 = RegExp(r'\b(?:ips?|address(?:es)?)\b');
+  static final RegExp _rx7 = RegExp(
+    r'^when\s+(?:should|do|would)\s+(?:i|we)\s+'
+    r'(?:use|choose|pick|deploy|prefer)',
+  );
+  static final RegExp _rx8 = RegExp(
+    r'^(?:how|what|why|when|which|where|is|are|does|do|can|should|'
+    r'would|could|will|shall|might|explain|describe|compare|tell)\b',
+  );
+  static final RegExp _rx9 = RegExp(
+    r'\b(?:wins?|winning|preferred|prefer|chosen|select\w*|'
+    r'installed|install|longest|which\s+route|route\s+selected)\b',
+  );
+  static final RegExp _rx10 = RegExp(r'\bwhich\b');
+  static final RegExp _rx11 = RegExp(r'\broute\b');
+  static final RegExp _rx12 = RegExp(
+    r'\b(?:vlsm|subnets?|allocate|allocation|address\s+plan)\b',
+  );
+  static final RegExp _rx13 = RegExp(r'\bhosts?\b');
+  static final RegExp _rx14 = RegExp(r'\d+');
+  static final RegExp _rx15 = RegExp(r'\b(?:split|carve|divide|break)\b');
+  static final RegExp _rx16 = RegExp(
+    r'\b(?:match|permit|deny|acl|access-list)\b',
+  );
+  static final RegExp _rx17 = RegExp(
+    r'\b(?:in|inside|part\s+of|belongs?|within|member|contains?)\b',
+  );
+  static final RegExp _rx18 = RegExp(r'\b(?:wildcard|inverse\s+mask)\b');
+  static final RegExp _rx19 = RegExp(r'\b(?:prefix|subnet|mask|block)\b');
+  static final RegExp _rx20 = RegExp(
+    r'\bhow\s+many\s+(?:ip\s+)?(?:addresses?|ips?)\b',
+  );
+  static final RegExp _rx21 = RegExp(
+    r'\b(?:what|which)\b.*\b(?:switch|router|firewall|access\s+point|'
+    r'ap|model|vendor|brand)\b',
+  );
+  static final RegExp _rx22 = RegExp(
+    r'(\d+)\s*(hosts?|users?|devices?|clients?|staff|employees|seats?|'
+    r'people|pcs?|phones?)\b',
+  );
+  static final RegExp _rx23 = RegExp(
+    r'^(?:users?|staff|employees|seats?|people)$',
+  );
+  static final RegExp _rx24 = RegExp(
+    r'\b(?:build|create|design|plan|set\s+up|configure|add|remove)\b',
+  );
+  static final RegExp _rx25 = RegExp(r'\s+');
+  static final RegExp _rx26 = RegExp(
+    r'\b(?:what|explain|describe|tell|meaning|means|is)\b',
+  );
+  static final RegExp _rx27 = RegExp(
+    r'\b(?:how\s+many|mask|wildcard|split|vlsm|summari[sz]e|route)\b',
+  );
+  static final RegExp _rx28 = RegExp(r'\bhow\s+many\b');
+  static final RegExp _rx29 = RegExp(
+    r'\b(?:hosts?|usable|addresses|ips?|devices?)\b',
+  );
+  static final RegExp _rx30 = RegExp(
+    r'^(?:(?:and|so|ok|okay)\s+)?'
+    r'(?:(?:what\s+(?:about|of|is)|how\s+about|and)\s*)?'
+    r'(/?\d{1,2})\s*\??$',
+  );
+  static final RegExp _rx31 = RegExp(r'\b(?:mask|netmask)\b');
+  static final RegExp _rx32 = RegExp(r'\b(?:wildcard|inverse)\b');
+  static final RegExp _rx33 = RegExp(r'\b(?:hosts?|usable|users?|addresses)\b');
+  static final RegExp _rx34 = RegExp(
+    r'\b(?:bdp|bandwidth[-\s]delay|window\s+size|throughput)\b',
+  );
+  static final RegExp _rx35 = RegExp(r'\bmss\b');
+  static final RegExp _rx36 = RegExp(r'\bmtu\s*(?:of|=|is)?\s*(\d{3,5})');
+  static final RegExp _rx37 = RegExp(r'\bgre\b');
+  static final RegExp _rx38 = RegExp(r'\bvxlan\b');
+  static final RegExp _rx39 = RegExp(r'\b(?:ipsec|esp)\b');
+  static final RegExp _rx40 = RegExp(r'\bpppoe\b');
+  static final RegExp _rx41 = RegExp(r'\bwireguard\b');
+  static final RegExp _rx42 = RegExp(r'\b(?:6in4|ipip)\b');
+  static final RegExp _rx43 = RegExp(r'\boverhead\b');
+  static final RegExp _rx44 = RegExp(
+    r'\b(?:private|public|routable|reserved|rfc\s*1918|apipa|link[-\s]?local|'
+    r'loopback|multicast|scope)\b',
+  );
+  static final RegExp _rx45 = RegExp(
+    r'\b(?:summari[sz]e|summary\s+route|supernet|aggregate)\b',
+  );
+  static final RegExp _rx46 = RegExp(r'\b(?:range|cidrs?|prefix(?:es)?)\b');
+  static final RegExp _rx47 = RegExp(
+    r'\b(?:buy|purchase|price|pricing|budget|recommend\w*|worth\s+it)\b',
+  );
+  static final RegExp _rx48 = RegExp(
+    r'difference\s+between\s+(.+?)\s+and\s+(.+?)(?:[?!,]|$)',
+  );
+  static final RegExp _rx49 = RegExp(
+    r'^(.+?)\s+(?:vs\.?|versus)\s+(.+?)(?:[?!,]|$)',
+  );
+  static final RegExp _rx50 = RegExp(
+    r'compare\s+(.+?)\s+(?:and|to|with)\s+(.+?)(?:[?!,]|$)',
+  );
+  static final RegExp _rx51 = RegExp(r'^(.+?)\s+or\s+(.+?)(?:[?!,]|$)');
+  static final RegExp _rx52 = RegExp(r'[?.!,]+$');
+  static final RegExp _rx53 = RegExp(
+    r'\b(?:troubleshoot\w*|not\s+working|fails?|failing|failure|broken|'
+    r'debug|diagnose|issue|problem|stuck|down|cannot|can\x27t|keeps?)\b',
+  );
+  static final RegExp _rx54 = RegExp(
+    r'\b(?:why\s+(?:is|does|do|are|would|should)|why)\b',
+  );
+  static final RegExp _rx55 = RegExp(
+    r'\bhow\s+(?:do|to|can|should|would)\b|\bconfigure\b|\bcommands?\b|'
+    r'\bsyntax\b|\bset\s*up\b|\bimplement\b',
+  );
+  static final RegExp _rx56 = RegExp(
+    r'\bwhen\s+(?:should|to|do|would)\b|\bdesign\b|\barchitecture\b|'
+    r'\bbest\s+practice\b|\bwhere\s+should\b|\bpros\s+and\s+cons\b|'
+    r'\btrade-?offs?\b',
+  );
+  static final RegExp _rx57 = RegExp(
+    r'(\d+(?:\.\d+)?)\s*(g(?:bit|bps|b/s)|m(?:bit|bps|b/s)|k(?:bit|bps|b/s))',
+  );
+  static final RegExp _rx58 = RegExp(
+    r'(\d+(?:\.\d+)?)\s*(?:ms|milliseconds?|msec)\b',
+  );
 
   // --- entry point ---------------------------------------------------------
 
@@ -69,20 +198,15 @@ class NetworkingIntellect {
     // APP ACTIONS BELONG TO ChatCapabilities. "any duplicate ips?" is a check
     // on the open plan, not a lesson about intrusion prevention - and the
     // plural "ips" would otherwise match the IPS entry.
-    if (RegExp(r'\b(?:export|improve|suggestions?)\b').hasMatch(t)) {
+    if (_rx1.hasMatch(t)) {
       return null;
     }
     // "Validate the plan" is the app action. "How do I validate a VLAN design
     // before rollout" is a design-review question, and the verb is the subject.
-    if (RegExp(r'\bvalidate\b').hasMatch(t) &&
-        !RegExp(
-          r'\bhow\s+(?:do|can|would|should)\s+(?:i|we|you)\b',
-        ).hasMatch(t)) {
+    if (_rx2.hasMatch(t) && !_rx3.hasMatch(t)) {
       return null;
     }
-    if (RegExp(r'\bduplicates?\b').hasMatch(t) &&
-        RegExp(r'\b(?:any|find|check|show|list)\b').hasMatch(t) &&
-        RegExp(r'\b(?:ips?|address(?:es)?)\b').hasMatch(t)) {
+    if (_rx4.hasMatch(t) && _rx5.hasMatch(t) && _rx6.hasMatch(t)) {
       return null;
     }
 
@@ -216,10 +340,7 @@ class NetworkingIntellect {
     // technical comparison, and the advisor answers it with one line.
     // Everything else that asks what to buy, whether it is worth it, or how
     // many to order goes to the advisor.
-    final designAsk = RegExp(
-      r'^when\s+(?:should|do|would)\s+(?:i|we)\s+'
-      r'(?:use|choose|pick|deploy|prefer)',
-    ).hasMatch(t);
+    final designAsk = _rx7.hasMatch(t);
     // A "should I ..." about operating the network - run, enable, monitor,
     // harden - is a judgement call about infrastructure, not a purchase. The
     // advisor owns device and standard selection; the engineer owns whether
@@ -404,12 +525,7 @@ class NetworkingIntellect {
     r'troubleshoot|debug|diagnose|work|works|rfc\s*1918|private\s+ipv4)\b',
   );
 
-  static bool _questionShaped(String t) =>
-      t.contains('?') ||
-      RegExp(
-        r'^(?:how|what|why|when|which|where|is|are|does|do|can|should|'
-        r'would|could|will|shall|might|explain|describe|compare|tell)\b',
-      ).hasMatch(t);
+  static bool _questionShaped(String t) => t.contains('?') || _rx8.hasMatch(t);
 
   // --- calculators ---------------------------------------------------------
 
@@ -453,12 +569,7 @@ class NetworkingIntellect {
     final info1 = NetworkTools.subnet(cidrs[1]);
     if (info0 == null || info1 == null) return null;
 
-    final routed =
-        RegExp(
-          r'\b(?:wins?|winning|preferred|prefer|chosen|select\w*|'
-          r'installed|install|longest|which\s+route|route\s+selected)\b',
-        ).hasMatch(t) ||
-        (RegExp(r'\bwhich\b').hasMatch(t) && RegExp(r'\broute\b').hasMatch(t));
+    final routed = _rx9.hasMatch(t) || (_rx10.hasMatch(t) && _rx11.hasMatch(t));
     if (!routed) return null;
 
     if (info0.prefix != info1.prefix) {
@@ -570,9 +681,7 @@ class NetworkingIntellect {
   static IntellectAnswer? _vlsm(String t) {
     final cidr = _firstCidr(t);
     if (cidr == null) return null;
-    if (!RegExp(
-      r'\b(?:vlsm|subnets?|allocate|allocation|address\s+plan)\b',
-    ).hasMatch(t)) {
+    if (!_rx12.hasMatch(t)) {
       return null;
     }
     final numbers = _hostNumbers(t, cidr);
@@ -625,14 +734,14 @@ class NetworkingIntellect {
   /// The host counts in "5 subnets with 100, 50, 20, 10 and 2 hosts from
   /// 192.168.1.0/24" - the numbers between the base block and the word hosts.
   static List<int> _hostNumbers(String t, String cidr) {
-    final m = RegExp(r'\bhosts?\b').firstMatch(t);
+    final m = _rx13.firstMatch(t);
     if (m == null) return const [];
     var head = t.substring(0, m.start).replaceAll(cidr, ' ');
     head = head.replaceAll(_prefixOnly, ' ');
     final withIndex = head.lastIndexOf(' with ');
     if (withIndex != -1) head = head.substring(withIndex + 6);
     final numbers = <int>[];
-    for (final match in RegExp(r'\d+').allMatches(head)) {
+    for (final match in _rx14.allMatches(head)) {
       final value = int.tryParse(match.group(0)!);
       if (value != null && value > 0 && value <= 1000000) numbers.add(value);
     }
@@ -641,7 +750,7 @@ class NetworkingIntellect {
 
   /// Equal-sized split: "split 10.0.0.0/22 into /24s".
   static IntellectAnswer? _split(String t) {
-    if (!RegExp(r'\b(?:split|carve|divide|break)\b').hasMatch(t)) return null;
+    if (!_rx15.hasMatch(t)) return null;
     final cidr = _firstCidr(t);
     if (cidr == null) return null;
     final parsed = NetworkTools.parseCidr(cidr);
@@ -689,7 +798,7 @@ class NetworkingIntellect {
   /// "Does 10.1.2.3 match permit 10.1.0.0 0.0.255.255" - the ACL test is a
   /// bitwise AND against the inverted wildcard, not a string compare.
   static IntellectAnswer? _aclMatch(String t) {
-    if (!RegExp(r'\b(?:match|permit|deny|acl|access-list)\b').hasMatch(t)) {
+    if (!_rx16.hasMatch(t)) {
       return null;
     }
     final ips = _ips(t);
@@ -733,9 +842,7 @@ class NetworkingIntellect {
     final base = cidr.split('/').first.trim();
     final candidates = _ips(t).where((ip) => ip != base).toList();
     if (candidates.length != 1) return null;
-    if (!RegExp(
-      r'\b(?:in|inside|part\s+of|belongs?|within|member|contains?)\b',
-    ).hasMatch(t)) {
+    if (!_rx17.hasMatch(t)) {
       return null;
     }
     final host = candidates.first;
@@ -771,7 +878,7 @@ class NetworkingIntellect {
 
   /// Wildcard (inverse) mask, and the ACL line that uses it.
   static IntellectAnswer? _wildcard(String t) {
-    if (!RegExp(r'\b(?:wildcard|inverse\s+mask)\b').hasMatch(t)) return null;
+    if (!_rx18.hasMatch(t)) return null;
     final cidr = _firstCidr(t);
     final parsed = cidr == null ? null : NetworkTools.parseCidr(cidr);
     final prefix = parsed?.$2 ?? _firstPrefix(t);
@@ -822,28 +929,19 @@ class NetworkingIntellect {
   /// "What prefix do I need for 500 hosts" and "how many IP addresses do I
   /// need for 500 users" - the reverse of the usual host-count question.
   static IntellectAnswer? _prefixForHosts(String t) {
-    final asksBlock = RegExp(r'\b(?:prefix|subnet|mask|block)\b').hasMatch(t);
+    final asksBlock = _rx19.hasMatch(t);
     // A capacity question is the same arithmetic even when it never says
     // "prefix": "how many IP addresses do I need for 500 users" has to be
     // answered with a block, not with a number range.
-    final asksCount = RegExp(
-      r'\bhow\s+many\s+(?:ip\s+)?(?:addresses?|ips?)\b',
-    ).hasMatch(t);
+    final asksCount = _rx20.hasMatch(t);
     if (!asksBlock && !asksCount) return null;
     // "What switch do I need for a classroom block with 30 pcs" is a device
     // choice, not address maths: "block" there is a building, not a subnet.
-    if (_firstCidr(t) == null &&
-        RegExp(
-          r'\b(?:what|which)\b.*\b(?:switch|router|firewall|access\s+point|'
-          r'ap|model|vendor|brand)\b',
-        ).hasMatch(t)) {
+    if (_firstCidr(t) == null && _rx21.hasMatch(t)) {
       return null;
     }
     if (_firstCidr(t) != null) return null;
-    final m = RegExp(
-      r'(\d+)\s*(hosts?|users?|devices?|clients?|staff|employees|seats?|'
-      r'people|pcs?|phones?)\b',
-    ).firstMatch(t);
+    final m = _rx22.firstMatch(t);
     if (m == null) return null;
     final want = int.tryParse(m.group(1)!);
     if (want == null || want < 1 || want > 16000000) return null;
@@ -851,9 +949,7 @@ class NetworkingIntellect {
     // One address per person is not how a LAN sizes: a user is a laptop plus
     // a phone plus the printer and the camera next to them. Ask for the
     // block that holds the seats with the usual headroom.
-    final people = RegExp(
-      r'^(?:users?|staff|employees|seats?|people)$',
-    ).hasMatch(noun);
+    final people = _rx23.hasMatch(noun);
     final seats = people ? (want * 1.5).ceil() : want;
     final prefix = NetworkMath.prefixForHosts(seats);
     final info = NetworkTools.subnet('0.0.0.0/$prefix');
@@ -878,21 +974,15 @@ class NetworkingIntellect {
     // A whole brief that happens to contain a subnet is a plan, not a subnet
     // question: "Build a corporate network ... use 192.168.10.0/24 at HQ"
     // must never be answered as if it were "what is 192.168.10.0/24".
-    if (RegExp(
-      r'\b(?:build|create|design|plan|set\s+up|configure|add|remove)\b',
-    ).hasMatch(t)) {
+    if (_rx24.hasMatch(t)) {
       return null;
     }
-    if (t.split(RegExp(r'\s+')).length > 16) return null;
+    if (t.split(_rx25).length > 16) return null;
     final cidr = cidrs.single;
-    if (!RegExp(
-      r'\b(?:what|explain|describe|tell|meaning|means|is)\b',
-    ).hasMatch(t)) {
+    if (!_rx26.hasMatch(t)) {
       return null;
     }
-    if (RegExp(
-      r'\b(?:how\s+many|mask|wildcard|split|vlsm|summari[sz]e|route)\b',
-    ).hasMatch(t)) {
+    if (_rx27.hasMatch(t)) {
       return null;
     }
     final info = NetworkTools.subnet(cidr);
@@ -914,8 +1004,8 @@ class NetworkingIntellect {
 
   /// "How many hosts does a /28 hold" - the count, the mask and the range.
   static IntellectAnswer? _hostsInPrefix(String t) {
-    if (!RegExp(r'\bhow\s+many\b').hasMatch(t)) return null;
-    if (!RegExp(r'\b(?:hosts?|usable|addresses|ips?|devices?)\b').hasMatch(t)) {
+    if (!_rx28.hasMatch(t)) return null;
+    if (!_rx29.hasMatch(t)) {
       return null;
     }
     final cidr = _firstCidr(t);
@@ -934,11 +1024,7 @@ class NetworkingIntellect {
   /// complete subnet question, and answering it needs no context beyond the
   /// prefix itself.
   static IntellectAnswer? _prefixFollowUp(String t) {
-    final m = RegExp(
-      r'^(?:(?:and|so|ok|okay)\s+)?'
-      r'(?:(?:what\s+(?:about|of|is)|how\s+about|and)\s*)?'
-      r'(/?\d{1,2})\s*\??$',
-    ).firstMatch(t.trim());
+    final m = _rx30.firstMatch(t.trim());
     if (m == null) return null;
     final prefix = int.tryParse(m.group(1)!.replaceAll('/', ''));
     if (prefix == null || prefix < 0 || prefix > 32) return null;
@@ -998,9 +1084,9 @@ class NetworkingIntellect {
   /// A mask is not a number to memorise; it is the first N bits, and knowing
   /// the block size it leaves is what makes a /29 answer useful on the spot.
   static IntellectAnswer? _maskForPrefix(String t) {
-    if (!RegExp(r'\b(?:mask|netmask)\b').hasMatch(t)) return null;
-    if (RegExp(r'\b(?:wildcard|inverse)\b').hasMatch(t)) return null;
-    if (RegExp(r'\b(?:hosts?|usable|users?|addresses)\b').hasMatch(t)) {
+    if (!_rx31.hasMatch(t)) return null;
+    if (_rx32.hasMatch(t)) return null;
+    if (_rx33.hasMatch(t)) {
       return null;
     }
     final cidr = _firstCidr(t);
@@ -1052,9 +1138,7 @@ class NetworkingIntellect {
 
   /// Bandwidth-delay product: why a fast, long path still transfers slowly.
   static IntellectAnswer? _bandwidthDelay(String t) {
-    if (!RegExp(
-      r'\b(?:bdp|bandwidth[-\s]delay|window\s+size|throughput)\b',
-    ).hasMatch(t)) {
+    if (!_rx34.hasMatch(t)) {
       return null;
     }
     final rate = _rateBits(t);
@@ -1081,8 +1165,8 @@ class NetworkingIntellect {
 
   /// MTU/MSS through a tunnel.
   static IntellectAnswer? _mss(String t) {
-    if (!RegExp(r'\bmss\b').hasMatch(t)) return null;
-    final mtuMatch = RegExp(r'\bmtu\s*(?:of|=|is)?\s*(\d{3,5})').firstMatch(t);
+    if (!_rx35.hasMatch(t)) return null;
+    final mtuMatch = _rx36.firstMatch(t);
     final overhead = _overhead(t);
     if (mtuMatch == null && overhead == null) return null;
 
@@ -1114,31 +1198,28 @@ class NetworkingIntellect {
   }
 
   static int? _overhead(String t) {
-    if (RegExp(r'\bgre\b').hasMatch(t)) return 24;
-    if (RegExp(r'\bvxlan\b').hasMatch(t)) return 50;
-    if (RegExp(r'\b(?:ipsec|esp)\b').hasMatch(t)) return 73;
-    if (RegExp(r'\bpppoe\b').hasMatch(t)) return 8;
-    if (RegExp(r'\bwireguard\b').hasMatch(t)) return 60;
-    if (RegExp(r'\b(?:6in4|ipip)\b').hasMatch(t)) return 20;
-    if (RegExp(r'\boverhead\b').hasMatch(t)) return null;
+    if (_rx37.hasMatch(t)) return 24;
+    if (_rx38.hasMatch(t)) return 50;
+    if (_rx39.hasMatch(t)) return 73;
+    if (_rx40.hasMatch(t)) return 8;
+    if (_rx41.hasMatch(t)) return 60;
+    if (_rx42.hasMatch(t)) return 20;
+    if (_rx43.hasMatch(t)) return null;
     return null;
   }
 
   static String _overheadName(String t) {
-    if (RegExp(r'\bgre\b').hasMatch(t)) return 'GRE';
-    if (RegExp(r'\bvxlan\b').hasMatch(t)) return 'VXLAN';
-    if (RegExp(r'\b(?:ipsec|esp)\b').hasMatch(t)) return 'IPsec';
-    if (RegExp(r'\bpppoe\b').hasMatch(t)) return 'PPPoE';
-    if (RegExp(r'\bwireguard\b').hasMatch(t)) return 'WireGuard';
+    if (_rx37.hasMatch(t)) return 'GRE';
+    if (_rx38.hasMatch(t)) return 'VXLAN';
+    if (_rx39.hasMatch(t)) return 'IPsec';
+    if (_rx40.hasMatch(t)) return 'PPPoE';
+    if (_rx41.hasMatch(t)) return 'WireGuard';
     return 'tunnel';
   }
 
   /// Where an address sits: private, public, CGNAT, documentation, and so on.
   static IntellectAnswer? _scope(String t) {
-    if (!RegExp(
-      r'\b(?:private|public|routable|reserved|rfc\s*1918|apipa|link[-\s]?local|'
-      r'loopback|multicast|scope)\b',
-    ).hasMatch(t)) {
+    if (!_rx44.hasMatch(t)) {
       return null;
     }
     if (_firstCidr(t) != null) return null;
@@ -1163,9 +1244,7 @@ class NetworkingIntellect {
 
   /// Route summarization.
   static IntellectAnswer? _summarize(String t) {
-    if (!RegExp(
-      r'\b(?:summari[sz]e|summary\s+route|supernet|aggregate)\b',
-    ).hasMatch(t)) {
+    if (!_rx45.hasMatch(t)) {
       return null;
     }
     final cidrs = _cidrs(t);
@@ -1187,7 +1266,7 @@ class NetworkingIntellect {
 
   /// Range to CIDR list, the translation a firewall rule needs.
   static IntellectAnswer? _rangeToCidrs(String t) {
-    if (!RegExp(r'\b(?:range|cidrs?|prefix(?:es)?)\b').hasMatch(t)) {
+    if (!_rx46.hasMatch(t)) {
       return null;
     }
     final ips = _ips(t);
@@ -1208,9 +1287,7 @@ class NetworkingIntellect {
   static IntellectAnswer? _comparison(String t) {
     // A purchase is not a comparison. "Should I buy Cat6 or Cat6a" wants a
     // recommendation grounded in the job, and that is the advisor's answer.
-    if (RegExp(
-      r'\b(?:buy|purchase|price|pricing|budget|recommend\w*|worth\s+it)\b',
-    ).hasMatch(t)) {
+    if (_rx47.hasMatch(t)) {
       return null;
     }
     final pair = _pair(t);
@@ -1256,11 +1333,7 @@ class NetworkingIntellect {
     // A dot is not a sentence terminator here: it is the dot in 802.11ax, in
     // 10.0.0.1 and in 802.1Q, so ending a side on '.' truncated the very
     // names people compare. Trailing punctuation is stripped afterwards.
-    final patterns = <RegExp>[
-      RegExp(r'difference\s+between\s+(.+?)\s+and\s+(.+?)(?:[?!,]|$)'),
-      RegExp(r'^(.+?)\s+(?:vs\.?|versus)\s+(.+?)(?:[?!,]|$)'),
-      RegExp(r'compare\s+(.+?)\s+(?:and|to|with)\s+(.+?)(?:[?!,]|$)'),
-    ];
+    final patterns = <RegExp>[_rx48, _rx49, _rx50];
     for (final pattern in patterns) {
       final m = pattern.firstMatch(t);
       if (m == null) continue;
@@ -1271,12 +1344,12 @@ class NetworkingIntellect {
     }
     // "eigrp or ospf" is a comparison only when the whole message is short -
     // a long sentence with "or" in it is a design question for the advisor.
-    final orMatch = RegExp(r'^(.+?)\s+or\s+(.+?)(?:[?!,]|$)').firstMatch(t);
+    final orMatch = _rx51.firstMatch(t);
     if (orMatch == null) return null;
     // "should i use ospf or eigrp" is six words and still a direct technical
     // either/or; "should i use a layer 3 switch or router-on-a-stick" is
     // longer and belongs to the advisor, which is what this length cap keeps.
-    if (t.split(RegExp(r'\s+')).length > 8) return null;
+    if (t.split(_rx25).length > 8) return null;
     final a = _cleanSide(orMatch.group(1)!);
     final b = _cleanSide(orMatch.group(2)!);
     if (a.isEmpty || b.isEmpty) return null;
@@ -1319,7 +1392,7 @@ class NetworkingIntellect {
         s = s.substring(0, s.length - suffix.length).trim();
       }
     }
-    return s.replaceAll(RegExp(r'[?.!,]+$'), '').trim();
+    return s.replaceAll(_rx52, '').trim();
   }
 
   static NetworkTech? _topicFor(String side) {
@@ -1571,28 +1644,16 @@ class NetworkingIntellect {
   }
 
   static String _shape(String t) {
-    if (RegExp(
-      r'\b(?:troubleshoot\w*|not\s+working|fails?|failing|failure|broken|'
-      r'debug|diagnose|issue|problem|stuck|down|cannot|can\x27t|keeps?)\b',
-    ).hasMatch(t)) {
+    if (_rx53.hasMatch(t)) {
       return 'diagnose';
     }
-    if (RegExp(
-      r'\b(?:why\s+(?:is|does|do|are|would|should)|why)\b',
-    ).hasMatch(t)) {
+    if (_rx54.hasMatch(t)) {
       return 'why';
     }
-    if (RegExp(
-      r'\bhow\s+(?:do|to|can|should|would)\b|\bconfigure\b|\bcommands?\b|'
-      r'\bsyntax\b|\bset\s*up\b|\bimplement\b',
-    ).hasMatch(t)) {
+    if (_rx55.hasMatch(t)) {
       return 'how';
     }
-    if (RegExp(
-      r'\bwhen\s+(?:should|to|do|would)\b|\bdesign\b|\barchitecture\b|'
-      r'\bbest\s+practice\b|\bwhere\s+should\b|\bpros\s+and\s+cons\b|'
-      r'\btrade-?offs?\b',
-    ).hasMatch(t)) {
+    if (_rx56.hasMatch(t)) {
       return 'design';
     }
     return 'what';
@@ -1624,9 +1685,7 @@ class NetworkingIntellect {
       prefix <= 0 ? 0 : (0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF;
 
   static int? _rateBits(String t) {
-    final m = RegExp(
-      r'(\d+(?:\.\d+)?)\s*(g(?:bit|bps|b/s)|m(?:bit|bps|b/s)|k(?:bit|bps|b/s))',
-    ).firstMatch(t);
+    final m = _rx57.firstMatch(t);
     if (m == null) return null;
     final value = double.tryParse(m.group(1)!);
     if (value == null) return null;
@@ -1637,9 +1696,7 @@ class NetworkingIntellect {
   }
 
   static double? _millis(String t) {
-    final m = RegExp(
-      r'(\d+(?:\.\d+)?)\s*(?:ms|milliseconds?|msec)\b',
-    ).firstMatch(t);
+    final m = _rx58.firstMatch(t);
     if (m == null) return null;
     return double.tryParse(m.group(1)!);
   }

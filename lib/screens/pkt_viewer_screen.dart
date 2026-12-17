@@ -114,6 +114,73 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
   PktAnalysisReply? _ping;
   bool _saving = false;
 
+  // Cached derived state per (decoded file hash, intent revision) so taps and
+  // 900ms trace playback ticks do not re-run compatibility/protocol checks.
+  _OpenedLab? _cachedResultRef;
+  NetworkIntent? _cachedIntentRef;
+  PktCompatibilityReport? _cachedReport;
+  Map<String, List<String>> _cachedIssues = const {};
+  List<String> _cachedDesignChecks = const [];
+  List<String> _cachedWarnings = const [];
+  Set<(String, String)> _cachedDownIfaces = const {};
+  Map<(String, String), StpPortRole> _cachedStpRoles = const {};
+  Map<(String, String), OspfAdjacency> _cachedOspfAdjacency = const {};
+
+  void _ensureDerivedCaches(_OpenedLab? result, NetworkIntent? intent) {
+    if (_cachedResultRef == result && identical(_cachedIntentRef, intent)) {
+      return;
+    }
+    _cachedResultRef = result;
+    _cachedIntentRef = intent;
+    _cachedReport = result == null
+        ? null
+        : PktCompatibilityReport.fromInspection(
+            result.file,
+            extraLimitations: [
+              if (result.drawingError != null)
+                'The saved file decoded but its topology could not be drawn: ${result.drawingError}',
+            ],
+          );
+    _cachedIssues = result == null
+        ? const <String, List<String>>{}
+        : _nodeIssuesFor(result.file);
+    _cachedDesignChecks = result == null
+        ? const <String>[]
+        : PktAnalysisChat.designChecks(
+            PktAnalysisChat.snapshot(
+              result.file.audit,
+              path: '',
+              name: _fileName,
+            ),
+          );
+    final evidence = result?.file.evidence;
+    final devices = evidence?.devices.length ?? intent?.nodes.length;
+    final links = evidence?.links.length ?? intent?.links.length;
+    _cachedWarnings = {
+      ...widget.buildWarnings,
+      if (evidence != null && !evidence.inventoryComplete)
+        'Some saved records could not be decoded.',
+      if (evidence != null &&
+          (intent?.nodes.length != devices || intent?.links.length != links))
+        'Some decoded devices or links are omitted from the diagram.',
+      ?result?.drawingError,
+      if (result != null)
+        for (final entry
+            in (result.file.audit['findings'] as List? ?? const []))
+          entry.toString(),
+    }.toList();
+    _cachedDownIfaces = {
+      if (result != null)
+        for (final dev in result.file.evidence.devices)
+          for (final iface in dev.parsed.interfaces.values)
+            if (iface.isShutdown) (dev.name, canonicalInterface(iface.name)),
+    };
+    _cachedStpRoles = intent == null ? const {} : computeStpRoles(intent);
+    _cachedOspfAdjacency = intent == null
+        ? const {}
+        : computeOspfAdjacency(intent);
+  }
+
   _EditRevision get _current => (edited: _edited, moves: _moves);
   bool get _hasChanges => _edited != null || _moves.isNotEmpty;
   bool get _unsaved =>
@@ -1776,15 +1843,9 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
             _destination!.device,
         },
         nodeIssues: result == null ? null : issues,
-        downIfaces: {
-          if (result != null)
-            for (final dev in result.file.evidence.devices)
-              for (final iface in dev.parsed.interfaces.values)
-                if (iface.isShutdown)
-                  (dev.name, canonicalInterface(iface.name)),
-        },
-        stpRoles: computeStpRoles(intent),
-        ospfAdjacency: computeOspfAdjacency(intent),
+        downIfaces: _cachedDownIfaces,
+        stpRoles: _cachedStpRoles,
+        ospfAdjacency: _cachedOspfAdjacency,
         selectedNode: _selectedNode,
         traceNodes: path,
         activeTraceIndex: _traceStep >= 0
@@ -1846,14 +1907,13 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
       _original = snapshot.data;
       final result = _edited ?? _original;
       final failure = snapshot.error;
+      final intent = result?.drawing?.intent ?? widget.intent;
+      final evidence = result?.file.evidence;
+      final devices = evidence?.devices.length ?? intent?.nodes.length;
+      final links = evidence?.links.length ?? intent?.links.length;
+      _ensureDerivedCaches(result, intent);
       final report = result != null
-          ? PktCompatibilityReport.fromInspection(
-              result.file,
-              extraLimitations: [
-                if (result.drawingError != null)
-                  'The saved file decoded but its topology could not be drawn: ${result.drawingError}',
-              ],
-            )
+          ? _cachedReport
           : failure is LabSubmitError
           ? PktCompatibilityReport.rejected(
               fileName: _fileName,
@@ -1861,39 +1921,9 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
               message: failure.message,
             )
           : null;
-      final intent = result?.drawing?.intent ?? widget.intent;
-      final evidence = result?.file.evidence;
-      final issues = result == null
-          ? const <String, List<String>>{}
-          : _nodeIssuesFor(result.file);
-      final devices = evidence?.devices.length ?? intent?.nodes.length;
-      final links = evidence?.links.length ?? intent?.links.length;
-      // Design checks are separate from findings: they are not faults, but
-      // they are the difference between a readable save and the lab the user
-      // asked for (VLANs defined but unused, a trunk into a router with no
-      // dot1Q subinterface). The viewer shows them before the diagram.
-      final designChecks = result == null
-          ? const <String>[]
-          : PktAnalysisChat.designChecks(
-              PktAnalysisChat.snapshot(
-                result.file.audit,
-                path: '',
-                name: _fileName,
-              ),
-            );
-      final warnings = {
-        ...widget.buildWarnings,
-        if (evidence != null && !evidence.inventoryComplete)
-          'Some saved records could not be decoded.',
-        if (evidence != null &&
-            (intent?.nodes.length != devices || intent?.links.length != links))
-          'Some decoded devices or links are omitted from the diagram.',
-        ?result?.drawingError,
-        if (result != null)
-          for (final entry
-              in (result.file.audit['findings'] as List? ?? const []))
-            entry.toString(),
-      }.toList();
+      final issues = _cachedIssues;
+      final designChecks = _cachedDesignChecks;
+      final warnings = _cachedWarnings;
       return PopScope(
         canPop: !_unsaved,
         onPopInvokedWithResult: (didPop, _) {

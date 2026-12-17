@@ -70,6 +70,13 @@ android {
             }
         }
     }
+
+    // Compress native .so libraries inside sideloaded release APKs (cuts APK size ~50%).
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
 }
 
 kotlin {

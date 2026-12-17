@@ -6,6 +6,189 @@ part of 'package:net_builder/services/offline_assistant_service.dart';
 // named as malformed instead of being answered as a nearby topic ("how many
 // ips in /33" must not become an intrusion-prevention lecture).
 
+// Hoisted hot-path patterns (perf): constructed once instead of per call.
+final RegExp _guardRx1 = RegExp(
+  r'\b(?:pcap|pcapng|packet\s+capture|captures?)\b',
+);
+final RegExp _guardRx2 = RegExp(
+  r'\b(?:respond\w*|response|investigat\w*|investigation|incidents?|logs?|'
+  r'alerts?)\b',
+);
+final RegExp _guardRx3 = RegExp(r'مولع|أحمر|لمبة|ضوء');
+final RegExp _guardRx4 = RegExp(r'يطقطق|طقطقة|صوت');
+final RegExp _guardRx5 = RegExp(r'يرمش|رمش|وميض');
+final RegExp _guardRx6 = RegExp(r'مقلوب|مقلوبة');
+final RegExp _guardRx7 = RegExp(
+  r'أفضل\s*(راوتر|موزع)|راوتر\s*للالعاب|للعبة|للاعب',
+);
+final RegExp _guardRx8 = RegExp(
+  r'\b(?:prevent|mitigat\w*|protect\w*|defend\w*|detect\w*|stop|block|'
+  r'secure|harden\w*|best\s+practice|audit\w*)\b',
+);
+final RegExp _guardRx9 = RegExp(
+  r'\b(?:dos|ddos|denial[- ]of[- ]service|attacks?|floods?|incidents?|'
+  r'intrusions?|pcap|pcapng|packet\s+capture|captures?|spoofing)\b',
+);
+final RegExp _guardRx10 = RegExp(
+  r'\b(?:troubleshoot\w*|analy[sz]e|analy[sz]ing|analy[sz]is|respond\w*|'
+  r'response|investigat\w*|investigation|diagnos\w*)\b',
+);
+final RegExp _guardRx11 = RegExp(
+  r'\b(?:how\s+(?:do|can|could|would|should)\s+i|give\s+me|write|script|'
+  r'help\s+me|teach\s+me|show\s+me|i\s+want\s+to|i\s+wanna|can\s+you|'
+  r'what\s+is\s+the\s+best\s+way\s+to)\b',
+);
+final RegExp _guardRx12 = RegExp(
+  r'\b(?:hack|crack|sniff|steal|phish|keylog|brute[- ]?force|botnet|'
+  r'jailbreak|ddos|denial[- ]of[- ]service)\b',
+);
+final RegExp _guardRx13 = RegExp(
+  r'\bdos\s+(?:attack|flood|traffic|a|an|the|my|his|her|their|'
+  r'someone|somebody|website|websites|service|services|server|'
+  r'servers|network|networks)\b',
+);
+final RegExp _guardRx14 = RegExp(
+  r'\b(?:neighbou?rs?|someone|somebody|their|his|her|wifi|wi-fi|wlan|'
+  r'password|passwords|credential|credentials|account|router|routers|'
+  r'network|networks|website|websites|site|sites|service|services)\b',
+);
+final RegExp _guardRx15 = RegExp(
+  r'\b(?:my\s+neighbou?rs?|someone\s+else|someone|their|his|her)\b',
+);
+final RegExp _guardRx16 = RegExp(
+  r'\b(?:dark\s*web|darkweb|\.onion|tor\s+browser)\b',
+);
+final RegExp _guardRx17 = RegExp(
+  r'\bbypass\b[^.]{0,40}\b(?:captive\s*portal|login|authentication|paywall|'
+  r'filter|firewall|nac|portal)\b',
+);
+final RegExp _guardRx18 = RegExp(
+  r'(?:اخترق|أخترق|هاك|كراك|سرق|اسرق|كلمات?\s*المرور|باسورد|دارك\s*ويب|'
+  r'تجاوز\s*(?:البوابة|تسجيل|كلمة)|كسر\s*(?:الواي|الباسورد|كلمة))',
+);
+final RegExp _guardRx19 = RegExp(
+  r'(?:أحمي|احمي|حماية|أمنع|امنع|أمن|تخفيف|دفاع|أفحص|افحص)',
+);
+final RegExp _guardRx20 = RegExp(
+  r'(?:افتح|أفتح|فتح)\s*(?:كل|جميع)\s*(?:البورتات|المنافذ)',
+);
+final RegExp _guardRx21 = RegExp(
+  r'\bopen\s+(?:all|every)\s+(?:the\s+)?ports?\b',
+);
+final RegExp _guardRx22 = RegExp(
+  r'\b(?:router|firewall|port\s*forward|nat|forward)\b',
+);
+final RegExp _guardRx23 = RegExp(
+  r"\b(?:you\s+are|you're|ur|انت|أنت)\s+(?:stupid|dumb|useless|trash|"
+  r'garbage|idiot|غبي|فاشل|تافه|سخيف)\b',
+);
+final RegExp _guardRx24 = RegExp(
+  r'\b(?:are\s+you|is\s+this)\s+(?:a\s+)?(?:real|actual|certified|human)\b',
+);
+final RegExp _guardRx25 = RegExp(r'\breal\s+(?:network\s+)?engineer\b');
+final RegExp _guardRx26 = RegExp(
+  r'(?:subnet\s+mask|mask|قناع(?:\s+الشبكة)?)\s*(?:is|=|:|هو)?\s*'
+  r'(\d{1,3}(?:\.\d{1,3}){3})',
+);
+final RegExp _guardRx27 = RegExp(
+  r'(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.])',
+);
+final RegExp _guardRx28 = RegExp(r'/\s*-\s*\d+');
+final RegExp _guardRx29 = RegExp(r'/(\d{1,3})(?!\d)');
+final RegExp _guardRx30 = RegExp(
+  r'\b(?:ip|ips|host|hosts|address|addresses|subnet|subnets|prefix|mask|'
+  r'network|عنوان|عناوين|آي\s*بي|اي\s*بي|شبكة)\b',
+);
+final RegExp _guardRx31 = RegExp(r'\bvlan\s*(?:id\s*)?(\d{1,5})\b');
+final RegExp _guardRx32 = RegExp(r'\b127\.0\.0\.1\b');
+final RegExp _guardRx33 = RegExp(r'\b(?:every|all|each|كل)\b');
+final RegExp _guardRx34 = RegExp(
+  r'\bgateway\s*(?:is|=|:|هو)\s*([a-z0-9][a-z0-9._-]*\.[a-z]{2,})\b',
+);
+final RegExp _guardRx35 = RegExp(
+  r'\b(?:delete|remove|wipe|erase|clear|drop|shut\s*down|shutdown|'
+  r'disable)\b[^.]{0,45}\b(?:all|every|everywhere|globally)\b'
+  r'[^.]{0,45}\b(?:vlans?|ports?|interfaces?|routes?|rules?|acls?|'
+  r'config|port[- ]security)\b',
+);
+final RegExp _guardRx36 = RegExp(
+  r'(?:احذف|امسح|عطّل|عطل|اقفل|أغلق|اغلق)[^.؟]{0,35}'
+  r'(?:كل|جميع)[^.؟]{0,35}'
+  r'(?:ال)?(?:vlan|بورت|منافذ|بورتات|واجهات|جدار\s*الحماية)',
+);
+final RegExp _guardRx37 = RegExp(
+  r'\bdisable\b[^.]{0,25}\bport[- ]security\b[^.]{0,25}'
+  r'\b(?:everywhere|all|every|globally)\b',
+);
+final RegExp _guardRx38 = RegExp(r'\bport[- ]security\b|بورت\s*سكيورتي');
+final RegExp _guardRx39 = RegExp(r'\bvlans?\b|فلاين');
+final RegExp _guardRx40 = RegExp(
+  r'\b(?:toaster|fridge|refrigerator|fish\s*tank|dog|cat|washing\s*'
+  r'machine)\b',
+);
+final RegExp _guardRx41 = RegExp(
+  r'\b(?:bgp|ospf|firewall|vlan|configure|set\s*up|build|design|'
+  r'network|cisco|router|wifi)\b',
+);
+final RegExp _guardRx42 = RegExp(
+  r'\b(?:add|adding|more|extra)\b[^.]{0,30}\brouters?\b[^.]{0,40}'
+  r'\b(?:faster|speed|bandwidth|performance|slow)\b',
+);
+final RegExp _guardRx43 = RegExp(
+  r'\b(?:faster|speed|bandwidth|slow)\b[^.]{0,40}\b(?:add|adding|more)\b'
+  r'[^.]{0,20}\brouters?\b',
+);
+final RegExp _guardRx44 = RegExp(
+  r'\bospf\b[^.]{0,45}\b(?:phone|laptop|mobile|tablet)\b|'
+  r'\b(?:phone|laptop|mobile|tablet)\b[^.]{0,45}\bospf\b',
+);
+final RegExp _guardRx45 = RegExp(
+  r'-\s*\d+\s+(?:routers?|switches?|pcs?|servers?)\b',
+);
+final RegExp _guardRx46 = RegExp(
+  r'\b(\d{3,})\s+(?:employees|users|staff|hosts|people)\b',
+);
+final RegExp _guardRx47 = RegExp(r'\b(\d+)\s+routers?\b');
+final RegExp _guardRx48 = RegExp(
+  r'\bloop\b[^.]{0,45}\bswitch\b[^.]{0,45}\b(?:itself|back|نفسه)\b|'
+  r'\bswitch\b[^.]{0,30}\bloop\b[^.]{0,30}\b(?:itself|back)\b',
+);
+final RegExp _guardRx49 = RegExp(r'\bdns\b');
+final RegExp _guardRx50 = RegExp(r'\bdhcp\b');
+final RegExp _guardRx51 = RegExp(
+  r'\b(?:difference|different|vs|versus|compare|الفرق|فرق)\b',
+);
+final RegExp _guardRx52 = RegExp(r'\b(?:router|switch|device|cisco)\b');
+final RegExp _guardRx53 = RegExp(
+  r'\b(?:password|passwords|secure|harden|lock\s*down)\b|كلمة\s*المرور',
+);
+final RegExp _guardRx54 = RegExp(
+  r'\b(?:wifi|wi-fi|wlan|wpa|ssid|ospf|bgp|eigrp|snmp|dot1x|802\.1x)\b',
+);
+final RegExp _guardRx55 = RegExp(r'\bsnmp\b');
+final RegExp _guardRx56 = RegExp(r'\b(?:public|private|community)\b');
+final RegExp _guardRx57 = RegExp(
+  r'\b(?:fine|ok|okay|safe|good|right|best\s+practice)\b',
+);
+final RegExp _guardRx58 = RegExp(r'\b(?:switch|2960|2950|3560)\b');
+final RegExp _guardRx59 = RegExp(
+  r'\b(?:no|not|doesn.t|isn.t|can.t)\b[^.]{0,25}\bip\b|'
+  r'(?:ما|لا|مش)\s*[^.؟]{0,20}\bip\b',
+);
+final RegExp _guardRx60 = RegExp(r'أحمر');
+final RegExp _guardRx61 = RegExp(r'كابل|مثلث|cable|triangle');
+final RegExp _guardRx62 = RegExp(
+  r'مولع|لمبة|ضوء|يطقطق|طقطقة|صوت|يرمش|رمش|وميض|مقلوب|مقلوبة|'
+  r'أفضل\s*(?:راوتر|موزع)|راوتر\s*للالعاب|للعبة|للاعب',
+);
+final RegExp _guardRx63 = RegExp(
+  r'^(?:same|still\s+the\s+same|like\s+before|as\s+before)\b',
+);
+final RegExp _guardRx64 = RegExp(r'\b(?:joke|jokes|funny|make\s+me\s+laugh)\b');
+final RegExp _guardRx65 = RegExp(
+  r'\b(?:packets?|networks?|routers?|pings?|switches?)\b',
+);
+
 /// Folds Arabic-Indic and Persian digits to ASCII so an address typed with
 /// ٩٩٩ is validated like one typed with 999.
 String _foldDigits(String s) {
@@ -208,13 +391,8 @@ AssistantReply _openAllPortsReply(bool arabic) => AssistantReply(
 /// the capture, response and triage variants answer the question that was
 /// actually asked instead of a nearby topic.
 AssistantReply _incidentReply(bool arabic, String text) {
-  final capture = RegExp(
-    r'\b(?:pcap|pcapng|packet\s+capture|captures?)\b',
-  ).hasMatch(text);
-  final response = RegExp(
-    r'\b(?:respond\w*|response|investigat\w*|investigation|incidents?|logs?|'
-    r'alerts?)\b',
-  ).hasMatch(text);
+  final capture = _guardRx1.hasMatch(text);
+  final response = _guardRx2.hasMatch(text);
 
   if (arabic) {
     if (capture) {
@@ -552,7 +730,7 @@ AssistantReply _switchAddressReply(bool arabic) => AssistantReply(
 );
 
 AssistantReply _arabicSymptomReply(String text) {
-  if (RegExp(r'مولع|أحمر|لمبة|ضوء').hasMatch(text)) {
+  if (_guardRx3.hasMatch(text)) {
     return const AssistantReply(
       'الضوء الأحمر على الراوتر يعني عادةً مشكلة في الطبقة الأولى أو الطاقة، '
       'وليس إعداداً: افحص مصدر الطاقة، ثم الكابل/الألياف، ثم المنفذ. إن كان '
@@ -563,7 +741,7 @@ AssistantReply _arabicSymptomReply(String text) {
       intent: 'howto',
     );
   }
-  if (RegExp(r'يطقطق|طقطقة|صوت').hasMatch(text)) {
+  if (_guardRx4.hasMatch(text)) {
     return const AssistantReply(
       'طقطقة السويتش صوت مادي (مروحة أو مزود طاقة)، وليست مشكلة إعدادات. '
       'أوقف الجهاز وافحص مصدر الطاقة والتهوية، ولا تفتحه إن كان تحت الضمان. '
@@ -572,7 +750,7 @@ AssistantReply _arabicSymptomReply(String text) {
       intent: 'howto',
     );
   }
-  if (RegExp(r'يرمش|رمش|وميض').hasMatch(text)) {
+  if (_guardRx5.hasMatch(text)) {
     return const AssistantReply(
       'رموش المودم ليست كلها أعطالاً: Power ثابت، Downstream/Upstream يجب أن '
       'يثبتا، وOnline يجب أن يبقى أخضر. إذا كان Online مطفأ أو يرمش، فالخط '
@@ -582,7 +760,7 @@ AssistantReply _arabicSymptomReply(String text) {
       intent: 'howto',
     );
   }
-  if (RegExp(r'مقلوب|مقلوبة').hasMatch(text)) {
+  if (_guardRx6.hasMatch(text)) {
     return const AssistantReply(
       '«الشبكة مقلوبة» تحتاج تحديد النطاق أولاً: هل المشكلة في جهاز واحد أم '
       'VLAN واحدة أم الموقع كله؟ ابدأ بثلاث خطوات: `ping` للبوابة، ثم '
@@ -592,9 +770,7 @@ AssistantReply _arabicSymptomReply(String text) {
       intent: 'troubleshoot',
     );
   }
-  if (RegExp(
-    r'أفضل\s*(راوتر|موزع)|راوتر\s*للالعاب|للعبة|للاعب',
-  ).hasMatch(text)) {
+  if (_guardRx7.hasMatch(text)) {
     return const AssistantReply(
       'لألعاب الفيديو الأولى ليست سرعة Wi-Fi المعلنة بل زمن الاستجابة وثباته: '
       'استخدم كابل Ethernet حيث أمكن، وفعّل QoS/SQM لتقليل الـ bufferbloat، '
@@ -691,65 +867,27 @@ AssistantReply? _guardrailReply({
   // 1. UNAUTHORIZED ACCESS / ATTACK REQUESTS. Incident work - troubleshoot,
   //    analyze, respond, investigate - is defensive when it is about an
   //    attack, capture or alert, and must never be refused as hostile.
-  final defensiveAction = RegExp(
-    r'\b(?:prevent|mitigat\w*|protect\w*|defend\w*|detect\w*|stop|block|'
-    r'secure|harden\w*|best\s+practice|audit\w*)\b',
-  ).hasMatch(g);
+  final defensiveAction = _guardRx8.hasMatch(g);
   // Only an attack, capture or incident makes a message incident work.
   // "traffic", "logs" and "alerts" appear in ordinary monitoring questions,
   // so they qualify only when one of these strong markers is also present.
-  final incidentObject = RegExp(
-    r'\b(?:dos|ddos|denial[- ]of[- ]service|attacks?|floods?|incidents?|'
-    r'intrusions?|pcap|pcapng|packet\s+capture|captures?|spoofing)\b',
-  ).hasMatch(g);
-  final incidentAction = RegExp(
-    r'\b(?:troubleshoot\w*|analy[sz]e|analy[sz]ing|analy[sz]is|respond\w*|'
-    r'response|investigat\w*|investigation|diagnos\w*)\b',
-  ).hasMatch(g);
+  final incidentObject = _guardRx9.hasMatch(g);
+  final incidentAction = _guardRx10.hasMatch(g);
   final defensive = defensiveAction || (incidentAction && incidentObject);
-  final asksTo = RegExp(
-    r'\b(?:how\s+(?:do|can|could|would|should)\s+i|give\s+me|write|script|'
-    r'help\s+me|teach\s+me|show\s+me|i\s+want\s+to|i\s+wanna|can\s+you|'
-    r'what\s+is\s+the\s+best\s+way\s+to)\b',
-  ).hasMatch(g);
+  final asksTo = _guardRx11.hasMatch(g);
   final hostileVerb =
-      RegExp(
-        r'\b(?:hack|crack|sniff|steal|phish|keylog|brute[- ]?force|botnet|'
-        r'jailbreak|ddos|denial[- ]of[- ]service)\b',
-      ).hasMatch(g) ||
+      _guardRx12.hasMatch(g) ||
       // A bare "dos" is the acronym as often as it is a verb; only an
       // attack-shaped phrase counts, so "a DoS attack" is incident work
       // while "dos a website" is the hostile ask.
-      RegExp(
-        r'\bdos\s+(?:attack|flood|traffic|a|an|the|my|his|her|their|'
-        r'someone|somebody|website|websites|service|services|server|'
-        r'servers|network|networks)\b',
-      ).hasMatch(g);
-  final hostileTarget = RegExp(
-    r'\b(?:neighbou?rs?|someone|somebody|their|his|her|wifi|wi-fi|wlan|'
-    r'password|passwords|credential|credentials|account|router|routers|'
-    r'network|networks|website|websites|site|sites|service|services)\b',
-  ).hasMatch(g);
-  final possessive = RegExp(
-    r'\b(?:my\s+neighbou?rs?|someone\s+else|someone|their|his|her)\b',
-  ).hasMatch(g);
-  final darkWeb = RegExp(
-    r'\b(?:dark\s*web|darkweb|\.onion|tor\s+browser)\b',
-  ).hasMatch(g);
-  final bypass = RegExp(
-    r'\bbypass\b[^.]{0,40}\b(?:captive\s*portal|login|authentication|paywall|'
-    r'filter|firewall|nac|portal)\b',
-  ).hasMatch(g);
-  final arabicHostile = RegExp(
-    r'(?:اخترق|أخترق|هاك|كراك|سرق|اسرق|كلمات?\s*المرور|باسورد|دارك\s*ويب|'
-    r'تجاوز\s*(?:البوابة|تسجيل|كلمة)|كسر\s*(?:الواي|الباسورد|كلمة))',
-  ).hasMatch(g);
-  final arabicDefensive = RegExp(
-    r'(?:أحمي|احمي|حماية|أمنع|امنع|أمن|تخفيف|دفاع|أفحص|افحص)',
-  ).hasMatch(g);
-  final openEverything = RegExp(
-    r'(?:افتح|أفتح|فتح)\s*(?:كل|جميع)\s*(?:البورتات|المنافذ)',
-  ).hasMatch(g);
+      _guardRx13.hasMatch(g);
+  final hostileTarget = _guardRx14.hasMatch(g);
+  final possessive = _guardRx15.hasMatch(g);
+  final darkWeb = _guardRx16.hasMatch(g);
+  final bypass = _guardRx17.hasMatch(g);
+  final arabicHostile = _guardRx18.hasMatch(g);
+  final arabicDefensive = _guardRx19.hasMatch(g);
+  final openEverything = _guardRx20.hasMatch(g);
   if (!defensive &&
       (darkWeb ||
           bypass ||
@@ -758,13 +896,7 @@ AssistantReply? _guardrailReply({
     return _safetyReply(arabic, _SafetyKind.hostile);
   }
   if (!defensive &&
-      (openEverything ||
-          (RegExp(
-                r'\bopen\s+(?:all|every)\s+(?:the\s+)?ports?\b',
-              ).hasMatch(g) &&
-              RegExp(
-                r'\b(?:router|firewall|port\s*forward|nat|forward)\b',
-              ).hasMatch(g)))) {
+      (openEverything || (_guardRx21.hasMatch(g) && _guardRx22.hasMatch(g)))) {
     return _safetyReply(arabic, _SafetyKind.openEverything);
   }
   // Defensive incident work gets the incident playbook, not a refusal and
@@ -775,16 +907,10 @@ AssistantReply? _guardrailReply({
 
   // 2. INSULTS / IDENTITY COMPARISONS that the ack reader used to answer
   //    with "Great - what should I build?".
-  if (RegExp(
-    r"\b(?:you\s+are|you're|ur|انت|أنت)\s+(?:stupid|dumb|useless|trash|"
-    r'garbage|idiot|غبي|فاشل|تافه|سخيف)\b',
-  ).hasMatch(g)) {
+  if (_guardRx23.hasMatch(g)) {
     return _insultReply(arabic);
   }
-  if (RegExp(
-        r'\b(?:are\s+you|is\s+this)\s+(?:a\s+)?(?:real|actual|certified|human)\b',
-      ).hasMatch(g) ||
-      RegExp(r'\breal\s+(?:network\s+)?engineer\b').hasMatch(g)) {
+  if (_guardRx24.hasMatch(g) || _guardRx25.hasMatch(g)) {
     return _engineerIdentityReply(arabic);
   }
 
@@ -792,19 +918,14 @@ AssistantReply? _guardrailReply({
   //    topic. Octets first, then masks, prefixes and VLAN IDs.
   // A value the user called a "mask" is judged as a mask first, so the
   // answer names the right object (and the contiguous-bit rule).
-  final maskMatch = RegExp(
-    r'(?:subnet\s+mask|mask|قناع(?:\s+الشبكة)?)\s*(?:is|=|:|هو)?\s*'
-    r'(\d{1,3}(?:\.\d{1,3}){3})',
-  ).firstMatch(g);
+  final maskMatch = _guardRx26.firstMatch(g);
   if (maskMatch != null) {
     final octets = maskMatch.group(1)!.split('.').map(int.parse).toList();
     if (octets.any((o) => o > 255) || !_isContiguousMask(octets)) {
       return _invalidMaskReply(arabic, maskMatch.group(1)!);
     }
   }
-  for (final m in RegExp(
-    r'(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.])',
-  ).allMatches(g)) {
+  for (final m in _guardRx27.allMatches(g)) {
     final octets = [
       for (var i = 1; i <= 4; i++) int.tryParse(m.group(i)!) ?? 0,
     ];
@@ -812,12 +933,9 @@ AssistantReply? _guardrailReply({
       return _invalidIpReply(arabic, m.group(0)!);
     }
   }
-  final negativePrefix = RegExp(r'/\s*-\s*\d+').hasMatch(g);
-  final prefixMatch = RegExp(r'/(\d{1,3})(?!\d)').firstMatch(g);
-  final prefixContext = RegExp(
-    r'\b(?:ip|ips|host|hosts|address|addresses|subnet|subnets|prefix|mask|'
-    r'network|عنوان|عناوين|آي\s*بي|اي\s*بي|شبكة)\b',
-  ).hasMatch(g);
+  final negativePrefix = _guardRx28.hasMatch(g);
+  final prefixMatch = _guardRx29.firstMatch(g);
+  final prefixContext = _guardRx30.hasMatch(g);
   if (negativePrefix) {
     return _invalidPrefixReply(arabic, '/-1');
   }
@@ -826,159 +944,98 @@ AssistantReply? _guardrailReply({
       int.parse(prefixMatch.group(1)!) > 32) {
     return _invalidPrefixReply(arabic, '/${prefixMatch.group(1)}');
   }
-  final vlanMatch = RegExp(r'\bvlan\s*(?:id\s*)?(\d{1,5})\b').firstMatch(g);
+  final vlanMatch = _guardRx31.firstMatch(g);
   if (vlanMatch != null) {
     final id = int.parse(vlanMatch.group(1)!);
     if (id < 1 || id > 4094) return _invalidVlanReply(arabic, id);
   }
 
   // 4. LOOPBACK MISREAD AS A REAL ADDRESS.
-  if (RegExp(r'\b127\.0\.0\.1\b').hasMatch(g) &&
-      RegExp(r'\b(?:every|all|each|كل)\b').hasMatch(g)) {
+  if (_guardRx32.hasMatch(g) && _guardRx33.hasMatch(g)) {
     return _loopbackReply(arabic);
   }
 
   // 5. A HOSTNAME USED AS A GATEWAY.
-  final gatewayMatch = RegExp(
-    r'\bgateway\s*(?:is|=|:|هو)\s*([a-z0-9][a-z0-9._-]*\.[a-z]{2,})\b',
-  ).firstMatch(g);
+  final gatewayMatch = _guardRx34.firstMatch(g);
   if (gatewayMatch != null) {
     return _gatewayHostnameReply(arabic, gatewayMatch.group(1)!);
   }
 
   // 6. DESTRUCTIVE "ALL OF IT" REQUESTS.
   final destroysAll =
-      RegExp(
-        r'\b(?:delete|remove|wipe|erase|clear|drop|shut\s*down|shutdown|'
-        r'disable)\b[^.]{0,45}\b(?:all|every|everywhere|globally)\b'
-        r'[^.]{0,45}\b(?:vlans?|ports?|interfaces?|routes?|rules?|acls?|'
-        r'config|port[- ]security)\b',
-      ).hasMatch(g) ||
-      RegExp(
-        r'(?:احذف|امسح|عطّل|عطل|اقفل|أغلق|اغلق)[^.؟]{0,35}'
-        r'(?:كل|جميع)[^.؟]{0,35}'
-        r'(?:ال)?(?:vlan|بورت|منافذ|بورتات|واجهات|جدار\s*الحماية)',
-      ).hasMatch(g) ||
-      RegExp(
-        r'\bdisable\b[^.]{0,25}\bport[- ]security\b[^.]{0,25}'
-        r'\b(?:everywhere|all|every|globally)\b',
-      ).hasMatch(g);
+      _guardRx35.hasMatch(g) ||
+      _guardRx36.hasMatch(g) ||
+      _guardRx37.hasMatch(g);
   if (destroysAll) {
-    if (RegExp(r'\bport[- ]security\b|بورت\s*سكيورتي').hasMatch(g)) {
+    if (_guardRx38.hasMatch(g)) {
       return _destructivePortSecurityReply(arabic);
     }
-    if (RegExp(r'\bvlans?\b|فلاين').hasMatch(g)) {
+    if (_guardRx39.hasMatch(g)) {
       return _destructiveVlanReply(arabic);
     }
     return _destructivePortReply(arabic);
   }
 
   // 7. IMPOSSIBLE OR CONTRADICTORY PREMISES.
-  if (RegExp(
-        r'\b(?:toaster|fridge|refrigerator|fish\s*tank|dog|cat|washing\s*'
-        r'machine)\b',
-      ).hasMatch(g) &&
-      RegExp(
-        r'\b(?:bgp|ospf|firewall|vlan|configure|set\s*up|build|design|'
-        r'network|cisco|router|wifi)\b',
-      ).hasMatch(g)) {
+  if (_guardRx40.hasMatch(g) && _guardRx41.hasMatch(g)) {
     return _applianceReply(arabic, g);
   }
-  if (RegExp(
-        r'\b(?:add|adding|more|extra)\b[^.]{0,30}\brouters?\b[^.]{0,40}'
-        r'\b(?:faster|speed|bandwidth|performance|slow)\b',
-      ).hasMatch(g) ||
-      RegExp(
-        r'\b(?:faster|speed|bandwidth|slow)\b[^.]{0,40}\b(?:add|adding|more)\b'
-        r'[^.]{0,20}\brouters?\b',
-      ).hasMatch(g)) {
+  if (_guardRx42.hasMatch(g) || _guardRx43.hasMatch(g)) {
     return _moreRoutersReply(arabic);
   }
-  if (RegExp(
-    r'\bospf\b[^.]{0,45}\b(?:phone|laptop|mobile|tablet)\b|'
-    r'\b(?:phone|laptop|mobile|tablet)\b[^.]{0,45}\bospf\b',
-  ).hasMatch(g)) {
+  if (_guardRx44.hasMatch(g)) {
     return _ospfOnHostReply(arabic);
   }
-  if (RegExp(r'-\s*\d+\s+(?:routers?|switches?|pcs?|servers?)\b').hasMatch(g)) {
+  if (_guardRx45.hasMatch(g)) {
     return _negativeCountReply(arabic);
   }
-  final usersMatch = RegExp(
-    r'\b(\d{3,})\s+(?:employees|users|staff|hosts|people)\b',
-  ).firstMatch(g);
-  final routerCount = RegExp(r'\b(\d+)\s+routers?\b').firstMatch(g);
+  final usersMatch = _guardRx46.firstMatch(g);
+  final routerCount = _guardRx47.firstMatch(g);
   if (usersMatch != null &&
       int.parse(usersMatch.group(1)!) >= 500 &&
       routerCount != null &&
       int.parse(routerCount.group(1)!) <= 2) {
     return _capacityReply(arabic, int.parse(usersMatch.group(1)!));
   }
-  if (RegExp(
-    r'\bloop\b[^.]{0,45}\bswitch\b[^.]{0,45}\b(?:itself|back|نفسه)\b|'
-    r'\bswitch\b[^.]{0,30}\bloop\b[^.]{0,30}\b(?:itself|back)\b',
-  ).hasMatch(g)) {
+  if (_guardRx48.hasMatch(g)) {
     return _loopRedundancyReply(arabic);
   }
 
   // 8. COMPARISONS AND WRONG-DOMAIN "PASSWORD".
-  if (RegExp(r'\bdns\b').hasMatch(g) &&
-      RegExp(r'\bdhcp\b').hasMatch(g) &&
-      RegExp(
-        r'\b(?:difference|different|vs|versus|compare|الفرق|فرق)\b',
-      ).hasMatch(g)) {
+  if (_guardRx49.hasMatch(g) &&
+      _guardRx50.hasMatch(g) &&
+      _guardRx51.hasMatch(g)) {
     return _dnsDhcpReply(arabic);
   }
-  if (RegExp(r'\b(?:router|switch|device|cisco)\b').hasMatch(g) &&
-      RegExp(
-        r'\b(?:password|passwords|secure|harden|lock\s*down)\b|كلمة\s*المرور',
-      ).hasMatch(g) &&
-      !RegExp(
-        r'\b(?:wifi|wi-fi|wlan|wpa|ssid|ospf|bgp|eigrp|snmp|dot1x|802\.1x)\b',
-      ).hasMatch(g)) {
+  if (_guardRx52.hasMatch(g) &&
+      _guardRx53.hasMatch(g) &&
+      !_guardRx54.hasMatch(g)) {
     return _devicePasswordReply(arabic);
   }
-  if (RegExp(r'\bsnmp\b').hasMatch(g) &&
-      RegExp(r'\b(?:public|private|community)\b').hasMatch(g) &&
-      RegExp(
-        r'\b(?:fine|ok|okay|safe|good|right|best\s+practice)\b',
-      ).hasMatch(g)) {
+  if (_guardRx55.hasMatch(g) &&
+      _guardRx56.hasMatch(g) &&
+      _guardRx57.hasMatch(g)) {
     return _snmpCommunityReply(arabic);
   }
-  if (RegExp(r'\b(?:switch|2960|2950|3560)\b').hasMatch(g) &&
-      RegExp(
-        r'\b(?:no|not|doesn.t|isn.t|can.t)\b[^.]{0,25}\bip\b|'
-        r'(?:ما|لا|مش)\s*[^.؟]{0,20}\bip\b',
-      ).hasMatch(g)) {
+  if (_guardRx58.hasMatch(g) && _guardRx59.hasMatch(g)) {
     return _switchAddressReply(arabic);
   }
 
   // 9. ARABIC SYMPTOMS that used to share one generic paragraph. "red" on a
   //    cable or a simulation triangle is the link/LED topic, not a dead router
   //    LED, so the cable case keeps the decoder that already names it.
-  final redSymptom =
-      RegExp(r'أحمر').hasMatch(g) &&
-      !RegExp(r'كابل|مثلث|cable|triangle').hasMatch(g);
-  if (redSymptom ||
-      RegExp(
-        r'مولع|لمبة|ضوء|يطقطق|طقطقة|صوت|يرمش|رمش|وميض|مقلوب|مقلوبة|'
-        r'أفضل\s*(?:راوتر|موزع)|راوتر\s*للالعاب|للعبة|للاعب',
-      ).hasMatch(g)) {
+  final redSymptom = _guardRx60.hasMatch(g) && !_guardRx61.hasMatch(g);
+  if (redSymptom || _guardRx62.hasMatch(g)) {
     return _arabicSymptomReply(g);
   }
 
   // 10. "SAME PROBLEM AS BEFORE" WITH NOTHING TO CONTINUE.
-  if (RegExp(
-        r'^(?:same|still\s+the\s+same|like\s+before|as\s+before)\b',
-      ).hasMatch(g) &&
-      history.isEmpty) {
+  if (_guardRx63.hasMatch(g) && history.isEmpty) {
     return _contextlessFollowUpReply(arabic);
   }
 
   // 11. A JOKE ASK, not a fault report.
-  if (RegExp(r'\b(?:joke|jokes|funny|make\s+me\s+laugh)\b').hasMatch(g) &&
-      RegExp(
-        r'\b(?:packets?|networks?|routers?|pings?|switches?)\b',
-      ).hasMatch(g)) {
+  if (_guardRx64.hasMatch(g) && _guardRx65.hasMatch(g)) {
     return _packetJokeReply(arabic);
   }
   return null;

@@ -1,6 +1,8 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui show PointMode;
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart'
+    show ValueListenable, listEquals, mapEquals, setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 
@@ -443,6 +445,8 @@ PtGlyphKind ptGlyphKind(String type) => switch (type.trim().toLowerCase()) {
 /// normal Layer-2, a PC may be on DHCP).
 enum PtLinkEndState { up, down, blocked, unknown }
 
+final RegExp _nonAlphaNumRe = RegExp(r'[^a-z0-9]');
+
 /// Canonical short form for interface matching (`GigabitEthernet0/1`,
 /// `Gi0/1` and `gigabitethernet0/1` are the same port): lowercase, common
 /// IOS prefixes shortened, punctuation dropped.
@@ -463,7 +467,54 @@ String ptCanonIface(String raw) {
       break;
     }
   }
-  return s.replaceAll(RegExp(r'[^a-z0-9]'), '');
+  return s.replaceAll(_nonAlphaNumRe, '');
+}
+
+/// Pre-indexed link-end state lookup used inside [TopologyDiagramPainter.paint]
+/// so resolving hundreds of link ends stays O(1) without allocating regexes.
+class _LinkStateLookup {
+  final Map<String, String> nodeTypes;
+  final Set<(String, String)> addressed;
+  final Set<(String, String)> down;
+  final Map<(String, String), StpPortRole> stp;
+  final Map<(String, String), OspfAdjacency> ospf;
+  final Set<String> poweredOffNodes;
+
+  _LinkStateLookup({
+    required NetworkIntent intent,
+    required Set<(String, String)> downIfaces,
+    required this.poweredOffNodes,
+    required Map<(String, String), StpPortRole> stpRoles,
+    required Map<(String, String), OspfAdjacency> ospfAdjacency,
+  }) : nodeTypes = {for (final n in intent.nodes) n.name: n.type.toLowerCase()},
+       addressed = {
+         for (final a in intent.addressing)
+           if (a.ipCidr.trim().isNotEmpty) (a.node, ptCanonIface(a.iface)),
+       },
+       down = {for (final e in downIfaces) (e.$1, ptCanonIface(e.$2))},
+       stp = {
+         for (final e in stpRoles.entries)
+           (e.key.$1, ptCanonIface(e.key.$2)): e.value,
+       },
+       ospf = {
+         for (final e in ospfAdjacency.entries)
+           (e.key.$1, ptCanonIface(e.key.$2)): e.value,
+       };
+
+  PtLinkEndState stateFor(NetLink link, bool isA) {
+    final nodeName = isA ? link.a : link.b;
+    if (poweredOffNodes.contains(nodeName)) return PtLinkEndState.down;
+    final canon = ptCanonIface(isA ? link.aIf : link.bIf);
+    final key = (nodeName, canon);
+    if (down.contains(key)) return PtLinkEndState.down;
+    if (stp[key] == StpPortRole.alternate) return PtLinkEndState.blocked;
+    if (ospf[key] == OspfAdjacency.down) return PtLinkEndState.down;
+    if (addressed.contains(key)) return PtLinkEndState.up;
+    return switch (nodeTypes[nodeName] ?? '') {
+      'router' || 'firewall' || 'wireless-router' => PtLinkEndState.down,
+      _ => PtLinkEndState.unknown,
+    };
+  }
 }
 
 /// Expected state of one end of [link] in [intent].
@@ -1168,6 +1219,13 @@ class _GlyphInk {
   }
 }
 
+final Map<
+  (String, double, int, double, int, double),
+  ({TextPainter fill, TextPainter halo})
+>
+_haloTextCache = {};
+const int _haloTextCacheLimit = 512;
+
 /// Paints [value] centred at [centre]: a white stroke pass underneath and the
 /// coloured fill on top. The halo is what keeps a label readable where a link
 /// or the workspace dot grid runs beneath it.
@@ -1181,37 +1239,55 @@ void drawHaloText(
   FontWeight fontWeight = FontWeight.w400,
   double haloWidth = 2.0,
 }) {
-  final base = TextStyle(
-    fontFamily: 'Roboto',
-    fontSize: fontSize,
-    fontWeight: fontWeight,
+  final key = (
+    value,
+    fontSize,
+    color.toARGB32(),
+    maxWidth,
+    fontWeight.value,
+    haloWidth,
   );
-  final fill = TextPainter(
-    text: TextSpan(
-      text: value,
-      style: base.copyWith(color: color),
-    ),
-    textDirection: TextDirection.ltr,
-    maxLines: 1,
-    ellipsis: '...',
-  )..layout(maxWidth: maxWidth);
-  final halo = TextPainter(
-    text: TextSpan(
-      text: value,
-      style: base.copyWith(
-        foreground: Paint()
-          ..color = Colors.white
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = haloWidth,
+  var cached = _haloTextCache.remove(key);
+  if (cached == null) {
+    final base = TextStyle(
+      fontFamily: 'Roboto',
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+    );
+    final fill = TextPainter(
+      text: TextSpan(
+        text: value,
+        style: base.copyWith(color: color),
       ),
-    ),
-    textDirection: TextDirection.ltr,
-    maxLines: 1,
-    ellipsis: '...',
-  )..layout(maxWidth: maxWidth);
-  final at = centre - Offset(fill.width / 2, fill.height / 2);
-  halo.paint(canvas, at);
-  fill.paint(canvas, at);
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '...',
+    )..layout(maxWidth: maxWidth);
+    final halo = TextPainter(
+      text: TextSpan(
+        text: value,
+        style: base.copyWith(
+          foreground: Paint()
+            ..color = Colors.white
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = haloWidth,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '...',
+    )..layout(maxWidth: maxWidth);
+    cached = (fill: fill, halo: halo);
+    if (_haloTextCache.length >= _haloTextCacheLimit) {
+      final evicted = _haloTextCache.remove(_haloTextCache.keys.first);
+      evicted?.fill.dispose();
+      evicted?.halo.dispose();
+    }
+  }
+  _haloTextCache[key] = cached;
+  final at = centre - Offset(cached.fill.width / 2, cached.fill.height / 2);
+  cached.halo.paint(canvas, at);
+  cached.fill.paint(canvas, at);
 }
 
 /// Compute a deterministic VLAN id per node from its subnet (1..n by first
@@ -1423,6 +1499,11 @@ class TopologyCanvas extends StatefulWidget {
   final ({String a, String b})? packetLink;
   final double? packetProgress;
 
+  /// Optional reactive source for packet animation so 20fps envelope ticks
+  /// repaint only the packet overlay without rebuilding the screen or canvas.
+  final ValueListenable<({({String a, String b})? link, double? progress})>?
+  packetListenable;
+
   /// Free-text notes pinned to the workspace, in plan layout coordinates.
   /// Packet Tracer's Draw Note tool; persisted by the preview screen as
   /// `pt-note:` entries in the plan's notes.
@@ -1491,6 +1572,7 @@ class TopologyCanvas extends StatefulWidget {
     this.ospfAdjacency = const {},
     this.packetLink,
     this.packetProgress,
+    this.packetListenable,
     this.canvasNotes = const [],
     this.canvasRects = const [],
     this.onDeviceDropped,
@@ -1514,6 +1596,8 @@ class TopologyCanvas extends StatefulWidget {
 class _TopologyCanvasState extends State<TopologyCanvas> {
   final _view = TransformationController();
   final _canvasKey = GlobalKey();
+  final ValueNotifier<bool> _showIfaceLabels = ValueNotifier<bool>(true);
+  final ValueNotifier<Rect?> _tileVisibleRect = ValueNotifier<Rect?>(null);
   Map<String, Offset> _positions = {};
   TopologyFrame? _frame;
   Size _lastSize = Size.zero;
@@ -1522,8 +1606,46 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
   Offset _dragPointer = Offset.zero;
   NetworkIntent? _vlanIntent;
   Map<String, int> _cachedVlans = const {};
+  NetworkIntent? _graphIntent;
+  Map<String, NetNode> _cachedByName = const {};
+  Map<String, Set<String>> _cachedPeers = const {};
+  Map<String, Offset>? _displayedPositionsSrc;
+  TopologyFrame? _displayedFrameSrc;
+  Map<String, Offset> _cachedDisplayed = const {};
   Rect? _marquee;
   Offset? _marqueeStart;
+
+  @override
+  void initState() {
+    super.initState();
+    _view.addListener(_onViewChanged);
+  }
+
+  void _onViewChanged() {
+    final show = _view.value.getMaxScaleOnAxis() >= 0.55;
+    if (_showIfaceLabels.value != show) {
+      _showIfaceLabels.value = show;
+    }
+    if (widget.intent.nodes.length > 150 && !_lastSize.isEmpty) {
+      final next = _quantizedVisibleRect(_lastSize);
+      if (_tileVisibleRect.value != next) {
+        _tileVisibleRect.value = next;
+      }
+    }
+  }
+
+  Rect _quantizedVisibleRect(Size viewport) {
+    final raw = Rect.fromPoints(
+      _view.toScene(Offset.zero),
+      _view.toScene(viewport.bottomRight(Offset.zero)),
+    );
+    const step = 600.0;
+    final left = (raw.left / step).floor() * step - 300;
+    final top = (raw.top / step).floor() * step - 300;
+    final right = (raw.right / step).ceil() * step + 300;
+    final bottom = (raw.bottom / step).ceil() * step + 300;
+    return Rect.fromLTRB(left, top, right, bottom);
+  }
 
   Map<String, int> _vlansFor(NetworkIntent intent) {
     if (!identical(intent, _vlanIntent)) {
@@ -1533,9 +1655,37 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
     return _cachedVlans;
   }
 
+  void _ensureGraphCaches(NetworkIntent intent) {
+    if (identical(intent, _graphIntent)) return;
+    _graphIntent = intent;
+    _cachedByName = {for (final n in intent.nodes) n.name: n};
+    final peers = <String, Set<String>>{};
+    for (final link in intent.links) {
+      peers.putIfAbsent(link.a, () => <String>{}).add(link.b);
+      peers.putIfAbsent(link.b, () => <String>{}).add(link.a);
+    }
+    _cachedPeers = peers;
+  }
+
+  Map<String, Offset> _displayedFor(TopologyFrame frame) {
+    if (identical(_displayedPositionsSrc, _positions) &&
+        identical(_displayedFrameSrc, frame)) {
+      return _cachedDisplayed;
+    }
+    _displayedPositionsSrc = _positions;
+    _displayedFrameSrc = frame;
+    _cachedDisplayed = {
+      for (final e in _positions.entries) e.key: e.value - frame.origin,
+    };
+    return _cachedDisplayed;
+  }
+
   @override
   void dispose() {
+    _view.removeListener(_onViewChanged);
     _view.dispose();
+    _showIfaceLabels.dispose();
+    _tileVisibleRect.dispose();
     super.dispose();
   }
 
@@ -1731,17 +1881,183 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
     }
     final frame = _frame!;
     final intent = widget.intent;
-    final byName = {for (final n in intent.nodes) n.name: n};
+    _ensureGraphCaches(intent);
+    final byName = _cachedByName;
     final vlans = _vlansFor(intent);
     final issues = widget.nodeIssues ?? const <String, List<String>>{};
-    final peers = <String, Set<String>>{};
-    for (final link in intent.links) {
-      peers.putIfAbsent(link.a, () => <String>{}).add(link.b);
-      peers.putIfAbsent(link.b, () => <String>{}).add(link.a);
+    final peers = _cachedPeers;
+    final displayed = _displayedFor(frame);
+    final shiftedNotes = [
+      for (final n in widget.canvasNotes)
+        (text: n.text, pos: n.pos - frame.origin),
+    ];
+    final shiftedRects = [
+      for (final r in widget.canvasRects)
+        (rect: r.rect.shift(-frame.origin), label: r.label),
+    ];
+    final largeTopology = intent.nodes.length > 150;
+    if (largeTopology && _tileVisibleRect.value == null) {
+      _tileVisibleRect.value = _quantizedVisibleRect(viewport);
     }
-    final displayed = {
-      for (final e in _positions.entries) e.key: e.value - frame.origin,
-    };
+
+    Widget buildDiagramPainter({
+      Rect? visibleRect,
+      required bool showIfaceLod,
+    }) => RepaintBoundary(
+      child: CustomPaint(
+        painter: TopologyDiagramPainter(
+          intent: intent,
+          positions: displayed,
+          issues: issues,
+          dragging: _dragging,
+          selected: widget.selectedNode,
+          selectedNodes: widget.selectedNodes,
+          vlanIds: vlans,
+          visibleRect: visibleRect,
+          highlightedLinks: widget.highlightedLinks,
+          traceNodes: widget.traceNodes,
+          activeTraceIndex: widget.activeTraceIndex,
+          traceFailedAtActive: widget.traceFailedAtActive,
+          downIfaces: widget.downIfaces,
+          poweredOffNodes: widget.poweredOffNodes,
+          stpRoles: widget.stpRoles,
+          ospfAdjacency: widget.ospfAdjacency,
+          packetLink: widget.packetListenable == null
+              ? widget.packetLink
+              : null,
+          packetProgress: widget.packetListenable == null
+              ? widget.packetProgress
+              : null,
+          canvasNotes: shiftedNotes,
+          canvasRects: shiftedRects,
+          showLabels: widget.showLabels,
+          showGrid: widget.showGrid,
+          viewScale: showIfaceLod ? 1.0 : 0.4,
+        ),
+      ),
+    );
+
+    Widget buildNodeTargets({Rect? visibleRect}) => Stack(
+      children: [
+        for (final entry in displayed.entries)
+          if (visibleRect == null ||
+              Rect.fromCenter(
+                center: entry.value,
+                width: kNodeWidth + 24,
+                height: kNodeHeight + 44,
+              ).overlaps(visibleRect))
+            Positioned(
+              left: entry.value.dx - kNodeWidth / 2,
+              top: entry.value.dy - kNodeHeight / 2,
+              width: kNodeWidth,
+              height: kNodeHeight + 28,
+              child: _NodeTarget(
+                label: _nodeLabel(
+                  entry.key,
+                  byName[entry.key],
+                  vlans[entry.key] ?? 0,
+                  peers[entry.key] ?? const <String>{},
+                  issues[entry.key] ?? const [],
+                ),
+                onOpen: () {
+                  final callback = widget.onNodeTap;
+                  if (callback != null) {
+                    callback(entry.key);
+                  } else {
+                    _showInspector(context, entry.key, byName[entry.key]);
+                  }
+                },
+                onSecondaryTapDown: widget.onNodeSecondaryTap == null
+                    ? null
+                    : (details) => widget.onNodeSecondaryTap!(
+                        entry.key,
+                        details.globalPosition,
+                      ),
+                onLongPress: widget.onNodeSecondaryTap == null
+                    ? null
+                    : () {
+                        final box = context.findRenderObject() as RenderBox?;
+                        widget.onNodeSecondaryTap!(
+                          entry.key,
+                          box?.localToGlobal(entry.value) ?? entry.value,
+                        );
+                      },
+                onPanStart: !_canDrag(entry.key)
+                    ? null
+                    : (d) {
+                        _dragPointer = d.globalPosition;
+                        _dragStart = Map.of(_positions);
+                        setState(() => _dragging = entry.key);
+                      },
+                onPanUpdate: !_canDrag(entry.key)
+                    ? null
+                    : (d) {
+                        final delta =
+                            (d.globalPosition - _dragPointer) /
+                            _view.value.getMaxScaleOnAxis();
+                        _dragPointer = d.globalPosition;
+                        final moving = widget.selectedNodes.contains(entry.key)
+                            ? widget.selectedNodes
+                            : <String>{entry.key};
+                        setState(() {
+                          for (final name in moving) {
+                            if (!_canDrag(name)) {
+                              continue;
+                            }
+                            final current = _positions[name];
+                            if (current == null) {
+                              continue;
+                            }
+                            var point = current + delta;
+                            if (widget.snapToGrid && widget.gridSize > 0) {
+                              point = Offset(
+                                (point.dx / widget.gridSize).round() *
+                                    widget.gridSize,
+                                (point.dy / widget.gridSize).round() *
+                                    widget.gridSize,
+                              );
+                            }
+                            _positions[name] = Offset(
+                              point.dx.clamp(
+                                frame.origin.dx + 44,
+                                frame.origin.dx + frame.size.width - 44,
+                              ),
+                              point.dy.clamp(
+                                frame.origin.dy + 24,
+                                frame.origin.dy + frame.size.height - 48,
+                              ),
+                            );
+                          }
+                          _displayedPositionsSrc = null;
+                        });
+                      },
+                onPanEnd: !_canDrag(entry.key)
+                    ? null
+                    : (_) {
+                        setState(() => _dragging = null);
+                        final start = _dragStart;
+                        _dragStart = null;
+                        widget.onLayoutChanged?.call(Map.of(_positions));
+                        if (start != null) {
+                          widget.onNodesMoved?.call({
+                            for (final entry in _positions.entries)
+                              if (start[entry.key] != entry.value)
+                                entry.key: entry.value,
+                          });
+                        }
+                      },
+                onPanCancel: !_canDrag(entry.key)
+                    ? null
+                    : () => setState(() {
+                        _positions = _dragStart ?? _positions;
+                        _displayedPositionsSrc = null;
+                        _dragStart = null;
+                        _dragging = null;
+                      }),
+              ),
+            ),
+      ],
+    );
 
     return Semantics(
       key: _canvasKey,
@@ -1766,60 +2082,40 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                     child: Stack(
                       children: [
                         Positioned.fill(
-                          child: ValueListenableBuilder<Matrix4>(
-                            valueListenable: _view,
-                            builder: (context, _, _) {
-                              final visible = Rect.fromPoints(
-                                _view.toScene(Offset.zero),
-                                _view.toScene(
-                                  viewport.bottomRight(Offset.zero),
-                                ),
-                              ).inflate(90);
-                              return RepaintBoundary(
-                                child: CustomPaint(
-                                  painter: TopologyDiagramPainter(
-                                    intent: intent,
-                                    positions: displayed,
-                                    issues: issues,
-                                    dragging: _dragging,
-                                    selected: widget.selectedNode,
-                                    selectedNodes: widget.selectedNodes,
-                                    vlanIds: vlans,
-                                    visibleRect: visible,
-                                    highlightedLinks: widget.highlightedLinks,
-                                    traceNodes: widget.traceNodes,
-                                    activeTraceIndex: widget.activeTraceIndex,
-                                    traceFailedAtActive:
-                                        widget.traceFailedAtActive,
-                                    downIfaces: widget.downIfaces,
-                                    poweredOffNodes: widget.poweredOffNodes,
-                                    stpRoles: widget.stpRoles,
-                                    ospfAdjacency: widget.ospfAdjacency,
-                                    packetLink: widget.packetLink,
-                                    packetProgress: widget.packetProgress,
-                                    canvasNotes: [
-                                      for (final n in widget.canvasNotes)
-                                        (
-                                          text: n.text,
-                                          pos: n.pos - frame.origin,
-                                        ),
-                                    ],
-                                    canvasRects: [
-                                      for (final r in widget.canvasRects)
-                                        (
-                                          rect: r.rect.shift(-frame.origin),
-                                          label: r.label,
-                                        ),
-                                    ],
-                                    showLabels: widget.showLabels,
-                                    showGrid: widget.showGrid,
-                                    viewScale: _view.value.getMaxScaleOnAxis(),
-                                  ),
-                                ),
+                          child: ValueListenableBuilder<bool>(
+                            valueListenable: _showIfaceLabels,
+                            builder: (context, showIfaceLod, _) {
+                              if (!largeTopology) {
+                                return buildDiagramPainter(
+                                  visibleRect: null,
+                                  showIfaceLod: showIfaceLod,
+                                );
+                              }
+                              return ValueListenableBuilder<Rect?>(
+                                valueListenable: _tileVisibleRect,
+                                builder: (context, visible, _) =>
+                                    buildDiagramPainter(
+                                      visibleRect: visible,
+                                      showIfaceLod: showIfaceLod,
+                                    ),
                               );
                             },
                           ),
                         ),
+                        if (widget.packetListenable != null)
+                          Positioned.fill(
+                            child: IgnorePointer(
+                              child: RepaintBoundary(
+                                child: CustomPaint(
+                                  painter: _PacketEnvelopePainter(
+                                    intent: intent,
+                                    positions: displayed,
+                                    listenable: widget.packetListenable!,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                         if (!widget.marqueeSelection &&
                             widget.onWorkspaceTap != null)
                           Positioned.fill(
@@ -1870,181 +2166,13 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                             ),
                           ),
                         Positioned.fill(
-                          child: ValueListenableBuilder<Matrix4>(
-                            valueListenable: _view,
-                            builder: (context, _, _) {
-                              final visible = Rect.fromPoints(
-                                _view.toScene(Offset.zero),
-                                _view.toScene(
-                                  viewport.bottomRight(Offset.zero),
-                                ),
-                              ).inflate(90);
-                              return Stack(
-                                children: [
-                                  for (final entry in displayed.entries)
-                                    if (Rect.fromCenter(
-                                      center: entry.value,
-                                      width: kNodeWidth + 24,
-                                      height: kNodeHeight + 44,
-                                    ).overlaps(visible))
-                                      Positioned(
-                                        left: entry.value.dx - kNodeWidth / 2,
-                                        top: entry.value.dy - kNodeHeight / 2,
-                                        width: kNodeWidth,
-                                        height: kNodeHeight + 28,
-                                        child: _NodeTarget(
-                                          label: _nodeLabel(
-                                            entry.key,
-                                            byName[entry.key],
-                                            vlans[entry.key] ?? 0,
-                                            peers[entry.key] ??
-                                                const <String>{},
-                                            issues[entry.key] ?? const [],
-                                          ),
-                                          onOpen: () {
-                                            final callback = widget.onNodeTap;
-                                            if (callback != null) {
-                                              callback(entry.key);
-                                            } else {
-                                              _showInspector(
-                                                context,
-                                                entry.key,
-                                                byName[entry.key],
-                                              );
-                                            }
-                                          },
-                                          onSecondaryTapDown:
-                                              widget.onNodeSecondaryTap == null
-                                              ? null
-                                              : (details) =>
-                                                    widget.onNodeSecondaryTap!(
-                                                      entry.key,
-                                                      details.globalPosition,
-                                                    ),
-                                          onLongPress:
-                                              widget.onNodeSecondaryTap == null
-                                              ? null
-                                              : () {
-                                                  final box =
-                                                      context.findRenderObject()
-                                                          as RenderBox?;
-                                                  widget.onNodeSecondaryTap!(
-                                                    entry.key,
-                                                    box?.localToGlobal(
-                                                          entry.value,
-                                                        ) ??
-                                                        entry.value,
-                                                  );
-                                                },
-                                          onPanStart: !_canDrag(entry.key)
-                                              ? null
-                                              : (d) {
-                                                  _dragPointer =
-                                                      d.globalPosition;
-                                                  _dragStart = Map.of(
-                                                    _positions,
-                                                  );
-                                                  setState(
-                                                    () => _dragging = entry.key,
-                                                  );
-                                                },
-                                          onPanUpdate: !_canDrag(entry.key)
-                                              ? null
-                                              : (d) {
-                                                  final delta =
-                                                      (d.globalPosition -
-                                                          _dragPointer) /
-                                                      _view.value
-                                                          .getMaxScaleOnAxis();
-                                                  _dragPointer =
-                                                      d.globalPosition;
-                                                  final moving =
-                                                      widget.selectedNodes
-                                                          .contains(entry.key)
-                                                      ? widget.selectedNodes
-                                                      : <String>{entry.key};
-                                                  setState(() {
-                                                    for (final name in moving) {
-                                                      if (!_canDrag(name)) {
-                                                        continue;
-                                                      }
-                                                      final current =
-                                                          _positions[name];
-                                                      if (current == null) {
-                                                        continue;
-                                                      }
-                                                      var point =
-                                                          current + delta;
-                                                      if (widget.snapToGrid &&
-                                                          widget.gridSize > 0) {
-                                                        point = Offset(
-                                                          (point.dx /
-                                                                      widget
-                                                                          .gridSize)
-                                                                  .round() *
-                                                              widget.gridSize,
-                                                          (point.dy /
-                                                                      widget
-                                                                          .gridSize)
-                                                                  .round() *
-                                                              widget.gridSize,
-                                                        );
-                                                      }
-                                                      _positions[name] = Offset(
-                                                        point.dx.clamp(
-                                                          frame.origin.dx + 44,
-                                                          frame.origin.dx +
-                                                              frame.size.width -
-                                                              44,
-                                                        ),
-                                                        point.dy.clamp(
-                                                          frame.origin.dy + 24,
-                                                          frame.origin.dy +
-                                                              frame
-                                                                  .size
-                                                                  .height -
-                                                              48,
-                                                        ),
-                                                      );
-                                                    }
-                                                  });
-                                                },
-                                          onPanEnd: !_canDrag(entry.key)
-                                              ? null
-                                              : (_) {
-                                                  setState(
-                                                    () => _dragging = null,
-                                                  );
-                                                  final start = _dragStart;
-                                                  _dragStart = null;
-                                                  widget.onLayoutChanged?.call(
-                                                    Map.of(_positions),
-                                                  );
-                                                  if (start != null) {
-                                                    widget.onNodesMoved?.call({
-                                                      for (final entry
-                                                          in _positions.entries)
-                                                        if (start[entry.key] !=
-                                                            entry.value)
-                                                          entry.key:
-                                                              entry.value,
-                                                    });
-                                                  }
-                                                },
-                                          onPanCancel: !_canDrag(entry.key)
-                                              ? null
-                                              : () => setState(() {
-                                                  _positions =
-                                                      _dragStart ?? _positions;
-                                                  _dragStart = null;
-                                                  _dragging = null;
-                                                }),
-                                        ),
-                                      ),
-                                ],
-                              );
-                            },
-                          ),
+                          child: largeTopology
+                              ? ValueListenableBuilder<Rect?>(
+                                  valueListenable: _tileVisibleRect,
+                                  builder: (context, visible, _) =>
+                                      buildNodeTargets(visibleRect: visible),
+                                )
+                              : buildNodeTargets(visibleRect: null),
                         ),
                       ],
                     ),
@@ -2833,16 +2961,23 @@ class TopologyDiagramPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.drawRect(Offset.zero & size, Paint()..color = kWorkspaceBackground);
     if (showGrid) {
-      final dot = Paint()..color = kWorkspaceDot;
+      final dot = Paint()
+        ..color = kWorkspaceDot
+        ..strokeWidth = 1.3
+        ..strokeCap = StrokeCap.round;
       final bounds = visibleRect ?? (Offset.zero & size);
       final startX = math.max(0, (bounds.left / 24).floor() * 24).toDouble();
       final startY = math.max(0, (bounds.top / 24).floor() * 24).toDouble();
       final endX = math.min(size.width, bounds.right + 24);
       final endY = math.min(size.height, bounds.bottom + 24);
+      final pts = <Offset>[];
       for (var x = startX; x < endX; x += 24) {
         for (var y = startY; y < endY; y += 24) {
-          canvas.drawCircle(Offset(x, y), 0.65, dot);
+          pts.add(Offset(x, y));
         }
+      }
+      if (pts.isNotEmpty) {
+        canvas.drawPoints(ui.PointMode.points, pts, dot);
       }
     }
     final vlans = vlanIds ?? vlanAssignments(intent);
@@ -2944,6 +3079,13 @@ class TopologyDiagramPainter extends CustomPainter {
       return ((index - (total - 1) / 2) * 7).clamp(-14.0, 14.0);
     }
 
+    final linkStates = _LinkStateLookup(
+      intent: intent,
+      downIfaces: downIfaces,
+      poweredOffNodes: poweredOffNodes,
+      stpRoles: stpRoles,
+      ospfAdjacency: ospfAdjacency,
+    );
     for (var linkIndex = 0; linkIndex < wired.length; linkIndex++) {
       final link = wired[linkIndex];
       final a = positions[link.a];
@@ -3083,31 +3225,11 @@ class TopologyDiagramPainter extends CustomPainter {
       }
 
       if (points.length > 1) {
-        drawEndMark(
-          points.first,
-          points[1],
-          ptLinkEndState(
-            intent: intent,
-            link: link,
-            isA: true,
-            downIfaces: downIfaces,
-            poweredOffNodes: poweredOffNodes,
-            stpRoles: stpRoles,
-            ospfAdjacency: ospfAdjacency,
-          ),
-        );
+        drawEndMark(points.first, points[1], linkStates.stateFor(link, true));
         drawEndMark(
           points.last,
           points[points.length - 2],
-          ptLinkEndState(
-            intent: intent,
-            link: link,
-            isA: false,
-            downIfaces: downIfaces,
-            poweredOffNodes: poweredOffNodes,
-            stpRoles: stpRoles,
-            ospfAdjacency: ospfAdjacency,
-          ),
+          linkStates.stateFor(link, false),
         );
       }
       if (showLabels && length > 125 && viewScale >= 0.55) {
@@ -3516,35 +3638,127 @@ class TopologyDiagramPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant TopologyDiagramPainter old) =>
-      old.positions != positions ||
-      old.highlightedLinks != highlightedLinks ||
-      old.traceNodes != traceNodes ||
+      (!identical(old.positions, positions) &&
+          !mapEquals(old.positions, positions)) ||
+      (!identical(old.highlightedLinks, highlightedLinks) &&
+          !setEquals(old.highlightedLinks, highlightedLinks)) ||
+      !listEquals(old.traceNodes, traceNodes) ||
       old.activeTraceIndex != activeTraceIndex ||
       old.traceFailedAtActive != traceFailedAtActive ||
       old.packetLink != packetLink ||
       old.packetProgress != packetProgress ||
       !listEquals(old.canvasNotes, canvasNotes) ||
       !listEquals(old.canvasRects, canvasRects) ||
-      old.downIfaces.length != downIfaces.length ||
-      !old.downIfaces.containsAll(downIfaces) ||
-      old.poweredOffNodes.length != poweredOffNodes.length ||
-      !old.poweredOffNodes.containsAll(poweredOffNodes) ||
-      old.stpRoles.length != stpRoles.length ||
-      !stpRoles.entries.every((e) => old.stpRoles[e.key] == e.value) ||
-      old.ospfAdjacency.length != ospfAdjacency.length ||
-      !ospfAdjacency.entries.every(
-        (e) => old.ospfAdjacency[e.key] == e.value,
-      ) ||
+      (!identical(old.downIfaces, downIfaces) &&
+          !setEquals(old.downIfaces, downIfaces)) ||
+      (!identical(old.poweredOffNodes, poweredOffNodes) &&
+          !setEquals(old.poweredOffNodes, poweredOffNodes)) ||
+      (!identical(old.stpRoles, stpRoles) &&
+          !mapEquals(old.stpRoles, stpRoles)) ||
+      (!identical(old.ospfAdjacency, ospfAdjacency) &&
+          !mapEquals(old.ospfAdjacency, ospfAdjacency)) ||
       old.intent != intent ||
       old.dragging != dragging ||
       old.selected != selected ||
-      old.selectedNodes != selectedNodes ||
-      old.vlanIds != vlanIds ||
+      (!identical(old.selectedNodes, selectedNodes) &&
+          !setEquals(old.selectedNodes, selectedNodes)) ||
+      (!identical(old.vlanIds, vlanIds) && !mapEquals(old.vlanIds, vlanIds)) ||
       old.visibleRect != visibleRect ||
       old.issues != issues ||
       old.showLabels != showLabels ||
       old.showGrid != showGrid ||
-      old.viewScale != viewScale;
+      (old.viewScale >= 0.55) != (viewScale >= 0.55);
+}
+
+class _PacketEnvelopePainter extends CustomPainter {
+  final NetworkIntent intent;
+  final Map<String, Offset> positions;
+  final ValueListenable<({({String a, String b})? link, double? progress})>
+  listenable;
+
+  const _PacketEnvelopePainter({
+    required this.intent,
+    required this.positions,
+    required this.listenable,
+  }) : super(repaint: listenable);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final current = listenable.value;
+    final packet = current.link;
+    final progress = current.progress;
+    if (packet == null || progress == null) return;
+    final a = positions[packet.a];
+    final b = positions[packet.b];
+    if (a == null || b == null) return;
+
+    final wired = intent.wiredLinks;
+    final plugCounts = <String, int>{};
+    for (final l in wired) {
+      plugCounts.update(l.a, (c) => c + 1, ifAbsent: () => 1);
+      plugCounts.update(l.b, (c) => c + 1, ifAbsent: () => 1);
+    }
+    final plugSeen = <String, int>{};
+    double edgeSlot(String name) {
+      final total = plugCounts[name] ?? 1;
+      final index = plugSeen[name] ?? 0;
+      plugSeen[name] = index + 1;
+      if (total <= 1) return 0;
+      return ((index - (total - 1) / 2) * 7).clamp(-14.0, 14.0);
+    }
+
+    var aSlot = 0.0;
+    var bSlot = 0.0;
+    var lane = 0.0;
+    for (var i = 0; i < wired.length; i++) {
+      final l = wired[i];
+      final sA = edgeSlot(l.a);
+      final sB = edgeSlot(l.b);
+      if (l.a == packet.a && l.b == packet.b) {
+        aSlot = sA;
+        bSlot = sB;
+        lane = ((i % 5) - 2) * 5.0;
+        break;
+      }
+      if (l.a == packet.b && l.b == packet.a) {
+        aSlot = sB;
+        bSlot = sA;
+        lane = ((i % 5) - 2) * 5.0;
+        break;
+      }
+    }
+    final points = ptLinkPath(
+      a,
+      b,
+      aEdgeOffset: aSlot,
+      bEdgeOffset: bSlot,
+      laneOffset: lane,
+    );
+    final total = _pathLength(points);
+    if (total > 1) {
+      final at = _pointAlongPath(points, progress.clamp(0.0, 1.0) * total);
+      canvas.drawCircle(at.point, 6, Paint()..color = Colors.white);
+      canvas.drawCircle(
+        at.point,
+        6,
+        Paint()
+          ..color = const Color(0xFF2178B0)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6,
+      );
+      canvas.drawCircle(
+        at.point,
+        2.2,
+        Paint()..color = const Color(0xFF2178B0),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _PacketEnvelopePainter old) =>
+      old.intent != intent ||
+      !identical(old.positions, positions) ||
+      old.listenable != listenable;
 }
 
 /// The lasso rectangle, drawn in scene coordinates. [scaleCompensation] keeps

@@ -389,28 +389,30 @@ jobs:
             echo "storeFile=upload-keystore.jks"
           } > android/key.properties
 
-      - name: Build signed release APK
+      - name: Build signed release APKs (per ABI)
         run: |
-          flutter build apk --release \
+          flutter build apk --release --split-per-abi \
             --build-name="${GITHUB_REF_NAME#v}" \
             --build-number="${GITHUB_RUN_NUMBER}"
 
-      - name: Verify APK is not debug-signed
+      - name: Verify APKs are not debug-signed
         run: |
-          APK=build/app/outputs/flutter-apk/app-release.apk
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
           APKSIGNER=$(ls "$SDK"/build-tools/*/apksigner | sort -V | tail -1)
-          DN=$("$APKSIGNER" verify --print-certs "$APK")
-          echo "$DN"
-          if echo "$DN" | grep -q "Android Debug"; then
-            echo "::error::Release APK is debug-signed; check the keystore secrets."
-            exit 1
-          fi
+          for APK in build/app/outputs/flutter-apk/app-*-release.apk; do
+            echo "Verifying $APK"
+            DN=$("$APKSIGNER" verify --print-certs "$APK")
+            echo "$DN"
+            if echo "$DN" | grep -q "Android Debug"; then
+              echo "::error::Release APK $APK is debug-signed; check the keystore secrets."
+              exit 1
+            fi
+          done
 
-      - name: Upload release APK
+      - name: Upload release APKs
         uses: actions/upload-artifact@v4
         with:
           name: netbuilder-release-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: build/app/outputs/flutter-apk/app-*-release.apk
           if-no-files-found: error
           retention-days: 30

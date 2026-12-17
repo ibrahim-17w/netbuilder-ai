@@ -313,17 +313,21 @@ class PktTemplateLibrary {
     _loading = null;
   }
 
-  Future<Map<String, dynamic>> prepareSnapshot() async {
-    await Future.wait(
-      {
-        for (final d in devices) d.file,
-        for (final l in links) l.file,
-      }.map(blockFor),
-    );
+  Future<Map<String, dynamic>> prepareSnapshot({Set<String>? onlyFiles}) async {
+    final files =
+        onlyFiles ??
+        {for (final d in devices) d.file, for (final l in links) l.file};
+    await Future.wait(files.where((f) => f.isNotEmpty).map(blockFor));
+    final blocks = onlyFiles == null
+        ? Map<String, String>.of(_blockCache)
+        : <String, String>{
+            for (final f in files)
+              if (_blockCache.containsKey(f)) f: _blockCache[f]!,
+          };
     return {
       'version': version,
       'skeleton': skeleton,
-      'blocks': Map<String, String>.of(_blockCache),
+      'blocks': blocks,
       'devices': [
         for (final d in devices)
           {

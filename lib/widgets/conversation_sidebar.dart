@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../services/conversation_titles.dart';
@@ -56,9 +58,23 @@ class ConversationSidebar extends StatefulWidget {
 class _ConversationSidebarState extends State<ConversationSidebar> {
   final _search = TextEditingController();
   bool _searching = false;
+  Timer? _searchDebounce;
+
+  static const _searchDebounceDelay = Duration(milliseconds: 250);
+
+  /// Debounced search: every keystroke used to query the database (title AND
+  /// message text) at once. The parent still receives the same callback and
+  /// the same final text - just once, ~250ms after typing pauses.
+  void _onSearchChanged(String value) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(_searchDebounceDelay, () {
+      if (mounted) widget.onSearch(value);
+    });
+  }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _search.dispose();
     super.dispose();
   }
@@ -127,7 +143,7 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
                   ? TextField(
                       controller: _search,
                       autofocus: true,
-                      onChanged: widget.onSearch,
+                      onChanged: _onSearchChanged,
                       decoration: InputDecoration(
                         isDense: true,
                         hintText: 'Search conversations',
@@ -136,6 +152,10 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
                           tooltip: 'Close search',
                           icon: const Icon(Icons.close, size: 16),
                           onPressed: () {
+                            // Clearing is immediate (and drops any pending
+                            // debounced query) so the unfiltered list comes
+                            // back now, not a stale search a beat later.
+                            _searchDebounce?.cancel();
                             _search.clear();
                             widget.onSearch('');
                             setState(() => _searching = false);

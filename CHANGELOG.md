@@ -1,7 +1,40 @@
 # Changelog
 
-## Unreleased
+## 1.3.5 - 2026-12-17
 
+- **Performance round.** Topology pan/zoom no longer repaints the whole
+  diagram per pixel (binary label LOD, cached static layer, packet
+  envelope as its own overlay painter); simulation ticks move only the
+  packet. Chat streaming decodes incrementally (O(N)) with throttled
+  repaints, and offline turns parse in an isolate. SQLite: one JOIN for
+  the conversation list (was up to 200 sequential queries), chat prune
+  throttled to every 50 inserts, single-row FTS updates instead of full
+  wipes, cached fallback-search index, 250 ms sidebar search debounce.
+  The ~17 MB semantic tokenizer now parses off the UI isolate, and hot
+  regexes across the parsers are hoisted to statics.
+- **Smaller installs, faster .pkt builds.** Android release builds are
+  split per ABI with compressed native libraries (arm64 download
+  ~180 MB -> ~63 MB); the Windows sidecar builds in a clean venv
+  excluding cv2/numpy/scipy and friends that nothing imported. The
+  4.14 MB JPEG hidden in the Server-PT template is stripped (template
+  4.2 MB -> 67 KB, harvest guard added), on-device builds copy only
+  the templates the plan needs across the isolate, and bytes return
+  via `TransferableTypedData`.
+- **Tidier screens.** Builder Detail drops the always-on "no issues"
+  banner and merges Audit into "Run this plan"; Memory drops its
+  standing explainer banner; Labs' grading banner is one line.
+- **Understanding, probe-driven.** "10 end devices", "10 desktops",
+  counted generic "devices" (only when no endpoint kind is named - an
+  inventory total must not double-count) and the "5 x pc" multiplier
+  plan the counts asked for; a globally placed "router at top" is no
+  longer multiplied per floor. New topics with registry contracts:
+  OSI model in plain words, printer-wifi checks, whole-house wifi
+  placement, and "quiz me on X". Golden benchmark stays 200/200.
+- **Arabizi bridge.** Arabic typed in Latin letters ("el net 3andi
+  daeef w el wifi byefsal") transliterates to Arabic script and rides
+  the existing Arabic bridge into the same answers. Detection is
+  strict - `gns3`, `iperf3`, `SNMPv3`, `b2b` stay English (both false
+  positives were caught by existing suites and pinned).
 - **Packet Tracer parity rose from 30/86 to 58/86.** Recorded-capture
   matches now include every `?` help page for router and switch modes and
   subcommands (verbatim PT tables, one 22-line page), the full 25-line

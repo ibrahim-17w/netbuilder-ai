@@ -201,9 +201,29 @@ try {
     $previousPreference = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        & $PyInstaller -m pip install --disable-pip-version-check --quiet pyinstaller
-        if ($LASTEXITCODE -ne 0) { throw 'Could not install PyInstaller.' }
-        & $PyInstaller -m PyInstaller --noconfirm --clean --onedir --noconsole `
+        # Build inside a clean venv seeded from sidecar/requirements.txt when
+        # possible, and always exclude unused heavy libraries (cv2/numpy/scipy/
+        # matplotlib/pandas/pytest/torch/tkinter) so the bundle stays lean.
+        $SidecarPython = $PyInstaller
+        $CleanVenv = Join-Path $WorkRoot 'pyinstaller-venv'
+        $VenvPython = Join-Path $CleanVenv 'Scripts\python.exe'
+        & $PyInstaller -m venv $CleanVenv 2>$null
+        if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $VenvPython)) {
+            & $VenvPython -m pip install --disable-pip-version-check --quiet `
+                -r (Join-Path $AppRoot 'sidecar\requirements.txt') pyinstaller 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                $SidecarPython = $VenvPython
+                Write-Host 'Using isolated PyInstaller venv from sidecar/requirements.txt'
+            }
+        }
+        if ($SidecarPython -eq $PyInstaller) {
+            & $PyInstaller -m pip install --disable-pip-version-check --quiet pyinstaller
+            if ($LASTEXITCODE -ne 0) { throw 'Could not install PyInstaller.' }
+        }
+        & $SidecarPython -m PyInstaller --noconfirm --clean --onedir --noconsole `
+            --exclude-module cv2 --exclude-module numpy --exclude-module scipy `
+            --exclude-module matplotlib --exclude-module pandas --exclude-module pytest `
+            --exclude-module torch --exclude-module tkinter `
             --name pt_autopilot --distpath $PyDistRoot --workpath $PyWorkRoot `
             --specpath $WorkRoot (Join-Path $AppRoot 'sidecar\pt_autopilot.py')
         if ($LASTEXITCODE -ne 0) { throw 'PyInstaller sidecar build failed.' }

@@ -771,7 +771,9 @@ CREATE TABLE IF NOT EXISTS open_question(
     final safeAnswer = NetworkIntent.redactSecrets(cleanAnswer);
     final key = LearnedAnswers.keyFor(safeQuestion);
     final now = DateTime.now().toIso8601String();
+    int? learnedId;
     try {
+      int? pendingId;
       await db.transaction((txn) async {
         final existing = await txn.query(
           'learned_answer',
@@ -780,7 +782,7 @@ CREATE TABLE IF NOT EXISTS open_question(
           limit: 1,
         );
         if (existing.isEmpty) {
-          await txn.insert('learned_answer', {
+          pendingId = await txn.insert('learned_answer', {
             'qkey': key,
             'question': safeQuestion,
             'answer': safeAnswer,
@@ -791,6 +793,7 @@ CREATE TABLE IF NOT EXISTS open_question(
             'lastSeenAt': now,
           });
         } else {
+          pendingId = (existing.first['id'] as num?)?.toInt();
           await txn.update(
             'learned_answer',
             {
@@ -813,12 +816,17 @@ CREATE TABLE IF NOT EXISTS open_question(
           whereArgs: [_openQuestionKey(rawQuestion)],
         );
       });
+      // Only a committed transaction earns an index sync: a rolled-back
+      // insert's id must not be indexed.
+      learnedId = pendingId;
     } catch (_) {
       // A store hiccup must not lose the lesson silently: the concept write
       // below still runs, and the caller reports the refreshed state.
     }
+    // saveConcept re-indexes its concept row itself (see [_upsertConcept]);
+    // this tier only owes the learned row above.
     await saveConcept(concept: name, label: requestedName, answer: safeAnswer);
-    await _syncDynamicKnowledge();
+    if (learnedId != null) await _syncLearnedDoc(learnedId);
     notifyListeners();
   }
 
@@ -845,7 +853,9 @@ CREATE TABLE IF NOT EXISTS open_question(
     final safeAnswer = NetworkIntent.redactSecrets(cleanAnswer);
     final key = LearnedAnswers.keyFor(safeQuestion);
     final now = DateTime.now().toIso8601String();
+    int? learnedId;
     try {
+      int? pendingId;
       await db.transaction((txn) async {
         final existing = await txn.query(
           'learned_answer',
@@ -854,7 +864,7 @@ CREATE TABLE IF NOT EXISTS open_question(
           limit: 1,
         );
         if (existing.isEmpty) {
-          await txn.insert('learned_answer', {
+          pendingId = await txn.insert('learned_answer', {
             'qkey': key,
             'question': safeQuestion,
             'answer': safeAnswer,
@@ -871,6 +881,7 @@ CREATE TABLE IF NOT EXISTS open_question(
           whereArgs: [_openQuestionKey(rawQuestion)],
         );
       });
+      learnedId = pendingId;
     } catch (_) {
       // Knowledge capture never breaks the turn that produced it.
     }
@@ -886,7 +897,10 @@ CREATE TABLE IF NOT EXISTS open_question(
       qkey: key,
       confirmed: false,
     );
-    await _syncDynamicKnowledge();
+    // [_upsertConcept] already re-indexed the concept row; only a learned
+    // row inserted above (an existing answer is never overwritten) is owed
+    // an index sync here.
+    if (learnedId != null) await _syncLearnedDoc(learnedId);
     notifyListeners();
   }
 
@@ -1795,8 +1809,9 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
       existing: existing,
     );
     final now = DateTime.now().toIso8601String();
-    final id = switch (capture.action) {
-      LearnedCapture.learned => await db.insert('learned_answer', {
+    final int id;
+    if (capture.action == LearnedCapture.learned) {
+      id = await db.insert('learned_answer', {
         'qkey': key,
         'question': question.trim(),
         'answer': capture.candidate!.answer,
@@ -1805,28 +1820,32 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
         'confirmed': capture.candidate!.confirmed ? 1 : 0,
         'createdAt': now,
         'lastSeenAt': now,
-      }),
-      LearnedCapture.agrees => () {
-        final row = existing.firstWhere(
-          (e) => e.id == capture.existingId,
-          orElse: () => existing.first,
-        );
-        db.update(
-          'learned_answer',
-          {
-            'seenCount': row.seenCount + 1,
-            // Agreement across independent model calls is confirmation.
-            'confirmed': row.seenCount + 1 >= 2 ? 1 : 0,
-            'lastSeenAt': now,
-          },
-          where: 'id = ?',
-          whereArgs: [row.id],
-        );
-        return row.id;
-      }(),
-      _ => -1,
-    };
-    if (id > 0) await _capLearnedAnswers();
+      });
+    } else if (capture.action == LearnedCapture.agrees) {
+      final row = existing.firstWhere(
+        (e) => e.id == capture.existingId,
+        orElse: () => existing.first,
+      );
+      // Awaited (this update used to float): the row is re-read below to
+      // build its index doc, and a floating update could still be in flight
+      // - or lost - by then.
+      await db.update(
+        'learned_answer',
+        {
+          'seenCount': row.seenCount + 1,
+          // Agreement across independent model calls is confirmation.
+          'confirmed': row.seenCount + 1 >= 2 ? 1 : 0,
+          'lastSeenAt': now,
+        },
+        where: 'id = ?',
+        whereArgs: [row.id],
+      );
+      id = row.id;
+    } else {
+      id = -1;
+    }
+    var capped = 0;
+    if (id > 0) capped = await _capLearnedAnswers();
     // CONCEPT KNOWLEDGE: the same answer, filed under the concept it is
     // about, is what lets a differently-worded question retrieve it later.
     // The exact-question row above is still the tier the verbatim replay
@@ -1841,6 +1860,17 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
         qkey: key,
         confirmed: id > 0 && _captureWasConfirmed(capture),
       );
+    }
+    // Index just the learned row just written (the concept row was indexed
+    // by [_upsertConcept]). This path used to skip the index entirely until
+    // some later full sync happened to run. If the cap dropped other rows,
+    // one full sync reconciles them instead.
+    if (id > 0) {
+      if (capped > 0) {
+        await _syncDynamicKnowledge();
+      } else {
+        await _syncLearnedDoc(id);
+      }
     }
     notifyListeners();
     return id;
@@ -1890,16 +1920,18 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
     final db = _active;
     if (db == null) return;
     await db.delete('learned_answer', where: 'id = ?', whereArgs: [id]);
-    await _syncDynamicKnowledge();
+    await _removeDynamicDoc('learned:$id');
     notifyListeners();
   }
 
   /// Working memory, not an archive: beyond the cap the least-recently-seen
-  /// answers are dropped.
-  Future<void> _capLearnedAnswers() async {
+  /// answers are dropped. Returns how many rows went, so the caller knows
+  /// whether an incremental index sync is enough or a full one must
+  /// reconcile the capped-out docs.
+  Future<int> _capLearnedAnswers() async {
     final db = _active;
-    if (db == null) return;
-    await db.delete(
+    if (db == null) return 0;
+    return db.delete(
       'learned_answer',
       where:
           'id NOT IN (SELECT id FROM learned_answer '
@@ -1989,7 +2021,7 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
       beginner: NetworkIntent.redactSecrets(beginner),
       example: NetworkIntent.redactSecrets(example),
     );
-    await _syncDynamicKnowledge();
+    // [_upsertConcept] re-indexed the affected concept row itself.
     notifyListeners();
   }
 
@@ -1997,6 +2029,10 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
   /// seen count and confirms at two independent sightings; a contradicting
   /// one is stored as its own row with status 'conflict' - the stored
   /// knowledge is never silently overwritten (Test E).
+  ///
+  /// Every branch re-indexes just the affected row ([_syncConceptDoc]), so
+  /// callers do not each need their own knowledge sync afterwards - the
+  /// one exception is a cap prune, which falls back to a full sync.
   Future<void> _upsertConcept({
     required String concept,
     required String answer,
@@ -2040,12 +2076,15 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
           where: 'id = ?',
           whereArgs: [row.id],
         );
+        // Only seenCount/status moved, but status is the doc's verified
+        // flag - re-index this one row instead of the whole library.
+        await _syncConceptDoc(row.id);
         return;
       }
       // Contradiction: the incoming answer becomes its own conflict row for
       // the user to resolve in the Memory screen. The stored entry keeps
       // its status and its answer, byte for byte.
-      await db.insert('knowledge_concept', {
+      final conflictId = await db.insert('knowledge_concept', {
         'concept': concept,
         'label': resolvedLabel,
         'category': spec?.category ?? '',
@@ -2058,9 +2097,10 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
         'createdAt': now,
         'updatedAt': now,
       });
+      await _syncConceptDoc(conflictId);
       return;
     }
-    await db.insert('knowledge_concept', {
+    final newId = await db.insert('knowledge_concept', {
       'concept': concept,
       'label': resolvedLabel,
       'category': spec?.category ?? '',
@@ -2082,7 +2122,16 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
     // growth quadratic. The cap has 100 entries of slack: checking every
     // hundredth insert bounds the library within maxConcepts + 99.
     _conceptInserts++;
-    if (_conceptInserts % 100 == 0) await _capConcepts();
+    var capped = 0;
+    if (_conceptInserts % 100 == 0) capped = await _capConcepts();
+    if (capped > 0) {
+      // The cap dropped other rows from under the index: reconcile with one
+      // full sync (rare - only once the library is over the cap) instead of
+      // leaving the capped-out docs searchable.
+      await _syncDynamicKnowledge();
+    } else {
+      await _syncConceptDoc(newId);
+    }
   }
 
   int _conceptInserts = 0;
@@ -2195,7 +2244,7 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
       where: 'id = ?',
       whereArgs: [id],
     );
-    await _syncDynamicKnowledge();
+    await _syncConceptDoc(id);
     notifyListeners();
   }
 
@@ -2205,13 +2254,15 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
     final db = _active;
     if (db == null) return;
     await db.delete('knowledge_concept', where: 'id = ?', whereArgs: [id]);
-    await _syncDynamicKnowledge();
+    await _removeDynamicDoc('concept:$id');
     notifyListeners();
   }
 
   /// Remove ALL learned concept knowledge, after the caller has confirmed.
   /// The exact-question replay store is a separate table and is not touched
-  /// unless its own clear is called.
+  /// unless its own clear is called. This one stays a full sync on purpose:
+  /// it is a rare, user-confirmed wipe, and the full pass also reconciles
+  /// any drift the incremental paths could have accumulated.
   Future<void> clearConcepts() async {
     final db = _active;
     if (db == null) return;
@@ -2256,10 +2307,92 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
     } catch (_) {}
   }
 
-  Future<void> _capConcepts() async {
+  /// Re-index ONE learned row in the FTS5 store and the in-memory mirror,
+  /// instead of deleting and re-inserting every learned/concept doc (what
+  /// [_syncDynamicKnowledge] costs per write). The doc is built by
+  /// [UnifiedKnowledgeStore.learnedDocFromRow] - the same builder the full
+  /// sync uses - from a fresh read of the row, so edits (including the
+  /// verified flag) land exactly as a full sync would put them. A row that
+  /// is no longer there is removed from both tiers. Knowledge indexing must
+  /// never break the write that triggered it, hence the blanket catch.
+  Future<void> _syncLearnedDoc(int id) async {
     final db = _active;
     if (db == null) return;
-    await db.delete(
+    try {
+      final rows = await db.query(
+        'learned_answer',
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        await _removeDynamicDoc('learned:$id');
+        return;
+      }
+      await UnifiedKnowledgeStore.ensureFts5(db);
+      await UnifiedKnowledgeStore.upsertDoc(
+        db,
+        UnifiedKnowledgeStore.learnedDocFromRow(rows.first),
+      );
+      _syncSemanticDynamic();
+    } catch (_) {}
+  }
+
+  /// Re-index ONE concept row; the concept twin of [_syncLearnedDoc].
+  Future<void> _syncConceptDoc(int id) async {
+    final db = _active;
+    if (db == null) return;
+    try {
+      final rows = await db.query(
+        'knowledge_concept',
+        where: 'id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        await _removeDynamicDoc('concept:$id');
+        return;
+      }
+      await UnifiedKnowledgeStore.ensureFts5(db);
+      await UnifiedKnowledgeStore.upsertDoc(
+        db,
+        UnifiedKnowledgeStore.conceptDoc(_conceptFromRow(rows.first)),
+      );
+      _syncSemanticDynamic();
+    } catch (_) {}
+  }
+
+  /// Drop ONE doc from the FTS5 store and the mirror (a learned/concept
+  /// delete). Other kinds' docs are untouched.
+  Future<void> _removeDynamicDoc(String docId) async {
+    final db = _active;
+    if (db == null) return;
+    try {
+      await UnifiedKnowledgeStore.ensureFts5(db);
+      await UnifiedKnowledgeStore.deleteDoc(db, docId);
+      _syncSemanticDynamic();
+    } catch (_) {}
+  }
+
+  /// The semantic-index tail of [_syncDynamicKnowledge], shared with the
+  /// incremental paths: that sync is already incremental internally (it
+  /// only embeds changed docs and prunes deleted ones), and passing the
+  /// in-memory doc list costs no database work.
+  void _syncSemanticDynamic() {
+    if (SemanticEncoderService.instance.isInstalled) {
+      unawaited(
+        SemanticVectorIndex.instance.syncDynamicIfReady(
+          UnifiedKnowledgeIndex.allDocs(kinds: const {'learned', 'concept'}),
+        ),
+      );
+    }
+  }
+
+  /// As [_capLearnedAnswers]: returns the deleted count for the caller.
+  Future<int> _capConcepts() async {
+    final db = _active;
+    if (db == null) return 0;
+    return db.delete(
       'knowledge_concept',
       where:
           'id NOT IN (SELECT id FROM knowledge_concept '
@@ -3388,20 +3521,29 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
     final db = _active;
     if (db == null) return const [];
     final q = query.trim();
+    // One query for the whole list: the stored title/project/summary join
+    // 1:1 on the conversations primary key, and the first user message is
+    // the row at MIN(id) among the conversation's non-empty user turns,
+    // joined back on the chat primary key. This replaces three correlated
+    // subqueries plus one round-trip per unnamed conversation (up to
+    // [limit] sequential queries on every sidebar refresh/search).
     final rows = await db.rawQuery(
       'SELECT c.conversation AS id, COUNT(*) AS messages, MAX(c.id) AS lastId, '
       'MAX(c.createdAt) AS updatedAt, '
-      '(SELECT title FROM conversations v WHERE v.id = c.conversation) '
-      '  AS storedTitle, '
-      '(SELECT project FROM conversations v WHERE v.id = c.conversation) '
-      '  AS project, '
-      '(SELECT summary FROM conversations v WHERE v.id = c.conversation) '
-      '  AS summary '
+      'v.title AS storedTitle, v.project AS project, v.summary AS summary, '
+      'firstMsg.text AS firstText '
       'FROM chat c '
+      'LEFT JOIN conversations v ON v.id = c.conversation '
+      'LEFT JOIN chat firstMsg ON firstMsg.id = ('
+      '  SELECT MIN(f.id) FROM chat f '
+      "  WHERE f.conversation = c.conversation AND f.role = 'user' "
+      "  AND f.text != ''"
+      ') '
       '${q.isEmpty ? '' : 'WHERE c.conversation IN ('
                 'SELECT conversation FROM chat WHERE text LIKE ? '
                 'UNION SELECT id FROM conversations WHERE title LIKE ?) '}'
-      'GROUP BY c.conversation ORDER BY lastId DESC LIMIT ?',
+      'GROUP BY c.conversation, v.title, v.project, v.summary, firstMsg.text '
+      'ORDER BY lastId DESC LIMIT ?',
       q.isEmpty ? [limit] : ['%$q%', '%$q%', limit],
     );
     final out = <Map<String, dynamic>>[];
@@ -3412,15 +3554,7 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
       final stored = (row['storedTitle'] ?? '').toString().trim();
       var title = stored;
       if (title.isEmpty) {
-        final first = await _active!.query(
-          'chat',
-          columns: ['text'],
-          where: "conversation = ? AND role = 'user' AND text != ''",
-          whereArgs: [id],
-          orderBy: 'id ASC',
-          limit: 1,
-        );
-        final raw = first.isEmpty ? '' : first.first['text'].toString();
+        final raw = (row['firstText'] ?? '').toString();
         title = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
       }
       final updatedAt = (row['updatedAt'] ?? '').toString();
@@ -3652,7 +3786,20 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
     notifyListeners();
   }
 
+  /// Chat inserts since the last prune. The prune is a whole-table
+  /// `NOT IN (SELECT ... LIMIT retention)` delete; running it on every
+  /// insert made each message pay for scanning the retained tail. Throttled
+  /// to at most one prune per [_chatPruneInterval] inserts, the table can
+  /// overshoot [chatRetention] by at most that many rows between prunes and
+  /// is cut straight back to the limit when a prune runs - it never deletes
+  /// below the limit. Primed at [_chatPruneInterval] - 1 so the first insert
+  /// after launch still trims a store that was left over the limit.
+  static const _chatPruneInterval = 50;
+  int _chatInsertsSincePrune = _chatPruneInterval - 1;
+
   Future<void> _pruneChat() async {
+    if (++_chatInsertsSincePrune < _chatPruneInterval) return;
+    _chatInsertsSincePrune = 0;
     await _active!.rawDelete(
       'DELETE FROM chat WHERE id NOT IN '
       '(SELECT id FROM chat ORDER BY id DESC LIMIT ?)',

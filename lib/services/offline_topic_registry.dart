@@ -168,6 +168,20 @@ class OfflineTopicRegistry {
       expectedIntent: 'howto',
       mustMention: '192.168.1.0/24',
     ),
+    OfflineTopic(
+      id: 'osi-basics',
+      area: 'addressing',
+      question: 'what is the osi model in easy words',
+      expectedIntent: 'howto',
+      mustMention: 'Physical',
+    ),
+    OfflineTopic(
+      id: 'printer-wifi',
+      area: 'addressing',
+      question: 'my printer wont connect to wifi',
+      expectedIntent: 'howto',
+      mustMention: 'SSID',
+    ),
     // Commands
     OfflineTopic(
       id: 'ipconfig-command',

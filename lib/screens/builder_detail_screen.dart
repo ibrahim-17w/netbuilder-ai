@@ -2402,11 +2402,9 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
             ],
           ),
         if (issues.isEmpty)
-          const AppBanner(
-            tone: AppTone.success,
-            icon: Icons.verified_outlined,
-            message: 'No plan issues found.',
-          )
+          // A clean plan needs no panel: the header status tag already says
+          // the plan state, and the run actions below are the next step.
+          const SizedBox.shrink()
         else
           AppPanel(
             icon: Icons.rule_outlined,
@@ -2495,17 +2493,12 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
                   ),
                 ],
               ),
-            ],
-          ),
-          if (_busy || _sidecarIsPaused || _sidecarState.startsWith('Busy'))
-            _runControlPanel(),
-          AppPanel(
-            icon: Icons.fact_check_outlined,
-            title: 'Audit',
-            subtitle:
-                'Offline reads the .pkt without Packet Tracer; live opens each '
-                'device and checks the real network.',
-            children: [
+              // Audit is a run too, so it shares this panel instead of a
+              // second chrome block: offline reads the .pkt without Packet
+              // Tracer; live opens each device and checks the real network.
+              const SizedBox(height: AppTheme.s16),
+              Text('Audit', style: Theme.of(context).textTheme.titleSmall),
+              const SizedBox(height: AppTheme.s8),
               LayoutBuilder(
                 builder: (context, constraints) {
                   final offline = OutlinedButton.icon(
@@ -2549,6 +2542,8 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
               ),
             ],
           ),
+          if (_busy || _sidecarIsPaused || _sidecarState.startsWith('Busy'))
+            _runControlPanel(),
           if (_audit != null) _buildAuditCard(),
           const SizedBox(height: 8),
           AppPanel(

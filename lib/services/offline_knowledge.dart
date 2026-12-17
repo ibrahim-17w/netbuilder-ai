@@ -329,6 +329,32 @@ class OfflineKnowledge {
             'type A with the host\'s name so lookups resolve.';
       },
     ),
+    // Printer cannot join the wifi. Specific before the generic
+    // connectivity ladder below, which would otherwise claim it.
+    (
+      match: (t) =>
+          _has(t, 'printer') &&
+          (_has(t, 'wifi') ||
+              _has(t, 'wi-fi') ||
+              _has(t, 'wireless') ||
+              _has(t, 'connect') ||
+              _has(t, 'join')),
+      answer: (t) =>
+          'A printer that will not join the wifi is usually failing '
+          'one of three checks, in this order: (1) security match - '
+          'the printer must use the same SSID and the same WPA2 '
+          'passphrase (or WEP key) as the AP; older printers silently '
+          'fail on WPA3-only networks, so enable WPA2/WPA3 mixed mode '
+          'on the AP if it offers it. (2) an address: after joining it '
+          'needs a DHCP lease - check it did not fall back to '
+          '169.254.x.x, and if the printer keeps losing its address, '
+          'give it a static IP (or a DHCP reservation) outside the '
+          'pool. (3) range: printers are often tucked behind metal '
+          'desks; move it within sight of the AP, or its 2.4 GHz '
+          'radio (most printers have no 5 GHz) sees a weak signal. '
+          'In Packet Tracer: device > Config > Wireless - set the '
+          'SSID, port state on, and the security mode to match the AP.',
+    ),
     // Connectivity faults: "cannot ping", "request timed out".
     (
       match: (t) => _any(t, const [
@@ -982,6 +1008,32 @@ class OfflineKnowledge {
           'Hover any red marker for the failure reason. Or just tell me the '
           'lab - I plan and compile all of this into a .pkt offline.',
     ),
+    // Wifi for a whole house/building, floor by floor.
+    (
+      match: (t) =>
+          (_has(t, 'whole house') ||
+              _has(t, 'whole home') ||
+              _has(t, 'every room') ||
+              _has(t, 'all floors') ||
+              _has(t, 'every floor')) &&
+          (_has(t, 'wifi') ||
+              _has(t, 'wi-fi') ||
+              _has(t, 'wireless') ||
+              _has(t, 'internet')),
+      answer: (t) =>
+          'Whole-house wifi is a placement problem, not a router '
+          'problem: one AP per floor, near the middle of that floor '
+          '(ceiling-mounted beats corner-mounted), and where you can, '
+          'run ethernet back to each AP - a wired backhaul is faster '
+          'and steadier than a mesh hop. Without cables, a mesh '
+          'system works, but each wireless hop roughly halves the '
+          'speed, so put the nodes where the signal is still strong. '
+          'Use the 5 GHz band for the room you are in and let 2.4 GHz '
+          'carry the far corners; give every AP the same SSID and '
+          'passphrase so devices roam. In Packet Tracer, model it as '
+          'one AP-PT per floor wired (or linked) back to the router '
+          'and switch - the coverage shape is the design lesson.',
+    ),
     // Wireless client.
     (
       match: (t) => _any(t, const [
@@ -1112,6 +1164,30 @@ class OfflineKnowledge {
           '-> /26 (.128-.191), 20 -> /27 (.192-.223), point-to-point -> /30. '
           'The tool in this app (Network toolkit > VLSM) does the allocation '
           'for you.',
+    ),
+    // OSI model, in plain words.
+    (
+      match: (t) =>
+          _w(t, 'osi') ||
+          _any(t, const [
+            'seven layers',
+            '7 layers',
+            'open systems interconnection',
+          ]),
+      answer: (t) =>
+          'The OSI model is seven layers, bottom to top - Physical, '
+          'Data Link, Network, Transport, Session, Presentation, '
+          'Application ("Please Do Not Throw Sausage Pizza Away"). In '
+          'plain words: Physical moves bits over the cable or radio; '
+          'Data Link frames them for one local hop (switches, MAC '
+          'addresses, VLANs); Network routes packets between networks '
+          '(IP addresses, routers, OSPF); Transport splits data into '
+          'segments and adds ports (TCP/UDP); the top three are mostly '
+          'the application\'s own business (Session opens the '
+          'conversation, Presentation formats/encrypts it, Application '
+          'is HTTP, DNS, DHCP...). Every day you work in layers 1-4; '
+          'when something breaks, name the lowest layer that looks '
+          'wrong and start checking there.',
     ),
     // Subnetting method.
     (

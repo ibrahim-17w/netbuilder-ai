@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -297,6 +299,27 @@ class SemanticEncoderService extends ChangeNotifier {
       if (resp.statusCode != 200) return false;
       final total = resp.contentLength ?? 0;
       var received = 0;
+      // Throttle progress notifications: chunks can arrive dozens of times a
+      // second, and each _setStatus rebuilds every listener. Notify at most
+      // every 200 ms or per 512 KB received; the final notify below always
+      // fires so listeners end on the true progress value.
+      const notifyMinBytes = 512 * 1024;
+      const notifyMinIntervalMs = 200;
+      var lastNotifiedBytes = 0;
+      var lastNotifiedAtMs = 0;
+      final notifyWatch = Stopwatch()..start();
+      void notifyProgress(int bytes, double frac) {
+        _setStatus(
+          SemanticModelStatus(
+            stage: SemanticModelStage.downloading,
+            progress: (weightOffset + weightSpan * frac).clamp(0.0, 1.0),
+            detail: total > 0
+                ? '$label (${(frac * 100).round()}%)'
+                : '$label (${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB)',
+          ),
+        );
+      }
+
       final outSink = tmp.openWrite();
       sink = outSink;
       await for (final chunk in resp.stream) {
@@ -308,17 +331,20 @@ class SemanticEncoderService extends ChangeNotifier {
         }
         outSink.add(chunk);
         received += chunk.length;
-        final frac = total > 0 ? (received / total).clamp(0.0, 1.0) : 0.5;
-        _setStatus(
-          SemanticModelStatus(
-            stage: SemanticModelStage.downloading,
-            progress: (weightOffset + weightSpan * frac).clamp(0.0, 1.0),
-            detail: total > 0
-                ? '$label (${(frac * 100).round()}%)'
-                : '$label (${(received / (1024 * 1024)).toStringAsFixed(1)} MB)',
-          ),
-        );
+        final nowMs = notifyWatch.elapsedMilliseconds;
+        if (received - lastNotifiedBytes >= notifyMinBytes ||
+            nowMs - lastNotifiedAtMs >= notifyMinIntervalMs) {
+          lastNotifiedBytes = received;
+          lastNotifiedAtMs = nowMs;
+          final frac = total > 0 ? (received / total).clamp(0.0, 1.0) : 0.5;
+          notifyProgress(received, frac);
+        }
       }
+      // Final notify always (see throttle note above).
+      notifyProgress(
+        received,
+        total > 0 ? (received / total).clamp(0.0, 1.0) : 0.5,
+      );
       await outSink.flush();
       await outSink.close();
       sink = null;
@@ -409,9 +435,16 @@ class SemanticEncoderService extends ChangeNotifier {
     final tf = _tokenizerFile(dir);
     if (!mf.existsSync() || !tf.existsSync()) return false;
 
-    _tokenizer ??= SentencePieceTokenizer.fromJsonString(
-      await tf.readAsString(),
-    );
+    if (_tokenizer == null) {
+      // Parse the ~17 MB tokenizer.json off the UI isolate: jsonDecode of the
+      // full vocab blocked every frame while the encoder first loaded. The
+      // tokenizer's fields are plain data (a String->record vocab map, ints
+      // and a bool), so the instance itself is sendable back from the isolate.
+      final bytes = await tf.readAsBytes();
+      _tokenizer = await Isolate.run(
+        () => SentencePieceTokenizer.fromJsonString(utf8.decode(bytes)),
+      );
+    }
     _session ??= await _sessionFactory(mf.path);
     await refreshStatus();
     return true;

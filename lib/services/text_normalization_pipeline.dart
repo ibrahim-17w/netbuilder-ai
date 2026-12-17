@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'app_diagnostics.dart';
 import 'arabic_networking_bridge.dart';
+import 'arabizi_bridge.dart';
 import 'casual_english.dart';
 import 'fuzzy_match.dart';
 import 'knowledge_index.dart';
@@ -54,13 +55,22 @@ class TextNormalizationPipeline {
       );
     }
 
-    final isArabic = ArabicNetworkingBridge.hasArabic(raw);
+    // Arabizi (Latin-script Arabic) transliterates to Arabic script first,
+    // so the same bridge below understands it. The turn's raw text stays
+    // exactly what the user typed.
+    final effectiveRaw =
+        !ArabicNetworkingBridge.hasArabic(raw) && ArabiziBridge.hasArabizi(raw)
+        ? ArabiziBridge.toArabic(raw)
+        : raw;
+    final isArabic = ArabicNetworkingBridge.hasArabic(effectiveRaw);
     // Replace-in-place bridging: measured at parity with append-bridging
     // across the golden Arabic categories and the fault matrix
     // (test/arabic_bridge_shadow_test.dart), while keeping canonical
     // phrases contiguous in the sentence's own word order. The raw text
     // above remains the Arabic source of truth for Arabic-aware readers.
-    final bridged = isArabic ? ArabicNetworkingBridge.bridgeReplace(raw) : raw;
+    final bridged = isArabic
+        ? ArabicNetworkingBridge.bridgeReplace(effectiveRaw)
+        : effectiveRaw;
 
     // One synchronous run: collect fuzzy hits across every stage below.
     // The sinks are cleared in finally so no later unrelated call inherits

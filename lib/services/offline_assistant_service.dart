@@ -6,6 +6,7 @@ import 'adapters/packet_tracer_adapter.dart';
 import 'advisor_service.dart';
 import 'arabic_knowledge_renderer.dart';
 import 'arabic_networking_bridge.dart';
+import 'arabizi_bridge.dart';
 import 'arabic_social_words.dart';
 import 'assistant_voice.dart';
 import 'casual_english.dart';
@@ -243,7 +244,9 @@ class OfflineAssistantService {
     // model, so it reads them directly.
     final asks = ConversationMemory.userAsks(history);
     final originalAsk = asks.isEmpty ? '' : asks.first;
-    final bridgedInput = ArabicNetworkingBridge.hasArabic(rawText)
+    final bridgedInput = ArabiziBridge.hasArabizi(rawText)
+        ? ArabicNetworkingBridge.bridge(ArabiziBridge.toArabic(rawText))
+        : ArabicNetworkingBridge.hasArabic(rawText)
         ? ArabicNetworkingBridge.bridge(rawText)
         : normalized;
     final stage = TextNormalizationPipeline.run(
@@ -788,7 +791,16 @@ class OfflineAssistantService {
     // target does inside matchStart.
     final pingNoBrowse =
         !arabic && NetworkingTriage.scenario(t)?.topic == 'ping-no-browse';
-    final flowId = (arabic || cliReport != null || pingNoBrowse)
+    // A printer that cannot join the wifi has its own three checks in the
+    // knowledge table (security match, address, range); the generic
+    // connectivity flow would claim it for a switch-port questionnaire
+    // (it opens "start at the switch port the PC uses"), so it bypasses
+    // the flow the same way the ping-no-browse state does.
+    final printerWifi =
+        !arabic &&
+        t.contains('printer') &&
+        (t.contains('wifi') || t.contains('wi-fi') || t.contains('wireless'));
+    final flowId = (arabic || cliReport != null || pingNoBrowse || printerWifi)
         ? null
         : TroubleshootFlows.matchStart(t);
     if (flowId != null) {
@@ -892,6 +904,61 @@ class OfflineAssistantService {
         intent: 'vague',
       );
     }
+    // QUIZ ME: "quiz me on subnetting", "test me on VLANs". The user asked
+    // to be examined, not lectured - the concept/intellect layers would
+    // otherwise answer with the topic explanation. Ask one real question
+    // on the named topic with the answer revealed under it (a stateless
+    // offline reply cannot grade a follow-up reliably), and point at the
+    // scored CCNA practice exam for a full run. Narrow triggers only, so
+    // "test my ccna prep, quiz me on subnetting" is the shape that lands.
+    if (!arabic &&
+        RegExp(
+          r'\b(?:quiz|test)\s+(?:me|my)\b|\bask\s+me\s+a\s+question\b',
+          caseSensitive: false,
+        ).hasMatch(t)) {
+      final (topic, question, answer) = t.contains('subnet')
+          ? (
+              'subnetting',
+              'How many usable host addresses are in a /26?',
+              '62 usable hosts: 64 addresses total (2^6) minus the network '
+                  'and broadcast addresses. Mask 255.255.255.192.',
+            )
+          : t.contains('vlan')
+          ? (
+              'VLANs',
+              'A switch port is in VLAN 10 (access). A PC on it must use '
+                  'which gateway?',
+              'The router (or L3-switch SVI) address on VLAN 10\'s own '
+                  'subnet - for example 192.168.10.1 on 192.168.10.0/24. '
+                  'A gateway on another VLAN is unreachable at layer 2.',
+            )
+          : t.contains('ospf')
+          ? (
+              'OSPF',
+              'Two routers in area 0 form no adjacency. Which two interface '
+                  'settings must match first?',
+              'The subnet/mask on the shared link and the hello/dead timers '
+                  '(defaults 10s/40s) - plus the same area id. Check with '
+                  '`show ip ospf neighbor`.',
+            )
+          : (
+              'networking',
+              'A PC shows 169.254.x.x. What does that address tell you?',
+              'APIPA: DHCP never answered. Check the DHCP server reachability, '
+                  'the pool, and any relay (`ip helper-address`) between the '
+                  'PC\'s VLAN and the server.',
+            );
+      return AssistantReply(
+        _join(
+          opening,
+          'Quiz - $topic: $question\n\nAnswer: $answer\n\n'
+          'Say "quiz me" again for another one, or open Practice labs for '
+          'the scored CCNA practice exam.',
+        ),
+        quickReplies: _nextStepsFor(plan, help: true),
+        intent: 'howto',
+      );
+    }
     final intellect = NetworkingIntellect.answer(t);
     // A cable question that names devices ("what cable between router and
     // switch") is about the cable, not about the devices: the device
@@ -963,6 +1030,21 @@ class OfflineAssistantService {
         quickReplies: _nextStepsFor(plan, help: true),
         intent: 'howto',
       );
+    }
+    // PRINTER WIFI: the intellect's generic stack ladder would claim a
+    // printer join failure ("work up the stack from the switch port");
+    // the knowledge table's printer entry (security match, address,
+    // range) is the answer the question actually needs, so it goes
+    // first - the cable-question branch above uses the same shape.
+    if (printerWifi) {
+      final found = OfflineKnowledge.answerFor(t);
+      if (found != null) {
+        return AssistantReply(
+          _join(opening, found),
+          quickReplies: _nextStepsFor(plan, help: true),
+          intent: 'howto',
+        );
+      }
     }
     if (intellect != null) {
       final body = !arabic

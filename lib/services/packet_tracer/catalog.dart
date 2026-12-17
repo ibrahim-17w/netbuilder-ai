@@ -2,12 +2,16 @@ import 'dart:convert';
 
 import 'catalog_data.dart';
 
+final RegExp _ptNonAlnum = RegExp(r'[^a-z0-9]');
+final RegExp _ptPortSeparators = RegExp(r'[\s_-]');
+final RegExp _ptPortPrefix = RegExp(r'^([a-z]+)(\d.*)?$');
+
 String ptIdentity(String value) =>
-    value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    value.toLowerCase().replaceAll(_ptNonAlnum, '');
 
 String ptPortName(String value) {
-  final raw = value.toLowerCase().replaceAll(RegExp(r'[\s_-]'), '');
-  final match = RegExp(r'^([a-z]+)(\d.*)?$').firstMatch(raw);
+  final raw = value.toLowerCase().replaceAll(_ptPortSeparators, '');
+  final match = _ptPortPrefix.firstMatch(raw);
   if (match == null) return raw;
   const aliases = {
     'f': 'fastethernet',
@@ -187,8 +191,10 @@ class PtDeviceCompatibility {
     return 'Catalog and installed version: Packet Tracer $installedVersion.';
   }
 
+  static final RegExp _versionPattern = RegExp(r'^(\d+)\.(\d+)');
+
   static String? _majorMinor(String value) {
-    final match = RegExp(r'^(\d+)\.(\d+)').firstMatch(value.trim());
+    final match = _versionPattern.firstMatch(value.trim());
     return match == null ? null : '${match.group(1)}.${match.group(2)}';
   }
 }
@@ -252,6 +258,9 @@ class PacketTracerCatalog {
   late final List<PtCable> cables;
   final Map<String, PtDevice> _models = {};
   final Map<String, PtCable> _cables = {};
+  // Per-alias cable patterns, compiled once: cablesIn otherwise rebuilt the
+  // same regex for every cable/alias pair on every call.
+  final Map<String, RegExp> _cableAliasPatterns = {};
   PacketTracerCatalog._() {
     final raw = jsonDecode(ptCatalogJson) as Map<String, dynamic>;
     version = '${raw['version']}';
@@ -318,9 +327,12 @@ class PacketTracerCatalog {
     final found = <({int start, int end, PtCable cable})>[];
     for (final cable in cables) {
       for (final alias in [cable.id, ...cable.aliases]) {
-        final pattern = RegExp(
-          '(?<![a-z0-9])${RegExp.escape(alias)}(?![a-z0-9])',
-          caseSensitive: false,
+        final pattern = _cableAliasPatterns.putIfAbsent(
+          alias,
+          () => RegExp(
+            '(?<![a-z0-9])${RegExp.escape(alias)}(?![a-z0-9])',
+            caseSensitive: false,
+          ),
         );
         for (final m in pattern.allMatches(text)) {
           found.add((start: m.start, end: m.end, cable: cable));

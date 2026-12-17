@@ -18,12 +18,72 @@ import 'package:crypto/crypto.dart';
 
 import '../../models/network_intent.dart';
 import '../network_math.dart';
+import '../packet_tracer/catalog.dart';
 import 'pkt_builder.dart';
 import 'pkt_codec.dart';
 import 'pkt_engine_builder.dart';
 import 'pkt_offline_diagnostics.dart';
 import 'seed_library.dart';
 import 'template_library.dart';
+
+Set<String>? _neededTemplateFiles(
+  PktTemplateLibrary library,
+  Map<String, dynamic> plan,
+) {
+  final files = <String>{
+    for (final link in library.links)
+      if (link.file.isNotEmpty) link.file,
+  };
+  final matchedDevices = <PktTemplateDevice>[];
+  var sawNodes = false;
+  for (final step in (plan['steps'] as List?) ?? const <dynamic>[]) {
+    if (step is! Map || step['action'] != 'create_nodes') continue;
+    for (final rawNode in (step['nodes'] as List?) ?? const <dynamic>[]) {
+      if (rawNode is! Map) continue;
+      sawNodes = true;
+      final variantKey = rawNode['variantKey'];
+      if (variantKey is String && variantKey.isNotEmpty) {
+        final pinned = library.deviceByKey(variantKey);
+        if (pinned != null) matchedDevices.add(pinned);
+      }
+      final nodeType = '${rawNode['type'] ?? ''}'.trim().toLowerCase();
+      final hint = '${rawNode['model'] ?? ''}'.trim();
+      final requestedModel = hint.isEmpty
+          ? null
+          : PacketTracerCatalog.instance.device(hint)?.model;
+      final hintId = ptIdentity(hint);
+      final reqId = requestedModel == null ? '' : ptIdentity(requestedModel);
+      for (final d in library.devices) {
+        final dModelId = ptIdentity(d.model);
+        final modelMatch =
+            (hintId.isNotEmpty && dModelId == hintId) ||
+            (reqId.isNotEmpty && dModelId == reqId);
+        final kindMatch =
+            nodeType.isNotEmpty && pktKindMatches(d.kind, nodeType);
+        if (modelMatch || kindMatch) {
+          matchedDevices.add(d);
+        }
+      }
+    }
+  }
+  if (!sawNodes || matchedDevices.isEmpty) return null;
+  for (final d in matchedDevices) {
+    if (d.file.isNotEmpty) files.add(d.file);
+    if (!d.hasPhysical) {
+      final dModel = ptIdentity(d.model);
+      final dKind = d.kind.trim().toLowerCase();
+      for (final donor in library.devices) {
+        if (!donor.hasPhysical || donor.file.isEmpty) continue;
+        if (ptIdentity(donor.model) == dModel ||
+            (dKind.isNotEmpty && donor.kind.trim().toLowerCase() == dKind)) {
+          files.add(donor.file);
+          break;
+        }
+      }
+    }
+  }
+  return files;
+}
 
 Future<(PktEngineBuild, Uint8List)> _compilePrepared(
   Map<String, dynamic> request,
@@ -66,7 +126,7 @@ void _compileWorker(List<dynamic> message) {
           'modelSubstitutions': built.modelSubstitutions,
           'interfaceRemappings': built.interfaceRemappings,
           'layout': built.layout,
-          'bytes': bytes,
+          'bytes': TransferableTypedData.fromList([bytes]),
         });
       })
       .catchError((Object error, StackTrace stack) {
@@ -417,7 +477,10 @@ class OnDevicePktBuilder {
     final library = await PktTemplateLibrary.loadBundled();
     _throwIfCancelled(isCancelled);
     onProgress?.call('Compiling devices, cables, and configurations', null);
-    final librarySnapshot = await library.prepareSnapshot();
+    final neededFiles = _neededTemplateFiles(library, plan);
+    final librarySnapshot = await library.prepareSnapshot(
+      onlyFiles: neededFiles,
+    );
     _throwIfCancelled(isCancelled);
     final response = await _compileInIsolate({
       'plan': plan,
@@ -469,7 +532,10 @@ class OnDevicePktBuilder {
         'No file was written.',
       );
     }
-    final bytes = Uint8List.fromList(response['bytes'] as List<int>);
+    final rawBytes = response['bytes'];
+    final bytes = rawBytes is TransferableTypedData
+        ? rawBytes.materialize().asUint8List()
+        : Uint8List.fromList(rawBytes as List<int>);
     _throwIfCancelled(isCancelled);
     final out = outDir == null ? outDirIn(await appDir()) : await outDir();
     if (!await out.exists()) await out.create(recursive: true);

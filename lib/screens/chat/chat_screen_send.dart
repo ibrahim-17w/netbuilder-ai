@@ -1784,6 +1784,80 @@ extension _ChatScreenSend on _ChatScreenState {
       }
       return;
     }
+    // Streaming preview state, hoisted above the try so the catch/finally
+    // below can flush or cancel a throttled preview instead of letting a
+    // timer repaint over whatever turn comes next (offline fallback, a new
+    // user turn after Stop). Pieces accumulate in [pendingStreamPieces] and
+    // are fed to the incremental decoder + screen at most once per
+    // [streamPreviewThrottle]; the first piece flushes at once so the
+    // waiting indicator still gives way immediately.
+    final live = StringBuffer();
+    final streamDecoder = StreamReplyDecoder();
+    final pendingStreamPieces = StringBuffer();
+    ChatMessage? partial;
+    Timer? previewTimer;
+    var hasPendingPreview = false;
+    var lastPreviewFlushAt = DateTime.fromMillisecondsSinceEpoch(0);
+    const streamPreviewThrottle = Duration(milliseconds: 40);
+
+    /// Show the accumulated streaming pieces. Feeding the decoder here (not
+    /// per arriving piece) means a burst of tokens costs one decode and one
+    /// whole-screen setState per throttle window instead of one per token.
+    void flushStreamPreview() {
+      previewTimer?.cancel();
+      previewTimer = null;
+      if (!hasPendingPreview) return;
+      hasPendingPreview = false;
+      final piece = pendingStreamPieces.toString();
+      pendingStreamPieces.clear();
+      // A stale generation (Stop pressed, or a newer turn begun) must never
+      // repaint: by now the last message may belong to the next turn.
+      if (!mounted || !_generation.isCurrent(token)) return;
+      // Structured replies arrive as JSON; show the growing reply text, not
+      // the scaffolding. Non-JSON pieces (status lines, offline answers)
+      // pass through untouched: the decoder is null until the reply key
+      // arrives, and its rawText is the cumulative payload it just decoded
+      // from, so the fallback needs no rescan either.
+      final preview = streamDecoder.addChunk(piece);
+      final shownText = preview ?? streamDecoder.rawText;
+      lastPreviewFlushAt = DateTime.now();
+      _setState(() {
+        final liveTurn = ChatMessage(
+          role: 'model',
+          text: shownText,
+          createdAt: DateTime.now().toIso8601String(),
+        );
+        if (partial == null) {
+          _messages = [..._messages, liveTurn];
+          partial = liveTurn;
+        } else {
+          _messages = [..._messages]..last = liveTurn;
+        }
+      });
+      _noteNewMessage();
+    }
+
+    /// One place where a streamed piece becomes visible, so the tool path
+    /// and the plain path cannot diverge. [live] always accumulates every
+    /// piece (the final reply is parsed from it); the screen only follows
+    /// at throttle pace, with the last piece flushed at stream end.
+    void show(String piece) {
+      live.write(piece);
+      if (!mounted) return;
+      pendingStreamPieces.write(piece);
+      hasPendingPreview = true;
+      final now = DateTime.now();
+      if (partial == null ||
+          now.difference(lastPreviewFlushAt) >= streamPreviewThrottle) {
+        flushStreamPreview();
+      } else {
+        previewTimer ??= Timer(
+          streamPreviewThrottle - now.difference(lastPreviewFlushAt),
+          flushStreamPreview,
+        );
+      }
+    }
+
     try {
       // Refresh the key in case it was just added in Settings, then build the
       // provider facade (which carries the probed runtime window). A cleared
@@ -1811,34 +1885,8 @@ extension _ChatScreenSend on _ChatScreenState {
       _memories = parts.memories;
       final service = _chat ?? _buildChat(settings);
       // STREAM the answer in, the way a chat model does: the bubble grows
-      // as tokens arrive instead of the user staring at a spinner.
-      final live = StringBuffer();
-      ChatMessage? partial;
-
-      /// One place where a streamed piece becomes a visible turn, so the
-      /// tool path and the plain path cannot diverge.
-      void show(String piece) {
-        live.write(piece);
-        if (!mounted) return;
-        // Structured replies arrive as JSON; show the growing reply text,
-        // not the scaffolding. Non-JSON pieces (status lines, offline
-        // answers) pass through untouched.
-        final preview = ChatService.streamPreview(live.toString());
-        _setState(() {
-          final liveTurn = ChatMessage(
-            role: 'model',
-            text: preview ?? live.toString(),
-            createdAt: DateTime.now().toIso8601String(),
-          );
-          if (partial == null) {
-            _messages = [..._messages, liveTurn];
-            partial = liveTurn;
-          } else {
-            _messages = [..._messages]..last = liveTurn;
-          }
-        });
-        _noteNewMessage();
-      }
+      // as tokens arrive instead of the user staring at a spinner. [show]
+      // (hoisted above) throttles how often that growth repaints.
 
       // THREE KINDS OF TURN, one presentation:
       //
@@ -1928,6 +1976,11 @@ extension _ChatScreenSend on _ChatScreenState {
           show(piece);
         }
       }
+      // The stream is over: flush any piece still inside the throttle
+      // window so no arrived text is lost, and cancel the pending timer so
+      // a late preview can never repaint over the final turn below. A stale
+      // generation discards the pending piece inside the flush instead.
+      flushStreamPreview();
       // A transport may ignore its abort signal and finish after Stop. Never
       // finalize or persist that stale stream (including an empty answer).
       if (!_generation.isCurrent(token)) {
@@ -2115,6 +2168,11 @@ extension _ChatScreenSend on _ChatScreenState {
       }
       await _refreshConversations();
     } catch (e) {
+      // Show whatever streaming text already arrived before handling the
+      // failure (a no-op when nothing is pending, and discarded inside the
+      // flush when the turn was stopped). The timer is cancelled there, so
+      // it cannot fire during the offline fallback below.
+      flushStreamPreview();
       // A turn the user stopped is not a failure and is not answered by the
       // offline assistant: the text that already arrived stays, the turn just
       // stops. Falling through here answered a cancellation with a "the model
@@ -2153,6 +2211,9 @@ extension _ChatScreenSend on _ChatScreenState {
         }
       }
     } finally {
+      // Belt and braces: no throttled preview may outlive this turn.
+      previewTimer?.cancel();
+      previewTimer = null;
       if (_activeRequestToken == token) {
         _activeRequestOutcome = null;
         _activeRequestText = '';
@@ -2369,7 +2430,13 @@ extension _ChatScreenSend on _ChatScreenState {
           // CasualEnglish.normalize collapses inventory lines and separators.
           // Use normalized text for turn intent below, but parse the user's
           // unmodified message so named devices and ranges survive.
-          final parsed = NetworkIntent.parseSimple('offline-chat', text);
+          // Async (isolate) parse: parseSimple measured ~50 ms on desktop
+          // and 150-250 ms on a mid-range phone, all of it on the UI
+          // isolate mid-turn. Same reader, same result.
+          final parsed = await NetworkIntent.parseSimpleAsync(
+            'offline-chat',
+            text,
+          );
           final withMemory = PlannerMemoryService.apply(
             parsed,
             rules: rules,
@@ -2997,6 +3064,15 @@ extension _ChatScreenSend on _ChatScreenState {
     final index = _messages.length - 1;
     var end = 0;
     var done = false;
+    // Coalesce ticks into batches: the reveal still advances by
+    // [kRevealChunk] per [kRevealTick] (same reading pace, final text
+    // unchanged), but the whole-screen setState in [write] runs every
+    // other tick instead of on every 30 ms tick. Batched by TICKS, not
+    // wall-clock: a skipped write schedules no frame, and a clock-based
+    // skip could starve `pumpAndSettle` (it stops when no frame is
+    // scheduled, leaving the reveal half-typed) - tick counting cannot.
+    var stepsSinceWrite = 0;
+    const revealBatchSteps = 2;
 
     void write(String piece) {
       if (!mounted || index < 0 || index >= _messages.length) return;
@@ -3034,7 +3110,14 @@ extension _ChatScreenSend on _ChatScreenState {
       end = end + kRevealChunk >= full.length
           ? full.length
           : end + kRevealChunk;
-      write(full.substring(0, end));
+      // Always flush the final piece whole; intermediate pieces inside
+      // the batch window are skipped on screen (the next batch writes
+      // the longer prefix, and settle() writes [full] regardless).
+      stepsSinceWrite++;
+      if (end >= full.length || stepsSinceWrite >= revealBatchSteps) {
+        stepsSinceWrite = 0;
+        write(full.substring(0, end));
+      }
       if (end < full.length) {
         _reveal = Timer(kRevealTick, step);
       } else {

@@ -98,6 +98,117 @@ class ExtractedQuantity {
 /// Behavior-preserving: `parseSimple` delegates to this pipeline and the
 /// existing parser suite must pass unmodified.
 class BriefSlotPipeline {
+  // Hoisted hot-path patterns (perf): constructed once instead of per call.
+  static final RegExp _rx1 = RegExp(r'\b(?:more|extra|additional|further)\b');
+  static final RegExp _rx2 = RegExp(
+    r'\b(?:add|include|create|introduce|insert)\s+(?:(?:another|more|an\s+additional)\s+)?$',
+  );
+  static final RegExp _rx3 = RegExp(
+    r'(?:at\s+most|no\s+more\s+than|not\s+more\s+than|up\s+to|under|below|fewer\s+than|less\s+than|maximum\s+of)\s*$',
+  );
+  static final RegExp _rx4 = RegExp(
+    r'(?:under|below|fewer\s+than|less\s+than)\s*$',
+    caseSensitive: false,
+  );
+  static final RegExp _rx5 = RegExp(
+    r'\b(?:router\s+dhcp|dhcp\s+(?:server\s+)?(?:on|from|by)\s+(?:the\s+)?(?:router|r\d+)\b|'
+    r'(?:router|r\d+)\s+(?:provides?|serves?|runs?|hosts?)\s+dhcp|'
+    r'(?:router|r\d+)\s+(?:as\s+(?:a\s+)?|for\s+)dhcp)',
+    caseSensitive: false,
+  );
+  static final RegExp _rx6 = RegExp(
+    r'\b(?:no|without|zero|0)\s+servers?\b|\bdo\s+not\s+(?:add|include|create|use)\s+servers?\b',
+    caseSensitive: false,
+  );
+  static final RegExp _rx7 = RegExp(
+    r'\bdns\b[^,;.]{0,24}?\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}',
+  );
+  static final RegExp _rx8 = RegExp(
+    r'\b(first|second|third|fourth|fifth|sixth|seventh|eighth)\s+'
+    r'(routers?|switch(?:es)?|pcs?|servers?)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _rx9 = RegExp(
+    r'\b(?:connect(?:ed|ing|s)?|cable[ds]?|cabling|attach(?:ed|ing|es)?|'
+    r'link(?:ed|ing|s)?|wire[ds]?|wiring|plug(?:ged|ging|s)?|'
+    r'spread(?:ing|s)?|distribut(?:e|es|ed|ing)|'
+    r'hook(?:ed|ing|s)?(?:\s+up)?)\b[^.;]{0,24}$',
+    caseSensitive: false,
+  );
+  static final RegExp _rx10 = RegExp(
+    r'^[^.;]{0,40}?\b(?:to|into|onto)\s+\S',
+    caseSensitive: false,
+  );
+  static final RegExp _rx11 = RegExp(r'\bvlans?\s+(?:\d+\s*(?:,|and|&)?\s*)*$');
+  static final RegExp _rx12 = RegExp(r'^\d+$');
+  static final RegExp _rx13 = RegExp(r'^\s+(more|extra|additional|further)\b');
+  static final RegExp _rx14 = RegExp(r'\b(each|every)\b');
+  static final RegExp _rx15 = RegExp(r'^\s+of\s+(\d+)');
+  static final RegExp _rx16 = RegExp(
+    r'(\d+)\s+(?:branch\s+)?(?:offices?|branches|sites?|floors?|buildings?|rooms?|stores?|shops?|lobbies|lobby|cafes?|cafeterias?|warehouses?|halls?)',
+  );
+  static final RegExp _rx17 = RegExp(r'[.;\n]');
+  static final RegExp _rx18 = RegExp(
+    r'^\s+((?:core|edge|access|distribution|main|central)\s+)?'
+    r'(routers?|switch(?:es)?|pcs?|servers?)\b',
+  );
+  static final RegExp _rx19 = RegExp(r'[.;\n]');
+  static final RegExp _rx20 = RegExp(r'\b(\d{1,3})\s+of\s+them\b');
+  static final RegExp _rx21 = RegExp(
+    r'\b(?:users?|people|employees?|staff|headcount|students?)\b',
+  );
+  static final RegExp _rx22 = RegExp(
+    r'\b(?:total(?:\s+of)?|overall|global(?:\s+total)?)\s*[:=]?\s*$',
+  );
+  static final RegExp _rx23 = RegExp(r'^\s*(?:in\s+total|total|overall)\b');
+  static final RegExp _rx24 = RegExp(r'\b(?:and|plus)\b[^,;.]{0,24}$');
+  static final RegExp _rx25 = RegExp(
+    r'\b(?:\d{1,2}|a|an|one|two|three|four|five|six|seven|eight|nine|ten)\s+'
+    r'(?:dhcp|dhcpv6|dns|http|https|web|aaa|radius|tacacs\+?|ftp|mail|email|'
+    r'ntp|tftp|syslog)\b',
+  );
+  static final RegExp _rx26 = RegExp(
+    r'(?<![\d.])(\d{1,3})\s*(?:to|\u2013|\u2014|-)\s*$',
+  );
+  static final RegExp _rx27 = RegExp(r'^\s*$');
+  static final RegExp _rx28 = RegExp(
+    r'(?:at\s+least|no\s+fewer\s+than|not\s+less\s+than|more\s+than|over|minimum\s+of)\s*$',
+    caseSensitive: false,
+  );
+  static final RegExp _rx29 = RegExp(r'^\d');
+  static final RegExp _rx30 = RegExp(r'^(?:[a-z]+\d+|\d+)[a-z0-9]*$');
+  static final RegExp _rx31 = RegExp(
+    r'[a-z0-9]+(?:-[a-z0-9]+)*',
+    caseSensitive: false,
+  );
+  static final RegExp _rx32 = RegExp(r'^[./]\d');
+  static final RegExp _rx33 = RegExp(r'^\d{1,3}$');
+  static final RegExp _rx34 = RegExp(
+    r'\b(?:domain|directory|active\s+directory|ad)\s+$',
+    caseSensitive: false,
+  );
+  static final RegExp _rx35 = RegExp(
+    r'\b(?:do\s+not|don.t|never|must\s+not|should\s+not)\s+'
+    r'(?:add|include|create|introduce|insert)\b',
+  );
+  static final RegExp _rx36 = RegExp(
+    r'\b(?:but|however)\s+(?:do\s+)?(?:add|include|create|introduce|insert)\b',
+  );
+  static final RegExp _rx37 = RegExp(
+    r'\b(?:at\s+least|at\s+most|no\s+more\s+than|no\s+fewer\s+than|not\s+more\s+than|not\s+less\s+than|up\s+to)\s*$',
+  );
+  static final RegExp _rx38 = RegExp(r'\d');
+  static final RegExp _rx39 = RegExp(
+    r"(?:don'?t|do\s+not|without|never|not|no|skip|omit|excluding)\b[^,;.]{0,25}$",
+    caseSensitive: false,
+  );
+  static final RegExp _rx40 = RegExp(r'\bto\s+\w+\s*$', caseSensitive: false);
+  static final RegExp _rx41 = RegExp(
+    r'^\w+(?:\s+servers?)?\s+(?:is|are|was|were)?\s*(?:not|never|no\s+longer)\s+'
+    r'(?:needed|required|wanted|used|enabled)\b',
+    caseSensitive: false,
+  );
+
   static const _roleWords = <String, String>{
     'dhcp': 'dhcp',
     'dhcpv6': 'dhcpv6',
@@ -182,21 +293,17 @@ class BriefSlotPipeline {
               end: quantity.end,
               site: quantity.site,
               increment:
-                  RegExp(
-                    r'\b(?:more|extra|additional|further)\b',
-                  ).hasMatch(lower.substring(quantity.at, quantity.end)) ||
-                  RegExp(
-                    r'\b(?:add|include|create|introduce|insert)\s+(?:(?:another|more|an\s+additional)\s+)?$',
-                  ).hasMatch(
+                  _rx1.hasMatch(lower.substring(quantity.at, quantity.end)) ||
+                  _rx2.hasMatch(
                     clause.text.substring(0, quantity.at - clause.start),
                   ),
               correction: quantity.correction,
               minimum: _minimumBefore(
                 clause.text.substring(0, quantity.at - clause.start),
               ),
-              maximum: RegExp(
-                r'(?:at\s+most|no\s+more\s+than|not\s+more\s+than|up\s+to|under|below|fewer\s+than|less\s+than|maximum\s+of)\s*$',
-              ).hasMatch(clause.text.substring(0, quantity.at - clause.start)),
+              maximum: _rx3.hasMatch(
+                clause.text.substring(0, quantity.at - clause.start),
+              ),
               role: quantity.role,
               total: quantity.total,
               allocation:
@@ -222,10 +329,7 @@ class BriefSlotPipeline {
   static int _strictUpperBoundValue(int value, String clause, int localAt) {
     if (value <= 0) return value;
     final prefix = clause.substring(0, localAt.clamp(0, clause.length));
-    if (RegExp(
-      r'(?:under|below|fewer\s+than|less\s+than)\s*$',
-      caseSensitive: false,
-    ).hasMatch(prefix)) {
+    if (_rx4.hasMatch(prefix)) {
       return value - 1;
     }
     return value;
@@ -256,17 +360,9 @@ class BriefSlotPipeline {
   );
 
   /// Router-owned DHCP is not a request to provision a Server-PT.
-  static bool routerDhcpRequested(String text) => RegExp(
-    r'\b(?:router\s+dhcp|dhcp\s+(?:server\s+)?(?:on|from|by)\s+(?:the\s+)?(?:router|r\d+)\b|'
-    r'(?:router|r\d+)\s+(?:provides?|serves?|runs?|hosts?)\s+dhcp|'
-    r'(?:router|r\d+)\s+(?:as\s+(?:a\s+)?|for\s+)dhcp)',
-    caseSensitive: false,
-  ).hasMatch(text);
+  static bool routerDhcpRequested(String text) => _rx5.hasMatch(text);
 
-  static bool _serversExcluded(String text) => RegExp(
-    r'\b(?:no|without|zero|0)\s+servers?\b|\bdo\s+not\s+(?:add|include|create|use)\s+servers?\b',
-    caseSensitive: false,
-  ).hasMatch(text);
+  static bool _serversExcluded(String text) => _rx6.hasMatch(text);
 
   /// Device counts - the offline parser's own rules, in the parser's own
   /// order, so the app has ONE implementation of "what did this brief ask
@@ -309,8 +405,20 @@ class BriefSlotPipeline {
           'computer',
           'workstation',
           'hosts',
+          'desktop',
         ])) {
       pcCount = 1;
+    }
+    // Counted generic devices ("4 devices and a router") are endpoints
+    // only when nothing more specific was named - see [_pcQty]. An
+    // inventory total over named kinds never reaches here (pcCount > 0).
+    if (pcCount == 0) {
+      final generic = RegExp(
+        r'\b(\d{1,3})\s+(?:end\s+)?devices?\b',
+      ).firstMatch(lower);
+      if (generic != null) {
+        pcCount = int.tryParse(generic.group(1) ?? '') ?? 0;
+      }
     }
     var serverCount = _quantityTotal(records, 'server') ?? 0;
     serverCount = _additiveRoleServer(records, lower, serverCount);
@@ -344,10 +452,7 @@ class BriefSlotPipeline {
               !(word == 'dhcp' && routerDhcpRequested(lower)) &&
               // "dns 8.8.8.8" names an outside resolver, not a server
               // to build: the address is the whole ask.
-              !(word == 'dns' &&
-                  RegExp(
-                    r'\bdns\b[^,;.]{0,24}?\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}',
-                  ).hasMatch(lower)) &&
+              !(word == 'dns' && _rx7.hasMatch(lower)) &&
               RegExp('\\b${RegExp.escape(word)}').hasMatch(lower) &&
               !_roleMentionNegated(lower, word),
         )) {
@@ -469,11 +574,7 @@ class BriefSlotPipeline {
       'seventh': 7,
       'eighth': 8,
     };
-    for (final m in RegExp(
-      r'\b(first|second|third|fourth|fifth|sixth|seventh|eighth)\s+'
-      r'(routers?|switch(?:es)?|pcs?|servers?)\b',
-      caseSensitive: false,
-    ).allMatches(lower)) {
+    for (final m in _rx8.allMatches(lower)) {
       final kindWord = m.group(2)!.toLowerCase();
       final type =
           _wordTypeForMention[kindWord] ??
@@ -716,27 +817,37 @@ class BriefSlotPipeline {
     return _credentialValuePrefix.hasMatch(text.substring(start, at));
   }
 
+  // "5 x pc": the multiplier cross between the number and the noun. Each
+  // quantity pattern below allows it, non-capturing so group 1 stays the
+  // number and group 2 (where present) stays the role adjectives.
   static final _routerQty = RegExp(
-    r'\b(\d{1,3}|a|an)\s*(?:(?:more|extra|additional|further)\s+)?'
+    r'\b(\d{1,3}|a|an)\s*(?:x\s+|×\s+)?(?:(?:more|extra|additional|further)\s+)?'
     r'((?:(?:core|edge|distribution|backbone|wan|hq|branch|main|central)\s+)*)'
     r'routers?\b',
   );
 
   static final _switchQty = RegExp(
-    r'\b(\d{1,3}|a|an)\s*(?:(?:more|extra|additional|further)\s+)?'
+    r'\b(\d{1,3}|a|an)\s*(?:x\s+|×\s+)?(?:(?:more|extra|additional|further)\s+)?'
     r'((?:(?:core|access|distribution|multilayer|layer\s+3|managed|unmanaged)\s+)*)'
     r'switch(?:es)?\b',
   );
 
   static final _pcQty = RegExp(
-    r'(?<![\d./])\b(\d+)\s*(?:(?:more|extra|additional|further)\s+)?'
+    r'(?<![\d./])\b(\d+)\s*(?:x\s+|×\s+)?(?:(?:more|extra|additional|further)\s+)?'
     // Only the plural "hosts": singular "host" is also infrastructure
     // wording ("a host route"), and counting it would invent a PC.
-    r'(?:pcs?|computers?|workstations?|hosts)\b',
+    // "desktops" and "end devices" are the endpoint words home and office
+    // briefs use ("10 desktops", "10 end devices"). A counted GENERIC
+    // "devices" is deliberately not here: an inventory brief totals it
+    // over the named kinds ("exactly 48 devices" above a list of routers,
+    // switches, PCs...), and counting it again as PCs inflated a pinned
+    // 48-device lab to 72. [extractCounts] reads generic devices only
+    // when no endpoint kind was named at all.
+    r'(?:pcs?|computers?|workstations?|hosts|desktops?|end\s+devices?)\b',
   );
 
   static final _serverQty = RegExp(
-    r'\b(\d+|a|an)\s*(?:(?:more|extra|additional|further)\s+)?'
+    r'\b(\d+|a|an)\s*(?:x\s+|×\s+)?(?:(?:more|extra|additional|further)\s+)?'
     r'((?:(?:second|web|http|https|dhcp|dns|tacacs\+?|aaa|radius|ftp|mail|email|ntp|syslog)\s+)*)'
     r'(?:servers?(?:-pt)?|nas|network attached storage)\b',
   );
@@ -745,7 +856,7 @@ class BriefSlotPipeline {
     for (final kind in deviceKinds)
       for (final k in kind.keywords)
         k: RegExp(
-          '(\\d{1,3})\\s*(?:(?:more|extra|additional|further)\\s+)?'
+          '(\\d{1,3})\\s*(?:x\\s+|×\\s+)?(?:(?:more|extra|additional|further)\\s+)?'
           '${RegExp.escape(k)}s?\\b',
         ),
   };
@@ -792,18 +903,9 @@ class BriefSlotPipeline {
   static bool _distributionAt(String clause, int start, int end) {
     final before = clause.substring(0, start.clamp(0, clause.length));
     final after = clause.substring(end.clamp(0, clause.length));
-    final connector = RegExp(
-      r'\b(?:connect(?:ed|ing|s)?|cable[ds]?|cabling|attach(?:ed|ing|es)?|'
-      r'link(?:ed|ing|s)?|wire[ds]?|wiring|plug(?:ged|ging|s)?|'
-      r'spread(?:ing|s)?|distribut(?:e|es|ed|ing)|'
-      r'hook(?:ed|ing|s)?(?:\s+up)?)\b[^.;]{0,24}$',
-      caseSensitive: false,
-    ).hasMatch(before);
+    final connector = _rx9.hasMatch(before);
     if (!connector) return false;
-    return RegExp(
-      r'^[^.;]{0,40}?\b(?:to|into|onto)\s+\S',
-      caseSensitive: false,
-    ).hasMatch(after);
+    return _rx10.hasMatch(after);
   }
 
   /// Characters that glue a number to the token it belongs to: a password
@@ -849,9 +951,7 @@ class BriefSlotPipeline {
         // "VLAN 20 servers" names the VLAN - the 20 is an ID, not a count.
         // Reading it inflated every later lab: "4 switches with VLAN 20
         // servers" built twenty servers where the brief named none.
-        if (RegExp(
-          r'\bvlans?\s+(?:\d+\s*(?:,|and|&)?\s*)*$',
-        ).hasMatch(lower.substring(0, at))) {
+        if (_rx11.hasMatch(lower.substring(0, at))) {
           continue;
         }
         final clause = _clauseOf(clauses, at);
@@ -884,9 +984,7 @@ class BriefSlotPipeline {
             end: m.end,
             site: scopeReader.siteAt(at, end: m.end),
             total: _explicitTotalAt(lower, scopeReader, at, m.end),
-            add: RegExp(
-              r'\b(?:more|extra|additional|further)\b',
-            ).hasMatch(m.group(0)!),
+            add: _rx1.hasMatch(m.group(0)!),
             correction:
                 _correctionBefore(clause.text, local) ||
                 _tooManyJustBefore(lower, at),
@@ -1001,7 +1099,7 @@ class BriefSlotPipeline {
     for (final kind in deviceKinds) {
       final modelDigits = {
         for (final model in kind.models)
-          if (RegExp(r'^\d+$').hasMatch(model)) model,
+          if (_rx12.hasMatch(model)) model,
       };
       for (final k in kind.keywords) {
         if (!nounBeforeSeen.add('${kind.type}:$k')) continue;
@@ -1013,9 +1111,7 @@ class BriefSlotPipeline {
           if (_numberStartsMidToken(lower, numberAt, digits)) continue;
           if (_numberIsCredentialValueAt(lower, numberAt)) continue;
           if (_softwareControllerAt(lower, m.start)) continue;
-          if (RegExp(
-            r'\bvlans?\s+(?:\d+\s*(?:,|and|&)?\s*)*$',
-          ).hasMatch(lower.substring(0, numberAt))) {
+          if (_rx11.hasMatch(lower.substring(0, numberAt))) {
             continue;
           }
           // A number-first (or both) record already spanning this noun
@@ -1034,9 +1130,7 @@ class BriefSlotPipeline {
           if (_negationBefore(clause.text, numberLocal)) continue;
           var end = m.end;
           var add = false;
-          final moreAfter = RegExp(
-            r'^\s+(more|extra|additional|further)\b',
-          ).firstMatch(lower.substring(m.end));
+          final moreAfter = _rx13.firstMatch(lower.substring(m.end));
           if (moreAfter != null) {
             add = true;
             end = m.end + moreAfter.end;
@@ -1089,27 +1183,20 @@ class BriefSlotPipeline {
       );
     }
 
-    final each = RegExp(r'\b(each|every)\b').firstMatch(lower);
+    final each = _rx14.firstMatch(lower);
     if (each != null) {
-      final explicit = RegExp(
-        r'^\s+of\s+(\d+)',
-      ).firstMatch(lower.substring(each.end));
+      final explicit = _rx15.firstMatch(lower.substring(each.end));
       final before = lower.substring(0, each.start);
-      final placeCount = RegExp(
-        r'(\d+)\s+(?:branch\s+)?(?:offices?|branches|sites?|floors?|buildings?|rooms?|stores?|shops?|lobbies|lobby|cafes?|cafeterias?|warehouses?|halls?)',
-      );
+      final placeCount = _rx16;
       final preceding = placeCount.allMatches(before).toList();
-      final stop0 = lower.indexOf(RegExp(r'[.;\n]'), each.end);
+      final stop0 = lower.indexOf(_rx17, each.end);
       final sentenceEnd = stop0 < 0 ? lower.length : stop0;
       // "a printer in every room, 2 rooms": the count trails the list.
       final trailing = placeCount.firstMatch(
         lower.substring(each.end, sentenceEnd),
       );
       // "each router has ...": the antecedent is a counted kind.
-      final eachKindWord = RegExp(
-        r'^\s+((?:core|edge|access|distribution|main|central)\s+)?'
-        r'(routers?|switch(?:es)?|pcs?|servers?)\b',
-      ).firstMatch(lower.substring(each.end));
+      final eachKindWord = _rx18.firstMatch(lower.substring(each.end));
       int? eachKindRepetitions;
       String? antecedentKind;
       if (eachKindWord != null) {
@@ -1155,7 +1242,7 @@ class BriefSlotPipeline {
           ? namedLabels.length
           : NetworkIntent.siteCount(lower) ?? 1;
       if (repetitions > 1 && repetitions <= 25) {
-        final stop = lower.indexOf(RegExp(r'[.;\n]'), each.end);
+        final stop = lower.indexOf(_rx17, each.end);
         final end = stop < 0 ? lower.length : stop;
         // A trailing site qualifier is already owned by the shared reader;
         // only quantities in the repeated site's list are expanded. The
@@ -1183,9 +1270,7 @@ class BriefSlotPipeline {
                     r.kind != antecedentKind &&
                     // Same sentence: "20 PCs. Each..." must not pull the
                     // previous sentence's total into this list.
-                    !RegExp(
-                      r'[.;\n]',
-                    ).hasMatch(lower.substring(r.end, each.start)),
+                    !_rx19.hasMatch(lower.substring(r.end, each.start)),
               )
               .toList();
           if (justBefore.isNotEmpty) {
@@ -1255,14 +1340,12 @@ class BriefSlotPipeline {
     // switches"), or the most recent kind mentioned at all. A noun-first
     // record for the same number right before ("switches 3 of them") is
     // the same count, not a second one, and is not recorded twice.
-    for (final m in RegExp(r'\b(\d{1,3})\s+of\s+them\b').allMatches(lower)) {
+    for (final m in _rx20.allMatches(lower)) {
       final at = m.start;
       final digits = m.group(1)!;
       if (_numberStartsMidToken(lower, at, digits)) continue;
       if (_numberIsCredentialValueAt(lower, at)) continue;
-      if (RegExp(
-        r'\bvlans?\s+(?:\d+\s*(?:,|and|&)?\s*)*$',
-      ).hasMatch(lower.substring(0, at))) {
+      if (_rx11.hasMatch(lower.substring(0, at))) {
         continue;
       }
       final clause = _clauseOf(clauses, at);
@@ -1520,9 +1603,7 @@ class BriefSlotPipeline {
           at: c.at,
           end: c.end,
           site: c.site,
-          userLoad: RegExp(
-            r'\b(?:users?|people|employees?|staff|headcount|students?)\b',
-          ).hasMatch(lower.substring(c.at, c.end)),
+          userLoad: _rx21.hasMatch(lower.substring(c.at, c.end)),
           correction: c.correction,
         ),
       );
@@ -1558,10 +1639,7 @@ class BriefSlotPipeline {
       end,
       end + 30 < lower.length ? end + 30 : lower.length,
     );
-    return RegExp(
-          r'\b(?:total(?:\s+of)?|overall|global(?:\s+total)?)\s*[:=]?\s*$',
-        ).hasMatch(prefix) ||
-        RegExp(r'^\s*(?:in\s+total|total|overall)\b').hasMatch(suffix);
+    return _rx22.hasMatch(prefix) || _rx23.hasMatch(suffix);
   }
 
   /// Merge one site's inventory independently of its role allocations. If a
@@ -1629,7 +1707,7 @@ class BriefSlotPipeline {
     bool afterConnector(_Qty q) {
       final head = lower.substring(0, q.at.clamp(0, lower.length));
       final tail = head.length > 32 ? head.substring(head.length - 32) : head;
-      return RegExp(r'\b(?:and|plus)\b[^,;.]{0,24}$').hasMatch(tail);
+      return _rx24.hasMatch(tail);
     }
 
     if (!afterConnector(role) && !plain.any(afterConnector)) return total;
@@ -1638,11 +1716,7 @@ class BriefSlotPipeline {
     // it already stated. There the connector joins list items; it does not
     // introduce another box.
     final head = lower.substring(0, role.at.clamp(0, lower.length));
-    final enumerated = RegExp(
-      r'\b(?:\d{1,2}|a|an|one|two|three|four|five|six|seven|eight|nine|ten)\s+'
-      r'(?:dhcp|dhcpv6|dns|http|https|web|aaa|radius|tacacs\+?|ftp|mail|email|'
-      r'ntp|tftp|syslog)\b',
-    ).hasMatch(head);
+    final enumerated = _rx25.hasMatch(head);
     if (enumerated) return total;
     return total + role.value;
   }
@@ -1806,9 +1880,7 @@ class BriefSlotPipeline {
   /// quantity patterns demand a device noun right after the number.
   static int? _rangeLowerBefore(String clause, int at) {
     final head = clause.substring(0, at.clamp(0, clause.length));
-    final m = RegExp(
-      r'(?<![\d.])(\d{1,3})\s*(?:to|\u2013|\u2014|-)\s*$',
-    ).firstMatch(head);
+    final m = _rx26.firstMatch(head);
     if (m == null) return null;
     return int.tryParse(m.group(1)!);
   }
@@ -1823,19 +1895,14 @@ class BriefSlotPipeline {
     final tooMany = head.lastIndexOf('too many');
     if (tooMany < 0) return false;
     final just = head.lastIndexOf('just');
-    return just > tooMany &&
-        RegExp(r'^\s*$').hasMatch(head.substring(just + 4));
+    return just > tooMany && _rx27.hasMatch(head.substring(just + 4));
   }
 
   /// A stated floor ("at least 2", "more than 2", "over 2") in front of a
   /// quantity, for the public [ExtractedQuantity] view. A distribution
   /// phrase ("spread over 2 switches") is an exact count, not a floor.
   static bool _minimumBefore(String head) =>
-      !_distributionPrepBefore(head) &&
-      RegExp(
-        r'(?:at\s+least|no\s+fewer\s+than|not\s+less\s+than|more\s+than|over|minimum\s+of)\s*$',
-        caseSensitive: false,
-      ).hasMatch(head);
+      !_distributionPrepBefore(head) && _rx28.hasMatch(head);
 
   static final RegExp _howManyWord = RegExp(
     r'how\s+many',
@@ -1868,7 +1935,7 @@ class BriefSlotPipeline {
       for (final prefix in const ['catalyst', 'cisco', 'isr', 'asa']) {
         if (norm.startsWith(prefix) &&
             norm.length > prefix.length &&
-            RegExp(r'^\d').hasMatch(norm.substring(prefix.length))) {
+            _rx29.hasMatch(norm.substring(prefix.length))) {
           core.write(norm.substring(prefix.length));
           return true;
         }
@@ -1882,7 +1949,7 @@ class BriefSlotPipeline {
             .toLowerCase()
             .replaceAll('-', '')
             .replaceAll(' ', '');
-        if (!RegExp(r'^(?:[a-z]+\d+|\d+)[a-z0-9]*$').hasMatch(norm)) {
+        if (!_rx30.hasMatch(norm)) {
           continue;
         }
         map[norm] = kind.type;
@@ -1965,17 +2032,14 @@ class BriefSlotPipeline {
   /// "2960 switches"), in which case the quantity/bare-mention rules own
   /// it and the model must not add a second copy.
   static Map<String, int> _bareModelCounts(String lower) {
-    final tokens = RegExp(
-      r'[a-z0-9]+(?:-[a-z0-9]+)*',
-      caseSensitive: false,
-    ).allMatches(lower).toList();
+    final tokens = _rx31.allMatches(lower).toList();
     final clauses = _clauses(lower);
     final counts = <String, int>{};
 
     String? adjacentPrev(int i) {
       if (i <= 0) return null;
       final gap = lower.substring(tokens[i - 1].end, tokens[i].start);
-      if (!RegExp(r'^\s*$').hasMatch(gap)) return null;
+      if (!_rx27.hasMatch(gap)) return null;
       return tokens[i - 1].group(0)!.toLowerCase();
     }
 
@@ -1987,7 +2051,7 @@ class BriefSlotPipeline {
         for (final prefix in const ['catalyst', 'cisco', 'isr', 'asa']) {
           if (norm.startsWith(prefix) &&
               norm.length > prefix.length &&
-              RegExp(r'^\d').hasMatch(norm.substring(prefix.length))) {
+              _rx29.hasMatch(norm.substring(prefix.length))) {
             type = _bareModelTypes[norm.substring(prefix.length)];
             break;
           }
@@ -2000,7 +2064,7 @@ class BriefSlotPipeline {
           (lower[token.start - 1] == '.' || lower[token.start - 1] == '/')) {
         continue;
       }
-      if (RegExp(r'^[./]\d').hasMatch(lower.substring(token.end))) {
+      if (_rx32.hasMatch(lower.substring(token.end))) {
         continue;
       }
       final prev = adjacentPrev(i);
@@ -2012,7 +2076,7 @@ class BriefSlotPipeline {
       }
 
       int? digitBefore;
-      if (prev != null && RegExp(r'^\d{1,3}$').hasMatch(prev)) {
+      if (prev != null && _rx33.hasMatch(prev)) {
         final beforePrev = adjacentPrev(i - 1);
         if (!const {
           'vlan',
@@ -2044,10 +2108,7 @@ class BriefSlotPipeline {
   /// (reported as unsupported), not inventory.
   static bool _softwareControllerAt(String lower, int at) {
     final before = lower.substring(0, at);
-    return RegExp(
-      r'\b(?:domain|directory|active\s+directory|ad)\s+$',
-      caseSensitive: false,
-    ).hasMatch(before);
+    return _rx34.hasMatch(before);
   }
 
   /// A short keyword inside a longer device phrase belongs to the longer
@@ -2112,14 +2173,11 @@ class BriefSlotPipeline {
         ].reduce((a, b) => a > b ? a : b) +
         1;
     final head = lower.substring(sentenceStart, at);
-    final negative = RegExp(
-      r'\b(?:do\s+not|don.t|never|must\s+not|should\s+not)\s+'
-      r'(?:add|include|create|introduce|insert)\b',
-    ).allMatches(head).lastOrNull;
+    final negative = _rx35.allMatches(head).lastOrNull;
     if (negative == null) return false;
-    final laterPositive = RegExp(
-      r'\b(?:but|however)\s+(?:do\s+)?(?:add|include|create|introduce|insert)\b',
-    ).allMatches(head).any((match) => match.start > negative.start);
+    final laterPositive = _rx36
+        .allMatches(head)
+        .any((match) => match.start > negative.start);
     return !laterPositive;
   }
 
@@ -2133,9 +2191,7 @@ class BriefSlotPipeline {
   /// nearest few words, not across a clause break.
   static bool _negationBefore(String clause, int at) {
     final head = clause.substring(0, at.clamp(0, clause.length));
-    if (RegExp(
-      r'\b(?:at\s+least|at\s+most|no\s+more\s+than|no\s+fewer\s+than|not\s+more\s+than|not\s+less\s+than|up\s+to)\s*$',
-    ).hasMatch(head)) {
+    if (_rx37.hasMatch(head)) {
       return false;
     }
     final negation = _negationTail.firstMatch(head);
@@ -2146,7 +2202,7 @@ class BriefSlotPipeline {
     // 14-character window reached across the rejected quantity and negated
     // the correction too, so the user's fix was read as "no servers at all"
     // and the plan kept the single role server.
-    if (RegExp(r'\d').hasMatch(negation.group(0)!)) return false;
+    if (_rx38.hasMatch(negation.group(0)!)) return false;
     return true;
   }
 
@@ -2178,24 +2234,17 @@ class BriefSlotPipeline {
     final local = m.start - clause.start;
     if (_negationBefore(clause.text, local)) return true;
     final head = clause.text.substring(0, local.clamp(0, clause.text.length));
-    if (RegExp(
-      r"(?:don'?t|do\s+not|without|never|not|no|skip|omit|excluding)\b[^,;.]{0,25}$",
-      caseSensitive: false,
-    ).hasMatch(head)) {
+    if (_rx39.hasMatch(head)) {
       // "no need to change dhcp" refuses a change, not the service:
       // the head trails "to <verb>", so the service is that verb's
       // object, not the thing being refused.
-      if (RegExp(r'\bto\s+\w+\s*$', caseSensitive: false).hasMatch(head)) {
+      if (_rx40.hasMatch(head)) {
         return false;
       }
       return true;
     }
     final tail = clause.text.substring(local.clamp(0, clause.text.length));
-    return RegExp(
-      r'^\w+(?:\s+servers?)?\s+(?:is|are|was|were)?\s*(?:not|never|no\s+longer)\s+'
-      r'(?:needed|required|wanted|used|enabled)\b',
-      caseSensitive: false,
-    ).hasMatch(tail);
+    return _rx41.hasMatch(tail);
   }
 
   /// The elliptical shapes' own pieces, hoisted out of [_ellipse] so the

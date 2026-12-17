@@ -1128,12 +1128,8 @@ class _MemoryScreenState extends State<MemoryScreen> {
         ],
       ),
       children: [
-        AppBanner(
-          tone: AppTone.success,
-          dense: true,
-          title: l.memoryBannerTitle,
-          message: l.memoryBannerMessage,
-        ),
+        // No standing explainer banner: the header description already states
+        // the on-device promise, and the health strip below carries the facts.
         _healthStrip(health, _misparseStats),
         const SizedBox(height: AppTheme.s14),
         // Seven tabs cannot share a segmented control on a phone without

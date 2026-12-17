@@ -64,6 +64,7 @@ const Set<String> _ospfRouterTypes = {'router', 'wireless router'};
 const String _powerOffPrefix = 'pt-power-off:';
 
 final RegExp _whitespaceRun = RegExp(r'\s+');
+final RegExp _nonAlphaNumRe = RegExp(r'[^a-z0-9]');
 
 /// Device-kind spelling folded for comparison (`'WireLess-Router'`,
 /// `'wireless_router'` and `'wireless router'` are one kind here).
@@ -102,7 +103,7 @@ String _canonIface(String raw) {
       break;
     }
   }
-  return s.replaceAll(RegExp(r'[^a-z0-9]'), '');
+  return s.replaceAll(_nonAlphaNumRe, '');
 }
 
 /// Nodes keyed by lower-cased name (first node wins on a duplicate), the

@@ -1176,6 +1176,24 @@ Map<String, int>? perSiteCounts(String text) {
       offset += segment.length + 1;
     }
   }
+  // A segment that places a device globally - "router at top",
+  // "server at headquarters" - ends the per-site spec the same way: that
+  // device is one, shared by every site, not one per site. Without this,
+  // "3 floors, each floor 10 pcs, 1 switch per floor, router at top"
+  // multiplied the router too and planned three of them.
+  {
+    var offset = 0;
+    for (final segment in clause.split(',')) {
+      if (RegExp(
+        r'\b(?:at\s+(?:the\s+)?(?:top|hq|headquarters|center|centre|core)|on\s+top|centrally|in\s+the\s+(?:center|centre|middle))\b',
+        caseSensitive: false,
+      ).hasMatch(segment)) {
+        clause = clause.substring(0, offset);
+        break;
+      }
+      offset += segment.length + 1;
+    }
+  }
   final lower = clause.toLowerCase();
   // The count often comes BEFORE the cue: "a server in each site", "3 pcs
   // per site". Read the run-up to the cue as well (same sentence, and never

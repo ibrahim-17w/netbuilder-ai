@@ -526,7 +526,56 @@ def clean_device(block: bytes, *, name: str = "Device") -> bytes:
         fixed = re.sub(rb"<X>[^<]*</X>", b"<X>0</X>", block_text)
         fixed = re.sub(rb"<Y>[^<]*</Y>", b"<Y>0</Y>", fixed)
         out = out[:logical.start()] + fixed + out[logical.end():]
+    out = _strip_large_file_blobs(out)
     return out
+
+
+_MAX_FILE_TEXT_BYTES = 65536
+
+
+def _strip_large_file_blobs(block: bytes, *, max_bytes: int = _MAX_FILE_TEXT_BYTES) -> bytes:
+    """Drop multi-megabyte embedded HTTP/image payloads from cloned templates.
+
+    A harvested Server-PT save can carry a multi-MB JPEG inside
+    ``<FILES><FILE><FILE_CONTENT class="CHttpPage"><TEXT>...</TEXT>``.
+    Stripping those large child file entries keeps templates compact while
+    preserving the outer CFileSystem structure, ports, and service config.
+    """
+    if len(block) <= max_bytes or b"<FILE_CONTENT" not in block:
+        return block
+    try:
+        root = xml_guard.fromstring(block)
+    except ET.ParseError:
+        return block
+    removed_names: set[str] = set()
+    changed = False
+    for files_elem in root.iter("FILES"):
+        for child in list(files_elem):
+            if child.tag != "FILE":
+                continue
+            fc = child.find("FILE_CONTENT")
+            if fc is None:
+                continue
+            txt = fc.findtext("TEXT", "")
+            if len(txt) > max_bytes:
+                name = (child.findtext("NAME") or "").strip()
+                if name:
+                    removed_names.add(name)
+                files_elem.remove(child)
+                changed = True
+    if not changed:
+        return block
+    if removed_names:
+        for fc in root.iter("FILE_CONTENT"):
+            text_elem = fc.find("TEXT")
+            if text_elem is not None and text_elem.text:
+                updated = text_elem.text
+                for name in removed_names:
+                    updated = updated.replace(f'<img src="{name}">', "")
+                    updated = updated.replace(f"<img src='{name}'>", "")
+                if updated != text_elem.text:
+                    text_elem.text = updated
+    return ET.tostring(root, encoding="utf-8")
 
 
 def clean_link(block: bytes) -> bytes:

@@ -373,18 +373,11 @@ class _LabsScreenState extends State<LabsScreen> {
         AppBanner(
           tone: AppTone.info,
           dense: true,
-          title: _t(
-            'Graded from the file you submit',
-            'التقييم من الملف الذي تسلّمه',
-          ),
           message: _t(
-            'Challenges grade the exact bytes of your saved .pkt on this '
-                'device, against an objective-by-objective rubric. Points that '
-                'cannot be established are shown as not checked, never counted '
-                'as passed.',
-            'تقيّم التمارين البايتات الدقيقة لملف .pkt المحفوظ على هذا الجهاز، '
-                'وفق معايير لكل هدف. النقاط التي لا يمكن إثباتها تُعرض كـ "لم '
-                'تُفحص" ولا تُحسب ناجحة.',
+            'Graded from the exact bytes of your submitted .pkt; anything '
+                'not provable from the file counts as not checked, never passed.',
+            'يُقيَّم من البايتات الدقيقة لملف .pkt المُسلَّم؛ وما لا يمكن '
+                'إثباته يُحتسب «لم يُفحص» ولا يُحتسب ناجحًا أبدًا.',
           ),
         ),
         const SizedBox(height: AppTheme.s10),

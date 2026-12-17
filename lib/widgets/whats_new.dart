@@ -8,6 +8,30 @@ import '../services/settings_service.dart';
 const List<({String version, String date, List<String> changes})>
 kChangelogEntries = [
   (
+    version: '1.3.5',
+    date: 'December 2026',
+    changes: [
+      'The canvas runs smoother: panning, zooming and packet '
+          'simulation no longer repaint the whole diagram every frame '
+          '- only the flying packet moves',
+      'Installs are much smaller: Android now ships one build per '
+          'processor type instead of all three in one file, and the '
+          'Windows app no longer bundles unused video/vision libraries',
+      'Building a .pkt on the phone is faster: only the device '
+          'templates your lab actually uses are loaded, and a stray '
+          '4 MB photo that was hiding inside one template is gone',
+      'The assistant understands more ways of typing: "10 desktops", '
+          '"10 end devices" and "5 x pc" plan the counts you meant, '
+          'and Arabic written in Latin letters (Arabizi) - "el net '
+          '3andi daeef" - reaches the same answers as Arabic script',
+      'New answers: the OSI model in plain words, a printer that '
+          'will not join the wifi, wifi coverage for a whole house, '
+          'and "quiz me on subnetting" now actually quizzes you',
+      'Screens are tidier: fewer standing explanations, and the '
+          'build screen\'s run and audit actions sit in one panel',
+    ],
+  ),
+  (
     version: '1.3.4',
     date: 'December 2026',
     changes: [

@@ -27,6 +27,405 @@ part 'network_intent_security.dart';
 part 'network_intent_advice.dart';
 
 class NetworkIntent {
+  // Hoisted hot-path patterns (perf): constructed once instead of per call.
+  static final RegExp _rx1 = RegExp(r'[^a-z0-9]');
+  static final RegExp _rx2 = RegExp(r'-(\d{1,3})\s*$');
+  static final RegExp _rx3 = RegExp(
+    r'\b\d{1,3}\s*(?:routers?|switches|switch|pcs?|servers?|laptops?|'
+    r'printers?|firewalls?|phones?|tablets?|clouds?|modems?)\b',
+  );
+  static final RegExp _rx4 = RegExp(
+    r'\b(username|user|login|account|name|cli(?:ent)?\s?name|clinet\s?name)\b\s*'
+    r'((?:is|:|=)\s*)?([A-Za-z0-9_.-]+)'
+    r'[\s\S]{0,80}?(?:password|pass|pwd|passwd|secret)\s*(?:is\s+|[:=]\s*)?([^\s,.;]+)',
+    caseSensitive: false,
+  );
+  static final RegExp _rx5 = RegExp(r'[\u0600-\u06ff]');
+  static final RegExp _rx6 = RegExp(
+    r'\bftp\s+(?:user|username)\s+([A-Za-z0-9_.-]+)[^\n.]{0,80}?(?:password|pass)\s+([^\s,.]+)',
+    caseSensitive: false,
+  );
+  static final RegExp _rx7 = RegExp(
+    r'\bemail\s+domain\s+([a-z0-9][a-z0-9.-]+)',
+    caseSensitive: false,
+  );
+  static final RegExp _rx8 = RegExp(r'[.,;]+$');
+  static final RegExp _rx9 = RegExp(
+    r'(?:pre[- ]?shared|preshared|psk)\s*(?:key)?\s*(?:is|:|=)?\s*([^\s,.]+)',
+    caseSensitive: false,
+  );
+  static final RegExp _rx10 = RegExp(
+    r'\bkey\s*(?:is|:|=)\s*([^\s,.]+)',
+    caseSensitive: false,
+  );
+  static final RegExp _rx11 = RegExp(
+    r'enable\s+secret\s+([^\s,;.]+)',
+    caseSensitive: false,
+  );
+  static final RegExp _rx12 = RegExp(
+    r'\b(use|switch to|change to|change it to|change\s+(?:the\s+)?routing(?:\s+protocol)?\s+to|set\s+(?:the\s+)?routing(?:\s+protocol)?\s+to|set|go with|prefer|instead of|'
+    r'rather than|make it)\b',
+  );
+  static final RegExp _rx13 = RegExp(r'`[^`\n]*`|"[^"\n]*"|\x27[^\x27\n]*\x27');
+  static final RegExp _rx14 = RegExp(
+    r'\b(?:ssid|password|secret|psk)\s+(?:name\s+)?[^\s,;]+',
+    caseSensitive: false,
+  );
+  static final RegExp _rx15 = RegExp(
+    r"\b(?:do\s+not|don['’]?t|never|must\s+not|should\s+not|"
+    r'not|no|without|avoid|instead\s+of|rather\s+than)\b',
+  );
+  static final RegExp _rx16 = RegExp(r'\b(?:needed|required|wanted)\b');
+  static final RegExp _rx17 = RegExp(
+    r'\b(?:use|using|run|running|configure|enable|add|put|set|change|'
+    r'keep|preserve)\b',
+  );
+  static final RegExp _rx18 = RegExp(r'\b(?:but|however)\b');
+  static final RegExp _rx19 = RegExp(
+    r'\b(?:not|no|never|without|instead\s+of)\b[^.;]{0,20}$',
+  );
+  static final RegExp _rx20 = RegExp(
+    r'\b(?:full\s+mesh|mesh\s+(?:topology|network)|meshed|mesh)\b',
+  );
+  static final RegExp _rx21 = RegExp(
+    r'\b(?:ring\s+(?:topology|network)|(?:a|one|single)\s+ring|'
+    r'token\s+ring|in\s+a\s+ring|circular\s+(?:topology|network))\b',
+  );
+  static final RegExp _rx22 = RegExp(r'\bbus\s+(?:topology|network)\b');
+  static final RegExp _rx23 = RegExp(r'\bdaisy[-\s]?chain(?:ed|ing)?\b');
+  static final RegExp _rx24 = RegExp(r'^([a-z]+)(.*)$');
+  static final RegExp _rx25 = RegExp(
+    r'\b(fa|gi|eth|te|se|s|g)\s*\d+(?:[/.]\d+)*',
+    caseSensitive: false,
+  );
+  static final RegExp _rx26 = RegExp(r'[.;\n]');
+  static final RegExp _rx27 = RegExp(r',|\band\b');
+  static final RegExp _rx28 = RegExp(r'\bno\s+shutdown\b');
+  static final RegExp _rx29 = RegExp(r'\bshutdown\b');
+  static final RegExp _rx30 = RegExp(
+    // "Fa0/3 is in vlan 20", "Fa0/3 in vlan 20", "Fa0/3 access vlan 20"
+    r'^\s*(?:is\s+)?(?:in|into|to|on|access\s+vlan)\s+(?:vlan\s+)?(\d{1,4})\b',
+  );
+  static final RegExp _rx31 = RegExp(r'\baccess\s+vlan\s+(\d{1,4})\b');
+  static final RegExp _rx32 = RegExp(
+    r'\bvlan\s+(\d{1,4})\s+(?:on|in|to|for)\b',
+  );
+  static final RegExp _rx33 = RegExp(r'\bnative\s+vlan\s+(\d{1,4})\b');
+  static final RegExp _rx34 = RegExp(r'\btrunk\b');
+  static final RegExp _rx35 = RegExp(
+    r'trunk[^.;]{0,40}?allowing\s+(?:vlans?\s*)?'
+    // A following "<n> <device kind>" is the global inventory
+    // resuming ("...vlans 10 and 20, 1 router..."), not
+    // another allowed VLAN.
+    r'(\d{1,4}(?:\s*(?:,|and)\s*\d{1,4}(?!\s+(?:routers?|switch(?:es)?|pcs?|servers?)\b))*)',
+  );
+  static final RegExp _rx36 = RegExp(r'\d{1,4}');
+  static final RegExp _rx37 = RegExp(r'ospf[^\n;]{0,60}?area\s+(\d{1,5})');
+  static final RegExp _rx38 = RegExp(
+    r'router\s+ospf\s+(\d{1,5})|ospf\s+process\s+(\d{1,5})',
+  );
+  static final RegExp _rx39 = RegExp(r'eigrp\s+(?:as\s+)?(\d{1,5})');
+  static final RegExp _rx40 = RegExp(r'bgp\s+(?:as\s+)?(\d{2,5})');
+  static final RegExp _rx41 = RegExp(
+    r'static\s+route\s+(?:to\s+)?(\d{1,3}(?:\.\d{1,3}){3})\s*(?:/\s*(\d{1,2}))?'
+    r'\s+(?:via|through)\s+(\d{1,3}(?:\.\d{1,3}){3})',
+  );
+  static final RegExp _rx42 = RegExp(
+    r'\b(?:default\s+route|route\s+of\s+last\s+resort)\b'
+    r'(?:\s+(?:via|through|to))?\s*(\d{1,3}(?:\.\d{1,3}){3})',
+  );
+  static final RegExp _rx43 = RegExp(
+    r'\bip\s+route\s+(\d{1,3}(?:\.\d{1,3}){3})\s+'
+    r'(\d{1,3}(?:\.\d{1,3}){3})\s+(\d{1,3}(?:\.\d{1,3}){3})',
+  );
+  static final RegExp _rx44 = RegExp(
+    // Dots allowed in the window: the address itself contains them.
+    r'\bstatic\s+nat\b[^;\n]{0,90}?(\d{1,3}(?:\.\d{1,3}){3})',
+  );
+  static final RegExp _rx45 = RegExp(r'\d{1,3}(?:\.\d{1,3}){3}');
+  static final RegExp _rx46 = RegExp(
+    r'\bnat\s+pool\b[^;\n]{0,60}?(\d{1,3}(?:\.\d{1,3}){3})'
+    r'\s*(?:to|through|-)\s*(\d{1,3}(?:\.\d{1,3}){3})',
+  );
+  static final RegExp _rx47 = RegExp(
+    r'\bno\s+(?:pat|nat)\b|\bwithout\s+(?:pat|nat)\b|'
+    r'\bdisable\s+nat\b|\bnat\s+(?:is\s+)?disabled\b',
+    caseSensitive: false,
+  );
+  static final RegExp _rx48 = RegExp(r'[,;.\n!?]');
+  static final RegExp _rx49 = RegExp(
+    r'^\s+(?:(?:is|are|was|were|be)\s+)?(?:not|never|no\s+longer)\s+'
+    r'(?:needed|required|wanted|used|enabled|desired)\b',
+  );
+  static final RegExp _rx50 = RegExp(r'^\s*connect\b', caseSensitive: false);
+  static final RegExp _rx51 = RegExp(
+    r'\b(?:add|remove|delete|create|replace|rename|configure|assign)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _rx52 = RegExp(
+    r'(?:,|\band\b)\s*(?=(?:add|include|also\s+add)\b)',
+    caseSensitive: false,
+  );
+  static final RegExp _rx53 = RegExp(
+    r'\bno\s+(?:ospf|eigrp|rip|bgp|dynamic\s+rout(?:e|ing))\b',
+  );
+  static final RegExp _rx54 = RegExp(r'[,.;]');
+  static final RegExp _rx55 = RegExp(
+    r'\b(?:make|change|changing|update|updating|set|setting|turn|'
+    r'give\s+it|edit|editing|modify|modifying|adjust|adjusting)\b',
+  );
+  static final RegExp _rx56 = RegExp(r'\b(?:instead|total|exactly)\b');
+  static final RegExp _rx57 = RegExp(r'[^a-z0-9]+');
+  static final RegExp _rx58 = RegExp(r'\s+');
+  static final RegExp _rx59 = RegExp(r'^\d');
+  static final RegExp _rx60 = RegExp(
+    r'\b(?:dhcp|dns|https?|web|aaa|radius|tacacs|ftp|mail|email|ntp|syslog)\b',
+  );
+  static final RegExp _rx61 = RegExp(
+    r'(\d{1,4})\s*(?:pcs?|routers?|switch(?:es)?|servers?|laptops?|'
+    r'printers?)\s+(?:at|in|for)\s+\w+',
+  );
+  static final RegExp _rx62 = RegExp(
+    r'\b(?:dhcp|dns|https?|web|aaa|radius|tacacs|ftp|mail|email|ntp|syslog|'
+    r'ospf|eigrp|bgp|rip|vlans?|vpn|ipsec|hsrp|lacp|etherchannel|acls?|nat|pat|'
+    r'password|passwd|username|secret)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _rx63 = RegExp(r'[\s,.;:]+$');
+  static final RegExp _rx64 = RegExp(r'\b(?:more\s+than|over)\b');
+  static final RegExp _rx65 = RegExp(
+    r'^(?:ok|okay|yes|yeah|sure|alright|go\s+ahead|do\s+it)\b[^.]{0,30}'
+    r'\b(?:build|make|run|start|do|compile|go)\b',
+  );
+  static final RegExp _rx66 = RegExp(
+    r'\b(?:and|,)\s*\d{1,4}\s*(?:pcs?|computers?|routers?|switch(?:es)?'
+    r'|servers?|laptops?|printers?|firewalls?|phones?)\b',
+  );
+  static final RegExp _rx67 = RegExp(
+    r'(\d+)\s*(pcs?|routers?|switch(?:es)?|servers?)\s+(?:at|in|for)\s+(hq|headquarters)\b',
+  );
+  static final RegExp _rx68 = RegExp(r'(?<=[.;])\s+');
+  static final RegExp _rx69 = RegExp(
+    r'\b(?:hq|headquarters)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _rx70 = RegExp(r'^([a-z]+?)(\d{1,3})$');
+  static final RegExp _rx71 = RegExp(r'[\s,;&|-]+');
+  static final RegExp _rx72 = RegExp(
+    r'\b([a-z0-9]+)\s+([sfg])\s+(\d+)\/(\d+)\s*'
+    r'(?:-|–|to|through|thru)\s*(\d+)(?:\/(\d+))?',
+    caseSensitive: false,
+  );
+  static final RegExp _rx73 = RegExp(r'''[.,;:)\]}"']+$''');
+  static final RegExp _rx74 = RegExp(r'[A-Za-z0-9\u0600-\u06ff]');
+  static final RegExp _rx75 = RegExp(r'[.,;)\]}]+$');
+  static final RegExp _rx76 = RegExp(
+    r'(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s*'
+    r'(?:to|-|until|through|till|الى|الي|حتي)\s*'
+    r'(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)',
+    caseSensitive: false,
+  );
+  static final RegExp _rx77 = RegExp(r'[0-9]');
+  static final RegExp _rx78 = RegExp(r'[^\r\n]+');
+  static final RegExp _rx79 = RegExp(
+    r'^\s*(?:no[ \t]+)?(?:service[ \t]+password-encryption|'
+    r'crypto[ \t]+key[ \t]+(?:generate|zeroize)\b)',
+    caseSensitive: false,
+  );
+  static final RegExp _rx80 = RegExp(r'''^["']|["']$''');
+  static final RegExp _rx81 = RegExp(r'[.,;:]+$');
+  static final RegExp _rx82 = RegExp(r'[.,;:)]+$');
+  static final RegExp _rx83 = RegExp(r'[^a-z0-9+#-]+');
+  static final RegExp _rx84 = RegExp(
+    r'\b(?:users?|staff|employees|workstations)\b',
+  );
+  static final RegExp _rx85 = RegExp(
+    r'\b([\w-]+(?:\s+[\w-]+){0,3}?)\s+in\s+vlan\s*(\d{1,4})\b',
+  );
+  static final RegExp _rx86 = RegExp(
+    r'\bvlan\s*(\d{1,4})\s+for\s+([^,.;:!?\r\n]*?)'
+    r'(?=\s*(?:(?:and\s+)?vlan\s*\d|[,.;:!?\r\n]|$))',
+  );
+  static final RegExp _rx87 = RegExp(
+    r'\b(\d{1,4})\s*(?:users?|employees?|people|staff|students?|seats?|'
+    r'desks?|heads?)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _rx88 = RegExp(
+    r'^(?:on|is|runs?|=|:|at|for|via|to|served by)?$',
+  );
+  static final RegExp _rx89 = RegExp(r'\d{1,3}(?:\.\d{1,3}){3}');
+  static final RegExp _rx90 = RegExp(r'(\d+\.\d+\.\d+\.\d+)\s*/\s*(\d+)');
+  static final RegExp _rx91 = RegExp(r'(?:route\s+to|via|through)\s*$');
+  static final RegExp _rx92 = RegExp(
+    r'(serial|\bwan\b|leased[- ]line|back[- ]to[- ]back|frame relay|dsl)',
+  );
+  static final RegExp _rx93 = RegExp(
+    r'(\w+)\s*([sfg])\s*(\d+(?:/\d+){0,2})\s*(?:connects?\s*to|to)\s*(\w+)\s*([sfg])\s*(\d+(?:/\d+){0,2})',
+  );
+  static final RegExp _rx94 = RegExp(
+    r'(\w+)\s+and\s+(\w+)\s+connect[^.]*?\b([sfg])\s*(\d+(?:/\d+){0,2})\s+on\s+both',
+  );
+  static final RegExp _rx95 = RegExp(
+    r'\bconnects?\s+(?:the\s+)?routers?\s+to\s+each\s+other[^.]*?\b([sfg])\s*(\d+(?:/\d+){0,2})\s+on\s+both(?:\s+sides)?\b',
+  );
+  static final RegExp _rx96 = RegExp(
+    r'(\w+)\s+connects?\s*to\s+(\w+)\s*([sfg])\s*(\d+(?:/\d+){0,2})',
+  );
+  static final RegExp _rx97 = RegExp(
+    r'\b(\w+)\s+(?:connects?\s+)?to\s+(\w+)\s*([sfg])\s*(\d+(?:/\d+){0,2})',
+  );
+  static final RegExp _rx98 = RegExp(
+    r'\b(\w+)\s*([sfg])\s*(\d+(?:/\d+){0,2})\s*(?:connects?\s+to|to)\s+(\w+)\b',
+  );
+  static final RegExp _rx99 = RegExp(
+    r'(\w+)\s*port\s*(\d+)\s+connects?\s*to\s+(\w+)\s*([sfg])\s*(\d+(?:/\d+){0,2})',
+  );
+  static final RegExp _rx100 = RegExp(
+    r'\b([A-Za-z][A-Za-z0-9_]*)\s+is\s+the\s+(?:only\s+)?'
+    r'(?:dce|clocking|clock source|clock|time source|provider)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _rx101 = RegExp(r'vlan\s*(\d+)');
+  static final RegExp _rx102 = RegExp(
+    r'\bvlans?\s*(\d{1,4}(?:\s*(?:,|and|&|\+|\/)\s*\d{1,4}|\s+\d{1,4})+)',
+  );
+  static final RegExp _rx103 = RegExp(r'^f0/(\d+)$');
+  static final RegExp _rx104 = RegExp(r'^f0/(\d+)$');
+  static final RegExp _rx105 = RegExp(
+    r'\bgateway\s+(?:address\s+)?(?:is\s+|:\s*)?'
+    r'(\d{1,3}(?:\.\d{1,3}){3})',
+    caseSensitive: false,
+  );
+  static final RegExp _rx106 = RegExp(
+    r'(\d{1,3}(?:\.\d{1,3}){3})\s*/\s*(\d{1,2})',
+  );
+  static final RegExp _rx107 = RegExp(
+    r'\b([a-z]+\d{1,3})\b',
+    caseSensitive: false,
+  );
+  static final RegExp _rx108 = RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}$');
+  static final RegExp _rx109 = RegExp(
+    r'([a-z]+\d{1,3})\s*(?:-|to|through|thru)\s*([a-z]+\d{1,3})\b'
+    r'[^.]{0,40}?\b(?:addresses?|ips?)\b\s*[:=]?\s*'
+    r'(\.\d{1,3}|\d{1,3}(?:\.\d{1,3}){3})\s*(?:-|to|through|thru)\s*'
+    r'(\.\d{1,3}|\d{1,3}(?:\.\d{1,3}){3})'
+    // The tail is only the LAN the range sits on, so it stops at the next
+    // clause: a brief that writes two ranges in one sentence ("... on the
+    // R2 LAN Assign DHCP1-MAIL1 addresses ...") must not have the second
+    // range swallowed as part of the first one's hint.
+    r'([^.;]*?(?=\band\s+[a-z]+\d|[a-z]+\d{1,3}\s*-|addresses|[.;]|$))',
+    caseSensitive: false,
+  );
+  static final RegExp _rx110 = RegExp(
+    r'(\d{1,3}(?:\.\d{1,3}){3}\s*/\s*\d{1,2})',
+  );
+  static final RegExp _rx111 = RegExp(
+    r"\b([a-z][a-z0-9_]*\d{1,3})(?:'s)?\s+(?:is|are|has|have|get|gets|use|uses|"
+    r'will be|becomes|reserves?|static(?:\s+ip)?(?:\s+address)?(?:\s+is)?|'
+    r'ip(?:\s+address)?\s*(?:is|=|to)?|address\s+is)\s*'
+    r'(?:the\s+(?:ip|address)\s+)?'
+    r'(\d{1,3}(?:\.\d{1,3}){3})',
+    caseSensitive: false,
+  );
+  static final RegExp _rx112 = RegExp(
+    r"\b(?:assign|set|give|configure)\s+([a-z][a-z0-9_]*\d{1,3})(?:'s)?\s+"
+    r'(?:ip(?:\s+address)?\s*(?:to|is|=)?\s*)?'
+    r'(\d{1,3}(?:\.\d{1,3}){3})',
+    caseSensitive: false,
+  );
+  static final RegExp _rx113 = RegExp(r'\d+$');
+  static final RegExp _rx114 = RegExp(
+    r'\b(dhcp|dns|https?|web|aaa|tacacs\+?|radius|ftp|email|ntp|tftp|'
+    r'syslog)\b[^.;]{0,24}?(\d{1,3}(?:\.\d{1,3}){3})',
+    caseSensitive: false,
+  );
+  static final RegExp _rx115 = RegExp(r'[^\n.]+');
+  static final RegExp _rx116 = RegExp(
+    r'(?:\b\d{1,2}|\bone|\btwo|\bthree|\bfour|\bfive|\bsix)\s*$',
+    caseSensitive: false,
+  );
+  static final RegExp _rx117 = RegExp(
+    r'\bthe other\b|\banother\b|\bone\b[^.]{0,30}\bother\b|'
+    r'\bserver\s*\d\b|\beach\b',
+    caseSensitive: false,
+  );
+  static final RegExp _rx118 = RegExp(
+    r'\b\d{1,3}\s*(?:servers?|server-pt devices?)\s*:',
+    caseSensitive: false,
+  );
+  static final RegExp _rx119 = RegExp(
+    r'(?:dns\s+)?(?:a\s+)?records?\s*[:=-]?\s*(?:for\s+)?([a-z0-9][a-z0-9_.-]*)\s*(?:->|=>|to|=|:)\s*(\d{1,3}(?:\.\d{1,3}){3})',
+    caseSensitive: false,
+  );
+  static final RegExp _rx120 = RegExp(
+    r'([a-z0-9][a-z0-9_.-]*)\s*(?:->|=>|=)\s*(\d{1,3}(?:\.\d{1,3}){3})',
+    caseSensitive: false,
+  );
+  static final RegExp _rx121 = RegExp(r'\bhttps\b', caseSensitive: false);
+  static final RegExp _rx122 = RegExp(
+    r'\bdns\s+(?:server\s+)?(\d{1,3}(?:\.\d{1,3}){3})',
+    caseSensitive: false,
+  );
+  static final RegExp _rx123 = RegExp(
+    r'\b(\d{1,4})\s+(?:leases?|clients?)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _rx124 = RegExp(
+    r'\blease\s+(?:time\s+)?(\d{1,4})\s+days?\b',
+    caseSensitive: false,
+  );
+  static final RegExp _rx125 = RegExp(
+    r'\b([a-z]+\d{1,3})\s+(?:lan|network|subnet)\s+pool\s+'
+    r'(?:starting\s+at|start(?:ing)?\s+at|at|from)\s+'
+    r'(\d{1,3}(?:\.\d{1,3}){3})(?:\s+(?:to|through|-)\s+(\d{1,3}(?:\.\d{1,3}){3}))?',
+    caseSensitive: false,
+  );
+  static final RegExp _rx126 = RegExp(
+    r'\bpool\s+(?:for\s+)?(?:the\s+)?([a-z]+\d{1,3})\s+'
+    r'(?:lan|network|subnet)\s+'
+    r'(?:from\s+(\d{1,3}(?:\.\d{1,3}){3})(?:\s+(?:to|through|-)\s+(\d{1,3}(?:\.\d{1,3}){3}))?'
+    r'|starting\s+at\s+(\d{1,3}(?:\.\d{1,3}){3})(?:\s+(?:to|through|-)\s+(\d{1,3}(?:\.\d{1,3}){3}))?)',
+    caseSensitive: false,
+  );
+  static final RegExp _rx127 = RegExp(
+    r'(?:email|mail|ftp|aaa)?\s*domain\s+([a-z0-9][a-z0-9.-]+)',
+    caseSensitive: false,
+  );
+  static final RegExp _rx128 = RegExp(
+    r'\bdhcp\s+(?:server\s+)?(?:on|from|by)\s+(r\d+)\b|'
+    r'\b(r\d+)\s+(?:provides?|serves?|runs?|hosts?)\s+dhcp',
+    caseSensitive: false,
+  );
+  static final RegExp _rx129 = RegExp(
+    'wep(?:\\s+key)?\\s*["\']?([0-9a-f]{5,26})["\']?',
+    caseSensitive: false,
+  );
+  static final RegExp _rx130 = RegExp(r'\b(?:telnet|vty)\b');
+  static final RegExp _rx131 = RegExp(
+    r'\bboth\b[^.;\n]{0,40}\b(?:ssh|telnet)\b|'
+    r'\b(?:ssh|telnet)\b[^.;\n]{0,20}\bboth\b',
+  );
+  static final RegExp _rx132 = RegExp(
+    r'hsrp[^\n.]{0,40}?((?:\d{1,3}\.){3}\d{1,3})',
+    caseSensitive: false,
+  );
+  static final RegExp _rx133 = RegExp(r'[.,;!?]+$');
+  static final RegExp _rx134 = RegExp(r'\s+points?\b');
+  static final RegExp _rx135 = RegExp(r'^\s+([a-z]+)');
+  static final RegExp _rx136 = RegExp(
+    r'\bhow\s+many\s+([a-z]+)',
+    caseSensitive: false,
+  );
+  static final RegExp _rx137 = RegExp(
+    r'\b(?:more\s+than|over)\s+(\d{1,3})\s+([a-z]+)',
+    caseSensitive: false,
+  );
+  static final RegExp _rx138 = RegExp(
+    'ssid\\s*(?:name\\s*)?(["\']?)([a-z0-9_. -]{2,32}?)\\1(?=[\\s,.;]|\\s*(?:with|using|and|key|wep|wpa|hidden|\$))',
+    caseSensitive: false,
+  );
+
   final String projectName;
   final List<NetNode> nodes;
   final List<NetLink> links;
@@ -491,7 +890,7 @@ class NetworkIntent {
     if (s.startsWith('fa')) s = 'f${s.substring(2)}';
     if (s.startsWith('gi')) s = 'g${s.substring(2)}';
     if (s.startsWith('eth')) s = 'e${s.substring(3)}';
-    return s.replaceAll(RegExp(r'[^a-z0-9]'), '');
+    return s.replaceAll(_rx1, '');
   }
 
   /// The typed interface config for one device interface, if stated.
@@ -513,7 +912,7 @@ class NetworkIntent {
   static int switchPortCapacity(String? model) {
     final m = (model ?? '').trim().toLowerCase();
     if (m.isEmpty) return 24;
-    final match = RegExp(r'-(\d{1,3})\s*$').firstMatch(m);
+    final match = _rx2.firstMatch(m);
     if (match == null) return 24;
     final n = int.tryParse(match.group(1)!);
     if (n == null || n <= 0) return 24;
@@ -581,10 +980,7 @@ class NetworkIntent {
     // The profile briefs ask for CONTROLS ("harden the user ports", "rogue
     // DHCP") and let the app choose the inventory. A brief that counts its own
     // routers and servers has already chosen, and its numbers win.
-    if (RegExp(
-      r'\b\d{1,3}\s*(?:routers?|switches|switch|pcs?|servers?|laptops?|'
-      r'printers?|firewalls?|phones?|tablets?|clouds?|modems?)\b',
-    ).hasMatch(lower)) {
+    if (_rx3.hasMatch(lower)) {
       return false;
     }
     final securityWords =
@@ -696,12 +1092,7 @@ class NetworkIntent {
       'the',
       'with',
     };
-    final credentialPattern = RegExp(
-      r'\b(username|user|login|account|name|cli(?:ent)?\s?name|clinet\s?name)\b\s*'
-      r'((?:is|:|=)\s*)?([A-Za-z0-9_.-]+)'
-      r'[\s\S]{0,80}?(?:password|pass|pwd|passwd|secret)\s*(?:is\s+|[:=]\s*)?([^\s,.;]+)',
-      caseSensitive: false,
-    );
+    final credentialPattern = _rx4;
     RegExpMatch? credentialMatch;
     // A rejected match must not consume the text it covered: 'the user ports
     // and the password policy' can swallow a real 'username labadmin with
@@ -721,7 +1112,7 @@ class NetworkIntent {
       }
       if (credentialStopWords.contains(user.toLowerCase()) ||
           credentialStopWords.contains(pass.toLowerCase()) ||
-          RegExp(r'[\u0600-\u06ff]').hasMatch('$user$pass')) {
+          _rx5.hasMatch('$user$pass')) {
         cursor += m.start + 1;
         continue;
       }
@@ -732,26 +1123,11 @@ class NetworkIntent {
     // reader understands "AAA server with name ibrahim and password X", which
     // the older profile-only pattern below does not.
     final statedAccounts = readCredentials(text);
-    final ftpCredentialMatch = RegExp(
-      r'\bftp\s+(?:user|username)\s+([A-Za-z0-9_.-]+)[^\n.]{0,80}?(?:password|pass)\s+([^\s,.]+)',
-      caseSensitive: false,
-    ).firstMatch(text);
-    final emailDomainMatch = RegExp(
-      r'\bemail\s+domain\s+([a-z0-9][a-z0-9.-]+)',
-      caseSensitive: false,
-    ).firstMatch(text);
-    final emailDomain = emailDomainMatch
-        ?.group(1)
-        ?.replaceFirst(RegExp(r'[.,;]+$'), '');
-    String? key = firstMatch(
-      RegExp(
-        r'(?:pre[- ]?shared|preshared|psk)\s*(?:key)?\s*(?:is|:|=)?\s*([^\s,.]+)',
-        caseSensitive: false,
-      ),
-    );
-    key ??= firstMatch(
-      RegExp(r'\bkey\s*(?:is|:|=)\s*([^\s,.]+)', caseSensitive: false),
-    );
+    final ftpCredentialMatch = _rx6.firstMatch(text);
+    final emailDomainMatch = _rx7.firstMatch(text);
+    final emailDomain = emailDomainMatch?.group(1)?.replaceFirst(_rx8, '');
+    String? key = firstMatch(_rx9);
+    key ??= firstMatch(_rx10);
     final nodes = <NetNode>[
       NetNode(
         name: 'HQ_Router',
@@ -1010,10 +1386,7 @@ class NetworkIntent {
         'root bridge',
         'rapid-pvst',
       ]),
-      enableSecret: RegExp(
-        r'enable\s+secret\s+([^\s,;.]+)',
-        caseSensitive: false,
-      ).firstMatch(text)?.group(1),
+      enableSecret: _rx11.firstMatch(text)?.group(1),
       vpnPeerA: '10.1.1.1',
       vpnPeerB: '10.1.1.2',
       // Both ends must agree, so the algorithms are explicit rather than
@@ -1165,10 +1538,7 @@ class NetworkIntent {
     final t = brief.toLowerCase();
     // Naming devices is a re-plan, not a tweak: leave it to the parser.
     if (namesAnyDeviceIn(t)) return null;
-    final asksToChange = RegExp(
-      r'\b(use|switch to|change to|change it to|change\s+(?:the\s+)?routing(?:\s+protocol)?\s+to|set\s+(?:the\s+)?routing(?:\s+protocol)?\s+to|set|go with|prefer|instead of|'
-      r'rather than|make it)\b',
-    ).hasMatch(t);
+    final asksToChange = _rx12.hasMatch(t);
     if (!asksToChange) return null;
     final protocol = resolveRouting(t);
     if (protocol == null || protocol == previous.routing) return null;
@@ -1196,14 +1566,11 @@ class NetworkIntent {
     // Technical words inside a name, quoted value or credential are data,
     // not routing decisions. Mask them without changing the clause offsets.
     lower = lower.replaceAllMapped(
-      RegExp(r'`[^`\n]*`|"[^"\n]*"|\x27[^\x27\n]*\x27'),
+      _rx13,
       (match) => ' ' * (match.end - match.start),
     );
     lower = lower.replaceAllMapped(
-      RegExp(
-        r'\b(?:ssid|password|secret|psk)\s+(?:name\s+)?[^\s,;]+',
-        caseSensitive: false,
-      ),
+      _rx14,
       (match) => ' ' * (match.end - match.start),
     );
     final mentions = RoutingConstraintReader.read(lower);
@@ -1242,10 +1609,7 @@ class NetworkIntent {
   /// because the verb directly follows the negation.
   static bool _controlNegatedBefore(String lower, int at) {
     final prefix = RoutingConstraintReader.clausePrefix(lower, at);
-    final negative = RegExp(
-      r"\b(?:do\s+not|don['’]?t|never|must\s+not|should\s+not|"
-      r'not|no|without|avoid|instead\s+of|rather\s+than)\b',
-    ).allMatches(prefix).lastOrNull;
+    final negative = _rx15.allMatches(prefix).lastOrNull;
     if (negative == null) return false;
     final tail = prefix.substring(negative.end);
     // "instead of" binds only to the next noun: in "ssh instead of
@@ -1255,16 +1619,13 @@ class NetworkIntent {
     if (negativeText == 'instead of' || negativeText == 'rather than') {
       return !tail.contains(' and ');
     }
-    if (RegExp(r'\b(?:needed|required|wanted)\b').hasMatch(tail)) {
+    if (_rx16.hasMatch(tail)) {
       return false;
     }
-    final action = RegExp(
-      r'\b(?:use|using|run|running|configure|enable|add|put|set|change|'
-      r'keep|preserve)\b',
-    );
+    final action = _rx17;
     if (action.matchAsPrefix(tail.trimLeft()) != null) return true;
     if (action.hasMatch(tail)) return false;
-    return !RegExp(r'\b(?:but|however)\b').hasMatch(tail);
+    return !_rx18.hasMatch(tail);
   }
 
   /// The logical topology shape a brief asks for, if it names one.
@@ -1284,9 +1645,7 @@ class NetworkIntent {
         }
       }
       final head = lower.substring(from, start);
-      return RegExp(
-        r'\b(?:not|no|never|without|instead\s+of)\b[^.;]{0,20}$',
-      ).hasMatch(head);
+      return _rx19.hasMatch(head);
     }
 
     String sentenceOf(int at) {
@@ -1320,28 +1679,16 @@ class NetworkIntent {
       return null;
     }
 
-    if (firstPositive(
-          RegExp(
-            r'\b(?:full\s+mesh|mesh\s+(?:topology|network)|meshed|mesh)\b',
-          ),
-          meshWifiExclusion: true,
-        ) !=
-        null) {
+    if (firstPositive(_rx20, meshWifiExclusion: true) != null) {
       return 'mesh';
     }
-    if (firstPositive(
-          RegExp(
-            r'\b(?:ring\s+(?:topology|network)|(?:a|one|single)\s+ring|'
-            r'token\s+ring|in\s+a\s+ring|circular\s+(?:topology|network))\b',
-          ),
-        ) !=
-        null) {
+    if (firstPositive(_rx21) != null) {
       return 'ring';
     }
-    if (firstPositive(RegExp(r'\bbus\s+(?:topology|network)\b')) != null) {
+    if (firstPositive(_rx22) != null) {
       return 'bus';
     }
-    if (firstPositive(RegExp(r'\bdaisy[-\s]?chain(?:ed|ing)?\b')) != null) {
+    if (firstPositive(_rx23) != null) {
       return 'chain';
     }
     return null;
@@ -1384,7 +1731,7 @@ class NetworkIntent {
         's': 'S',
         'g': 'G',
       };
-      final match = RegExp(r'^([a-z]+)(.*)$').firstMatch(normalized);
+      final match = _rx24.firstMatch(normalized);
       if (match == null) return raw.trim();
       final prefix = prefixes[match.group(1)!] ?? match.group(1)!;
       return '$prefix${match.group(2)!}';
@@ -1442,24 +1789,21 @@ class NetworkIntent {
     }
 
     final interfaces = <InterfaceConfig>[];
-    final ifacePattern = RegExp(
-      r'\b(fa|gi|eth|te|se|s|g)\s*\d+(?:[/.]\d+)*',
-      caseSensitive: false,
-    );
+    final ifacePattern = _rx25;
     // Segments split on sentence ends, commas and "and": an action
     // verb may precede its interface ("shutdown Fa0/3 on SW1") or
     // follow it ("Fa0/3 shutdown"), so actions are read at segment
     // level, scoped by the device named nearest the interface.
     final segments = <String>[];
     var segStart = 0;
-    for (final m in RegExp(r'[.;\n]').allMatches(lower)) {
+    for (final m in _rx26.allMatches(lower)) {
       segments.add(lower.substring(segStart, m.start));
       segStart = m.end;
     }
     segments.add(lower.substring(segStart));
     final flatSegments = <String>[
       for (final segment in segments)
-        for (final part in segment.split(RegExp(r',|\band\b')))
+        for (final part in segment.split(_rx27))
           if (part.trim().isNotEmpty) part,
     ];
     var lowerCursor = 0;
@@ -1477,27 +1821,18 @@ class NetworkIntent {
         if (device == null) continue;
         final tail = clause.substring(m.end);
         bool? shutdown;
-        if (RegExp(r'\bno\s+shutdown\b').hasMatch(clause)) {
+        if (_rx28.hasMatch(clause)) {
           shutdown = false;
-        } else if (RegExp(r'\bshutdown\b').hasMatch(clause)) {
+        } else if (_rx29.hasMatch(clause)) {
           shutdown = true;
         }
         final accessVlan =
-            RegExp(
-              // "Fa0/3 is in vlan 20", "Fa0/3 in vlan 20", "Fa0/3 access vlan 20"
-              r'^\s*(?:is\s+)?(?:in|into|to|on|access\s+vlan)\s+(?:vlan\s+)?(\d{1,4})\b',
-            ).firstMatch(tail)?.group(1) ??
-            RegExp(
-              r'\baccess\s+vlan\s+(\d{1,4})\b',
-            ).firstMatch(clause)?.group(1) ??
+            _rx30.firstMatch(tail)?.group(1) ??
+            _rx31.firstMatch(clause)?.group(1) ??
             // VLAN before the interface: "put vlan 20 on SW1 Fa0/3".
-            RegExp(
-              r'\bvlan\s+(\d{1,4})\s+(?:on|in|to|for)\b',
-            ).firstMatch(clause)?.group(1);
-        final nativeVlan = RegExp(
-          r'\bnative\s+vlan\s+(\d{1,4})\b',
-        ).firstMatch(clause)?.group(1);
-        final trunk = RegExp(r'\btrunk\b').hasMatch(clause);
+            _rx32.firstMatch(clause)?.group(1);
+        final nativeVlan = _rx33.firstMatch(clause)?.group(1);
+        final trunk = _rx34.hasMatch(clause);
         // "Gi0/1 is a trunk allowing VLANs 10 and 20": the segment
         // splitter breaks the list at "and", so the allowed set is
         // read off the full text around this interface instead.
@@ -1507,16 +1842,10 @@ class NetworkIntent {
             if (ifaceKey(lm.group(0)!) != ifaceKey(m.group(0)!)) continue;
             final windowEnd = (lm.end + 90).clamp(0, lower.length);
             final window = lower.substring(lm.end, windowEnd);
-            final am = RegExp(
-              r'trunk[^.;]{0,40}?allowing\s+(?:vlans?\s*)?'
-              // A following "<n> <device kind>" is the global inventory
-              // resuming ("...vlans 10 and 20, 1 router..."), not
-              // another allowed VLAN.
-              r'(\d{1,4}(?:\s*(?:,|and)\s*\d{1,4}(?!\s+(?:routers?|switch(?:es)?|pcs?|servers?)\b))*)',
-            ).firstMatch(window);
+            final am = _rx35.firstMatch(window);
             if (am != null) {
               trunkAllowed = [
-                for (final dm in RegExp(r'\d{1,4}').allMatches(am.group(1)!))
+                for (final dm in _rx36.allMatches(am.group(1)!))
                   int.parse(dm.group(0)!),
               ].where((v) => v >= 1 && v <= 4094).toList();
             }
@@ -1557,19 +1886,12 @@ class NetworkIntent {
       switch (routing) {
         case 'ospf':
           final areas = [
-            for (final m in RegExp(
-              r'ospf[^\n;]{0,60}?area\s+(\d{1,5})',
-            ).allMatches(lower))
-              int.parse(m.group(1)!),
+            for (final m in _rx37.allMatches(lower)) int.parse(m.group(1)!),
           ];
           final process =
               int.tryParse(
-                RegExp(
-                      r'router\s+ospf\s+(\d{1,5})|ospf\s+process\s+(\d{1,5})',
-                    ).firstMatch(lower)?.group(1) ??
-                    RegExp(
-                      r'router\s+ospf\s+(\d{1,5})|ospf\s+process\s+(\d{1,5})',
-                    ).firstMatch(lower)?.group(2) ??
+                _rx38.firstMatch(lower)?.group(1) ??
+                    _rx38.firstMatch(lower)?.group(2) ??
                     '',
               ) ??
               1;
@@ -1585,13 +1907,7 @@ class NetworkIntent {
           }
         case 'eigrp':
           final asn =
-              int.tryParse(
-                RegExp(
-                      r'eigrp\s+(?:as\s+)?(\d{1,5})',
-                    ).firstMatch(lower)?.group(1) ??
-                    '',
-              ) ??
-              10;
+              int.tryParse(_rx39.firstMatch(lower)?.group(1) ?? '') ?? 10;
           for (final r in routers) {
             routingInstances.add(
               RoutingInstanceConfig(
@@ -1603,13 +1919,7 @@ class NetworkIntent {
           }
         case 'bgp':
           final asn =
-              int.tryParse(
-                RegExp(
-                      r'bgp\s+(?:as\s+)?(\d{2,5})',
-                    ).firstMatch(lower)?.group(1) ??
-                    '',
-              ) ??
-              65001;
+              int.tryParse(_rx40.firstMatch(lower)?.group(1) ?? '') ?? 65001;
           for (final r in routers) {
             routingInstances.add(
               RoutingInstanceConfig(
@@ -1644,10 +1954,7 @@ class NetworkIntent {
         }
       }
 
-      for (final m in RegExp(
-        r'static\s+route\s+(?:to\s+)?(\d{1,3}(?:\.\d{1,3}){3})\s*(?:/\s*(\d{1,2}))?'
-        r'\s+(?:via|through)\s+(\d{1,3}(?:\.\d{1,3}){3})',
-      ).allMatches(lower)) {
+      for (final m in _rx41.allMatches(lower)) {
         final device = deviceNear(lower, m.start, m.end);
         if (device == null || !routers.contains(device)) continue;
         addRoute(
@@ -1659,10 +1966,7 @@ class NetworkIntent {
           ),
         );
       }
-      for (final m in RegExp(
-        r'\b(?:default\s+route|route\s+of\s+last\s+resort)\b'
-        r'(?:\s+(?:via|through|to))?\s*(\d{1,3}(?:\.\d{1,3}){3})',
-      ).allMatches(lower)) {
+      for (final m in _rx42.allMatches(lower)) {
         final device = deviceNear(lower, m.start, m.end);
         if (device == null || !routers.contains(device)) continue;
         addRoute(
@@ -1674,10 +1978,7 @@ class NetworkIntent {
           ),
         );
       }
-      for (final m in RegExp(
-        r'\bip\s+route\s+(\d{1,3}(?:\.\d{1,3}){3})\s+'
-        r'(\d{1,3}(?:\.\d{1,3}){3})\s+(\d{1,3}(?:\.\d{1,3}){3})',
-      ).allMatches(lower)) {
+      for (final m in _rx43.allMatches(lower)) {
         final device = deviceNear(lower, m.start, m.end);
         if (device == null || !routers.contains(device)) continue;
         addRoute(
@@ -1734,17 +2035,12 @@ class NetworkIntent {
         return null;
       }
 
-      for (final m in RegExp(
-        // Dots allowed in the window: the address itself contains them.
-        r'\bstatic\s+nat\b[^;\n]{0,90}?(\d{1,3}(?:\.\d{1,3}){3})',
-      ).allMatches(lower)) {
+      for (final m in _rx44.allMatches(lower)) {
         final device = routerNear(m.start, m.end);
         if (device == null) continue;
         final windowEnd = (m.end + 30).clamp(0, lower.length);
         final window = lower.substring(m.start, windowEnd);
-        final ips = RegExp(
-          r'\d{1,3}(?:\.\d{1,3}){3}',
-        ).allMatches(window).map((x) => x.group(0)!).toList();
+        final ips = _rx45.allMatches(window).map((x) => x.group(0)!).toList();
         final String insideIp;
         final String outsideIp;
         if (ips.length >= 2) {
@@ -1765,10 +2061,7 @@ class NetworkIntent {
           ),
         );
       }
-      for (final m in RegExp(
-        r'\bnat\s+pool\b[^;\n]{0,60}?(\d{1,3}(?:\.\d{1,3}){3})'
-        r'\s*(?:to|through|-)\s*(\d{1,3}(?:\.\d{1,3}){3})',
-      ).allMatches(lower)) {
+      for (final m in _rx46.allMatches(lower)) {
         final device = routerNear(m.start, m.end);
         if (device == null) continue;
         addNat(
@@ -1783,11 +2076,7 @@ class NetworkIntent {
           ),
         );
       }
-      final noNat = RegExp(
-        r'\bno\s+(?:pat|nat)\b|\bwithout\s+(?:pat|nat)\b|'
-        r'\bdisable\s+nat\b|\bnat\s+(?:is\s+)?disabled\b',
-        caseSensitive: false,
-      ).firstMatch(lower);
+      final noNat = _rx47.firstMatch(lower);
       if (noNat != null) {
         final device = routerNear(noNat.start, noNat.end) ?? routers.first;
         addNat(
@@ -1831,12 +2120,9 @@ class NetworkIntent {
   }
 
   static bool _controlNegatedAfter(String lower, int end) {
-    final stop = lower.indexOf(RegExp(r'[,;.\n!?]'), end);
+    final stop = lower.indexOf(_rx48, end);
     final window = lower.substring(end, stop < 0 ? lower.length : stop);
-    return RegExp(
-      r'^\s+(?:(?:is|are|was|were|be)\s+)?(?:not|never|no\s+longer)\s+'
-      r'(?:needed|required|wanted|used|enabled|desired)\b',
-    ).hasMatch(window);
+    return _rx49.hasMatch(window);
   }
 
   /// What the chat's standing plan becomes after one more turn, plus the brief
@@ -1891,11 +2177,8 @@ class NetworkIntent {
     final connections = PtBriefRequest.read(brief).connections;
     final connectionOnly =
         connections.isNotEmpty &&
-        RegExp(r'^\s*connect\b', caseSensitive: false).hasMatch(brief) &&
-        !RegExp(
-          r'\b(?:add|remove|delete|create|replace|rename|configure|assign)\b',
-          caseSensitive: false,
-        ).hasMatch(brief);
+        _rx50.hasMatch(brief) &&
+        !_rx51.hasMatch(brief);
     if (connectionOnly) {
       final changed = <NetLink>[];
       final questions = <String>[];
@@ -1946,10 +2229,7 @@ class NetworkIntent {
       );
     }
     // A replacement and an addition are separate operations, in spoken order.
-    final mixed = RegExp(
-      r'(?:,|\band\b)\s*(?=(?:add|include|also\s+add)\b)',
-      caseSensitive: false,
-    ).firstMatch(brief);
+    final mixed = _rx52.firstMatch(brief);
     if (mixed != null &&
         _countCorrectionCue.hasMatch(brief.substring(0, mixed.start))) {
       final replacement = brief.substring(0, mixed.start).trim();
@@ -1992,9 +2272,7 @@ class NetworkIntent {
     // being absorbed by one that can only grow.
     final lowerBrief = brief.toLowerCase();
     final statedProtocol = resolveRouting(lowerBrief);
-    final negatedRouting = RegExp(
-      r'\bno\s+(?:ospf|eigrp|rip|bgp|dynamic\s+rout(?:e|ing))\b',
-    ).hasMatch(lowerBrief);
+    final negatedRouting = _rx53.hasMatch(lowerBrief);
     ({NetworkIntent plan, String brief}) keepRouting(
       ({NetworkIntent plan, String brief}) out,
     ) {
@@ -2241,6 +2519,19 @@ class NetworkIntent {
     // Everyday plurals the keyword table spells only in the singular.
     add('pcs', 'pc');
     add('computers', 'pc');
+    // "10 desktops", "10 end devices", "4 devices": the words a home or
+    // office brief actually uses for its endpoints. Counted devices with
+    // no other kind named are endpoints - the same default 'users' and
+    // 'hosts' already take.
+    add('desktop', 'pc');
+    add('desktops', 'pc');
+    add('end device', 'pc');
+    add('end devices', 'pc');
+    // Bare "devices" is deliberately absent: an inventory brief totals
+    // it over the named kinds, and the slot pipeline reads generic
+    // devices only when no endpoint kind was named (see slots.dart).
+    add('workstation', 'pc');
+    add('workstations', 'pc');
     add('routers', 'router');
     add('switches', 'switch');
     add('servers', 'server');
@@ -2273,6 +2564,8 @@ class NetworkIntent {
   /// kind. Group 2 is the additive marker when the sentence wrote one.
   static final RegExp _countBeforeKind = RegExp(
     '\\b(\\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|an|a)\\s+'
+    // "5 x pc", "2 × routers": the multiplier cross some people write.
+    '(?:x\\s+|×\\s+)?'
     '(more\\s+|additional\\s+|extra\\s+|another\\s+|new\\s+|'
     'of\\s+(?:the\\s+)?)?'
     '($_kindNouns)\\b',
@@ -2327,7 +2620,7 @@ class NetworkIntent {
   /// the LAST verb before the number decides what happens to it.
   static int _clauseStart(String lower, int at) {
     var start = 0;
-    for (final match in RegExp(r'[,.;]').allMatches(lower)) {
+    for (final match in _rx54.allMatches(lower)) {
       if (match.end > at) break;
       start = match.end;
     }
@@ -2365,17 +2658,14 @@ class NetworkIntent {
   /// sentence.
   static bool _explicitCountEdit(String lower, int at) {
     final before = lower.substring(at > 60 ? at - 60 : 0, at);
-    if (RegExp(
-      r'\b(?:make|change|changing|update|updating|set|setting|turn|'
-      r'give\s+it|edit|editing|modify|modifying|adjust|adjusting)\b',
-    ).hasMatch(before)) {
+    if (_rx55.hasMatch(before)) {
       return true;
     }
     final after = lower
         .substring(at, at + 40 > lower.length ? lower.length : at + 40)
-        .split(RegExp(r'[,.;]'))
+        .split(_rx54)
         .first;
-    return RegExp(r'\b(?:instead|total|exactly)\b').hasMatch(after);
+    return _rx56.hasMatch(after);
   }
 
   /// The edit an inventory turn asks for, as data: what to take out, what to
@@ -2398,7 +2688,7 @@ class NetworkIntent {
       final known = {
         for (final node in standing) node.name.toLowerCase(): node.name,
       };
-      for (final token in lower.split(RegExp(r'[^a-z0-9]+'))) {
+      for (final token in lower.split(_rx57)) {
         final name = known[token];
         if (name != null) named.add(name);
       }
@@ -2406,7 +2696,7 @@ class NetworkIntent {
 
     for (final match in _countBeforeKind.allMatches(lower)) {
       final value = _countValue(match.group(1)!);
-      final type = _kindByNoun[match.group(3)!.replaceAll(RegExp(r'\s+'), ' ')];
+      final type = _kindByNoun[match.group(3)!.replaceAll(_rx58, ' ')];
       if (value == null || type == null) continue;
       final marker = (match.group(2) ?? '').trim();
       final additive = marker.isNotEmpty && !marker.startsWith('of');
@@ -2415,7 +2705,7 @@ class NetworkIntent {
         additions[type] = (additions[type] ?? 0) + value;
       } else if (action == 'remove') {
         removals[type] = (removals[type] ?? 0) + value;
-      } else if ((RegExp(r'^\d').hasMatch(match.group(1)!) || value > 1) &&
+      } else if ((_rx59.hasMatch(match.group(1)!) || value > 1) &&
           _explicitCountEdit(lower, match.start)) {
         // A bare "a server" restates nothing, and a count merely mentioned
         // ("VLAN 20 AP client traffic" is not twenty access points) restates
@@ -2425,25 +2715,22 @@ class NetworkIntent {
     }
     for (final match in _kindThenCount.allMatches(lower)) {
       final value = _countValue(match.group(2)!);
-      final type = _kindByNoun[match.group(1)!.replaceAll(RegExp(r'\s+'), ' ')];
+      final type = _kindByNoun[match.group(1)!.replaceAll(_rx58, ' ')];
       if (value == null || type == null) continue;
       sets[type] = value;
     }
     for (final match in _makeKindCount.allMatches(lower)) {
       final value = _countValue(match.group(2)!);
-      final type = _kindByNoun[match.group(1)!.replaceAll(RegExp(r'\s+'), ' ')];
+      final type = _kindByNoun[match.group(1)!.replaceAll(_rx58, ' ')];
       if (value == null || type == null) continue;
       sets[type] = value;
     }
     // "another server DNS" names a DIFFERENT existing server to configure,
     // not one more device, when the sentence also names a service.
-    final assignsService = RegExp(
-      r'\b(?:dhcp|dns|https?|web|aaa|radius|tacacs|ftp|mail|email|ntp|syslog)\b',
-    ).hasMatch(lower);
+    final assignsService = _rx60.hasMatch(lower);
     if (!assignsService) {
       for (final match in _anotherKind.allMatches(lower)) {
-        final type =
-            _kindByNoun[match.group(1)!.replaceAll(RegExp(r'\s+'), ' ')];
+        final type = _kindByNoun[match.group(1)!.replaceAll(_rx58, ' ')];
         if (type == null) continue;
         additions[type] = (additions[type] ?? 0) + 1;
       }
@@ -2458,8 +2745,7 @@ class NetworkIntent {
         caseSensitive: false,
       ).allMatches(lower);
       for (final match in namedLines) {
-        final type =
-            _kindByNoun[match.group(1)!.replaceAll(RegExp(r'\s+'), ' ')];
+        final type = _kindByNoun[match.group(1)!.replaceAll(_rx58, ' ')];
         if (type == null) continue;
         if (removals.containsKey(type) || additions.containsKey(type)) {
           continue;
@@ -2504,10 +2790,7 @@ class NetworkIntent {
     if (_readsAsGrowth(brief)) return null;
     // A count scoped to a site ("30 PCs at HQ") replaces that site's count and
     // keeps the other sites; the scoped correction reader owns that turn.
-    if (RegExp(
-      r'(\d{1,4})\s*(?:pcs?|routers?|switch(?:es)?|servers?|laptops?|'
-      r'printers?)\s+(?:at|in|for)\s+\w+',
-    ).hasMatch(lower)) {
+    if (_rx61.hasMatch(lower)) {
       return null;
     }
     // When a follow-up states device counts TOGETHER with services, server
@@ -2515,12 +2798,7 @@ class NetworkIntent {
     // switches and 3 routers and an AAA server ..."), inventory-only editing
     // would drop the server roles and credentials or fail to pin them. Let the
     // full brief re-parse in NetworkIntent.followUp instead.
-    final carriesNonInventorySpec = RegExp(
-      r'\b(?:dhcp|dns|https?|web|aaa|radius|tacacs|ftp|mail|email|ntp|syslog|'
-      r'ospf|eigrp|bgp|rip|vlans?|vpn|ipsec|hsrp|lacp|etherchannel|acls?|nat|pat|'
-      r'password|passwd|username|secret)\b',
-      caseSensitive: false,
-    ).hasMatch(lower);
+    final carriesNonInventorySpec = _rx62.hasMatch(lower);
     if (carriesNonInventorySpec && _briefStatesDeviceCounts(brief)) {
       return null;
     }
@@ -2536,9 +2814,7 @@ class NetworkIntent {
         _kindThenCount.hasMatch(lower) ||
         _makeKindCount.hasMatch(lower);
     final additive =
-        !RegExp(
-          r'\b(?:dhcp|dns|https?|web|aaa|radius|tacacs|ftp|mail|email|ntp|syslog)\b',
-        ).hasMatch(lower) &&
+        !_rx60.hasMatch(lower) &&
         (_additiveCountWording.hasMatch(lower) || _anotherKind.hasMatch(lower));
     if (!structural && !additive) return null;
     if (correctionTurn && !structural) return null;
@@ -2688,7 +2964,7 @@ class NetworkIntent {
   /// ("Global totals: actually 2 routers 2 switches 18 pcs"), so the next
   /// follow-up re-reads this lab instead of the one the edit replaced.
   static String _pinnedBrief(String base, String edit, NetworkIntent plan) {
-    final strip = RegExp(r'[\s,.;:]+$');
+    final strip = _rx63;
     final tally = <String>[
       for (final kind in _correctionTallyKinds)
         if (plan.nodes.any((node) => node.type == kind))
@@ -2847,8 +3123,7 @@ class NetworkIntent {
   /// "over 2 switches") - a floor to grow toward, not a spec to rebuild.
   static bool _readsAsGrowth(String brief) {
     final lower = brief.toLowerCase();
-    return RegExp(r'\b(?:more\s+than|over)\b').hasMatch(lower) &&
-        _briefStatesDeviceCounts(lower);
+    return _rx64.hasMatch(lower) && _briefStatesDeviceCounts(lower);
   }
 
   /// A coarse, PUBLIC classification of one brief, for the
@@ -2876,10 +3151,7 @@ class NetworkIntent {
     }
     // "ok build it" / "go ahead, build the file" - agreement with the plan
     // on the table, mirrored from the reply layer's yes-detection.
-    if (RegExp(
-      r'^(?:ok|okay|yes|yeah|sure|alright|go\s+ahead|do\s+it)\b[^.]{0,30}'
-      r'\b(?:build|make|run|start|do|compile|go)\b',
-    ).hasMatch(lower)) {
+    if (_rx65.hasMatch(lower)) {
       return 'confirm';
     }
     if (_readsAsGrowth(brief)) return 'growth';
@@ -3136,10 +3408,7 @@ class NetworkIntent {
       // pcs") is the documented RE-PLAN reading: the user is naming the
       // whole new lab, not nudging one count.
       final after = lower.substring(makeIt.end);
-      final secondCount = RegExp(
-        r'\b(?:and|,)\s*\d{1,4}\s*(?:pcs?|computers?|routers?|switch(?:es)?'
-        r'|servers?|laptops?|printers?|firewalls?|phones?)\b',
-      ).hasMatch(after);
+      final secondCount = _rx66.hasMatch(after);
       if (!secondCount) return true;
     }
     final cue = _countCorrectionCue.firstMatch(lower);
@@ -3197,9 +3466,7 @@ class NetworkIntent {
       tinyOfficeDefault: false,
     );
     // A count scoped to HQ replaces HQ's count, retaining the other sites.
-    final scoped = RegExp(
-      r'(\d+)\s*(pcs?|routers?|switch(?:es)?|servers?)\s+(?:at|in|for)\s+(hq|headquarters)\b',
-    ).firstMatch(lower);
+    final scoped = _rx67.firstMatch(lower);
     if (scoped != null) {
       final noun = scoped.group(2)!;
       final type = noun.startsWith('pc')
@@ -3209,14 +3476,11 @@ class NetworkIntent {
           : noun.startsWith('switch')
           ? 'switch'
           : 'server';
-      final sentences = base.split(RegExp(r'(?<=[.;])\s+'));
+      final sentences = base.split(_rx68);
       var changed = false;
       final revised = sentences
           .map((sentence) {
-            if (!RegExp(
-              r'\b(?:hq|headquarters)\b',
-              caseSensitive: false,
-            ).hasMatch(sentence)) {
+            if (!_rx69.hasMatch(sentence)) {
               return sentence;
             }
             final quantity = RegExp(
@@ -3263,7 +3527,7 @@ class NetworkIntent {
     // numbers the re-read sees. The tally joins its kinds without "and":
     // "and" is a clause boundary, and a kind listed in a new clause would
     // lose the correction cue sitting in front of the tally.
-    final stripTail = RegExp(r'[\s,.;:]+$');
+    final stripTail = _rx63;
     final baseClean = base.replaceAll(stripTail, '');
     final briefClean = brief.trim().replaceAll(stripTail, '');
     final combined =
@@ -3416,9 +3680,7 @@ class NetworkIntent {
 
   /// "PC7" -> ('pc', 7); a word that is not a numbered label -> null.
   static (String, int)? labelRun(String word) {
-    final m = RegExp(
-      r'^([a-z]+?)(\d{1,3})$',
-    ).firstMatch(word.toLowerCase().trim());
+    final m = _rx70.firstMatch(word.toLowerCase().trim());
     if (m == null) return null;
     final number = int.tryParse(m.group(2)!);
     return number == null ? null : (m.group(1)!, number);
@@ -3431,8 +3693,8 @@ class NetworkIntent {
   /// not a device.
   static List<String> deviceSpan(String clause, Set<String> known) {
     final words = clause
-        .split(RegExp(r'[\s,;&|-]+'))
-        .map((w) => w.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), ''))
+        .split(_rx71)
+        .map((w) => w.toLowerCase().replaceAll(_rx1, ''))
         .where((w) => w.isNotEmpty)
         .toList();
     final out = <String>[];
@@ -3475,11 +3737,7 @@ class NetworkIntent {
     if (known.isEmpty || switchNames.isEmpty) return text;
     // The port range and its switch; the device list is the clause in front
     // of it, up to the previous sentence or range.
-    final range = RegExp(
-      r'\b([a-z0-9]+)\s+([sfg])\s+(\d+)\/(\d+)\s*'
-      r'(?:-|–|to|through|thru)\s*(\d+)(?:\/(\d+))?',
-      caseSensitive: false,
-    );
+    final range = _rx72;
     var clauseFrom = 0;
     return text.replaceAllMapped(range, (m) {
       final sw = node(m.group(1)!);
@@ -3584,7 +3842,7 @@ class NetworkIntent {
 
   static String? readSharedKey(String text) {
     for (final m in _keyValue.allMatches(text)) {
-      final value = m.group(1)!.replaceAll(RegExp(r'[.,;]+$'), '');
+      final value = m.group(1)!.replaceAll(_rx8, '');
       if (value.isEmpty || keyStopWords.contains(value.toLowerCase())) {
         continue;
       }
@@ -3844,14 +4102,14 @@ class NetworkIntent {
               (out.startsWith("'") && out.endsWith("'")))) {
         out = out.substring(1, out.length - 1).trim();
       }
-      return out.replaceAll(RegExp(r'''[.,;:)\]}"']+$'''), '');
+      return out.replaceAll(_rx73, '');
     }
 
     void take(String user, String pass, int at, String whole) {
       final u = clean(user);
       final p = clean(pass);
       if (u.isEmpty || p.isEmpty) return;
-      if (!RegExp(r'[A-Za-z0-9\u0600-\u06ff]').hasMatch(u)) return;
+      if (!_rx74.hasMatch(u)) return;
       if (_credentialValueStopWords.contains(u.toLowerCase())) return;
       if (_credentialValueStopWords.contains(p.toLowerCase())) return;
       if (found.any((c) => c.username.toLowerCase() == u.toLowerCase())) {
@@ -3908,7 +4166,7 @@ class NetworkIntent {
       final keyword = (m.group(1) ?? '').toLowerCase();
       if (keyword.startsWith('pre') || keyword == 'psk') continue;
       mentionsAaaKey = true;
-      final value = m.group(2)!.replaceAll(RegExp(r'[.,;)\]}]+$'), '');
+      final value = m.group(2)!.replaceAll(_rx75, '');
       if (value.isEmpty || keyStopWords.contains(value.toLowerCase())) {
         continue;
       }
@@ -3929,13 +4187,8 @@ class NetworkIntent {
   /// trailing period always follows the match's own last digit, only the
   /// FAR side of it can say whether an address continues.
   static RegExpMatch? _timeRange(String text) {
-    final pattern = RegExp(
-      r'(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s*'
-      r'(?:to|-|until|through|till|الى|الي|حتي)\s*'
-      r'(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)',
-      caseSensitive: false,
-    );
-    final digit = RegExp(r'[0-9]');
+    final pattern = _rx76;
+    final digit = _rx77;
     String? at(int index) =>
         index < 0 || index >= text.length ? null : text[index];
 
@@ -4046,7 +4299,7 @@ class NetworkIntent {
         // Not JSON: it is still free text, redacted one physical line at a time.
       }
     }
-    return text.replaceAllMapped(RegExp(r'[^\r\n]+'), (lineMatch) {
+    return text.replaceAllMapped(_rx78, (lineMatch) {
       final line = lineMatch.group(0)!;
       for (final command in [_cliSecretValue, _cliCommunity]) {
         final match = command.firstMatch(line);
@@ -4059,18 +4312,12 @@ class NetworkIntent {
         }
       }
       // These commands manage encryption/keys; they contain no credential.
-      if (RegExp(
-        r'^\s*(?:no[ \t]+)?(?:service[ \t]+password-encryption|'
-        r'crypto[ \t]+key[ \t]+(?:generate|zeroize)\b)',
-        caseSensitive: false,
-      ).hasMatch(line)) {
+      if (_rx79.hasMatch(line)) {
         return line;
       }
       return line.replaceAllMapped(_secretValue, (m) {
         final value = m.group(3)!;
-        final bare = value
-            .replaceAll(RegExp(r'''^["']|["']$'''), '')
-            .replaceAll(RegExp(r'[.,;:]+$'), '');
+        final bare = value.replaceAll(_rx80, '').replaceAll(_rx81, '');
         // Redaction must be idempotent: a span's excerpt is redacted when it
         // is built and again when it is serialised, and a second pass must
         // not change [redacted] into [redacted]] or similar.
@@ -4090,7 +4337,7 @@ class NetworkIntent {
       // A value inside a sentence often ends in a closing bracket as well as
       // punctuation ("added account admin (password cisco123)"). Keeping the
       // bracket is what stops a redacted export from reading as broken prose.
-      RegExp(r'[.,;:)]+$').firstMatch(value)?.group(0) ?? '';
+      _rx82.firstMatch(value)?.group(0) ?? '';
 
   /// Put back the secrets a redacted copy of [plan] dropped, using the app's
   /// own record of what the user said - [transcript].
@@ -4117,10 +4364,7 @@ class NetworkIntent {
       for (final c in readCredentials(text))
         if (c.password.isNotEmpty) c.username.toLowerCase(): c.password,
     };
-    final enableSecret = RegExp(
-      r'enable\s+secret\s+([^\s,;.]+)',
-      caseSensitive: false,
-    ).firstMatch(text)?.group(1);
+    final enableSecret = _rx11.firstMatch(text)?.group(1);
     if (passwords.isEmpty && enableSecret == null) return plan;
 
     // --- the account rows the plan itself carries --------------------------
@@ -4228,7 +4472,7 @@ class NetworkIntent {
     for (final m in _keyPhrase.allMatches(text)) {
       final keyword = (m.group(1) ?? '').toLowerCase();
       if (!keyword.startsWith('pre') && keyword != 'psk') continue;
-      final value = m.group(2)!.replaceAll(RegExp(r'[.,;)\]}]+$'), '');
+      final value = m.group(2)!.replaceAll(_rx75, '');
       if (value.isEmpty || keyStopWords.contains(value.toLowerCase())) continue;
       return value;
     }
@@ -4323,7 +4567,7 @@ class NetworkIntent {
     String? kindIn(String phrase) {
       final words = phrase
           .toLowerCase()
-          .split(RegExp(r'[^a-z0-9+#-]+'))
+          .split(_rx83)
           .where((w) => w.isNotEmpty && !filler.contains(w))
           .toList();
       for (var start = 0; start < words.length; start++) {
@@ -4335,9 +4579,7 @@ class NetworkIntent {
           if (kind != null) return kind.type;
         }
       }
-      if (RegExp(
-        r'\b(?:users?|staff|employees|workstations)\b',
-      ).hasMatch(phrase)) {
+      if (_rx84.hasMatch(phrase)) {
         return 'pc';
       }
       return null;
@@ -4345,9 +4587,7 @@ class NetworkIntent {
 
     bool valid(int v) => v > 0 && v <= 4094;
     // "pcs in vlan 10", "servers in vlan 10", "access points in vlan 20".
-    for (final m in RegExp(
-      r'\b([\w-]+(?:\s+[\w-]+){0,3}?)\s+in\s+vlan\s*(\d{1,4})\b',
-    ).allMatches(lower)) {
+    for (final m in _rx85.allMatches(lower)) {
       final v = int.parse(m.group(2)!);
       if (!valid(v)) continue;
       final kind = kindIn(m.group(1)!);
@@ -4355,10 +4595,7 @@ class NetworkIntent {
     }
     // "vlan 20 for the guest access points" - the phrase runs to the next
     // clause boundary.
-    for (final m in RegExp(
-      r'\bvlan\s*(\d{1,4})\s+for\s+([^,.;:!?\r\n]*?)'
-      r'(?=\s*(?:(?:and\s+)?vlan\s*\d|[,.;:!?\r\n]|$))',
-    ).allMatches(lower)) {
+    for (final m in _rx86.allMatches(lower)) {
       final v = int.parse(m.group(1)!);
       if (!valid(v)) continue;
       final kind = kindIn(m.group(2)!);
@@ -4381,11 +4618,7 @@ class NetworkIntent {
   /// many hosts does a /28 hold"), a credential ("password 123") and a server
   /// role ("1 DHCP server") are none of them a headcount.
   static int? statedUserCount(String text) {
-    final match = RegExp(
-      r'\b(\d{1,4})\s*(?:users?|employees?|people|staff|students?|seats?|'
-      r'desks?|heads?)\b',
-      caseSensitive: false,
-    ).firstMatch(text);
+    final match = _rx87.firstMatch(text);
     final value = int.tryParse(match?.group(1) ?? '');
     if (value == null || value <= 0 || value > 5000) return null;
     return value;
@@ -4502,10 +4735,7 @@ class NetworkIntent {
     // sentence: the role words and the credential moved apart, so "set up AAA
     // with the client name admin and password 123" was read as an account for
     // a server that no longer ran AAA.
-    final statesCounts = RegExp(
-      r'\b\d{1,3}\s*(?:routers?|switches|switch|pcs?|servers?|laptops?|'
-      r'printers?|firewalls?|phones?|tablets?|clouds?|modems?)\b',
-    ).hasMatch(lower);
+    final statesCounts = _rx3.hasMatch(lower);
     final sized = (_looksLikeSecurityBranchLab(lower) || statesCounts)
         ? null
         : SizingService.forBrief(bridged);
@@ -4556,9 +4786,7 @@ class NetworkIntent {
       final gap = at - wordEnd;
       if (gap > 24) continue;
       final between = fragment.substring(wordEnd, at).trim().toLowerCase();
-      if (!RegExp(
-        r'^(?:on|is|runs?|=|:|at|for|via|to|served by)?$',
-      ).hasMatch(between)) {
+      if (!_rx88.hasMatch(between)) {
         continue;
       }
       if (gap < bestGap) {
@@ -4616,7 +4844,7 @@ class NetworkIntent {
     // What the brief actually stated, for the confidence below: a plan is
     // only as trustworthy as the details it was built from.
     final statedRouting = resolveRouting(lower) != null;
-    final statedAddresses = RegExp(r'\d{1,3}(?:\.\d{1,3}){3}').hasMatch(text);
+    final statedAddresses = _rx89.hasMatch(text);
     final statedCounts = deviceKinds.any(
       (kind) => RegExp(
         '(\\d{1,3})\\s*(?:${kind.keywords.map(RegExp.escape).join('|')})'
@@ -4758,12 +4986,10 @@ class NetworkIntent {
     // 10.9.0.0/24 via..." used to rebase the whole lab onto the routed
     // network, so CIDRs right after "route to"/"via" are skipped.
     Match? baseCidr;
-    for (final m in RegExp(
-      r'(\d+\.\d+\.\d+\.\d+)\s*/\s*(\d+)',
-    ).allMatches(text)) {
+    for (final m in _rx90.allMatches(text)) {
       final from = (m.start - 24).clamp(0, text.length);
       final head = text.substring(from, m.start).toLowerCase();
-      if (!RegExp(r'(?:route\s+to|via|through)\s*$').hasMatch(head)) {
+      if (!_rx91.hasMatch(head)) {
         baseCidr = m;
         break;
       }
@@ -4786,7 +5012,7 @@ class NetworkIntent {
         .replaceAll('gigabitethernet', ' g ')
         .replaceAll('fastethernet', ' f ')
         .replaceAll('serial', ' s ')
-        .replaceAll(RegExp(r'\s+'), ' ');
+        .replaceAll(_rx58, ' ');
     String? node(String w) {
       final w2 = w.toLowerCase().trim();
       // return the CANONICAL node name ('r1' typed in text -> 'R1')
@@ -4800,9 +5026,7 @@ class NetworkIntent {
     // serial / WAN / leased line / back-to-back the transit link is
     // Serial0/0/0, which is also what tells the executor to fit the HWIC-2T
     // and wire the cable with one clocking (DCE) end.
-    final wantsSerialWan = RegExp(
-      r'(serial|\bwan\b|leased[- ]line|back[- ]to[- ]back|frame relay|dsl)',
-    ).hasMatch(lower);
+    final wantsSerialWan = _rx92.hasMatch(lower);
 
     // "PC1-PC5 to SW1 FastEthernet0/2-0/6" and "DHCP1, DNS1, WEB1, AAA1,
     // FTP1 and MAIL1 to SW1 FastEthernet0/7-0/12" are six cables each, not
@@ -4818,9 +5042,7 @@ class NetworkIntent {
     );
 
     final linksExplicit = <NetLink>[];
-    final fullLink = RegExp(
-      r'(\w+)\s*([sfg])\s*(\d+(?:/\d+){0,2})\s*(?:connects?\s*to|to)\s*(\w+)\s*([sfg])\s*(\d+(?:/\d+){0,2})',
-    );
+    final fullLink = _rx93;
     for (final m in fullLink.allMatches(normText)) {
       final a = node(m.group(1)!);
       final b = node(m.group(4)!);
@@ -4835,9 +5057,7 @@ class NetworkIntent {
       );
     }
     // "R1 and R2 connect ... using g0/1 on both sides"
-    final pairLink = RegExp(
-      r'(\w+)\s+and\s+(\w+)\s+connect[^.]*?\b([sfg])\s*(\d+(?:/\d+){0,2})\s+on\s+both',
-    );
+    final pairLink = _rx94;
     for (final m in pairLink.allMatches(normText)) {
       final a = node(m.group(1)!);
       final b = node(m.group(2)!);
@@ -4854,9 +5074,7 @@ class NetworkIntent {
     // Also understand plain English descriptions that omit router names:
     // "Connect the routers to each other using GigabitEthernet0/1 on both
     // sides." This is unambiguous only for a two-router plan.
-    final unnamedRouterPair = RegExp(
-      r'\bconnects?\s+(?:the\s+)?routers?\s+to\s+each\s+other[^.]*?\b([sfg])\s*(\d+(?:/\d+){0,2})\s+on\s+both(?:\s+sides)?\b',
-    ).firstMatch(normText);
+    final unnamedRouterPair = _rx95.firstMatch(normText);
     if (unnamedRouterPair != null && routers.length == 2) {
       final iface =
           '${unnamedRouterPair.group(1)!}${unnamedRouterPair.group(2)!}';
@@ -4874,9 +5092,7 @@ class NetworkIntent {
     // Fa0 - same for "SRV1 connects to SW1 FastEthernet0/4"), and
     // "PH1 Port 1 connects to SW1 FastEthernet0/5" for the kinds whose
     // interfaces are not named Fa0/Gi0 (IP phone, access point, modem).
-    final pcLink = RegExp(
-      r'(\w+)\s+connects?\s*to\s+(\w+)\s*([sfg])\s*(\d+(?:/\d+){0,2})',
-    );
+    final pcLink = _rx96;
     for (final m in pcLink.allMatches(normText)) {
       final pc = node(m.group(1)!);
       final other = node(m.group(2)!);
@@ -4897,9 +5113,7 @@ class NetworkIntent {
     // "Connect PC1 to SW1 FastEthernet0/2" and
     // "PC2 to SW1 FastEthernet0/3". The older parser only accepted
     // "PC1 connects to SW1 FastEthernet0/2".
-    final endpointFirstLink = RegExp(
-      r'\b(\w+)\s+(?:connects?\s+)?to\s+(\w+)\s*([sfg])\s*(\d+(?:/\d+){0,2})',
-    );
+    final endpointFirstLink = _rx97;
     for (final m in endpointFirstLink.allMatches(normText)) {
       final ep = node(m.group(1)!);
       final sw = node(m.group(2)!);
@@ -4919,9 +5133,7 @@ class NetworkIntent {
     }
     // Some natural descriptions put the switch port first:
     // "SW1 FastEthernet0/2 to PC1". Accept that direction too.
-    final switchFirstLink = RegExp(
-      r'\b(\w+)\s*([sfg])\s*(\d+(?:/\d+){0,2})\s*(?:connects?\s+to|to)\s+(\w+)\b',
-    );
+    final switchFirstLink = _rx98;
     for (final m in switchFirstLink.allMatches(normText)) {
       final sw = node(m.group(1)!);
       final ep = node(m.group(4)!);
@@ -4939,9 +5151,7 @@ class NetworkIntent {
         ),
       );
     }
-    final portLink = RegExp(
-      r'(\w+)\s*port\s*(\d+)\s+connects?\s*to\s+(\w+)\s*([sfg])\s*(\d+(?:/\d+){0,2})',
-    );
+    final portLink = _rx99;
     for (final m in portLink.allMatches(normText)) {
       final ep = node(m.group(1)!);
       final other = node(m.group(3)!);
@@ -4975,11 +5185,7 @@ class NetworkIntent {
     // that end ("R1 is the only DCE end"); when it does not, the first end
     // does, so the plan, the cable and the generated `clock rate` can never
     // disagree about which side is the DCE one.
-    final namedDce = RegExp(
-      r'\b([A-Za-z][A-Za-z0-9_]*)\s+is\s+the\s+(?:only\s+)?'
-      r'(?:dce|clocking|clock source|clock|time source|provider)\b',
-      caseSensitive: false,
-    ).firstMatch(text)?.group(1);
+    final namedDce = _rx100.firstMatch(text)?.group(1);
     for (var i = 0; i < links.length; i++) {
       final l = links[i];
       if (!l.isSerial) continue;
@@ -5015,7 +5221,7 @@ class NetworkIntent {
     // VLAN extraction runs BEFORE the layout: a multi-VLAN plan is addressed
     // per VLAN (see below) and its switches are trunked, so the slot list has
     // to exist before either the cabling or the LAN pass runs.
-    for (final m in RegExp(r'vlan\s*(\d+)').allMatches(lower)) {
+    for (final m in _rx101.allMatches(lower)) {
       final v = int.parse(m.group(1)!);
       // "pcs in vlan 10 servers in vlan 10" names the same VLAN twice:
       // the list is a SET of slots, not a tally of mentions.
@@ -5027,10 +5233,8 @@ class NetworkIntent {
     // parser as "vlans 10 20 30 and 40" and a comma-only list matched none of
     // it - the four VLANs became none, and a router-on-a-stick lab was planned
     // as one flat LAN with two PCs.
-    for (final m in RegExp(
-      r'\bvlans?\s*(\d{1,4}(?:\s*(?:,|and|&|\+|\/)\s*\d{1,4}|\s+\d{1,4})+)',
-    ).allMatches(lower)) {
-      for (final d in RegExp(r'\d{1,4}').allMatches(m.group(1)!)) {
+    for (final m in _rx102.allMatches(lower)) {
+      for (final d in _rx36.allMatches(m.group(1)!)) {
         final v = int.parse(d.group(0)!);
         if (v > 0 && v <= 4094 && !vlans.contains(v)) vlans.add(v);
       }
@@ -5284,11 +5488,9 @@ class NetworkIntent {
             for (final l in links)
               for (final e in [MapEntry(l.a, l.aIf), MapEntry(l.b, l.bIf)])
                 if (e.key == s.name)
-                  if (RegExp(r'^f0/(\d+)$').hasMatch(e.value.toLowerCase()))
+                  if (_rx103.hasMatch(e.value.toLowerCase()))
                     int.parse(
-                      RegExp(
-                        r'^f0/(\d+)$',
-                      ).firstMatch(e.value.toLowerCase())!.group(1)!,
+                      _rx104.firstMatch(e.value.toLowerCase())!.group(1)!,
                     ),
           };
           for (var port = capacity; port >= 23; port--) {
@@ -5336,7 +5538,7 @@ class NetworkIntent {
     final usedPorts = <String, Set<int>>{};
     for (final l in links) {
       for (final e in [MapEntry(l.a, l.aIf), MapEntry(l.b, l.bIf)]) {
-        final port = RegExp(r'^f0/(\d+)$').firstMatch(e.value.toLowerCase());
+        final port = _rx103.firstMatch(e.value.toLowerCase());
         if (port == null) continue;
         (usedPorts[e.key] ??= <int>{}).add(int.parse(port.group(1)!));
       }
@@ -5668,13 +5870,11 @@ class NetworkIntent {
     // remote network the plan reaches, not a LAN it sits on: it stays
     // out of the LAN/transit queues (but still counts as used, so a
     // derived block never lands on it).
-    final allStated = RegExp(
-      r'(\d+\.\d+\.\d+\.\d+)\s*/\s*(\d+)',
-    ).allMatches(text).toList();
+    final allStated = _rx90.allMatches(text).toList();
     bool isRouteDestination(Match m) {
       final from = (m.start - 24).clamp(0, text.length);
       final head = text.substring(from, m.start).toLowerCase();
-      return RegExp(r'(?:route\s+to|via|through)\s*$').hasMatch(head);
+      return _rx91.hasMatch(head);
     }
 
     final stated = [
@@ -5704,9 +5904,7 @@ class NetworkIntent {
     final scopeReader = RequirementScopeReader(text);
     final siteSubnetQueues = <String, List<String>>{};
     final vlanSubnetQueues = <String, String>{};
-    for (final match in RegExp(
-      r'(\d+\.\d+\.\d+\.\d+)\s*/\s*(\d+)',
-    ).allMatches(text)) {
+    for (final match in _rx90.allMatches(text)) {
       final cidr = '${match.group(1)}/${match.group(2)}';
       if ((int.tryParse(match.group(2)!) ?? 24) >= 30) continue;
       if (isRouteDestination(match)) continue;
@@ -5835,11 +6033,7 @@ class NetworkIntent {
     // pools already point at the router row, so fixing the row fixes
     // every default gateway with it. Only honoured inside the LAN
     // subnet it names; a gateway elsewhere is not this LAN's.
-    final statedGatewayIp = RegExp(
-      r'\bgateway\s+(?:address\s+)?(?:is\s+|:\s*)?'
-      r'(\d{1,3}(?:\.\d{1,3}){3})',
-      caseSensitive: false,
-    ).firstMatch(text)?.group(1);
+    final statedGatewayIp = _rx105.firstMatch(text)?.group(1);
     int gatewayHostFor(String cidr) {
       if (statedGatewayIp == null) return 1;
       final p = cidr.split('/');
@@ -6102,9 +6296,7 @@ class NetworkIntent {
     // listed".  The prefix always comes from a subnet the plan really has -
     // the LAN the named router serves for a shorthand host part - so ".11"
     // becomes 192.168.10.11/24 rather than a /32 of nothing.
-    final cidrHits = RegExp(
-      r'(\d{1,3}(?:\.\d{1,3}){3})\s*/\s*(\d{1,2})',
-    ).allMatches(text).toList();
+    final cidrHits = _rx106.allMatches(text).toList();
     String prefixForIp(String ip, int at) {
       for (final a in addressing) {
         final parts = a.ipCidr.split('/');
@@ -6124,10 +6316,7 @@ class NetworkIntent {
     /// "the R1 LAN" and "on the R2 LAN" resolve to real subnets.  The
     /// argument may be the label itself or a clause that contains one.
     String? lanAddressOf(String label) {
-      final inClause = RegExp(
-        r'\b([a-z]+\d{1,3})\b',
-        caseSensitive: false,
-      ).firstMatch(label)?.group(1);
+      final inClause = _rx107.firstMatch(label)?.group(1);
       final router = node(inClause ?? label);
       if (router == null) return null;
       for (final a in addressing) {
@@ -6160,7 +6349,7 @@ class NetworkIntent {
     /// A shorthand value has no prefix of its own, so the last octet is the
     /// only thing that can step.
     List<String> hostRange(String first, String last) {
-      final absolute = RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}$');
+      final absolute = _rx108;
       final a = int.tryParse(first.split('.').last);
       final b = int.tryParse(last.split('.').last);
       if (a == null || b == null || b < a || b - a > 256) return [last];
@@ -6201,25 +6390,12 @@ class NetworkIntent {
       explicitAddrs[name] = '$ip/${prefix ?? prefixForIp(ip, at)}';
     }
 
-    final rangeAssign = RegExp(
-      r'([a-z]+\d{1,3})\s*(?:-|to|through|thru)\s*([a-z]+\d{1,3})\b'
-      r'[^.]{0,40}?\b(?:addresses?|ips?)\b\s*[:=]?\s*'
-      r'(\.\d{1,3}|\d{1,3}(?:\.\d{1,3}){3})\s*(?:-|to|through|thru)\s*'
-      r'(\.\d{1,3}|\d{1,3}(?:\.\d{1,3}){3})'
-      // The tail is only the LAN the range sits on, so it stops at the next
-      // clause: a brief that writes two ranges in one sentence ("... on the
-      // R2 LAN Assign DHCP1-MAIL1 addresses ...") must not have the second
-      // range swallowed as part of the first one's hint.
-      r'([^.;]*?(?=\band\s+[a-z]+\d|[a-z]+\d{1,3}\s*-|addresses|[.;]|$))',
-      caseSensitive: false,
-    );
+    final rangeAssign = _rx109;
     for (final m in rangeAssign.allMatches(text)) {
       final targets = assignmentTargets(m.group(1)!, m.group(2)!);
       if (targets.isEmpty) continue;
       final hint = m.group(5) ?? '';
-      final hintCidr = RegExp(
-        r'(\d{1,3}(?:\.\d{1,3}){3}\s*/\s*\d{1,2})',
-      ).firstMatch(hint)?.group(1);
+      final hintCidr = _rx110.firstMatch(hint)?.group(1);
       final lanCidr = hintCidr ?? lanAddressOf(hint);
       final hosts = hostRange(m.group(3)!, m.group(4)!);
       for (var i = 0; i < targets.length; i++) {
@@ -6229,14 +6405,7 @@ class NetworkIntent {
         setAddress(targets[i], ip, m.start, prefix: hintCidr?.split('/')[1]);
       }
     }
-    final nameIsIp = RegExp(
-      r"\b([a-z][a-z0-9_]*\d{1,3})(?:'s)?\s+(?:is|are|has|have|get|gets|use|uses|"
-      r'will be|becomes|reserves?|static(?:\s+ip)?(?:\s+address)?(?:\s+is)?|'
-      r'ip(?:\s+address)?\s*(?:is|=|to)?|address\s+is)\s*'
-      r'(?:the\s+(?:ip|address)\s+)?'
-      r'(\d{1,3}(?:\.\d{1,3}){3})',
-      caseSensitive: false,
-    );
+    final nameIsIp = _rx111;
     for (final m in nameIsIp.allMatches(text)) {
       if (node(m.group(1)!) == null) continue;
       // "R1 ip route 10.0.0.0 ..." is a route statement, not R1's address.
@@ -6245,12 +6414,7 @@ class NetworkIntent {
     }
     // Assignment-first forms: "assign pc1 192.168.1.50", "set pc1's ip
     // to 192.168.1.50", "give pc1 192.168.1.50".
-    final assignIsIp = RegExp(
-      r"\b(?:assign|set|give|configure)\s+([a-z][a-z0-9_]*\d{1,3})(?:'s)?\s+"
-      r'(?:ip(?:\s+address)?\s*(?:to|is|=)?\s*)?'
-      r'(\d{1,3}(?:\.\d{1,3}){3})',
-      caseSensitive: false,
-    );
+    final assignIsIp = _rx112;
     for (final m in assignIsIp.allMatches(text)) {
       if (node(m.group(1)!) == null) continue;
       setAddress(m.group(1)!, m.group(2)!, m.start);
@@ -6447,15 +6611,10 @@ class NetworkIntent {
     };
     final claimedElsewhere = <String, String>{};
     for (final s in servers) {
-      final role =
-          roleByName[s.name.replaceAll(RegExp(r'\d+$'), '').toUpperCase()];
+      final role = roleByName[s.name.replaceAll(_rx113, '').toUpperCase()];
       if (role != null) claimedElsewhere[role] ??= s.name;
     }
-    for (final m in RegExp(
-      r'\b(dhcp|dns|https?|web|aaa|tacacs\+?|radius|ftp|email|ntp|tftp|'
-      r'syslog)\b[^.;]{0,24}?(\d{1,3}(?:\.\d{1,3}){3})',
-      caseSensitive: false,
-    ).allMatches(text)) {
+    for (final m in _rx114.allMatches(text)) {
       final owner = addressOwner[m.group(2)!];
       if (owner == null) continue;
       if (!servers.any((s) => s.name == owner)) continue;
@@ -6468,9 +6627,7 @@ class NetworkIntent {
     }
 
     if (servers.isNotEmpty) {
-      for (final fragment in RegExp(
-        r'[^\n.]+',
-      ).allMatches(text.toLowerCase())) {
+      for (final fragment in _rx115.allMatches(text.toLowerCase())) {
         final frag = fragment.group(0)!;
         final site = scopeReader.siteAt(fragment.start);
         final siteServers = site == null
@@ -6509,21 +6666,14 @@ class NetworkIntent {
           // words? "1 dhcp server" is one server running DHCP; "a dhcp server"
           // names a role without saying how many boxes there are.
           final numbered = hits.any(
-            (hit) => RegExp(
-              r'(?:\b\d{1,2}|\bone|\btwo|\bthree|\bfour|\bfive|\bsix)\s*$',
-              caseSensitive: false,
-            ).hasMatch(frag.substring(0, hit.$1)),
+            (hit) => _rx116.hasMatch(frag.substring(0, hit.$1)),
           );
           final found = <String>[];
           for (final hit in hits) {
             if (!found.contains(hit.$3)) found.add(hit.$3);
           }
           final distributes =
-              RegExp(
-                r'\bthe other\b|\banother\b|\bone\b[^.]{0,30}\bother\b|'
-                r'\bserver\s*\d\b|\beach\b',
-                caseSensitive: false,
-              ).hasMatch(frag) ||
+              _rx117.hasMatch(frag) ||
               // A number in front of a role IS the number of servers that run
               // it, so "3 servers (1 dhcp server and 1 AAA server)" asks for
               // exactly what "the other is AAA" asks for - it just counts it.
@@ -6535,10 +6685,7 @@ class NetworkIntent {
               // "spread these roles over those servers". Without this the
               // colon-list shape fell through and every role landed on the
               // first box, leaving SRV2+ with empty Services tabs.
-              RegExp(
-                r'\b\d{1,3}\s*(?:servers?|server-pt devices?)\s*:',
-                caseSensitive: false,
-              ).hasMatch(frag);
+              _rx118.hasMatch(frag);
           final free = siteServers
               .map((s) => s.name)
               .where((name) => !(roles[name]?.isNotEmpty ?? false))
@@ -6660,8 +6807,7 @@ class NetworkIntent {
       // nothing else still has to configure DNS on DNS1 and HTTP on WEB1,
       // or those devices are placed with an empty Services tab.
       for (final s in servers) {
-        final role =
-            roleByName[s.name.replaceAll(RegExp(r'\d+$'), '').toUpperCase()];
+        final role = roleByName[s.name.replaceAll(_rx113, '').toUpperCase()];
         if (role == null) continue;
         final owned = roles.putIfAbsent(s.name, () => []);
         if (!owned.contains(role)) owned.add(role);
@@ -6671,16 +6817,7 @@ class NetworkIntent {
       // are only extracted when the request supplies the value; the adapter
       // still derives safe defaults for a service that only says "enable".
       final recordsByServer = <String, List<Map<String, String>>>{};
-      final recordPatterns = [
-        RegExp(
-          r'(?:dns\s+)?(?:a\s+)?records?\s*[:=-]?\s*(?:for\s+)?([a-z0-9][a-z0-9_.-]*)\s*(?:->|=>|to|=|:)\s*(\d{1,3}(?:\.\d{1,3}){3})',
-          caseSensitive: false,
-        ),
-        RegExp(
-          r'([a-z0-9][a-z0-9_.-]*)\s*(?:->|=>|=)\s*(\d{1,3}(?:\.\d{1,3}){3})',
-          caseSensitive: false,
-        ),
-      ];
+      final recordPatterns = [_rx119, _rx120];
       for (final pattern in recordPatterns) {
         for (final match in pattern.allMatches(text)) {
           final owner = ruleOwner(match.group(0)!.toLowerCase(), match.start);
@@ -6699,7 +6836,7 @@ class NetworkIntent {
       // "WEB1: enable HTTP and HTTPS" - PT's HTTP panel is the only place an
       // HTTPS requirement can live, so the word becomes that panel's flag
       // instead of being dropped as an unknown parameter.
-      if (RegExp(r'\bhttps\b', caseSensitive: false).hasMatch(text)) {
+      if (_rx121.hasMatch(text)) {
         for (final name
             in servers
                 .where((s) => roles[s.name]?.contains('http') ?? false)
@@ -6723,10 +6860,7 @@ class NetworkIntent {
           .map((s) => s.name)
           .toList();
       if (dhcpOwners.isNotEmpty) {
-        final statedDns = RegExp(
-          r'\bdns\s+(?:server\s+)?(\d{1,3}(?:\.\d{1,3}){3})',
-          caseSensitive: false,
-        ).firstMatch(text)?.group(1);
+        final statedDns = _rx122.firstMatch(text)?.group(1);
         String? dnsNode;
         for (final s in servers) {
           if (!(roles[s.name]?.contains('dns') ?? false)) continue;
@@ -6737,14 +6871,8 @@ class NetworkIntent {
           }
           if (dnsNode != null) break;
         }
-        final leases = RegExp(
-          r'\b(\d{1,4})\s+(?:leases?|clients?)\b',
-          caseSensitive: false,
-        ).firstMatch(text)?.group(1);
-        final leaseDays = RegExp(
-          r'\blease\s+(?:time\s+)?(\d{1,4})\s+days?\b',
-          caseSensitive: false,
-        ).firstMatch(text)?.group(1);
+        final leases = _rx123.firstMatch(text)?.group(1);
+        final leaseDays = _rx124.firstMatch(text)?.group(1);
         final pools = <Map<String, String>>[];
         void addPool(String label, String start, String? end) {
           final lan = lanAddressOf(label);
@@ -6763,22 +6891,11 @@ class NetworkIntent {
           pools.add(pool);
         }
 
-        for (final m in RegExp(
-          r'\b([a-z]+\d{1,3})\s+(?:lan|network|subnet)\s+pool\s+'
-          r'(?:starting\s+at|start(?:ing)?\s+at|at|from)\s+'
-          r'(\d{1,3}(?:\.\d{1,3}){3})(?:\s+(?:to|through|-)\s+(\d{1,3}(?:\.\d{1,3}){3}))?',
-          caseSensitive: false,
-        ).allMatches(text)) {
+        for (final m in _rx125.allMatches(text)) {
           addPool(m.group(1)!, m.group(2)!, m.group(3));
         }
         // Reversed order: "DHCP pool for the R1 LAN from ... to ...".
-        for (final m in RegExp(
-          r'\bpool\s+(?:for\s+)?(?:the\s+)?([a-z]+\d{1,3})\s+'
-          r'(?:lan|network|subnet)\s+'
-          r'(?:from\s+(\d{1,3}(?:\.\d{1,3}){3})(?:\s+(?:to|through|-)\s+(\d{1,3}(?:\.\d{1,3}){3}))?'
-          r'|starting\s+at\s+(\d{1,3}(?:\.\d{1,3}){3})(?:\s+(?:to|through|-)\s+(\d{1,3}(?:\.\d{1,3}){3}))?)',
-          caseSensitive: false,
-        ).allMatches(text)) {
+        for (final m in _rx126.allMatches(text)) {
           addPool(
             m.group(1)!,
             m.group(2) ?? m.group(4)!,
@@ -6802,10 +6919,7 @@ class NetworkIntent {
           rows.add({'username': match.username, 'password': match.password});
         }
       }
-      final domainMatch = RegExp(
-        r'(?:email|mail|ftp|aaa)?\s*domain\s+([a-z0-9][a-z0-9.-]+)',
-        caseSensitive: false,
-      ).firstMatch(text);
+      final domainMatch = _rx127.firstMatch(text);
       for (final entry in credentialsByServer.entries) {
         final rules = rulesFor(entry.key);
         final users = entry.value;
@@ -6844,11 +6958,7 @@ class NetworkIntent {
     // invented static assignments. Pool generation stays in PlanConfigComposer
     // and derives its subnet/gateway from the router's actual LAN rows.
     if (BriefSlotPipeline.routerDhcpRequested(text) && routers.isNotEmpty) {
-      final ownerMatch = RegExp(
-        r'\bdhcp\s+(?:server\s+)?(?:on|from|by)\s+(r\d+)\b|'
-        r'\b(r\d+)\s+(?:provides?|serves?|runs?|hosts?)\s+dhcp',
-        caseSensitive: false,
-      ).firstMatch(text);
+      final ownerMatch = _rx128.firstMatch(text);
       final ownerName = ownerMatch?.group(1) ?? ownerMatch?.group(2);
       final owners = ownerName == null
           ? routers
@@ -6900,15 +7010,9 @@ class NetworkIntent {
         )
         .toList();
     if (wirelessDevices.isNotEmpty) {
-      final ssidMatch = RegExp(
-        'ssid\\s*(?:name\\s*)?(["\']?)([a-z0-9_. -]{2,32}?)\\1(?=[\\s,.;]|\\s*(?:with|using|and|key|wep|wpa|hidden|\$))',
-        caseSensitive: false,
-      ).firstMatch(text);
+      final ssidMatch = _rx138.firstMatch(text);
       final ssid = ssidMatch == null ? null : (ssidMatch.group(2) ?? '').trim();
-      final wepMatch = RegExp(
-        'wep(?:\\s+key)?\\s*["\']?([0-9a-f]{5,26})["\']?',
-        caseSensitive: false,
-      ).firstMatch(text);
+      final wepMatch = _rx129.firstMatch(text);
       final wantsWpa2 =
           lower.contains('wpa2') ||
           lower.contains('wpa') ||
@@ -7039,18 +7143,13 @@ class NetworkIntent {
     // AAA implies VTY login control only when the brief never mentions
     // telnet at all: an explicit "no telnet, use aaa" must not resurrect
     // telnet through the AAA door.
-    final telnetMentioned = RegExp(r'\b(?:telnet|vty)\b').hasMatch(lower);
+    final telnetMentioned = _rx130.hasMatch(lower);
     final wantsTelnet =
         telnetPositive ||
         (hasAaaWord && !telnetMentioned); // AAA = vty/login control
     // "use both ssh and telnet": both positively asked for, so the usual
     // ssh-replaces-telnet default does not apply.
-    final telnetAllowedWithSsh =
-        telnetPositive &&
-        RegExp(
-          r'\bboth\b[^.;\n]{0,40}\b(?:ssh|telnet)\b|'
-          r'\b(?:ssh|telnet)\b[^.;\n]{0,20}\bboth\b',
-        ).hasMatch(lower);
+    final telnetAllowedWithSsh = telnetPositive && _rx131.hasMatch(lower);
     // "use SSH instead of telnet", "ssh access", "configure ssh" - the
     // secure variant of remote access.
     final wantsSsh = _mentionsControl(lower, ['ssh']);
@@ -7065,10 +7164,7 @@ class NetworkIntent {
       'redundant gateways',
       'gateway redundancy',
     ]);
-    final hsrpIp = RegExp(
-      r'hsrp[^\n.]{0,40}?((?:\d{1,3}\.){3}\d{1,3})',
-      caseSensitive: false,
-    ).firstMatch(lower)?.group(1);
+    final hsrpIp = _rx132.firstMatch(lower)?.group(1);
     final wantsSpanningTree = _mentionsControl(lower, [
       'spanning-tree',
       'spanning tree',
@@ -7077,10 +7173,7 @@ class NetworkIntent {
       'primary root',
     ]);
     // Read from the original text: a secret's case must survive.
-    final wantsEnableSecret = RegExp(
-      r'enable\s+secret\s+([^\s,;.]+)',
-      caseSensitive: false,
-    ).firstMatch(text)?.group(1);
+    final wantsEnableSecret = _rx11.firstMatch(text)?.group(1);
     final protocol =
         _mentionsControl(lower, ['radius']) &&
             !_mentionsControl(lower, ['tacacs'])
@@ -7471,7 +7564,7 @@ class NetworkIntent {
 
   /// The kind a word names ("switches" -> switch, "aps" -> ap), or null.
   static String? kindForWord(String word) {
-    final w = word.trim().toLowerCase().replaceAll(RegExp(r'[.,;!?]+$'), '');
+    final w = word.trim().toLowerCase().replaceAll(_rx133, '');
     for (final e in kindPlurals.entries) {
       if (w == e.key || w == e.value.toLowerCase()) return e.key;
     }
@@ -7484,11 +7577,10 @@ class NetworkIntent {
     final direct = kindForWord(word);
     if (direct != null) return direct;
     final rest = lower.substring(from);
-    if (word.toLowerCase() == 'access' &&
-        RegExp(r'\s+points?\b').hasMatch(rest)) {
+    if (word.toLowerCase() == 'access' && _rx134.hasMatch(rest)) {
       return 'access point';
     }
-    final next = RegExp(r'^\s+([a-z]+)').firstMatch(rest);
+    final next = _rx135.firstMatch(rest);
     return next == null ? null : kindForWord(next.group(1)!);
   }
 
@@ -7496,10 +7588,7 @@ class NetworkIntent {
   /// how many phones").
   static List<String> _howManyQuestions(String lower) {
     final out = <String>[];
-    for (final m in RegExp(
-      r'\bhow\s+many\s+([a-z]+)',
-      caseSensitive: false,
-    ).allMatches(lower)) {
+    for (final m in _rx136.allMatches(lower)) {
       final kind = _kindAfterCueWord(lower, m.end, m.group(1)!);
       if (kind == null) continue;
       final label = kindPlurals[kind] ?? kind;
@@ -7544,10 +7633,7 @@ class NetworkIntent {
   /// Notes for counts stated as lower bounds ("more than 2 switches").
   static List<String> _quantityCaveats(String lower) {
     final out = <String>[];
-    for (final m in RegExp(
-      r'\b(?:more\s+than|over)\s+(\d{1,3})\s+([a-z]+)',
-      caseSensitive: false,
-    ).allMatches(lower)) {
+    for (final m in _rx137.allMatches(lower)) {
       final n = int.parse(m.group(1)!);
       final kind = _kindAfterCueWord(lower, m.end, m.group(2)!);
       if (kind == null) continue;

@@ -58,6 +58,26 @@ class UnifiedKnowledgeHit {
   });
 }
 
+/// One doc with its tokenisation done once: [tokens]/[tf] for BM25 scoring
+/// and [titleTokens] for the title boost, plus [tokenSet] for df counting.
+/// Caching this per doc is what keeps a search from re-tokenising the whole
+/// corpus on every query.
+class _IndexedDoc {
+  final UnifiedKnowledgeDoc doc;
+  final List<String> tokens;
+  final Map<String, int> tf;
+  final Set<String> tokenSet;
+  final Set<String> titleTokens;
+
+  const _IndexedDoc({
+    required this.doc,
+    required this.tokens,
+    required this.tf,
+    required this.tokenSet,
+    required this.titleTokens,
+  });
+}
+
 /// Synchronous in-memory mirror over built-in corpora plus dynamic learned and
 /// web-looked-up entries hydrated by `MemoryService`.
 class UnifiedKnowledgeIndex {
@@ -67,7 +87,97 @@ class UnifiedKnowledgeIndex {
   static final String staticCorpusHash = _computeCorpusHash(_staticDocs);
   static List<UnifiedKnowledgeDoc> _dynamicDocs = const [];
 
+  // Lazily built inverted-index caches. The static corpus never changes in a
+  // process, so it is tokenised once. Dynamic docs are replaced wholesale by
+  // every mutator below (a fresh list each time), so the dynamic/combined
+  // caches key on the identity of [_dynamicDocs]: any upsert/remove/clear
+  // assigns a new list and invalidates them, no explicit busting needed.
+  static List<_IndexedDoc>? _staticIndexed;
+  static List<UnifiedKnowledgeDoc>? _dynamicIndexSource;
+  static List<_IndexedDoc>? _dynamicIndexed;
+  static List<UnifiedKnowledgeDoc>? _combinedSource;
+  static List<_IndexedDoc>? _combinedIndexed;
+  static Map<String, int>? _combinedDf;
+  static int _combinedTotalLen = 0;
+
   static List<UnifiedKnowledgeDoc> get staticDocs => _staticDocs;
+
+  static List<_IndexedDoc> get _staticIndex =>
+      _staticIndexed ??= [for (final d in _staticDocs) _indexDoc(d)];
+
+  static List<_IndexedDoc> get _dynamicIndex {
+    final source = _dynamicDocs;
+    final cached = _dynamicIndexed;
+    if (cached != null && identical(_dynamicIndexSource, source)) {
+      return cached;
+    }
+    final built = [for (final d in source) _indexDoc(d)];
+    _dynamicIndexSource = source;
+    _dynamicIndexed = built;
+    return built;
+  }
+
+  static _IndexedDoc _indexDoc(UnifiedKnowledgeDoc doc) {
+    final tokens = tokenize('${doc.title} ${doc.aliases} ${doc.body}');
+    final tf = <String, int>{};
+    for (final t in tokens) {
+      tf[t] = (tf[t] ?? 0) + 1;
+    }
+    return _IndexedDoc(
+      doc: doc,
+      tokens: tokens,
+      tf: tf,
+      tokenSet: tf.keys.toSet(),
+      titleTokens: tokenize('${doc.title} ${doc.aliases}').toSet(),
+    );
+  }
+
+  /// The indexed docs (and corpus-wide df / total length over exactly those
+  /// docs) for a search. Unfiltered searches reuse the combined cache; a
+  /// kind-filtered search still reuses every per-doc tokenisation and only
+  /// recounts df over its subset, which is what the scoring there always did.
+  static ({List<_IndexedDoc> docs, Map<String, int> df, int totalLen})
+  _indexFor({Set<String>? kinds}) {
+    if (kinds == null) {
+      final source = _dynamicDocs;
+      final cachedDocs = _combinedIndexed;
+      final cachedDf = _combinedDf;
+      if (cachedDocs != null &&
+          cachedDf != null &&
+          identical(_combinedSource, source)) {
+        return (docs: cachedDocs, df: cachedDf, totalLen: _combinedTotalLen);
+      }
+      final docs = [..._staticIndex, ..._dynamicIndex];
+      final df = <String, int>{};
+      var totalLen = 0;
+      for (final d in docs) {
+        totalLen += d.tokens.length;
+        for (final t in d.tokenSet) {
+          df[t] = (df[t] ?? 0) + 1;
+        }
+      }
+      _combinedSource = source;
+      _combinedIndexed = docs;
+      _combinedDf = df;
+      _combinedTotalLen = totalLen;
+      return (docs: docs, df: df, totalLen: totalLen);
+    }
+    final docs = <_IndexedDoc>[
+      for (final d in _staticIndex)
+        if (kinds.contains(d.doc.kind)) d,
+      for (final d in _dynamicIndex)
+        if (kinds.contains(d.doc.kind)) d,
+    ];
+    final df = <String, int>{};
+    var totalLen = 0;
+    for (final d in docs) {
+      totalLen += d.tokens.length;
+      for (final t in d.tokenSet) {
+        df[t] = (df[t] ?? 0) + 1;
+      }
+    }
+    return (docs: docs, df: df, totalLen: totalLen);
+  }
 
   static void setDynamicDocs(Iterable<UnifiedKnowledgeDoc> docs) {
     _dynamicDocs = List<UnifiedKnowledgeDoc>.unmodifiable(docs);
@@ -166,38 +276,27 @@ class UnifiedKnowledgeIndex {
   }) {
     final qTokens = tokenize(query).toSet();
     if (qTokens.isEmpty || limit < 1) return const [];
-    final docs = allDocs(kinds: kinds);
-    if (docs.isEmpty) return const [];
+    // Per-doc tokenisation/tf come from the lazily built cache (see
+    // [_indexFor]); only the query is tokenised here.
+    final (docs: indexed, df: df, totalLen: totalLen) = _indexFor(kinds: kinds);
+    if (indexed.isEmpty) return const [];
 
-    final df = <String, int>{};
-    final docTokens = <List<String>>[];
-    var totalLen = 0;
-    for (final d in docs) {
-      final tokens = tokenize('${d.title} ${d.aliases} ${d.body}');
-      docTokens.add(tokens);
-      totalLen += tokens.length;
-      for (final t in tokens.toSet()) {
-        df[t] = (df[t] ?? 0) + 1;
-      }
-    }
-    final avgDl = math.max(1.0, totalLen / docs.length);
+    final avgDl = math.max(1.0, totalLen / indexed.length);
     const k1 = 1.2;
     const b = 0.75;
 
     final hits = <UnifiedKnowledgeHit>[];
     final lowerQ = query.toLowerCase();
-    for (var i = 0; i < docs.length; i++) {
-      final doc = docs[i];
-      final tokens = docTokens[i];
+    for (var i = 0; i < indexed.length; i++) {
+      final entry = indexed[i];
+      final doc = entry.doc;
+      final tokens = entry.tokens;
       if (tokens.isEmpty) continue;
-      final titleTokens = tokenize('${doc.title} ${doc.aliases}').toSet();
-      final tf = <String, int>{};
-      for (final t in tokens) {
-        tf[t] = (tf[t] ?? 0) + 1;
-      }
+      final titleTokens = entry.titleTokens;
+      final tf = entry.tf;
       var score = 0.0;
       var matched = 0;
-      final effectiveN = math.max(docs.length, 20);
+      final effectiveN = math.max(indexed.length, 20);
       for (final qt in qTokens) {
         final freq = tf[qt] ?? 0;
         if (freq == 0) continue;
@@ -436,37 +535,46 @@ CREATE TABLE IF NOT EXISTS knowledge_fts_meta(
     }
   }
 
+  /// The FTS/mirror doc for one `learned_answer` row. [syncAllDynamic] and
+  /// the incremental single-row paths in MemoryService build every learned
+  /// doc through here, so a row can never be indexed two different ways
+  /// depending on which path wrote it.
+  static UnifiedKnowledgeDoc learnedDocFromRow(Map<String, Object?> r) =>
+      UnifiedKnowledgeDoc(
+        docId: 'learned:${r['id']}',
+        kind: 'learned',
+        title: '${r['question'] ?? ''}',
+        aliases: '${r['qkey'] ?? ''}',
+        body: '${r['answer'] ?? ''}',
+        source: '${r['source'] ?? 'learned'}',
+        verified: (r['confirmed'] as num?)?.toInt() == 1,
+      );
+
+  /// The FTS/mirror doc for one concept row; see [learnedDocFromRow].
+  static UnifiedKnowledgeDoc conceptDoc(KnowledgeConcept c) =>
+      UnifiedKnowledgeDoc(
+        docId: 'concept:${c.id}',
+        kind: 'concept',
+        title: c.displayName,
+        aliases: [c.concept, c.label, c.category].join(' '),
+        body: [
+          c.answer,
+          c.summary,
+          c.beginner,
+          c.example,
+        ].where((s) => s.trim().isNotEmpty).join('\n'),
+        source: c.source.isEmpty ? c.origin : c.source,
+        verified: c.verified,
+      );
+
   static Future<void> syncAllDynamic(
     DatabaseExecutor db, {
     required List<Map<String, Object?>> learnedRows,
     required List<KnowledgeConcept> conceptRows,
   }) async {
     final dynamicDocs = <UnifiedKnowledgeDoc>[
-      for (final r in learnedRows)
-        UnifiedKnowledgeDoc(
-          docId: 'learned:${r['id']}',
-          kind: 'learned',
-          title: '${r['question'] ?? ''}',
-          aliases: '${r['qkey'] ?? ''}',
-          body: '${r['answer'] ?? ''}',
-          source: '${r['source'] ?? 'learned'}',
-          verified: (r['confirmed'] as num?)?.toInt() == 1,
-        ),
-      for (final c in conceptRows)
-        UnifiedKnowledgeDoc(
-          docId: 'concept:${c.id}',
-          kind: 'concept',
-          title: c.displayName,
-          aliases: [c.concept, c.label, c.category].join(' '),
-          body: [
-            c.answer,
-            c.summary,
-            c.beginner,
-            c.example,
-          ].where((s) => s.trim().isNotEmpty).join('\n'),
-          source: c.source.isEmpty ? c.origin : c.source,
-          verified: c.verified,
-        ),
+      for (final r in learnedRows) learnedDocFromRow(r),
+      for (final c in conceptRows) conceptDoc(c),
     ];
     UnifiedKnowledgeIndex.setDynamicDocs(dynamicDocs);
     if (!await ensureFts5(db)) return;

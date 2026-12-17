@@ -197,8 +197,10 @@ class SentencePieceTokenizer {
     );
   }
 
+  static final RegExp _whitespaceRun = RegExp(r'\s+');
+
   String _normalizeText(String raw) {
-    var out = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    var out = raw.replaceAll(_whitespaceRun, ' ').trim();
     if (lowercase) out = out.toLowerCase();
     return out;
   }

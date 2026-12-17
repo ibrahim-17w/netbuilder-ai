@@ -531,38 +531,48 @@ class ChatService {
   static String _jsonStringValue(String raw, int from) {
     final b = StringBuffer();
     var i = from;
-    while (i < raw.length) {
-      final c = raw[i];
-      if (c == '"') break;
-      if (c == r'\') {
-        if (i + 1 >= raw.length) break;
-        final n = raw[i + 1];
-        switch (n) {
-          case 'n':
+    var runStart = from;
+    final len = raw.length;
+    while (i < len) {
+      final code = raw.codeUnitAt(i);
+      if (code == 0x22) {
+        // '"'
+        if (i > runStart) b.write(raw.substring(runStart, i));
+        return b.toString();
+      }
+      if (code == 0x5C) {
+        // '\'
+        if (i > runStart) b.write(raw.substring(runStart, i));
+        if (i + 1 >= len) return b.toString();
+        final next = raw.codeUnitAt(i + 1);
+        switch (next) {
+          case 0x6E: // 'n'
             b.write('\n');
-          case 't':
+          case 0x74: // 't'
             b.write('\t');
-          case 'r':
+          case 0x72: // 'r'
             b.write('\r');
-          case 'b':
+          case 0x62: // 'b'
             b.write('\b');
-          case 'f':
+          case 0x66: // 'f'
             b.write('\f');
-          case 'u':
-            if (i + 6 > raw.length) return b.toString();
-            final code = int.tryParse(raw.substring(i + 2, i + 6), radix: 16);
-            if (code != null) b.write(String.fromCharCode(code));
+          case 0x75: // 'u'
+            if (i + 6 > len) return b.toString();
+            final hex = int.tryParse(raw.substring(i + 2, i + 6), radix: 16);
+            if (hex != null) b.write(String.fromCharCode(hex));
             i += 6;
+            runStart = i;
             continue;
           default:
-            b.write(n);
+            b.writeCharCode(next);
         }
         i += 2;
+        runStart = i;
         continue;
       }
-      b.write(c);
       i += 1;
     }
+    if (i > runStart) b.write(raw.substring(runStart, i));
     return b.toString();
   }
 
@@ -972,5 +982,95 @@ class ChatService {
           'Attach fewer screenshots and retry.';
     }
     return 'HTTP $code: $short';
+  }
+}
+
+/// Incremental O(N) decoder for streaming `{"reply": "...", ...}` payloads.
+///
+/// Decodes only newly arrived characters since the previous chunk instead of
+/// rescanning the entire growing payload on every token.
+class StreamReplyDecoder {
+  final StringBuffer _raw = StringBuffer();
+  final StringBuffer _out = StringBuffer();
+  bool _foundReply = false;
+  bool _finished = false;
+  int _cursor = 0;
+  String? _cachedRaw;
+  String? _cachedDecoded;
+
+  String get rawText => _cachedRaw ??= _raw.toString();
+
+  String? addChunk(String chunk) {
+    if (chunk.isEmpty) {
+      return _foundReply ? (_cachedDecoded ??= _out.toString()) : null;
+    }
+    _raw.write(chunk);
+    _cachedRaw = null;
+    if (_finished) {
+      return _cachedDecoded ??= _out.toString();
+    }
+    final raw = rawText;
+    if (!_foundReply) {
+      final match = ChatService._replyKey.firstMatch(raw);
+      if (match == null) return null;
+      _foundReply = true;
+      _cursor = match.end;
+    }
+    final len = raw.length;
+    var i = _cursor;
+    var runStart = i;
+    while (i < len) {
+      final code = raw.codeUnitAt(i);
+      if (code == 0x22) {
+        if (i > runStart) _out.write(raw.substring(runStart, i));
+        _cursor = i;
+        _finished = true;
+        _cachedDecoded = _out.toString();
+        return _cachedDecoded;
+      }
+      if (code == 0x5C) {
+        if (i > runStart) _out.write(raw.substring(runStart, i));
+        if (i + 1 >= len) {
+          _cursor = i;
+          _cachedDecoded = _out.toString();
+          return _cachedDecoded;
+        }
+        final next = raw.codeUnitAt(i + 1);
+        if (next == 0x75) {
+          if (i + 6 > len) {
+            _cursor = i;
+            _cachedDecoded = _out.toString();
+            return _cachedDecoded;
+          }
+          final hex = int.tryParse(raw.substring(i + 2, i + 6), radix: 16);
+          if (hex != null) _out.writeCharCode(hex);
+          i += 6;
+          runStart = i;
+          continue;
+        }
+        switch (next) {
+          case 0x6E:
+            _out.write('\n');
+          case 0x74:
+            _out.write('\t');
+          case 0x72:
+            _out.write('\r');
+          case 0x62:
+            _out.write('\b');
+          case 0x66:
+            _out.write('\f');
+          default:
+            _out.writeCharCode(next);
+        }
+        i += 2;
+        runStart = i;
+        continue;
+      }
+      i += 1;
+    }
+    if (i > runStart) _out.write(raw.substring(runStart, i));
+    _cursor = i;
+    _cachedDecoded = _out.toString();
+    return _cachedDecoded;
   }
 }

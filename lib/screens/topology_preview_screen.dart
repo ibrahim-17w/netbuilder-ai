@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 
@@ -192,6 +193,16 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   final Set<String> _selectedGroup = {};
   int _traceIndex = 0;
   Timer? _traceTimer;
+  final ValueNotifier<({({String a, String b})? link, double? progress})>
+  _packetNotifier = ValueNotifier((link: null, progress: null));
+  NetworkIntent? _derivedIntent;
+  List<PtHardwareIssue> _cachedHardwareIssues = const [];
+  Map<(String, String), StpPortRole> _cachedStpRoles = const {};
+  Map<(String, String), OspfAdjacency> _cachedOspfAdjacency = const {};
+  Set<(String, String)> _cachedDownIfaces = const {};
+  Set<String> _selectedNodesSnapshot = const {};
+  String _cachedPaletteCategory = '';
+  List<PtDevice> _cachedPaletteModels = const [];
   ReachabilityVerdict? _activeTrace;
   PduTrace? _activePdu;
   bool _simOpen = false;
@@ -212,7 +223,40 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     _refreshPdu();
     _simOpen = widget.initialTrace != null;
     _traceIndex = 0;
+    _syncPacketNotifier();
     _restoreRememberedLayout();
+  }
+
+  void _ensureDerivedPlanCaches() {
+    if (identical(_derivedIntent, _intent)) return;
+    _derivedIntent = _intent;
+    _cachedHardwareIssues = PtHardwareCheck.inspect(_intent);
+    _cachedStpRoles = computeStpRoles(_intent);
+    _cachedOspfAdjacency = computeOspfAdjacency(_intent);
+    _cachedDownIfaces = _plannedDownIfaces;
+  }
+
+  Set<String> _selectedSnapshot() {
+    if (!setEquals(_selectedNodesSnapshot, _selectedGroup)) {
+      _selectedNodesSnapshot = Set<String>.unmodifiable(_selectedGroup);
+    }
+    return _selectedNodesSnapshot;
+  }
+
+  ({({String a, String b})? link, double? progress}) _currentPacketState() {
+    final trace = _activeTrace;
+    if (trace == null) return (link: null, progress: null);
+    final link = _traceIndex + 1 < trace.hopNodes.length
+        ? (a: trace.hopNodes[_traceIndex], b: trace.hopNodes[_traceIndex + 1])
+        : null;
+    return (link: link, progress: _packetProgress);
+  }
+
+  void _syncPacketNotifier() {
+    final next = _currentPacketState();
+    if (_packetNotifier.value != next) {
+      _packetNotifier.value = next;
+    }
   }
 
   /// A plan with no drawing of its own inherits the arrangement saved for this
@@ -231,6 +275,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   @override
   void dispose() {
     _traceTimer?.cancel();
+    _packetNotifier.dispose();
     super.dispose();
   }
 
@@ -247,6 +292,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
         _traceIndex = 0;
         _packetProgress = 0;
       });
+      _syncPacketNotifier();
     }
     // The envelope flies one hop in ~700ms (50ms ticks), then the step
     // advances - Packet Tracer's simulation mode, not a slide show.
@@ -262,15 +308,18 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
             _traceIndex++;
             _packetProgress = 0;
           });
+          _syncPacketNotifier();
         } else {
           t.cancel();
           setState(() {
             _traceTimer = null;
             _packetProgress = 1;
           });
+          _syncPacketNotifier();
         }
       } else {
-        setState(() => _packetProgress = next);
+        _packetProgress = next;
+        _syncPacketNotifier();
       }
     });
     setState(() {});
@@ -314,6 +363,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
         _packetProgress = 0;
       }
     });
+    _syncPacketNotifier();
   }
 
   void _recordUndo() {
@@ -2208,6 +2258,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
 
   @override
   Widget build(BuildContext context) {
+    _ensureDerivedPlanCaches();
+    final blockingHardware = _cachedHardwareIssues
+        .where((i) => i.blocking)
+        .toList(growable: false);
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.keyZ, control: true):
@@ -2651,8 +2705,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                     ),
                   ),
                 ),
-              if (!_immersive &&
-                  PtHardwareCheck.inspect(_intent).any((i) => i.blocking))
+              if (!_immersive && blockingHardware.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
@@ -2668,9 +2721,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          PtHardwareCheck.inspect(
-                            _intent,
-                          ).firstWhere((i) => i.blocking).message,
+                          blockingHardware.first.message,
                           maxLines: 3,
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.bodySmall,
@@ -2703,7 +2754,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   padding: const EdgeInsets.all(8),
                   child: TopologyCanvas(
                     intent: _intent,
-                    downIfaces: _plannedDownIfaces,
+                    downIfaces: _cachedDownIfaces,
                     selectedNode: _connectFrom,
                     workspaceMargin: _placing ? 280 : 0,
                     allowNodeDrag:
@@ -2720,7 +2771,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                     showLabels: _showLabels,
                     showGrid: _showGrid,
                     showLegend: !_immersive,
-                    selectedNodes: Set<String>.unmodifiable(_selectedGroup),
+                    selectedNodes: _selectedSnapshot(),
                     traceNodes: _activeTrace?.hopNodes ?? const [],
                     activeTraceIndex: (_activeTrace?.hopNodes.length ?? 0) >= 2
                         ? _traceIndex
@@ -2730,20 +2781,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                         _activeTrace!.reachable == false &&
                         _activeTrace!.hopNodes.isNotEmpty &&
                         _traceIndex == _activeTrace!.hopNodes.length - 1,
-                    packetLink:
-                        _activeTrace != null &&
-                            _traceIndex + 1 < _activeTrace!.hopNodes.length
-                        ? (
-                            a: _activeTrace!.hopNodes[_traceIndex],
-                            b: _activeTrace!.hopNodes[_traceIndex + 1],
-                          )
-                        : null,
-                    packetProgress: _activeTrace != null
-                        ? _packetProgress
-                        : null,
+                    packetListenable: _packetNotifier,
                     poweredOffNodes: _poweredOff,
-                    stpRoles: computeStpRoles(_intent),
-                    ospfAdjacency: computeOspfAdjacency(_intent),
+                    stpRoles: _cachedStpRoles,
+                    ospfAdjacency: _cachedOspfAdjacency,
                     canvasNotes: _canvasNotes,
                     canvasRects: _canvasRects,
                     onDeviceDropped: _placeDeviceAtType,
@@ -2851,6 +2892,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       _traceIndex = 0;
                       _packetProgress = 0;
                     });
+                    _syncPacketNotifier();
                   },
             child: const Text('Trace'),
           ),
@@ -2878,6 +2920,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       _traceIndex = 0;
       _packetProgress = 0;
     });
+    _syncPacketNotifier();
   }
 
   /// Arm tap-to-place for [choice] (Packet Tracer's palette behaviour:
@@ -3060,11 +3103,15 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       ('phone', 'Phones'),
       ('cloud', 'Cloud'),
     ];
-    final paletteModels = catalog.search(
-      '',
-      type: _paletteCategory,
-      availableOnly: true,
-    );
+    if (_cachedPaletteCategory != _paletteCategory) {
+      _cachedPaletteCategory = _paletteCategory;
+      _cachedPaletteModels = catalog.search(
+        '',
+        type: _paletteCategory,
+        availableOnly: true,
+      );
+    }
+    final paletteModels = _cachedPaletteModels;
     // Collapsed by default on phones: three palette rows cost the
     // canvas ~150px of height there. Wide screens start expanded.
     final collapsed =
@@ -3259,6 +3306,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                           _traceIndex--;
                           _packetProgress = 0;
                         });
+                        _syncPacketNotifier();
                       },
                 icon: const Icon(Icons.chevron_left),
               ),
@@ -3291,6 +3339,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                           _traceIndex++;
                           _packetProgress = 0;
                         });
+                        _syncPacketNotifier();
                       },
                 icon: const Icon(Icons.chevron_right),
               ),
@@ -3995,6 +4044,7 @@ class _LiveMirrorSheetState extends State<_LiveMirrorSheet> {
   String? _inventoryLine;
   String _error = '';
   bool _loading = true;
+  bool _refreshInFlight = false;
 
   @override
   void initState() {
@@ -4015,8 +4065,11 @@ class _LiveMirrorSheetState extends State<_LiveMirrorSheet> {
   }
 
   Future<void> _refresh() async {
+    if (_refreshInFlight) return;
+    _refreshInFlight = true;
     final svc = _svc;
     if (svc == null) {
+      _refreshInFlight = false;
       if (mounted) setState(() => _loading = false);
       return;
     }
@@ -4030,17 +4083,19 @@ class _LiveMirrorSheetState extends State<_LiveMirrorSheet> {
       try {
         shots = await svc.shots();
       } catch (_) {}
-      Uint8List? image;
+      var image = _image;
       String? shotName;
       if (shots.isNotEmpty) {
         shotName = shots.first['name']?.toString();
-        if (shotName != null) {
+        if (shotName != null && (shotName != _shotName || image == null)) {
           try {
             final shot = await svc.shot(shotName);
             final data = shot['data'];
             if (data is String && data.isNotEmpty) image = base64Decode(data);
           } catch (_) {}
         }
+      } else {
+        image = null;
       }
       String? invLine;
       try {
@@ -4070,6 +4125,8 @@ class _LiveMirrorSheetState extends State<_LiveMirrorSheet> {
           _loading = false;
         });
       }
+    } finally {
+      _refreshInFlight = false;
     }
   }
 

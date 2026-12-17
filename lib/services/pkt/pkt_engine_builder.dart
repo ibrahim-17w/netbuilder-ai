@@ -277,13 +277,30 @@ class ResolvedPorts {
 // Kind matching and template selection
 // ---------------------------------------------------------------------------
 
+final RegExp _nonAlphaNumRe = RegExp(r'[^a-z0-9]+');
+final RegExp _physicalCpurRe = RegExp(
+  r'<PHYSICAL_CPUR>.*?</PHYSICAL_CPUR>',
+  dotAll: true,
+);
+final RegExp _saveRefIdRe = RegExp(
+  r'<SAVE_REF_ID>save-ref-id:(\d+)</SAVE_REF_ID>',
+);
+final RegExp _linkEndpointRefRe = RegExp(
+  r'<(FROM|TO)>save-ref-id:(\d+)</(FROM|TO)>',
+);
+
+/// Exposed for template snapshot scoping so caller and builder agree on kind matching.
+bool pktKindMatches(String kind, String nodeType) =>
+    _kindMatches(kind, nodeType);
+
 bool _kindMatches(String kind, String nodeType) {
-  final text = kind.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '');
+  final text = kind.toLowerCase().replaceAll(_nonAlphaNumRe, '');
   final node = nodeType.trim().toLowerCase();
   final patterns = _kindPatterns[node] ?? [node];
   for (final pattern in patterns) {
-    if (pattern.replaceAll(RegExp(r'[^a-z0-9]+'), '').isEmpty) continue;
-    if (text.contains(pattern.replaceAll(RegExp(r'[^a-z0-9]+'), ''))) {
+    final clean = pattern.replaceAll(_nonAlphaNumRe, '');
+    if (clean.isEmpty) continue;
+    if (text.contains(clean)) {
       return true;
     }
   }
@@ -337,7 +354,7 @@ Future<String> _readTemplateIdentity(
   if (deviceType == null) return 'template has no ENGINE/TYPE identity';
 
   String identity(String value) =>
-      value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '');
+      value.toLowerCase().replaceAll(_nonAlphaNumRe, '');
   final actualModel = deviceType.getAttribute('model') ?? '';
   final actualKind = deviceType.innerText.trim();
   final expectedModel = entry.model.trim();
@@ -2045,10 +2062,7 @@ Future<({String block, String donor})> _withPhysicalWorkspace(
       } on PktBuildFailure {
         continue;
       }
-      final cpur = RegExp(
-        r'<PHYSICAL_CPUR>.*?</PHYSICAL_CPUR>',
-        dotAll: true,
-      ).firstMatch(donor);
+      final cpur = _physicalCpurRe.firstMatch(donor);
       if (cpur == null) continue;
       // `<PHYSICAL>` is the leaf pointer the rebuild rewrites afterwards; a
       // template with no workspace holds neither field, so both go in.
@@ -2079,10 +2093,7 @@ String _setPhysicalIdentity({
   required String identity,
 }) {
   var out = _setTag(block, 'PHYSICAL', physicalPath);
-  final cpur = RegExp(
-    r'<PHYSICAL_CPUR>.*?</PHYSICAL_CPUR>',
-    dotAll: true,
-  ).firstMatch(out);
+  final cpur = _physicalCpurRe.firstMatch(out);
   if (cpur == null) {
     throw PktBuildFailure('$name: device template has no PHYSICAL_CPUR data');
   }
@@ -2402,12 +2413,7 @@ void _validate(String xmlText, Map<String, int> refs) {
   } catch (e) {
     throw PktBuildFailure('generated XML does not parse: $e');
   }
-  final ids = [
-    for (final m in RegExp(
-      r'<SAVE_REF_ID>save-ref-id:(\d+)</SAVE_REF_ID>',
-    ).allMatches(xmlText))
-      m.group(1)!,
-  ];
+  final ids = [for (final m in _saveRefIdRe.allMatches(xmlText)) m.group(1)!];
   if (ids.length != ids.toSet().length) {
     throw const PktBuildFailure('generated file has duplicate device ids');
   }
@@ -2419,9 +2425,7 @@ void _validate(String xmlText, Map<String, int> refs) {
       );
     }
   });
-  for (final m in RegExp(
-    r'<(FROM|TO)>save-ref-id:(\d+)</(FROM|TO)>',
-  ).allMatches(xmlText)) {
+  for (final m in _linkEndpointRefRe.allMatches(xmlText)) {
     if (!present.contains(int.parse(m.group(2)!))) {
       throw const PktBuildFailure(
         'a link points at a device that is not in the generated document',
@@ -2445,6 +2449,7 @@ void _validatePhysicalWorkspace(xml.XmlDocument document) {
   }
 
   final leaves = <String, String>{};
+  final leafByUuid = <String, xml.XmlElement>{};
   final pathByUuid = <String, List<String>>{};
 
   void indexPaths(xml.XmlElement node, List<String> ancestors) {
@@ -2481,6 +2486,7 @@ void _validatePhysicalWorkspace(xml.XmlDocument document) {
       throw PktBuildFailure('duplicate Physical Workspace UUID: $nodeUuid');
     }
     leaves[nodeUuid] = name;
+    leafByUuid[nodeUuid] = node;
   }
   if (leaves.values.toSet().length != leaves.length) {
     throw const PktBuildFailure(
@@ -2607,17 +2613,7 @@ void _validatePhysicalWorkspace(xml.XmlDocument document) {
         'match PHYSICAL_CPUR ancestry',
       );
     }
-    xml.XmlElement? leaf;
-    for (final node in workspace.descendantElements) {
-      // Direct-child UUID_STR, exactly like ET's findtext: PT containers
-      // write their own UUID_STR *after* CHILDREN, so a descendant search
-      // would make every ancestor of the leaf match the leaf's uuid.
-      if (node.name.local == 'NODE' &&
-          _childText(node, 'UUID_STR') == path.last) {
-        leaf = node;
-        break;
-      }
-    }
+    final leaf = leafByUuid[path.last];
     for (final tag in ['X', 'Y']) {
       final devicePosition = (cpur.getElement(tag)?.innerText ?? '').trim();
       final leafPosition = (leaf?.getElement(tag)?.innerText ?? '').trim();
