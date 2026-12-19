@@ -290,36 +290,82 @@ class DesignQualityService {
     return components;
   }
 
+  /// Blast radius for every device, computed once per connected component
+  /// with one depth-first search (Tarjan's articulation-point low links)
+  /// instead of re-running breadth-first search after every removal.
+  ///
+  /// For a removal that splits a component, the surviving groups are the
+  /// DFS child subtrees with `low[child] >= disc[u]` plus the remainder on
+  /// the parent side; the counts are identical to recounting the graph
+  /// after each removal, at O(V + E) instead of O(V * (V + E)).
   static List<BlastRadiusEntry> _blastRadius(
     Map<String, Set<String>> adjacency,
     List<String> nodeNames,
     List<List<String>> intactComponents,
     Map<String, int> componentOf,
   ) {
+    final partsByNode = <String, List<int>>{};
+    for (final component in intactComponents) {
+      if (component.length <= 2) continue;
+      final inComponent = component.toSet();
+      final disc = <String, int>{};
+      final low = <String, int>{};
+      final subtree = <String, int>{};
+      final separated = <String, List<int>>{};
+      var timer = 0;
+
+      void visit(String u, String? parent) {
+        disc[u] = timer;
+        low[u] = timer;
+        timer++;
+        subtree[u] = 1;
+        for (final v in adjacency[u] ?? const <String>{}) {
+          if (!inComponent.contains(v) || v == parent) continue;
+          if (!disc.containsKey(v)) {
+            visit(v, u);
+            subtree[u] = subtree[u]! + subtree[v]!;
+            if (low[v]! < low[u]!) low[u] = low[v]!;
+            if (low[v]! >= disc[u]!) {
+              separated.putIfAbsent(u, () => []).add(subtree[v]!);
+            }
+          } else if (disc[v]! < low[u]!) {
+            low[u] = disc[v]!;
+          }
+        }
+      }
+
+      visit(component.first, null);
+      final total = component.length;
+      for (final u in component) {
+        final split = separated[u];
+        if (split == null || split.isEmpty) continue;
+        final parts = [...split];
+        final sum = split.fold<int>(0, (a, b) => a + b);
+        final remainder = total - 1 - sum;
+        if (remainder > 0) parts.add(remainder);
+        if (parts.length > 1) partsByNode[u] = parts;
+      }
+    }
+
     final entries = <BlastRadiusEntry>[];
     for (final removed in nodeNames) {
       final group = intactComponents[componentOf[removed]!];
-      final survivors = [
-        for (final name in group)
-          if (name != removed) name,
-      ];
-      // Only the removed device's own intact group can change; every
-      // other group keeps its internal paths exactly as they were.
-      final subGroups = _components(adjacency, survivors);
+      final survivors = group.length - 1;
+      final parts = partsByNode[removed];
       var disconnected = 0;
       var unreachablePairs = 0;
-      if (subGroups.length > 1) {
-        final largest = subGroups.fold<int>(
-          0,
-          (best, s) => s.length > best ? s.length : best,
-        );
-        disconnected = survivors.length - largest;
+      if (parts != null && parts.length > 1) {
+        var largest = 0;
+        for (final p in parts) {
+          if (p > largest) largest = p;
+        }
+        disconnected = survivors - largest;
         // Pairs that had a path intact minus pairs that still have one.
         // Connectivity is an equivalence relation, so counting inside
-        // each surviving sub-group equals counting pair by pair.
+        // each surviving part equals counting pair by pair.
         unreachablePairs =
-            _choose2(survivors.length) -
-            subGroups.fold<int>(0, (sum, s) => sum + _choose2(s.length));
+            _choose2(survivors) -
+            parts.fold<int>(0, (sum, p) => sum + _choose2(p));
       }
       entries.add(
         BlastRadiusEntry(

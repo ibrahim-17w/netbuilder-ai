@@ -1667,7 +1667,7 @@ def main(argv: list[str] | None = None) -> int:
     out = Path(args.out)
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
-        with open(out, "w", encoding="utf-8", newline="\n") as handle:
+        with out.open("w", encoding="utf-8", newline="\n") as handle:
             handle.write(format_json(inventory) + "\n")
     except OSError as exc:
         print(f"could not write {out}: {exc}", file=sys.stderr)

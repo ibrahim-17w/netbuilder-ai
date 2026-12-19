@@ -24,6 +24,7 @@ import os
 import re
 import threading
 import time
+from pathlib import Path
 
 try:
     import path_guard
@@ -449,7 +450,7 @@ def _resolve_out_dir(out_dir: str) -> str:
     try:
         os.makedirs(path, exist_ok=True)
         probe = os.path.join(path, ".netbuilder-write-test")
-        with open(probe, "w", encoding="utf-8") as handle:
+        with Path(probe).open("w", encoding="utf-8") as handle:
             handle.write("ok")
         os.remove(probe)
     except OSError as exc:

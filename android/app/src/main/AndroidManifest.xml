@@ -4,6 +4,8 @@
          development. Optional features only - the chat and the offline planner
          work with no network at all. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Voice input: the mic button asks for this only when tapped. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <!-- The saved API keys live in flutter_secure_storage, whose values are
          encrypted with a device-keystore key that is never backed up. A
          restored copy cannot be decrypted - which is what made a stored key
@@ -111,6 +113,10 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <!-- Voice input: lets the app see the device speech recognizer. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService"/>
         </intent>
     </queries>
 </manifest>

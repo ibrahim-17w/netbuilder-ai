@@ -709,6 +709,11 @@ class _PracticeExamScreenState extends State<PracticeExamScreen> {
     final labs = PracticeExam.recommendedLabs(attempt);
     final fresh = PracticeExam.freshPractice(attempt);
     final retry = attempt.retryQuestions.take(8).toList();
+    final weakest = attempt.weakestSkill;
+    final skills = attempt.skillResults.where((r) => !r.mastered).toList();
+    final drill = weakest == null
+        ? const <StudyQuestion>[]
+        : PracticeExam.drillSkill(attempt, weakest.skill);
     return AppPanel(
       title: _t('Study plan', 'خطة الدراسة'),
       subtitle: ranked.isEmpty
@@ -718,6 +723,11 @@ class _PracticeExamScreenState extends State<PracticeExamScreen> {
             )
           : '${_t('Focus on', 'ركّز على')} ${ranked.take(3).map((row) => _topicLabel(row.key)).join(' · ')}',
       children: [
+        for (final skill in skills)
+          Text(
+            '${PracticeExam.skillLabel(skill.skill, arabic: _ar)} · '
+            '${skill.correct}/${skill.total}',
+          ),
         Wrap(
           spacing: 8,
           runSpacing: 8,
@@ -734,6 +744,21 @@ class _PracticeExamScreenState extends State<PracticeExamScreen> {
                   _t(
                     'Retry ${retry.length} missed questions',
                     'أعد ${retry.length} أسئلة فائتة',
+                  ),
+                ),
+              ),
+            if (weakest != null && drill.isNotEmpty)
+              FilledButton.tonal(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        LabStudyScreen(arabic: _ar, assignedQuestions: drill),
+                  ),
+                ),
+                child: Text(
+                  _t(
+                    'Drill ${PracticeExam.skillLabel(weakest.skill)}',
+                    'تدرّب على ${PracticeExam.skillLabel(weakest.skill, arabic: true)}',
                   ),
                 ),
               ),

@@ -209,6 +209,9 @@ class ChatAction {
     // plan-able sentence. Read-only - "Plan this" sends a normal chat turn
     // through the planner, so the advice itself still never edits the plan.
     'advice_card',
+    // A network read from an attached picture (vision model or OCR), shown as
+    // a draft card before the user sends it to the planner.
+    'image_plan_card',
     // The conversation's design brief ("what I know so far / what's still
     // open"). Read-only: it shows the state the readiness gate uses, and it
     // persists so a reopened conversation still shows what was settled.
@@ -309,6 +312,9 @@ class ChatAction {
         return 'Open ${payload['name'] ?? 'the file'} in Packet Tracer';
       case 'advice_card':
         return 'Design advice: ${payload['topic'] ?? 'recommendation'}';
+      case 'image_plan_card':
+        return 'Build from image: '
+            '${(payload['devices'] as List? ?? const []).length} devices';
       case 'brief_card':
         return 'Design brief: what I know so far';
       case 'layout_preview':

@@ -397,5 +397,19 @@ void main() {
       await settings.load();
       expect(settings.loadError, isEmpty);
     });
+
+    test('read-aloud voice setting is off by default and persists', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final first = SettingsService(secure: _FakeStorage());
+      await first.load();
+      expect(first.readRepliesAloud, isFalse);
+
+      await first.setReadRepliesAloud(true);
+      expect(first.readRepliesAloud, isTrue);
+
+      final afterRestart = SettingsService(secure: _FakeStorage());
+      await afterRestart.load();
+      expect(afterRestart.readRepliesAloud, isTrue);
+    });
   });
 }

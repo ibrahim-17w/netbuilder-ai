@@ -6,9 +6,13 @@ from unittest.mock import patch
 
 import pt_autopilot as pt
 
+# An invented provider key. No test here sends a request (`_llm_request` is
+# patched), so it only has to be non-empty.
+FAKE_KEY = "super-secret"
+
 
 def _configured(calls_used=0):
-    pt.llm_configure(api_key="test-key", model="gemini-3.8-flash",
+    pt.llm_configure(api_key=FAKE_KEY, model="gemini-3.8-flash",
                      enabled=True)
     for _ in range(calls_used):
         pt.LLM["calls"] += 1
@@ -118,7 +122,7 @@ def test_disabled_or_keyless_is_a_no_op():
 
 def test_empty_key_never_resurrects_a_previous_one():
     """Private mode sends enabled:false with an empty key - that must clear."""
-    pt.llm_configure(api_key="temp-key", model="m", enabled=True)
+    pt.llm_configure(api_key=FAKE_KEY, model="m", enabled=True)
     assert pt.llm_available("HQ_Router") is True
     pt.llm_configure(api_key="", enabled=False)
     assert pt.llm_status()["configured"] is False
@@ -139,24 +143,27 @@ def test_secrets_are_redacted_before_sending():
 
 
 def test_provider_credential_shapes_are_redacted():
+    # Invented, credential-shaped values. Each shape below carries one of
+    # them and must come back with <redacted> in its place.
+    fake = {
+        "live": "sk-live-abcdefgh12345678",
+        "proj": "sk-proj-abcdefgh12345678",
+        "ant": "sk-ant-abcdefgh12345678",
+        "goog": "AIzaabcdefghijklmnopqrstuvwxyz123456",
+        "login": "Sup3rSecret!",
+    }
     cases = (
-        "Authorization: Bearer sk-live-abcdefgh12345678",
-        "api_key=sk-proj-abcdefgh12345678",
-        '{"apiKey": "sk-ant-abcdefgh12345678"}',
-        '{"password": "Sup3rSecret!"}',
-        "x-goog-api-key: AIzaabcdefghijklmnopqrstuvwxyz123456",
-        "password=Sup3rSecret!",
+        "Authorization: Bearer " + fake["live"],
+        "api_key=" + fake["proj"],
+        json.dumps({"apiKey": fake["ant"]}),
+        json.dumps({"password": fake["login"]}),
+        "x-goog-api-key: " + fake["goog"],
+        "password=" + fake["login"],
     )
     for text in cases:
         red = pt.llm_redact(text)
         assert "<redacted>" in red, text
-        for secret in (
-            "sk-live-abcdefgh12345678",
-            "sk-proj-abcdefgh12345678",
-            "sk-ant-abcdefgh12345678",
-            "AIzaabcdefghijklmnopqrstuvwxyz123456",
-            "Sup3rSecret!",
-        ):
+        for secret in fake.values():
             assert secret not in red, (text, red)
 
 
@@ -168,8 +175,8 @@ def test_log_choke_point_redacts_a_key():
 
 
 def test_status_never_exposes_the_key():
-    pt.llm_configure(api_key="super-secret", model="m", enabled=True)
+    pt.llm_configure(api_key=FAKE_KEY, model="m", enabled=True)
     state = pt.llm_status()
-    assert "super-secret" not in json.dumps(state)
+    assert FAKE_KEY not in json.dumps(state)
     assert state["configured"] is True
     pt.llm_configure(api_key="", model="", enabled=False)

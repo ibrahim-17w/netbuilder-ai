@@ -59,6 +59,25 @@ def isolated_learning_stores(tmp_path_factory, monkeypatch):
         pass
     pt._JSONL_CACHE.clear()
     pt._BLOCKERS_CACHE.clear()
+    # Process-wide mutable state: a test that configures an LLM key, flips
+    # AUTO_LEARN or triggers an auto-suggest can otherwise leak into the next
+    # file (test_learning_loop's configured key made test_auto_learning's
+    # "no budget" tests pass a live LLM check). Snapshot the dicts/sets that
+    # tests mutate in place and restore them after each test.
+    llm_snapshot = dict(pt.LLM)
+    auto_learn_snapshot = dict(pt.AUTO_LEARN)
+    ai_suggest_snapshot = dict(pt.AI_SUGGEST)
+    asked_snapshot = set(pt.LLM_ASKED)
     yield root
+    pt.LLM.clear()
+    pt.LLM.update(llm_snapshot)
+    pt.AUTO_LEARN.clear()
+    pt.AUTO_LEARN.update(auto_learn_snapshot)
+    pt.AI_SUGGEST.clear()
+    pt.AI_SUGGEST.update(ai_suggest_snapshot)
+    pt.LLM_ASKED.clear()
+    pt.LLM_ASKED.update(asked_snapshot)
+    pt.LLM_PER_DEVICE.clear()
+    pt._AUTO_SUGGEST_LAST.clear()
     pt._JSONL_CACHE.clear()
     pt._BLOCKERS_CACHE.clear()

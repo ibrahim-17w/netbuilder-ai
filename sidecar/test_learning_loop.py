@@ -20,12 +20,16 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
 import learning_memory as lm
 import pt_autopilot as pt
+
+# An invented provider key; `_llm_request` is patched in every test using it.
+FAKE_KEY = "test-key"
 
 
 @pytest.fixture
@@ -49,9 +53,8 @@ def stores(tmp_path, monkeypatch):
 
 
 def _write_journal(path, rows):
-    with open(path, "w", encoding="utf-8") as stream:
-        for row in rows:
-            stream.write(json.dumps(row) + "\n")
+    Path(path).write_text(
+        "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
 
 
 def _event(kind, detail, device="", recovered=None, ts="2026-09-18 10:00:00"):
@@ -320,7 +323,7 @@ def test_skipped_actions_are_dropped_from_the_repair_queue(stores):
 # --- Phase 2: the LLM loop stops re-asking ------------------------------
 
 def _configured_llm():
-    pt.llm_configure(api_key="test-key", model="gemini-3.8-flash",
+    pt.llm_configure(api_key=FAKE_KEY, model="gemini-3.8-flash",
                      enabled=True)
     pt.llm_reset_run()
     pt.RUN.setdefault("llm_calls", 0)

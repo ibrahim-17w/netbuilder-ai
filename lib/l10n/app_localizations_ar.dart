@@ -81,6 +81,41 @@ class AppLocalizationsAr extends AppLocalizations {
   String get destLabsShort => 'المختبرات';
 
   @override
+  String get destChatDescription =>
+      'تحدّث إلى المساعد، أرفق الأدلة، ووافق على التغييرات';
+
+  @override
+  String get destHistoryDescription => 'كل شبكة بناها هذا التطبيق، مع نتيجتها';
+
+  @override
+  String get destExecutionDescription =>
+      'حرّر الشبكة المفتوحة وأعد بناءها وتحقّق منها';
+
+  @override
+  String get destAnalyzeDescription =>
+      'تدقيق حي في Packet Tracer، ومراجعة IOS للقراءة فقط، وإصلاحات معتمدة';
+
+  @override
+  String get destMemoryDescription =>
+      'التصحيحات والقواعد المتعلّمة وسجل الأخطاء';
+
+  @override
+  String get destFilesDescription =>
+      'محرّك سطح المكتب: افتح ملفات .pkt وانسخها احتياطياً واحفظها في Packet Tracer';
+
+  @override
+  String get destImportDescription =>
+      'تدقيق وفرق وتصحيح ملفات .pkt دون اتصال (دون الحاجة إلى Packet Tracer)';
+
+  @override
+  String get destLabsDescription =>
+      'تدرّب على التوجيه والخدمات وشبكات VLAN والأمان بأهداف مُقيَّمة';
+
+  @override
+  String get destSettingsDescription =>
+      'المزوّد ومحرّك البناء والخصوصية والأتمتة والمظهر';
+
+  @override
   String get appBarSearchActionsTooltip => 'البحث عن الإجراءات (Ctrl+K)';
 
   @override

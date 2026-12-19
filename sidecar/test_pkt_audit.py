@@ -427,3 +427,14 @@ def test_disabled_service_panels_are_reported():
     assert "SRV4" not in by_dev
     # Enabled panels are never findings.
     assert "SRV5" not in by_dev
+
+
+def test_unleased_client_never_suggests_a_zero_network_gateway(tmp_path):
+    plan = _proof_plan()
+    plan["steps"][2]["pcs"]["PC2"] = {"dhcp": True}
+    path = str(tmp_path / "pending-lease.pkt")
+    pkt_builder.generate_pkt_file(plan, path)
+    audit = pkt_audit.audit(path)
+    pc = next(d for d in audit["devices"] if d["name"] == "PC2")
+    assert "0.0.0.0" in pc["ips"]
+    assert not any("holds 0.0.0.1" in row["text"] for row in audit["findings"])

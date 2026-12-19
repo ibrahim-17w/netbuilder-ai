@@ -15,6 +15,12 @@ class ArabiziBridge {
   /// Tokens that are Arabizi by dictionary, no digit required. One alone is
   /// not proof (English has these as rare words), two in one turn are.
   static const Set<String> _markers = {
+    'shlon',
+    'shno',
+    'mako',
+    'yishtighil',
+    'areed',
+    'shinu',
     'mesh',
     'mish',
     'msh',
@@ -46,6 +52,12 @@ class ArabiziBridge {
   /// the words a networking question actually contains, mapped to the
   /// Arabic-script form the networking bridge's phrase map keys on.
   static const Map<String, String> _words = {
+    'shlon': 'شلون',
+    'shno': 'شنو',
+    'shinu': 'شنو',
+    'mako': 'ماكو',
+    'yishtighil': 'يشتغل',
+    'areed': 'اريد',
     // network vocabulary
     'shabaka': 'شبكة',
     'shabkah': 'شبكة',
@@ -246,6 +258,13 @@ class ArabiziBridge {
     var markers = 0;
     for (final token in _wordChars.allMatches(text)) {
       final word = token.group(0)!.toLowerCase();
+      if (const {'shlon', 'shno', 'shinu', 'mako', 'areed'}.contains(word) &&
+          RegExp(
+            r'\b(?:ping|vlan|router|switch|wifi|ospf|dhcp|dns|config)\b',
+            caseSensitive: false,
+          ).hasMatch(text)) {
+        return true;
+      }
       if (_keepLatin.contains(word)) continue;
       if (_isDigitToken(word)) return true;
       if (_markers.contains(word)) markers++;

@@ -242,6 +242,60 @@ abstract class AppLocalizations {
   /// **'Labs'**
   String get destLabsShort;
 
+  /// No description provided for @destChatDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Talk to the assistant, attach evidence, approve changes'**
+  String get destChatDescription;
+
+  /// No description provided for @destHistoryDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Every network this app has built, with its outcome'**
+  String get destHistoryDescription;
+
+  /// No description provided for @destExecutionDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit, rebuild, and verify the open network'**
+  String get destExecutionDescription;
+
+  /// No description provided for @destAnalyzeDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Live Packet Tracer audit, read-only IOS review, and approved fixes'**
+  String get destAnalyzeDescription;
+
+  /// No description provided for @destMemoryDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Corrections, learned rules and the failure journal'**
+  String get destMemoryDescription;
+
+  /// No description provided for @destFilesDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Desktop engine: open, back up, and save .pkt files in Packet Tracer'**
+  String get destFilesDescription;
+
+  /// No description provided for @destImportDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline .pkt audit, diff, and grading (no Packet Tracer needed)'**
+  String get destImportDescription;
+
+  /// No description provided for @destLabsDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Practice routing, services, VLANs, and security with scored goals'**
+  String get destLabsDescription;
+
+  /// No description provided for @destSettingsDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Provider, build engine, privacy, automation and appearance'**
+  String get destSettingsDescription;
+
   /// No description provided for @appBarSearchActionsTooltip.
   ///
   /// In en, this message translates to:

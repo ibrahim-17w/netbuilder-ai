@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import types
+from pathlib import Path
 
 import pytest
 
@@ -245,8 +246,7 @@ def test_save_verified_writes_the_artifact_and_its_manifest(tmp_path):
     opened = []
 
     def fake_save(path):
-        with open(path, "wb") as stream:
-            stream.write(b"pkt-bytes")
+        Path(path).write_bytes(b"pkt-bytes")
         return pt._pkt_info(path)
 
     def fake_open(path, make_backup=True):
@@ -285,8 +285,7 @@ def test_save_verified_never_reuses_an_existing_name(tmp_path):
     saved = (pt._pkt_save_as, pt.RUN, pt.LAST_PLAN, pt.log)
 
     def fake_save(path):
-        with open(path, "wb") as stream:
-            stream.write(b"pkt-bytes")
+        Path(path).write_bytes(b"pkt-bytes")
         return pt._pkt_info(path)
 
     pt._pkt_save_as = fake_save

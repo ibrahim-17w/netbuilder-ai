@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from pathlib import Path
 
 import pytest
 
@@ -94,8 +95,7 @@ def test_manifest_round_trips_beside_the_file(lab):
 
 def test_a_corrupt_manifest_reads_as_none_and_reports(lab):
     companion = pkt_files.pkt_manifest_path(str(lab))
-    with open(companion, "w", encoding="utf-8") as stream:
-        stream.write("{not json")
+    Path(companion).write_text("{not json", encoding="utf-8")
 
     errors = []
     assert pkt_files.pkt_manifest(str(lab), on_error=errors.append) is None

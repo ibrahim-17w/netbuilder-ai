@@ -61,6 +61,7 @@ android {
 
     buildTypes {
         release {
+            proguardFiles("proguard-rules.pro")
             // A tag build must be signed with the release key; local builds
             // without key.properties keep the debug key so they still run.
             signingConfig = if (hasReleaseKeystore) {

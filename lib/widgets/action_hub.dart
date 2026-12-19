@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../app/destinations.dart';
+import '../services/action_ar.dart';
 import '../services/capability_registry.dart';
 import '../services/human_language.dart';
 import '../services/settings_service.dart';
@@ -97,7 +99,9 @@ class _ActionHubPanelState extends State<ActionHubPanel> {
     super.dispose();
   }
 
-  bool _enabled(AppAction action) => !action.needsPlan || widget.host.hasPlan;
+  bool _enabled(AppAction action) => action.id == 'analyze.drift'
+      ? widget.host.intent?.nodes.isNotEmpty == true
+      : !action.needsPlan || widget.host.hasPlan;
 
   bool _availableForDevice(AppAction action) {
     if (action.id == 'pt.chooseLayout') return true;
@@ -156,6 +160,7 @@ class _ActionHubPanelState extends State<ActionHubPanel> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
     final matches = _matches();
     final searching = _query.trim().isNotEmpty;
     final runnable = _runnable();
@@ -202,12 +207,14 @@ class _ActionHubPanelState extends State<ActionHubPanel> {
                         }),
                         onSubmitted: (_) => _runFirst(),
                         decoration: InputDecoration(
-                          labelText: 'Find a feature',
-                          hintText: 'subnet, vlsm, terraform, ledger, diagnose',
+                          labelText: ar ? 'ابحث عن ميزة' : 'Find a feature',
+                          hintText: ar
+                              ? 'تشخيص، تقسيم الشبكة، تصدير'
+                              : 'subnet, vlsm, terraform, ledger, diagnose',
                           prefixIcon: const Icon(Icons.search, size: 20),
                           suffixIcon: searching
                               ? IconButton(
-                                  tooltip: 'Clear',
+                                  tooltip: ar ? 'مسح' : 'Clear',
                                   icon: const Icon(Icons.close, size: 18),
                                   onPressed: () => setState(() {
                                     _search.clear();
@@ -232,7 +239,9 @@ class _ActionHubPanelState extends State<ActionHubPanel> {
                   children: [
                     Expanded(
                       child: Text(
-                        searching
+                        ar
+                            ? 'عدد النتائج ${matches.length}'
+                            : searching
                             ? '${HumanLanguage.count(matches.length, 'feature')} match "$_query"'
                             : '${matches.length} features, grouped. '
                                   'Up/Down to choose, Enter to run the highlighted '
@@ -244,7 +253,7 @@ class _ActionHubPanelState extends State<ActionHubPanel> {
                     ),
                     if (widget.host.intent != null)
                       AppStatusPill(
-                        label: 'Plan open',
+                        label: ar ? 'الخطة مفتوحة' : 'Plan open',
                         detail: widget.host.project,
                       ),
                   ],
@@ -256,10 +265,11 @@ class _ActionHubPanelState extends State<ActionHubPanel> {
                 child: matches.isEmpty
                     ? AppEmptyState(
                         icon: Icons.search_off,
-                        title: 'Nothing matches that',
-                        body:
-                            'Try a plainer word: "subnet", "pkt", "gns3", '
-                            '"export", "diagnose", "theme".',
+                        title: ar ? 'لا توجد نتائج' : 'Nothing matches that',
+                        body: ar
+                            ? 'جرّب كلمات مثل شبكة أو تصدير أو تشخيص'
+                            : 'Try a plainer word: "subnet", "pkt", "gns3", '
+                                  '"export", "diagnose", "theme".',
                       )
                     : ListView(
                         padding: const EdgeInsets.symmetric(
@@ -296,9 +306,11 @@ class _ActionHubPanelState extends State<ActionHubPanel> {
                     const SizedBox(width: AppTheme.s6),
                     Expanded(
                       child: Text(
-                        'Ctrl+K opens this anywhere. Esc closes it. '
-                        'Up/Down moves the highlight; Enter runs only what is '
-                        'highlighted.',
+                        ar
+                            ? 'Ctrl+K للفتح، Esc للإغلاق، الأسهم للاختيار و Enter للتنفيذ'
+                            : 'Ctrl+K opens this anywhere. Esc closes it. '
+                                  'Up/Down moves the highlight; Enter runs only what is '
+                                  'highlighted.',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
@@ -332,7 +344,9 @@ class _ActionHubPanelState extends State<ActionHubPanel> {
             AppTheme.s4,
           ),
           child: Text(
-            group.toUpperCase(),
+            Localizations.localeOf(context).languageCode == 'ar'
+                ? arabicActions[group] ?? group
+                : group.toUpperCase(),
             style: theme.textTheme.labelSmall?.copyWith(
               color: theme.colorScheme.primary,
               letterSpacing: 0.8,
@@ -352,6 +366,7 @@ class _ActionHubPanelState extends State<ActionHubPanel> {
     bool selected = false,
   }) {
     final theme = Theme.of(context);
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
     final enabled = _enabled(action);
     return Padding(
       padding: const EdgeInsets.only(bottom: AppTheme.s6),
@@ -397,7 +412,9 @@ class _ActionHubPanelState extends State<ActionHubPanel> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          action.label,
+                          ar
+                              ? arabicActions[action.id] ?? action.label
+                              : action.label,
                           style: theme.textTheme.bodyLarge?.copyWith(
                             fontWeight: FontWeight.w600,
                             color: enabled
@@ -409,7 +426,13 @@ class _ActionHubPanelState extends State<ActionHubPanel> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          action.description,
+                          ar
+                              ? arabicActionDetails[action.id] ??
+                                    action.description
+                              : action.destination?.descriptionFor(
+                                      l10nOf(context),
+                                    ) ??
+                                    action.description,
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
@@ -421,13 +444,17 @@ class _ActionHubPanelState extends State<ActionHubPanel> {
                             runSpacing: AppTheme.s4,
                             children: [
                               if (!enabled)
-                                const _Tag(
-                                  label: 'Open a plan first',
+                                _Tag(
+                                  label: ar
+                                      ? 'افتح خطة أولاً'
+                                      : 'Open a plan first',
                                   icon: Icons.lock_outline,
                                 ),
                               if (action.touchesDevices)
-                                const _Tag(
-                                  label: 'Changes something outside the app',
+                                _Tag(
+                                  label: ar
+                                      ? 'يُجري تغييرات خارج التطبيق'
+                                      : 'Changes something outside the app',
                                   icon: Icons.warning_amber_rounded,
                                 ),
                             ],

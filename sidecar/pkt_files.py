@@ -45,8 +45,10 @@ def resolve_pkt_path(raw: str, must_exist: bool = True) -> str:
 
 
 def pkt_sha256(path: str) -> str:
+    # The caller names the file (possibly over HTTP), so it is read through
+    # the traversal-refusing opener, not bare open().
     digest = hashlib.sha256()
-    with open(path, "rb") as stream:
+    with path_guard.open_state(path, "rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
@@ -101,13 +103,15 @@ def pkt_manifest(path: str, on_error=None) -> dict | None:
 
 
 def pkt_write_manifest(path: str, manifest: dict) -> str:
-    companion = pkt_manifest_path(path)
+    # Validate once, then derive both names from the validated companion, so
+    # the temp file and the file it replaces are the same checked path.
+    companion = path_guard.ensure_no_traversal(pkt_manifest_path(path))
     payload = dict(manifest or {})
     payload["schema"] = 1
     payload["pkt"] = pkt_info(path)
     payload["generated"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    temp = path_guard.ensure_no_traversal(companion) + ".tmp"
-    with open(temp, "w", encoding="utf-8") as stream:
+    temp = companion + ".tmp"
+    with path_guard.open_state(temp, "w", encoding="utf-8") as stream:
         json.dump(payload, stream, indent=2)
     os.replace(temp, companion)
     return companion

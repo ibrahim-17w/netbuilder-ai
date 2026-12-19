@@ -17,8 +17,19 @@ void main() {
       expect(d.shortTitleFor(ar), isNotEmpty, reason: '${d.name} ar short');
       expect(d.title, d.titleFor(en), reason: '${d.name} EN fallback');
     }
+    for (final d in AppDestination.values) {
+      expect(d.descriptionFor(en), isNotEmpty, reason: '${d.name} en desc');
+      expect(d.descriptionFor(ar), isNotEmpty, reason: '${d.name} ar desc');
+      expect(
+        d.descriptionFor(ar),
+        isNot(d.descriptionFor(en)),
+        reason: '${d.name} ar desc is translated',
+      );
+      expect(d.description, d.descriptionFor(en), reason: '${d.name} desc');
+    }
     expect(en.destChatTitle, 'Chat');
     expect(ar.destChatTitle, 'المحادثة');
+    expect(AppDestination.chat.descriptionFor(ar), contains('المساعد'));
     expect(ar.destSettingsTitle, 'الإعدادات');
     expect(ar.memoryTabPhrasings, 'العبارات');
     expect(en.settingsLanguage, 'Language');

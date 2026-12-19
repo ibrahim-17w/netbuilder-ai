@@ -1,0 +1,442 @@
+// Pins the protocol-aware reachability ladder: typed interface state,
+// VLAN/trunk membership, STP, HSRP gateways, typed routing, ACLs and NAT
+// evidence. Plans carry typed config where the test needs it; legacy plans
+// without typed config keep their old ladder.
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:net_builder/models/network_intent.dart';
+import 'package:net_builder/models/typed_plan_config.dart';
+import 'package:net_builder/services/topology_reasoner.dart';
+
+NetworkIntent lab() => const NetworkIntent(
+  projectName: 'protocol-lab',
+  nodes: [
+    NetNode(name: 'R1', type: 'router', model: '2911'),
+    NetNode(name: 'R2', type: 'router', model: '2911'),
+    NetNode(name: 'SW1', type: 'switch', model: '2960-24TT'),
+    NetNode(name: 'SW2', type: 'switch', model: '2960-24TT'),
+    NetNode(name: 'PC1', type: 'pc', model: 'PC-PT'),
+    NetNode(name: 'PC2', type: 'pc', model: 'PC-PT'),
+  ],
+  links: [
+    NetLink(a: 'PC1', aIf: 'f0', b: 'SW1', bIf: 'Fa0/2'),
+    NetLink(a: 'SW1', aIf: 'Fa0/1', b: 'R1', bIf: 'Gi0/0'),
+    NetLink(a: 'R1', aIf: 'Gi0/1', b: 'R2', bIf: 'Gi0/1'),
+    NetLink(a: 'R2', aIf: 'Gi0/0', b: 'SW2', bIf: 'Fa0/1'),
+    NetLink(a: 'SW2', aIf: 'Fa0/2', b: 'PC2', bIf: 'f0'),
+  ],
+  addressing: [
+    InterfaceAddr(node: 'PC1', iface: 'f0', ipCidr: '192.168.1.10/24'),
+    InterfaceAddr(node: 'R1', iface: 'Gi0/0', ipCidr: '192.168.1.1/24'),
+    InterfaceAddr(node: 'R1', iface: 'Gi0/1', ipCidr: '10.0.0.1/30'),
+    InterfaceAddr(node: 'R2', iface: 'Gi0/1', ipCidr: '10.0.0.2/30'),
+    InterfaceAddr(node: 'R2', iface: 'Gi0/0', ipCidr: '192.168.2.1/24'),
+    InterfaceAddr(node: 'PC2', iface: 'f0', ipCidr: '192.168.2.10/24'),
+  ],
+  routing: 'ospf',
+);
+
+ReachabilityVerdict walk(NetworkIntent plan) => TopologyReasoner.explain(
+  plan: plan,
+  from: 'PC1',
+  to: 'PC2',
+  target: 'ping test',
+);
+
+void main() {
+  test('the plain typed lab is reachable', () {
+    final v = walk(lab());
+    expect(v.reachable, isTrue);
+  });
+
+  test('a shutdown interface on the path blocks with a no shutdown fix', () {
+    final plan = lab().copyWith(
+      interfaces: const [
+        InterfaceConfig(device: 'R1', iface: 'Gi0/1', shutdown: true),
+      ],
+    );
+    final v = walk(plan);
+    expect(v.reachable, isFalse);
+    final blocked = v.ladder.firstWhere((s) => s.blocked);
+    expect(blocked.check, 'Interface');
+    expect(blocked.detail, contains('R1 Gi0/1'));
+    expect(blocked.fixes.join(' '), contains('no shutdown'));
+  });
+
+  test('an access VLAN missing from a path trunk is blocked', () {
+    final plan = lab().copyWith(
+      interfaces: const [
+        InterfaceConfig(
+          device: 'SW1',
+          iface: 'Fa0/2',
+          mode: 'access',
+          accessVlan: 10,
+        ),
+        InterfaceConfig(
+          device: 'SW1',
+          iface: 'Fa0/1',
+          mode: 'trunk',
+          trunkAllowedVlans: [20],
+        ),
+      ],
+    );
+    final v = walk(plan);
+    expect(v.reachable, isFalse);
+    final blocked = v.ladder.firstWhere((s) => s.blocked);
+    expect(blocked.check, 'VLAN');
+    expect(blocked.detail, contains('VLAN 10'));
+    expect(blocked.fixes.join(' '), contains('add 10'));
+  });
+
+  test('a trunk that allows the VLAN keeps the path reachable', () {
+    final plan = lab().copyWith(
+      interfaces: const [
+        InterfaceConfig(
+          device: 'SW1',
+          iface: 'Fa0/2',
+          mode: 'access',
+          accessVlan: 10,
+        ),
+        InterfaceConfig(
+          device: 'SW1',
+          iface: 'Fa0/1',
+          mode: 'trunk',
+          trunkAllowedVlans: [10, 20],
+        ),
+      ],
+    );
+    final v = walk(plan);
+    expect(v.reachable, isTrue);
+    expect(v.ladder.any((s) => s.check == 'VLAN' && s.blocked), isFalse);
+  });
+
+  test(
+    'a native VLAN mismatch is reported without blocking tagged traffic',
+    () {
+      final plan = lab().copyWith(
+        interfaces: const [
+          InterfaceConfig(
+            device: 'SW2',
+            iface: 'Fa0/1',
+            mode: 'trunk',
+            nativeVlan: 1,
+          ),
+          InterfaceConfig(
+            device: 'R2',
+            iface: 'Gi0/0',
+            mode: 'trunk',
+            nativeVlan: 99,
+          ),
+        ],
+      );
+      final v = walk(plan);
+      expect(v.reachable, isTrue);
+      final vlan = v.ladder.firstWhere((s) => s.check == 'VLAN');
+      expect(vlan.blocked, isFalse);
+      expect(vlan.detail, contains('Native VLAN mismatch'));
+      expect(vlan.detail, contains('VLAN 99'));
+    },
+  );
+
+  test('an HSRP virtual IP is accepted as the host gateway', () {
+    final base = lab();
+    final plan = base.copyWith(
+      addressing: [
+        for (final a in base.addressing)
+          if (a.node == 'R1' && a.iface == 'Gi0/0')
+            const InterfaceAddr(
+              node: 'R1',
+              iface: 'Gi0/0',
+              ipCidr: '192.168.1.2/24',
+            )
+          else
+            a,
+      ],
+      interfaces: const [
+        InterfaceConfig(
+          device: 'R1',
+          iface: 'Gi0/0',
+          standbyGroup: 1,
+          standbyVirtualIp: '192.168.1.1',
+        ),
+      ],
+    );
+    final v = walk(plan);
+    expect(v.reachable, isTrue);
+    final gw = v.ladder.firstWhere((s) => s.check == 'Gateway');
+    expect(gw.detail, contains('192.168.1.1'));
+  });
+
+  test('typed static routes must cover the far subnet', () {
+    final base = lab().copyWith(routing: 'none');
+    final covered = base.copyWith(
+      routingInstances: const [
+        RoutingInstanceConfig(
+          device: 'R1',
+          protocol: 'static',
+          staticRoutes: [
+            StaticRouteConfig(
+              prefix: '192.168.2.0',
+              prefixLength: 24,
+              nextHop: '10.0.0.2',
+            ),
+          ],
+        ),
+        RoutingInstanceConfig(
+          device: 'R2',
+          protocol: 'static',
+          staticRoutes: [
+            StaticRouteConfig(
+              prefix: '192.168.1.0',
+              prefixLength: 24,
+              nextHop: '10.0.0.1',
+            ),
+          ],
+        ),
+      ],
+    );
+    final ok = walk(covered);
+    expect(ok.reachable, isTrue);
+    final routing = ok.ladder.firstWhere((s) => s.check == 'Routing');
+    expect(routing.detail, contains('Typed static routes cover both'));
+
+    final missing = base.copyWith(
+      routingInstances: const [
+        RoutingInstanceConfig(
+          device: 'R1',
+          protocol: 'static',
+          staticRoutes: [
+            StaticRouteConfig(
+              prefix: '192.168.2.0',
+              prefixLength: 24,
+              nextHop: '10.0.0.2',
+            ),
+          ],
+        ),
+        RoutingInstanceConfig(
+          device: 'R2',
+          protocol: 'static',
+          staticRoutes: [
+            StaticRouteConfig(
+              prefix: '172.16.0.0',
+              prefixLength: 16,
+              nextHop: '10.0.0.1',
+            ),
+          ],
+        ),
+      ],
+    );
+    final v = walk(missing);
+    expect(v.reachable, isFalse);
+    final blocked = v.ladder.firstWhere((s) => s.blocked);
+    expect(blocked.check, 'Routing');
+    expect(blocked.detail, contains('R2'));
+    expect(blocked.detail, contains('192.168.1.0/24'));
+    expect(
+      blocked.fixes.join(' '),
+      contains('ip route 192.168.1.0 255.255.255.0 10.0.0.1'),
+    );
+  });
+
+  test('a missing forward route on the first router is blocked', () {
+    final plan = lab().copyWith(
+      routing: 'none',
+      routingInstances: const [
+        RoutingInstanceConfig(
+          device: 'R1',
+          protocol: 'static',
+          staticRoutes: [
+            StaticRouteConfig(
+              prefix: '172.16.0.0',
+              prefixLength: 16,
+              nextHop: '10.0.0.2',
+            ),
+          ],
+        ),
+        RoutingInstanceConfig(
+          device: 'R2',
+          protocol: 'static',
+          staticRoutes: [
+            StaticRouteConfig(
+              prefix: '192.168.1.0',
+              prefixLength: 24,
+              nextHop: '10.0.0.1',
+            ),
+          ],
+        ),
+      ],
+    );
+    final v = walk(plan);
+    expect(v.reachable, isFalse);
+    final blocked = v.ladder.firstWhere((s) => s.blocked);
+    expect(blocked.check, 'Routing');
+    expect(blocked.detail, contains('R1'));
+    expect(blocked.detail, contains('192.168.2.0/24'));
+    expect(
+      blocked.fixes.join(' '),
+      contains('ip route 192.168.2.0 255.255.255.0 10.0.0.2'),
+    );
+  });
+
+  test('a typed dynamic routing instance is accepted over legacy routing', () {
+    final plan = lab().copyWith(
+      routing: 'none',
+      routingInstances: const [
+        RoutingInstanceConfig(
+          device: 'R1',
+          protocol: 'ospf',
+          processId: 1,
+          ospfAreas: [0],
+        ),
+        RoutingInstanceConfig(
+          device: 'R2',
+          protocol: 'ospf',
+          processId: 1,
+          ospfAreas: [0],
+        ),
+      ],
+    );
+    final v = walk(plan);
+    expect(v.reachable, isTrue);
+    final routing = v.ladder.firstWhere((s) => s.check == 'Routing');
+    expect(routing.detail, contains('OSPF 1'));
+  });
+
+  test('an ACL that denies the flow blocks with a permit fix', () {
+    final plan = lab().copyWith(
+      interfaces: const [
+        InterfaceConfig(device: 'R2', iface: 'Gi0/1', aclIn: 'DENY_PC1'),
+      ],
+      accessLists: const [
+        AccessListConfig(
+          device: 'R2',
+          name: 'DENY_PC1',
+          extended: true,
+          rules: [
+            AclRule(
+              action: 'deny',
+              protocol: 'icmp',
+              source: 'host 192.168.1.10',
+              destination: 'host 192.168.2.10',
+            ),
+            AclRule(
+              action: 'permit',
+              protocol: 'ip',
+              source: 'any',
+              destination: 'any',
+            ),
+          ],
+        ),
+      ],
+    );
+    final v = walk(plan);
+    expect(v.reachable, isFalse);
+    final blocked = v.ladder.firstWhere((s) => s.blocked);
+    expect(blocked.check, 'ACL');
+    expect(blocked.detail, contains('DENY_PC1'));
+    expect(blocked.fixes.join(' '), contains('permit icmp'));
+  });
+
+  test('an ACL that permits the flow passes and is recorded', () {
+    final plan = lab().copyWith(
+      interfaces: const [
+        InterfaceConfig(device: 'R2', iface: 'Gi0/1', aclIn: 'ALLOW_PING'),
+      ],
+      accessLists: const [
+        AccessListConfig(
+          device: 'R2',
+          name: 'ALLOW_PING',
+          extended: true,
+          rules: [
+            AclRule(
+              action: 'permit',
+              protocol: 'icmp',
+              source: 'any',
+              destination: 'any',
+            ),
+            AclRule(
+              action: 'deny',
+              protocol: 'ip',
+              source: 'any',
+              destination: 'any',
+            ),
+          ],
+        ),
+      ],
+    );
+    final v = walk(plan);
+    expect(v.reachable, isTrue);
+    final acl = v.ladder.firstWhere((s) => s.check == 'ACL');
+    expect(acl.blocked, isFalse);
+    expect(acl.detail, contains('permits'));
+  });
+
+  test('an applied ACL missing from the plan is cannot-tell, not a pass', () {
+    final plan = lab().copyWith(
+      interfaces: const [
+        InterfaceConfig(device: 'R2', iface: 'Gi0/1', aclIn: 'MISSING'),
+      ],
+    );
+    final v = walk(plan);
+    expect(v.reachable, isNull);
+    expect(v.ladder.last.check, 'ACL');
+    expect(v.ladder.last.cannotTell, isTrue);
+  });
+
+  test('NAT on the path is reported as evidence, not a block', () {
+    final plan = lab().copyWith(
+      interfaces: const [
+        InterfaceConfig(device: 'R1', iface: 'Gi0/0', natSide: 'inside'),
+        InterfaceConfig(device: 'R1', iface: 'Gi0/1', natSide: 'outside'),
+      ],
+      natRules: const [
+        NatRuleConfig(
+          device: 'R1',
+          kind: 'pat',
+          inside: 'inside',
+          outside: 'outside',
+        ),
+      ],
+    );
+    final v = walk(plan);
+    expect(v.reachable, isTrue);
+    final nat = v.ladder.firstWhere((s) => s.check == 'NAT');
+    expect(nat.blocked, isFalse);
+    expect(nat.detail, contains('R1'));
+    expect(nat.detail, contains('pat NAT'));
+  });
+
+  test('a redundant switch triangle routes over the STP-forwarding path', () {
+    const plan = NetworkIntent(
+      projectName: 'triangle',
+      nodes: [
+        NetNode(name: 'SW1', type: 'switch', model: '2960-24TT'),
+        NetNode(name: 'SW2', type: 'switch', model: '2960-24TT'),
+        NetNode(name: 'SW3', type: 'switch', model: '2960-24TT'),
+        NetNode(name: 'PC1', type: 'pc', model: 'PC-PT'),
+        NetNode(name: 'PC2', type: 'pc', model: 'PC-PT'),
+      ],
+      links: [
+        NetLink(a: 'PC1', aIf: 'f0', b: 'SW1', bIf: 'Fa0/2'),
+        NetLink(a: 'SW1', aIf: 'Fa0/1', b: 'SW2', bIf: 'Fa0/1'),
+        NetLink(a: 'SW2', aIf: 'Fa0/2', b: 'SW3', bIf: 'Fa0/1'),
+        NetLink(a: 'SW3', aIf: 'Fa0/2', b: 'SW1', bIf: 'Fa0/3'),
+        NetLink(a: 'SW3', aIf: 'Fa0/3', b: 'PC2', bIf: 'f0'),
+      ],
+      addressing: [
+        InterfaceAddr(node: 'PC1', iface: 'f0', ipCidr: '192.168.5.10/24'),
+        InterfaceAddr(node: 'PC2', iface: 'f0', ipCidr: '192.168.5.20/24'),
+      ],
+    );
+    final v = TopologyReasoner.explain(
+      plan: plan,
+      from: 'PC1',
+      to: 'PC2',
+      target: 'ping test',
+    );
+    expect(v.reachable, isTrue);
+    expect(v.ladder.any((s) => s.check == 'STP' && s.blocked), isFalse);
+    // The forwarding path avoids the STP-blocked SW2-SW3 link.
+    expect(v.hopNodes, isNot(contains('SW2')));
+  });
+}

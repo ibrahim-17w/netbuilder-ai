@@ -14,11 +14,23 @@
 //   `delivered` event is ever emitted on a failed trace.
 // * Every address, gateway and hop named in an event detail is read from
 //   the plan (links, addressing rows, node types). Where the plan cannot
-//   supply a fact - a DNS server device, a MAC address, a DHCP exchange -
-//   the detail says so instead of inventing one. In particular
-//   [PduKind.dhcpDiscover] exists in the kind list for contract
-//   completeness but is never emitted: plan addressing rows are the
-//   static endpoint addresses, and no DHCP pool/server is consulted.
+//   supply a fact - a DNS server device, a MAC address, a lease length -
+//   the detail says so instead of inventing one.
+// * DHCP DORA (Discover, Offer, Request, Ack) is emitted only when the
+//   plan models both sides: the source node has
+//   `serviceRules['addressing']['mode'] == 'dhcp'`, and some node is a
+//   DHCP server (a server with the `dhcp` service, or a device whose
+//   `dhcp` rule is a server / has pools). A static host emits nothing; a
+//   DHCP client with no server in the plan emits nothing because the
+//   exchange would time out instead of leasing.
+// * ACL and NAT teaching notes are added on delivered traces when the
+//   typed plan carries them: a routing hop's interface with `aclIn` /
+//   `aclOut` gets an `aclCheck` event naming the matched rule (or the
+//   implicit deny / missing definition), and a router with `natRules`
+//   whose ingress and egress interfaces are marked `natSide` inside and
+//   outside gets a `natTranslation` event saying which rule matched or
+//   that the packet crosses untranslated. Plans without typed ACL/NAT
+//   config get exactly the same events as before.
 // * TTL starts at [PacketSimulationService.initialTtl] (64) and decrements
 //   only at routing-capable hops (routers and firewalls, the same set the
 //   reasoner treats as able to route). A switch is a layer-2 hop: the
@@ -47,6 +59,7 @@
 // no Flutter widgets - every step is testable.
 
 import '../models/network_intent.dart';
+import '../models/typed_plan_config.dart';
 import 'network_tools.dart';
 import 'topology_reasoner.dart';
 
@@ -55,11 +68,16 @@ enum PduKind {
   arpRequest,
   arpReply,
   dhcpDiscover,
+  dhcpOffer,
+  dhcpRequest,
+  dhcpAck,
   dnsQuery,
   dnsReply,
   icmpEchoRequest,
   icmpEchoReply,
   routedHop,
+  aclCheck,
+  natTranslation,
   blocked,
   delivered,
 }
@@ -250,6 +268,7 @@ class PacketSimulationService {
     );
 
     final events = <PduEvent>[];
+    _addDhcpDora(intent, fromName, fromCidr, events);
     if (needsDns) {
       events.add(
         PduEvent(
@@ -537,6 +556,15 @@ class PacketSimulationService {
               'toward ${hopNodes[i + 1]} on the way to $toName: TTL=$ttl.',
         ),
       );
+      _addHopAnnotations(
+        intent,
+        node,
+        hopNodes[i - 1],
+        hopNodes[i + 1],
+        fromIp,
+        toIp,
+        events,
+      );
     }
     if (hopNodes.length - 1 > maxHops) {
       final at = hopNodes[maxHops];
@@ -610,6 +638,15 @@ class PacketSimulationService {
               'toward ${hopNodes[i - 1]} on the way back to $fromName: '
               'TTL=$replyTtl.',
         ),
+      );
+      _addHopAnnotations(
+        intent,
+        node,
+        hopNodes[i + 1],
+        hopNodes[i - 1],
+        toIp,
+        fromIp,
+        events,
       );
     }
     events.add(
@@ -764,6 +801,352 @@ class PacketSimulationService {
       if (_isRoutingCapable(intent, hopNodes[i])) return hopNodes[i];
     }
     return null;
+  }
+
+  static bool _isDhcpClient(NetworkIntent intent, String nodeName) {
+    for (final n in intent.nodes) {
+      if (n.name.toLowerCase() != nodeName.toLowerCase()) continue;
+      final addressing = n.serviceRules['addressing'];
+      return addressing is Map && addressing['mode'] == 'dhcp';
+    }
+    return false;
+  }
+
+  static NetNode? _dhcpServerNode(NetworkIntent intent) {
+    for (final n in intent.nodes) {
+      final type = n.type.trim().toLowerCase();
+      if (type == 'server' &&
+          n.services.any((s) => s.trim().toLowerCase() == 'dhcp')) {
+        return n;
+      }
+      final rule = n.serviceRules['dhcp'];
+      if (rule is Map && (rule['mode'] == 'server' || rule['pools'] is List)) {
+        return n;
+      }
+    }
+    return null;
+  }
+
+  /// DORA teaching trace (see the DHCP rule in the file doc): four events
+  /// naming the client and the plan's DHCP server, with what the plan does
+  /// and does not state about the lease.
+  static void _addDhcpDora(
+    NetworkIntent intent,
+    String fromName,
+    String? fromCidr,
+    List<PduEvent> events,
+  ) {
+    if (!_isDhcpClient(intent, fromName)) return;
+    final server = _dhcpServerNode(intent);
+    if (server == null || server.name.toLowerCase() == fromName.toLowerCase()) {
+      return;
+    }
+    final serverCidr = _endpointCidr(intent, server.name);
+    final onLink =
+        fromCidr != null &&
+        serverCidr != null &&
+        NetworkTools.sameSubnet(fromCidr, serverCidr);
+    final String reach;
+    if (onLink) {
+      reach =
+          '${server.name} is on the same subnet, so the broadcast reaches '
+          'it directly';
+    } else if (fromCidr == null) {
+      reach =
+          'the plan does not state a leased subnet for $fromName, so '
+          'whether ${server.name} is on-link or reached through a relay is '
+          'not claimed';
+    } else {
+      reach =
+          '${server.name} is off-subnet, so the broadcast is relayed through '
+          'the gateway (ip helper-address)';
+    }
+    events.add(
+      PduEvent(
+        kind: PduKind.dhcpDiscover,
+        atDevice: fromName,
+        fromDevice: fromName,
+        toDevice: server.name,
+        detail:
+            'DHCP Discover (DORA 1/4): $fromName broadcasts "any DHCP '
+            'server?" - $reach. The plan models $fromName as a DHCP client.',
+      ),
+    );
+    events.add(
+      PduEvent(
+        kind: PduKind.dhcpOffer,
+        atDevice: server.name,
+        fromDevice: server.name,
+        toDevice: fromName,
+        detail:
+            'DHCP Offer (DORA 2/4): ${server.name} offers a lease from its '
+            'pool to $fromName. Lease length and pool maths are not '
+            'simulated.',
+      ),
+    );
+    events.add(
+      PduEvent(
+        kind: PduKind.dhcpRequest,
+        atDevice: fromName,
+        fromDevice: fromName,
+        toDevice: server.name,
+        detail:
+            'DHCP Request (DORA 3/4): $fromName formally requests the offered '
+            'lease from ${server.name}.',
+      ),
+    );
+    events.add(
+      PduEvent(
+        kind: PduKind.dhcpAck,
+        atDevice: server.name,
+        fromDevice: server.name,
+        toDevice: fromName,
+        detail:
+            'DHCP Ack (DORA 4/4): ${server.name} confirms the lease for '
+            '$fromName; the client now has an address and gateway and can '
+            'send the ping.',
+      ),
+    );
+  }
+
+  /// The interface on [device] cabled to [peer], or null when no link joins
+  /// them.
+  static String? _ifaceOnLink(
+    NetworkIntent intent,
+    String device,
+    String peer,
+  ) {
+    for (final l in intent.links) {
+      if (l.a.toLowerCase() == device.toLowerCase() &&
+          l.b.toLowerCase() == peer.toLowerCase()) {
+        return l.aIf;
+      }
+      if (l.b.toLowerCase() == device.toLowerCase() &&
+          l.a.toLowerCase() == peer.toLowerCase()) {
+        return l.bIf;
+      }
+    }
+    return null;
+  }
+
+  /// ACL/NAT teaching notes for one routed hop (request or reply).
+  static void _addHopAnnotations(
+    NetworkIntent intent,
+    String router,
+    String prev,
+    String next,
+    String? srcIp,
+    String? dstIp,
+    List<PduEvent> events,
+  ) {
+    final inIface = _ifaceOnLink(intent, router, prev);
+    final outIface = _ifaceOnLink(intent, router, next);
+    final inCfg = inIface == null
+        ? null
+        : intent.interfaceConfigFor(router, inIface);
+    final outCfg = outIface == null
+        ? null
+        : intent.interfaceConfigFor(router, outIface);
+    final aclIn = inCfg?.aclIn?.trim();
+    if (inIface != null && aclIn != null && aclIn.isNotEmpty) {
+      events.add(
+        PduEvent(
+          kind: PduKind.aclCheck,
+          atDevice: router,
+          fromDevice: prev,
+          toDevice: next,
+          detail: _aclVerdict(
+            intent,
+            router,
+            inIface,
+            aclIn,
+            inbound: true,
+            srcIp: srcIp,
+            dstIp: dstIp,
+          ),
+        ),
+      );
+    }
+    _addNatAnnotation(intent, router, prev, next, srcIp, dstIp, events);
+    final aclOut = outCfg?.aclOut?.trim();
+    if (outIface != null && aclOut != null && aclOut.isNotEmpty) {
+      events.add(
+        PduEvent(
+          kind: PduKind.aclCheck,
+          atDevice: router,
+          fromDevice: prev,
+          toDevice: next,
+          detail: _aclVerdict(
+            intent,
+            router,
+            outIface,
+            aclOut,
+            inbound: false,
+            srcIp: srcIp,
+            dstIp: dstIp,
+          ),
+        ),
+      );
+    }
+  }
+
+  static bool _operandMatches(String operand, String? ip) {
+    final words = operand.trim().toLowerCase().split(RegExp(r'\s+'));
+    if (words.length == 1 && words.first == 'any') return true;
+    final ipInt = ip == null ? null : NetworkTools.ipToInt(ip);
+    if (ipInt == null) return false;
+    if (words.length == 2 && words.first == 'host') {
+      final host = NetworkTools.ipToInt(words[1]);
+      return host != null && host == ipInt;
+    }
+    if (words.length == 2) {
+      final net = NetworkTools.ipToInt(words[0]);
+      final wildcard = NetworkTools.ipToInt(words[1]);
+      if (net == null || wildcard == null) return false;
+      final mask = 0xFFFFFFFF ^ wildcard;
+      return (ipInt & mask) == (net & mask);
+    }
+    return false;
+  }
+
+  static bool _aclRuleMatchesIcmp(AclRule rule, String? srcIp, String? dstIp) {
+    final proto = rule.protocol?.trim().toLowerCase();
+    if (proto != null && proto != 'ip' && proto != 'icmp') return false;
+    if (rule.eqPort != null) return false;
+    return _operandMatches(rule.source, srcIp) &&
+        _operandMatches(rule.destination, dstIp);
+  }
+
+  static String _aclVerdict(
+    NetworkIntent intent,
+    String device,
+    String iface,
+    String aclName, {
+    required bool inbound,
+    required String? srcIp,
+    required String? dstIp,
+  }) {
+    AccessListConfig? acl;
+    for (final a in intent.accessLists) {
+      if (a.device.toLowerCase() == device.toLowerCase() &&
+          a.name.toLowerCase() == aclName.toLowerCase()) {
+        acl = a;
+        break;
+      }
+    }
+    final direction = inbound ? 'inbound' : 'outbound';
+    final flow = 'ICMP ${srcIp ?? '?'} -> ${dstIp ?? '?'}';
+    if (acl == null) {
+      return 'ACL check on $device $iface $direction: access list $aclName is '
+          'bound to the interface but the plan has no definition for it, so '
+          'the verdict cannot be told.';
+    }
+    for (var i = 0; i < acl.rules.length; i++) {
+      final rule = acl.rules[i];
+      if (!_aclRuleMatchesIcmp(rule, srcIp, dstIp)) continue;
+      final verdict = rule.action == 'permit' ? 'permitted' : 'denied';
+      final proto = rule.protocol == null ? '' : ' ${rule.protocol}';
+      final port = rule.eqPort == null ? '' : ' eq ${rule.eqPort}';
+      return 'ACL check on $device $iface $direction ($aclName, rule '
+          '${i + 1}): $flow $verdict by "${rule.action}$proto '
+          '${rule.source} ${rule.destination}$port".';
+    }
+    return 'ACL check on $device $iface $direction ($aclName): $flow has no '
+        'matching rule and is denied by the implicit deny at the end of the '
+        'list.';
+  }
+
+  static bool _natSpecMatches(String spec, String? ip) {
+    final s = spec.trim();
+    if (s.isEmpty || ip == null) return false;
+    if (s.contains('/')) return NetworkTools.contains(s, ip);
+    return s == ip;
+  }
+
+  /// NAT teaching note for one routed hop: emitted only when the router has
+  /// typed NAT rules and its ingress/egress interfaces are marked inside and
+  /// outside, so the boundary crossing is read from the plan.
+  static void _addNatAnnotation(
+    NetworkIntent intent,
+    String router,
+    String prev,
+    String next,
+    String? srcIp,
+    String? dstIp,
+    List<PduEvent> events,
+  ) {
+    final rules = [
+      for (final r in intent.natRules)
+        if (r.device.toLowerCase() == router.toLowerCase() && r.kind != 'none')
+          r,
+    ];
+    if (rules.isEmpty) return;
+    final inIface = _ifaceOnLink(intent, router, prev);
+    final outIface = _ifaceOnLink(intent, router, next);
+    if (inIface == null || outIface == null) return;
+    final inSide = intent
+        .interfaceConfigFor(router, inIface)
+        ?.natSide
+        ?.trim()
+        .toLowerCase();
+    final outSide = intent
+        .interfaceConfigFor(router, outIface)
+        ?.natSide
+        ?.trim()
+        .toLowerCase();
+    final String direction;
+    if (inSide == 'inside' && outSide == 'outside') {
+      direction = 'outbound (inside -> outside)';
+    } else if (inSide == 'outside' && outSide == 'inside') {
+      direction = 'inbound (outside -> inside)';
+    } else {
+      return;
+    }
+    NatRuleConfig? match;
+    if (inSide == 'inside') {
+      for (final r in rules) {
+        if (_natSpecMatches(r.inside, srcIp)) {
+          match = r;
+          break;
+        }
+      }
+    } else {
+      for (final r in rules) {
+        if (r.kind == 'static' && _natSpecMatches(r.outside, dstIp)) {
+          match = r;
+          break;
+        }
+      }
+    }
+    final flow = 'ICMP ${srcIp ?? '?'} -> ${dstIp ?? '?'}';
+    final String outcome;
+    if (match == null) {
+      outcome =
+          'no rule on $router matches $flow, so the packet crosses the NAT '
+          'boundary unchanged';
+    } else {
+      final pool = match.poolName == null ? '' : ' pool ${match.poolName}';
+      final overload = match.overloadInterface == null
+          ? ''
+          : ' overload ${match.overloadInterface}';
+      final target = inSide == 'inside'
+          ? 'the source ${srcIp ?? '?'}'
+          : 'the destination ${dstIp ?? '?'}';
+      outcome =
+          'rule ${match.kind} ${match.inside} <-> ${match.outside}$pool'
+          '$overload translates $target';
+    }
+    events.add(
+      PduEvent(
+        kind: PduKind.natTranslation,
+        atDevice: router,
+        fromDevice: prev,
+        toDevice: next,
+        detail:
+            'NAT boundary on $router $direction ($inIface $inSide -> '
+            '$outIface $outSide): $outcome.',
+      ),
+    );
   }
 
   static String _planNames(NetworkIntent intent) => intent.nodes.isEmpty

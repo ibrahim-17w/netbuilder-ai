@@ -66,5 +66,9 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>NetBuilder AI uses the microphone only when you tap the mic button to speak a message.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>NetBuilder AI turns your spoken message into text when you tap the mic button.</string>
 </dict>
 </plist>

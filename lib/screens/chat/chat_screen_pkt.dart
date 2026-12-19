@@ -1007,7 +1007,25 @@ extension _ChatScreenPkt on _ChatScreenState {
     _state.observe(ask).withIntent(_lastIntent);
     await _commitUserTurn(ask);
     final review = ConfigExplainer.explain(text);
-    final closing = review.findings.isEmpty
+    // When a plan is standing, also compare the paste with it: the same
+    // deterministic check Diagnose & Fix runs, answered in chat with the
+    // paste-ready commands. The plan itself is never modified here.
+    final plan = _lastIntent;
+    final drift = plan != null && plan.nodes.isNotEmpty
+        ? ConfigDriftService.compare(
+            plan,
+            deviceName: review.device,
+            pastedConfig: text,
+          )
+        : null;
+    final unknownDevice =
+        drift != null &&
+        drift.findings.length == 1 &&
+        drift.findings.single.area == 'device';
+    final closing = drift != null && !drift.inSync && !unknownDevice
+        ? 'Review each suggested command before applying it on the device, '
+              'then paste a fresh `show running-config` to check again.'
+        : review.findings.isEmpty
         ? 'Ask about any line you do not understand, or say "build a lab like '
               'this" and I will plan it.'
         : 'Ask about any finding, or say "build a lab like this" and I will '
@@ -1027,7 +1045,11 @@ extension _ChatScreenPkt on _ChatScreenState {
     _jumpToEnd();
     final answer = ChatMessage(
       role: 'model',
-      text: '${review.toMarkdown()}\n\n$closing',
+      text: [
+        review.toMarkdown(),
+        if (drift != null) drift.toMarkdown(),
+        closing,
+      ].join('\n\n'),
       createdAt: DateTime.now().toIso8601String(),
       source: AiStatus.plannerSource,
     );
@@ -3019,6 +3041,11 @@ extension _ChatScreenPkt on _ChatScreenState {
     StringBuffer body,
     ({bool verified, List<String> lines})? check,
   ) {
+    body.writeln(
+      check?.verified == true
+          ? '**Configuration validated** · Saved settings checked against the plan. Live connectivity untested.'
+          : '**Generated, awaiting verification** · Review the file checks below before testing connectivity.',
+    );
     if (check == null) {
       body.writeln(
         '- Verification: not collected - the file was written but could not '

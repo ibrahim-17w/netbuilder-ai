@@ -8,6 +8,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../services/adapters/gns3_adapter.dart';
 import '../services/app_version.dart';
+import '../widgets/update_notice.dart';
 import '../services/assistant_voice.dart';
 import '../services/autopilot_service.dart';
 import '../services/context_budget.dart';
@@ -617,7 +618,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         if (_section == _SettingsSection.home) _sectionList(),
         if (_section != _SettingsSection.home) _settingsBack(),
         if (_section == _SettingsSection.model) _modelPanel(s),
-        if (_section == _SettingsSection.assistant) _assistantStylePanel(),
+        if (_section == _SettingsSection.assistant) _assistantStylePanel(s),
         if (_section == _SettingsSection.targets) _targetsPanel(s),
         if (_section == _SettingsSection.drawing) _drawingStylePanel(),
         if (_section == _SettingsSection.automation) _automationPanel(s),
@@ -634,7 +635,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// discoverable outside a conversation. Both write through
   /// [AssistantVoice]'s keys, so the model prompt, the offline answers and
   /// this panel always read one stored value.
-  Widget _assistantStylePanel() {
+  Widget _assistantStylePanel(SettingsService s) {
     return AppSection(
       title: l10nOf(context).settingsSectionAssistantTitle,
       subtitle: l10nOf(context).settingsPanelAssistantSubtitle,
@@ -704,6 +705,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
               },
               onSelectionChanged: (values) =>
                   _setVoicePref(AssistantVoice.toneKey, values.first),
+            ),
+          ],
+        ),
+        AppPanel(
+          icon: Icons.record_voice_over_outlined,
+          title: 'Voice',
+          subtitle: 'Free device voice and microphone. No API key is needed.',
+          children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Read new answers aloud'),
+              subtitle: const Text(
+                'After each new answer, the device speaks it. Tap Listen on '
+                'any answer to hear it once.',
+              ),
+              value: s.readRepliesAloud,
+              onChanged: (value) => s.setReadRepliesAloud(value),
             ),
           ],
         ),
@@ -1730,6 +1748,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         title: l10nOf(context).settingsSectionAboutTitle,
         subtitle: l10nOf(context).settingsPanelAboutMobileSubtitle,
         children: [
+          if (s.loaded && s.allowsCloud) const UpdateNotice(manual: true),
           AppPanel(
             icon: Icons.phone_android_outlined,
             tone: AppTone.success,
@@ -1786,6 +1805,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       title: l10nOf(context).settingsSectionAboutTitle,
       subtitle: l10nOf(context).settingsPanelAboutDesktopSubtitle,
       children: [
+        if (s.loaded && s.allowsCloud) const UpdateNotice(manual: true),
         AppPanel(
           title: 'NetBuilder AI',
           children: [

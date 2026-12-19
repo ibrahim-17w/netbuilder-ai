@@ -38,6 +38,12 @@ class ArabicNetworkingBridge {
   };
 
   static const List<(String phrase, String canonical)> _phraseMap = [
+    ('ماكو اتصال', 'cannot connect'),
+    ('ماكو ping', 'cannot ping'),
+    ('ماكو بنگ', 'cannot ping'),
+    ('شنو الفرق بين', 'difference between'),
+    ('شنو', 'what is'),
+    ('ما دا يشتغل', 'not working'),
     // Question & comparison frames
     ('ما هو الفرق بين', 'difference between'),
     ('ما الفرق بين', 'difference between'),
@@ -740,7 +746,7 @@ class ArabicNetworkingBridge {
   }
 
   static final RegExp _arFaultCue = RegExp(
-    r'(?:لا يعمل|لا تعمل|مش شغال|مش شغالة|ما يشتغل|ما تشتغل|لا يبنق|ما يبنق|'
+    r'(?:ماكو اتصال|ماكو ping|ماكو بنگ|ما دا يشتغل|لا يعمل|لا تعمل|مش شغال|مش شغالة|ما يشتغل|ما تشتغل|لا يبنق|ما يبنق|'
     r'لا يمكنه الوصول|انقطع الاتصال|مفيش نت|ما في نت|مافي نت|لا يوجد نت|'
     r'لا يوجد انترنت|لا يوجد إنترنت|بطيء|بطيئة|يقطع|تقطيع|تعارض|لمبة برتقالية|'
     r'مثلث أحمر|مثلث احمر|لا يحصل على عنوان|ما ياخذ اي بي|ما يأخذ آي بي|مفصول|واقع|'

@@ -5,11 +5,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'sidecar'))
-from path_guard import ensure_no_traversal
+import path_guard
 
 
 def scan(path, start_marker, span):
-    src = open(ensure_no_traversal(path), encoding='utf-8').read()
+    src = path_guard.open_state(path, encoding='utf-8').read()
     lines = src.split('\n')
     start = next(
         i for i, l in enumerate(lines) if start_marker in l

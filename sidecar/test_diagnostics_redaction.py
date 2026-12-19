@@ -45,7 +45,7 @@ def test_diagnostics_export_redacts_credential_shapes(tmp_path, monkeypatch):
                 "kind": "model_call",
                 "device": "R1",
                 "result": "failed",
-                "detail": '{"apiKey": "sk-ant-abcdefgh12345678"}',
+                "detail": json.dumps({"apiKey": secrets[2]}),
             }
         ],
     )

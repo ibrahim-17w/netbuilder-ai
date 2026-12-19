@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:net_builder/models/network_intent.dart';
+import 'package:net_builder/services/config_drift_service.dart';
 import 'package:net_builder/services/plan_config_composer.dart';
 
 /// Direct unit tests for the plan-aware config composer: a section composed
@@ -312,6 +313,35 @@ void main() {
       );
       expect(section, isNotNull);
       expect(section, contains('dns-server $dnsIp'));
+    });
+
+    test('the generated router DHCP block has no drift from the plan', () {
+      final base = twoRouterLab();
+      final router = base.nodes.firstWhere((n) => n.type == 'router').name;
+      final plan = base.copyWith(
+        nodes: [
+          for (final n in base.nodes)
+            if (n.name == router)
+              NetNode.fromJson({
+                ...n.toJson(),
+                'services': ['dhcp'],
+                'serviceRules': {
+                  ...n.serviceRules,
+                  'dhcp': {'mode': 'server'},
+                },
+              })
+            else
+              n,
+        ],
+      );
+      final config =
+          'hostname $router\n${PlanConfigComposer.routerDhcpConfig(plan, router)}';
+      final report = ConfigDriftService.compare(
+        plan,
+        deviceName: router,
+        pastedConfig: config,
+      );
+      expect(report.findings.where((f) => f.area == 'dhcp-pool'), isEmpty);
     });
 
     test('routers without LAN addresses get the gap line', () {

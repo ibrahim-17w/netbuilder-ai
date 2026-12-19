@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 
 import pytest
 
@@ -60,9 +61,8 @@ def stores(tmp_path, monkeypatch):
 
 
 def _write_journal(path, rows):
-    with open(path, "w", encoding="utf-8") as stream:
-        for row in rows:
-            stream.write(json.dumps(row) + "\n")
+    Path(path).write_text(
+        "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
 
 
 def _event(kind, detail, device="", recovered=None):
@@ -273,8 +273,8 @@ def test_memory_health_reports_stores(stores):
 
 def test_memory_health_flags_unreadable_store(stores):
     # Write a deliberately corrupt strategy file and point the store at it.
-    with open(pt.STRATEGY_MEM_FILE, "w", encoding="utf-8") as stream:
-        stream.write("{ this is not json")
+    Path(pt.STRATEGY_MEM_FILE).write_text("{ this is not json",
+                                          encoding="utf-8")
     health = pt.memory_health()
     assert "strategy" in health["parseFailed"]
     assert health["ok"] is False

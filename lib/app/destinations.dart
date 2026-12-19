@@ -59,24 +59,22 @@ enum AppDestination {
     AppDestination.settings => l.destSettingsTitle,
   };
 
-  String get description => switch (this) {
-    AppDestination.chat =>
-      'Talk to the assistant, attach evidence, approve changes',
-    AppDestination.history =>
-      'Every network this app has built, with its outcome',
-    AppDestination.execution => 'Edit, rebuild, and verify the open network',
-    AppDestination.analyze =>
-      'Live Packet Tracer audit, read-only IOS review, and approved fixes',
-    AppDestination.memory =>
-      'Corrections, learned rules and the failure journal',
-    AppDestination.files =>
-      'Desktop engine: open, back up, and save .pkt files in Packet Tracer',
-    AppDestination.importPkts =>
-      'Offline .pkt audit, diff, and grading (no Packet Tracer needed)',
-    AppDestination.labs =>
-      'Practice routing, services, VLANs, and security with scored goals',
-    AppDestination.settings =>
-      'Provider, build engine, privacy, automation and appearance',
+  /// English description, for callers outside a localized context (the
+  /// capability registry's static action list, test failure reasons). UI call
+  /// sites should use [descriptionFor] with `l10nOf(context)`.
+  String get description =>
+      descriptionFor(lookupAppLocalizations(const Locale('en')));
+
+  String descriptionFor(AppLocalizations l) => switch (this) {
+    AppDestination.chat => l.destChatDescription,
+    AppDestination.history => l.destHistoryDescription,
+    AppDestination.execution => l.destExecutionDescription,
+    AppDestination.analyze => l.destAnalyzeDescription,
+    AppDestination.memory => l.destMemoryDescription,
+    AppDestination.files => l.destFilesDescription,
+    AppDestination.importPkts => l.destImportDescription,
+    AppDestination.labs => l.destLabsDescription,
+    AppDestination.settings => l.destSettingsDescription,
   };
 
   IconData get icon => switch (this) {

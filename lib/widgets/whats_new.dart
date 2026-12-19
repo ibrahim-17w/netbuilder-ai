@@ -8,6 +8,18 @@ import '../services/settings_service.dart';
 const List<({String version, String date, List<String> changes})>
 kChangelogEntries = [
   (
+    version: '1.3.6',
+    date: 'December 2026',
+    changes: [
+      'Get notified about new downloads for your platform or check in Settings. Local-only and offline modes skip update checks.',
+      'Compare running configurations with the plan and explore each step of a simulated ping.',
+      'Dictate a message with the microphone button, and listen to an answer read aloud.',
+      'Attach a picture of a network to read its devices into a plan draft that you confirm.',
+      'Open Diagnose & Fix from a topology to compare a pasted device configuration with the plan.',
+      'Record a real ping from Packet Tracer as build evidence from the build history.',
+    ],
+  ),
+  (
     version: '1.3.5',
     date: 'December 2026',
     changes: [

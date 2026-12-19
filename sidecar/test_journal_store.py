@@ -8,6 +8,7 @@ must preserve).
 """
 import json
 import threading
+from pathlib import Path
 
 import journal_store as js
 
@@ -17,9 +18,8 @@ def _row(kind, detail, recovered=None, ts="2026-01-01 00:00:00"):
 
 
 def _write(path, rows):
-    with open(path, "w", encoding="utf-8") as f:
-        for r in rows:
-            f.write(json.dumps(r) + "\n")
+    Path(path).write_text(
+        "".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
 
 
 def test_incremental_aggregate_matches_rebuild(tmp_path):

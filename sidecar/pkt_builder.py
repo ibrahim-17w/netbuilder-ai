@@ -39,6 +39,7 @@ import time
 import copy
 import uuid
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import pkt_codec
 import path_guard
@@ -3788,7 +3789,7 @@ def generate_pkt_file(plan: dict, out_path: str, *, project: str = "",
     started = time.perf_counter()
     payload = pkt_codec.encrypt_pkt(built["xml"])
     temp = target + ".tmp"
-    with open(temp, "wb") as stream:
+    with Path(temp).open("wb") as stream:
         stream.write(payload)
     # Prove the container by reading it back BEFORE it replaces the target.
     # Counting what we meant to write is not evidence; decrypting the bytes on

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.6 - Local candidate
+
+- Windows and Android can check for stable downloads at startup, on resume and in Settings. Automatic results are cached for 12 hours. Local-only and offline modes skip these checks.
+- Compare IOS configuration with the plan, review targeted access VLAN edits and step through simulated packet events. A pasted running-config in chat is also checked against the standing plan and shows paste-ready fixes without changing the plan. The drift check now also compares DHCP pools (`network`, `default-router`, `dns-server`, including extra pools on DHCP nodes) and expands `interface range` blocks so every member interface is compared.
+- Device CLI output now matches Packet Tracer's shapes for the 2960 `show version` and `show spanning-tree` layouts, the `show cdp neighbors` header and columns, `show interfaces` interface order (including router Vlan1), PT 9-style `ipconfig /all`, and the blank-lined Windows `tracert` output. Simulated MACs, serials, counters and timers stay deterministic and clearly simulated; the strict PT parity ratchet is unchanged.
+- Voice in chat. A microphone button dictates a message with the device's speech recognizer, and a Listen button reads an answer aloud with the installed device voices (Arabic-aware). No API key. The microphone permission is requested only when the button is tapped; some phones need a downloaded language pack or a network connection for recognition.
+- Turn a network picture into a plan. Attach a photo or screenshot of a topology in chat. With a provider key, the configured vision model reads the devices and cables. Without one, the text in the image is read locally (the phone's bundled on-device model, or the desktop engine's reader) and the device names become a draft you confirm before anything is planned. The draft says when cables could not be read. Nothing leaves the device.
+- Diagnose & Fix in the topology preview: pick a device, paste its IOS lines and see how they differ from the plan, with paste-ready fixes.
+- Runtime ping evidence in the build history: paste a Packet Tracer PC `ping` transcript. It is recorded as evidence only when the last attempt shows 4/4 replies to an address in the plan.
+
 ## 1.3.5 - 2026-12-17
 
 - **Performance round.** Topology pan/zoom no longer repaints the whole
@@ -93,6 +103,72 @@
 - **Smaller context fixes.** "Ask NetBuilder" from a topology preview now
   continues the originating chat conversation, and "Practice a fault on
   this network" opens in Arabic when the app language is Arabic.
+- **Protocol-aware path reasoning.** `TopologyReasoner` now walks the typed
+  plan: STP-aware rerouting when a blocking port is skipped, shutdown and
+  VLAN/trunk membership checks (missing access VLAN, native VLAN mismatch),
+  typed static/OSPF routing in both directions, first-match ACL evaluation
+  with the implicit deny and a cannot-tell verdict for an undefined ACL,
+  HSRP virtual-IP gateways, and an informational NAT step. Legacy plans
+  without typed config keep the same verdicts. New
+  `test/topology_reasoner_protocol_test.dart` (13 tests).
+- **Smarter design review with one-tap fixes.** `DesignReviewer` adds typed
+  checks (cabled interface shut down, plan VLAN missing, trunk missing an
+  access VLAN, native VLAN mismatch, static-route gaps, DHCP hosts without a
+  DHCP service; HSRP/NAT/ACL strengths). Findings carry a machine-readable
+  `code` and `DesignReviewer.applyFix` applies the mechanical repairs
+  (shutdown, add VLAN, allow VLAN on trunk, align native VLAN, add static
+  route). `DesignQualityService` blast radius now uses Tarjan articulation
+  points (O(V+E)). New `test/design_review_typed_test.dart` (8 tests,
+  including a 1200-node chain budget).
+- **CLI configuration edits reach the typed plan.** `vlan` / `no vlan`
+  update `plan.vlans`; `ip route` / `no ip route` upsert and remove typed
+  static routes (mask or CIDR form, optional distance); `router
+  ospf|eigrp|rip|bgp` plus `network` build typed routing instances and OSPF
+  areas; numbered and named ACL headers and `permit`/`deny`/`no` rules
+  update typed access lists. `show running-config` and `show access-lists`
+  keep printing the session lines, and wrong commands still return the
+  same `% Invalid input detected` reply with the same suggestions. New
+  `test/device_cli_plan_persistence_test.dart` (9 tests).
+- **Packet simulation teaching trace.** `PacketSimulationService` narrates
+  DHCP DORA (`dhcpDiscover`/`Offer`/`Request`/`Ack`) when the plan models a
+  DHCP client and a DHCP server, adds `aclCheck` events naming the matched
+  ACL rule (or the implicit deny / missing definition), and `natTranslation`
+  events when inside/outside interfaces cross a NAT boundary with typed
+  rules. Plans without typed config keep the exact previous event lists.
+  New `test/packet_simulation_teaching_test.dart` (11 tests).
+- **Config drift check.** New pure-Dart `ConfigDriftService` compares a
+  pasted IOS running-config with the plan for one device (hostname,
+  interface IP/prefix, shutdown, mode, access VLAN, trunk allowed/native
+  VLANs, ACL bindings, NAT side, plan VLANs, typed static routes, typed
+  OSPF/EIGRP networks) and returns paste-ready IOS fix snippets. New
+  `test/config_drift_service_test.dart` (20 tests).
+- **Learning improvements.** Practice exam attempts gain `skillResults`
+  (weakest skill first, with missed questions), `weakestSkill`,
+  `PracticeExam.drillSkill` (fresh questions for that skill, unseen ones
+  first), and bilingual `skillLabel`. The exam report shows unmastered
+  skills and a "Drill <skill>" button. New tests in
+  `test/practice_exam_test.dart`.
+- **Language.** Destination descriptions are localized in English and
+  Arabic (`dest*Description` ARB keys, `AppDestination.descriptionFor`);
+  the action hub shows the localized destination description for
+  navigation actions. `test/app_l10n_test.dart` checks every destination in
+  both languages.
+- **Test isolation + canaries.** Sidecar `conftest.py` snapshots and
+  restores process-wide LLM/AUTO_LEARN/AI_SUGGEST state per test so
+  `test_learning_loop.py` and `test_auto_learning.py` pass in either order
+  (62 tests). `test/performance_budget_test.dart` adds canaries for review +
+  design quality on 150 devices and config drift on 40 interfaces + 60
+  routes.
+- **PT recorded parity (58/86, strict 56/86) — analysed, not raised.** The
+  28 remaining captures were reviewed command by command. Each one encodes
+  session-specific or capture-time data that a plan cannot reproduce:
+  random MAC addresses/DUIDs, packet counters, timers/ages, command history
+  from the capture session, OSPF LSA ages/checksums, ping/traceroute
+  milliseconds, and captures cut off by the visible terminal height
+  (switch `show running-config`, CDP detail). Making them pass would mean
+  hard-coding fixture values, so the gate stays honest at 58/86 with the
+  strict comparison unchanged. The full-syntax coverage gate remains
+  187/187 first keywords.
 
 ## 1.3.4 - 2026-12-16
 

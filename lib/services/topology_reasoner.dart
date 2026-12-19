@@ -20,9 +20,11 @@
 // Pure Dart: no I/O, no Flutter, no async, no emoji - every step is testable.
 
 import '../models/network_intent.dart';
+import '../models/typed_plan_config.dart';
 import 'fuzzy_match.dart';
 import 'human_language.dart';
 import 'network_tools.dart';
+import 'protocol_state.dart';
 
 /// One rung of the deterministic check ladder: what was checked and what the
 /// plan's own data showed.
@@ -528,7 +530,21 @@ class TopologyReasoner {
     //    hubs and routers are all walkable hops - the BFS asks "is there a
     //    cable path at all", not "would every hop forward this packet"; the
     //    later steps answer that.
-    final path = _walk(plan, nodeA.name, nodeB.name);
+    var path = _walk(plan, nodeA.name, nodeB.name);
+    if (path != null) {
+      // A redundant layer-2 loop can put an STP-blocked link on the first
+      // cabled path. Try the walk again without those links so the ladder
+      // follows a path spanning tree actually forwards; the STP check in the
+      // ladder reports the block only when no forwarding path exists.
+      final roles = computeStpRoles(plan);
+      bool stpBlocked(NetLink l) =>
+          roles[(l.a, l.aIf)] == StpPortRole.alternate ||
+          roles[(l.b, l.bIf)] == StpPortRole.alternate;
+      if (path.links.any(stpBlocked)) {
+        final alt = _walk(plan, nodeA.name, nodeB.name, skip: stpBlocked);
+        if (alt != null) path = alt;
+      }
+    }
     if (path == null) {
       steps.add(
         ReasonStep(
@@ -569,6 +585,56 @@ class TopologyReasoner {
     required List<ReasonStep> steps,
     required String target,
   }) {
+    // 3a. Spanning tree: a link whose ends are both STP alternate forwards no
+    //     frames. It is only reached here when no alternative cabled path
+    //     avoided the blocked links.
+    final stpRoles = computeStpRoles(plan);
+    for (final l in path.links) {
+      if (stpRoles[(l.a, l.aIf)] == StpPortRole.alternate ||
+          stpRoles[(l.b, l.bIf)] == StpPortRole.alternate) {
+        steps.add(
+          ReasonStep(
+            check: 'STP',
+            blocked: true,
+            detail:
+                'The link ${l.a} ${l.aIf} -<-> ${l.b} ${l.bIf} is in an STP '
+                'loop, so spanning tree blocks the ports at both ends and '
+                'no frames cross this link. No forwarding layer-2 path '
+                'between ${nodeA.name} and ${nodeB.name} was found.',
+            fixes: [
+              'Remove the redundant layer-2 loop, or use a link STP forwards '
+                  '(root or designated port)',
+            ],
+          ),
+        );
+        return _verdict(false, steps, nodeA, nodeB, target, null);
+      }
+    }
+
+    // 3b. Administrative state: a typed interface config that says shutdown
+    //     drops everything, however good the addressing is.
+    for (final l in path.links) {
+      for (final end in [(l.a, l.aIf), (l.b, l.bIf)]) {
+        final typed = plan.interfaceConfigFor(end.$1, end.$2);
+        if (typed?.shutdown == true) {
+          steps.add(
+            ReasonStep(
+              check: 'Interface',
+              blocked: true,
+              detail:
+                  '${end.$1} ${end.$2} is administratively down '
+                  '(shutdown) in the plan - frames cannot cross it.',
+              fixes: [
+                'Run `no shutdown` on ${end.$1} ${end.$2} (or clear the '
+                    'shutdown in the plan)',
+              ],
+            ),
+          );
+          return _verdict(false, steps, nodeA, nodeB, target, null);
+        }
+      }
+    }
+
     // 4. End-device addressing: IP + mask on both ends, read from the plan's
     //    own addressing rows (the same rows Desktop > IP Configuration is
     //    filled from).
@@ -738,54 +804,96 @@ class TopologyReasoner {
 
     // 8. Routing - only when the pings must cross subnets, which is exactly
     //    when a router on the path needs to know where the far side lives.
+    //    Typed routing instances (when present) describe each router's own
+    //    protocol and static routes; legacy plans without them keep the
+    //    plan-wide routing string check.
     if (!sameSubnet) {
-      final routing = plan.routing.trim().toLowerCase();
-      if (_routingKinds.contains(routing)) {
-        final note = routing == 'static'
-            ? 'the plan uses static routing - one `ip route` per remote LAN '
-                  'is part of the build'
-            : 'the plan runs ${routing.toUpperCase()} between the routers';
-        steps.add(
-          ReasonStep(
-            check: 'Routing',
-            detail:
-                '$note (`show ip route` on ${routersOnPath.first} should '
-                'list the far subnet).',
-            command: 'show ip route',
-          ),
-        );
-      } else if (plan.security.interVlanRouting) {
-        // Router-on-a-stick: the plan routes between the VLANs through one
-        // dot1Q sub-interface set - that IS the routing intent, spelled in
-        // the security block, even when the routing field says none.
-        steps.add(
-          ReasonStep(
-            check: 'Routing',
-            detail:
-                'the plan routes between the VLANs on '
-                '${routersOnPath.first} (router-on-a-stick), so no separate '
-                'routing protocol is needed.',
-          ),
-        );
+      final typedRouting = _typedRoutingStep(
+        plan,
+        routersOnPath,
+        addrA.cidr!,
+        addrB.cidr!,
+      );
+      if (typedRouting != null) {
+        steps.add(typedRouting);
+        if (typedRouting.blocked) {
+          return _verdict(false, steps, nodeA, nodeB, target, null);
+        }
       } else {
-        final label = routing.isEmpty
-            ? 'no routing at all'
-            : 'no routing the plan declares (routing: ${plan.routing})';
-        steps.add(
-          ReasonStep(
-            check: 'Routing',
-            blocked: true,
-            detail:
-                'The path crosses ${routersOnPath.join(' and ')} but the '
-                'plan carries $label - the last router would answer '
-                '"destination host unreachable".',
-            command: 'show ip route',
-            fixes: _routingFixes(routersOnPath),
-          ),
-        );
+        final routing = plan.routing.trim().toLowerCase();
+        if (_routingKinds.contains(routing)) {
+          final note = routing == 'static'
+              ? 'the plan uses static routing - one `ip route` per remote LAN '
+                    'is part of the build'
+              : 'the plan runs ${routing.toUpperCase()} between the routers';
+          steps.add(
+            ReasonStep(
+              check: 'Routing',
+              detail:
+                  '$note (`show ip route` on ${routersOnPath.first} should '
+                  'list the far subnet).',
+              command: 'show ip route',
+            ),
+          );
+        } else if (plan.security.interVlanRouting) {
+          // Router-on-a-stick: the plan routes between the VLANs through one
+          // dot1Q sub-interface set - that IS the routing intent, spelled in
+          // the security block, even when the routing field says none.
+          steps.add(
+            ReasonStep(
+              check: 'Routing',
+              detail:
+                  'the plan routes between the VLANs on '
+                  '${routersOnPath.first} (router-on-a-stick), so no separate '
+                  'routing protocol is needed.',
+            ),
+          );
+        } else {
+          final label = routing.isEmpty
+              ? 'no routing at all'
+              : 'no routing the plan declares (routing: ${plan.routing})';
+          steps.add(
+            ReasonStep(
+              check: 'Routing',
+              blocked: true,
+              detail:
+                  'The path crosses ${routersOnPath.join(' and ')} but the '
+                  'plan carries $label - the last router would answer '
+                  '"destination host unreachable".',
+              command: 'show ip route',
+              fixes: _routingFixes(routersOnPath),
+            ),
+          );
+          return _verdict(false, steps, nodeA, nodeB, target, null);
+        }
+      }
+    }
+
+    // 8a. VLAN / trunk path: an access port tagged for one VLAN only reaches
+    //     the rest of the network if every trunk on the path carries it.
+    final vlanStep = _vlanStep(plan, path);
+    if (vlanStep != null) {
+      steps.add(vlanStep);
+      if (vlanStep.blocked) {
         return _verdict(false, steps, nodeA, nodeB, target, null);
       }
     }
+
+    // 8b. ACLs applied on the path's interfaces, evaluated first-match.
+    final aclStep = _aclStep(plan, path, addrA.cidr!, addrB.cidr!);
+    if (aclStep != null) {
+      steps.add(aclStep);
+      if (aclStep.blocked) {
+        return _verdict(false, steps, nodeA, nodeB, target, null);
+      }
+      if (aclStep.cannotTell) {
+        return _verdict(null, steps, nodeA, nodeB, target, null);
+      }
+    }
+
+    // 8c. NAT: evidence that the path translates addresses, never a block.
+    final natStep = _natStep(plan, routersOnPath);
+    if (natStep != null) steps.add(natStep);
 
     // 9. Cable sanity, only for the kinds the plan states. A serial cable
     //    needs serial-capable ends: the transit link a brief called serial,
@@ -1008,6 +1116,27 @@ class TopologyReasoner {
     );
   }
 
+  /// The HSRP virtual gateway for a host subnet, when a router interface on
+  /// the plan carries `standby ... ip <virtual>` inside [hostCidr].
+  ///
+  /// A host's default gateway in an HSRP pair is the virtual IP, not either
+  /// router's physical address, so the gateway check must accept it.
+  static ({String ip, String iface})? _hsrpGateway(
+    NetworkIntent plan,
+    String router,
+    String hostCidr,
+  ) {
+    for (final c in plan.interfaces) {
+      if (c.device.toLowerCase() != router.toLowerCase()) continue;
+      final ip = c.standbyVirtualIp?.trim() ?? '';
+      if (ip.isEmpty) continue;
+      if (c.standbyGroup == null && c.standbyVirtualIp == null) continue;
+      if (!NetworkTools.contains(hostCidr, ip)) continue;
+      return (ip: ip, iface: c.iface);
+    }
+    return null;
+  }
+
   /// The gateway the plan itself offers one end: walk device -> first hop ->
   /// router, and read the router interface address on that link. Falls back
   /// to a dot1Q sub-interface in the device's subnet (router-on-a-stick),
@@ -1070,6 +1199,21 @@ class TopologyReasoner {
         '${neighbor.name} and no router sits behind it in the plan - there '
         'is no gateway to point at.',
         ['Add a router behind ${neighbor.name}'],
+      );
+    }
+
+    // An HSRP virtual IP on the router in the host's subnet is the gateway
+    // an HSRP design gives the host.
+    final hsrp = _hsrpGateway(plan, router.name, deviceCidr);
+    if (hsrp != null) {
+      final info = NetworkTools.subnet(deviceCidr);
+      return (
+        ip: hsrp.ip,
+        owner: router.name,
+        iface: hsrp.iface,
+        gwCidr: info == null ? null : '${hsrp.ip}/${info.prefix}',
+        problem: null,
+        fixes: const [],
       );
     }
 
@@ -1214,9 +1358,15 @@ class TopologyReasoner {
   /// Breadth-first path over the plan's links, deterministic by link order.
   /// Every node type is a walkable hop: this asks "cabled at all", and the
   /// ladder's later steps decide whether the hops can actually forward.
-  static _Path? _walk(NetworkIntent plan, String from, String to) {
+  static _Path? _walk(
+    NetworkIntent plan,
+    String from,
+    String to, {
+    bool Function(NetLink link)? skip,
+  }) {
     final adj = <String, List<NetLink>>{};
     for (final l in plan.links) {
+      if (skip != null && skip(l)) continue;
       adj.putIfAbsent(l.a.toLowerCase(), () => []).add(l);
       adj.putIfAbsent(l.b.toLowerCase(), () => []).add(l);
     }
@@ -1279,6 +1429,393 @@ class TopologyReasoner {
   }
 
   static String _ipOf(String cidr) => cidr.split('/').first.trim();
+
+  /// Typed routing check for the routers on the path, or null when the plan
+  /// carries no typed routing instance for any of them (legacy behaviour).
+  ///
+  /// A dynamic instance (OSPF/EIGRP/RIP/BGP) is accepted as routing intent
+  /// with its protocol and process named. Static instances with stated routes
+  /// must cover the destination subnet (or a default route); a missing route
+  /// blocks with the exact `ip route` command that adds it.
+  static ReasonStep? _typedRoutingStep(
+    NetworkIntent plan,
+    List<String> routersOnPath,
+    String srcCidr,
+    String destCidr,
+  ) {
+    final pathRouters = {for (final r in routersOnPath) r.toLowerCase()};
+    final instances = [
+      for (final inst in plan.routingInstances)
+        if (pathRouters.contains(inst.device.toLowerCase()) &&
+            _routingKinds.contains(inst.protocol.trim().toLowerCase()))
+          inst,
+    ];
+    if (instances.isEmpty) return null;
+
+    final dynamicInst = instances.where(
+      (i) => i.protocol.trim().toLowerCase() != 'static',
+    );
+    if (dynamicInst.isNotEmpty) {
+      final names = <String>{
+        for (final i in dynamicInst)
+          '${i.device} runs ${i.protocol.toUpperCase()}'
+              '${i.processId != null ? ' ${i.processId}' : ''}'
+              '${i.autonomousSystem != null ? ' AS ${i.autonomousSystem}' : ''}',
+      };
+      return ReasonStep(
+        check: 'Routing',
+        detail:
+            'Typed routing is configured on the path: ${names.join('; ')} '
+            '- the far subnet is learned dynamically (`show ip route` should '
+            'list it).',
+        command: 'show ip route',
+      );
+    }
+
+    // Static typed instances: only judge routers that actually state routes.
+    final stating = instances.where((i) => i.staticRoutes.isNotEmpty).toList();
+    if (stating.isEmpty) return null;
+
+    bool hasRoute(RoutingInstanceConfig inst, String targetCidr) {
+      final ip = targetCidr.split('/').first.trim();
+      return inst.staticRoutes.any((r) {
+        if (r.prefixLength <= 0) return true; // default route
+        return NetworkTools.contains(
+          '${r.prefix.trim()}/${r.prefixLength}',
+          ip,
+        );
+      });
+    }
+
+    bool connectedTo(String device, String cidr) => plan.addressing.any(
+      (row) =>
+          row.node.toLowerCase() == device.toLowerCase() &&
+          NetworkTools.sameSubnet(row.ipCidr, cidr),
+    );
+
+    // Every static router on the path must reach both ends it is not
+    // directly connected to: the destination for the request, the source
+    // for the echo reply back. A missing route in either direction drops
+    // the ping.
+    for (final inst in stating) {
+      for (final target in [destCidr, srcCidr]) {
+        if (connectedTo(inst.device, target)) continue;
+        if (hasRoute(inst, target)) continue;
+        final info = NetworkTools.subnet(target);
+        final network = info == null
+            ? target
+            : '${info.network}/${info.prefix}';
+        final routeNetwork = info == null ? target : info.network;
+        final mask = info == null
+            ? '255.255.255.0'
+            : NetworkTools.prefixToMask(info.prefix);
+        final nextHop = _suggestNextHop(plan, inst.device);
+        return ReasonStep(
+          check: 'Routing',
+          blocked: true,
+          detail:
+              '${inst.device} has a typed static route table but no route to '
+              '$network - the packet would be dropped with destination '
+              'unreachable.',
+          command: 'show ip route',
+          fixes: [
+            if (nextHop != null)
+              'Add a static route: ip route $routeNetwork $mask $nextHop on '
+                  '${inst.device}',
+          ],
+        );
+      }
+    }
+
+    final names = stating.map((i) => i.device).join(', ');
+    return ReasonStep(
+      check: 'Routing',
+      detail: 'Typed static routes cover both directions on the path ($names).',
+      command: 'show ip route',
+    );
+  }
+
+  /// A neighbour address to suggest as a static route next hop: the first
+  /// addressed link neighbour of [device] that can route, if the plan has
+  /// one.
+  static String? _suggestNextHop(NetworkIntent plan, String device) {
+    for (final l in plan.links) {
+      final deviceIsA = l.a.toLowerCase() == device.toLowerCase();
+      final other = deviceIsA
+          ? l.b
+          : (l.b.toLowerCase() == device.toLowerCase() ? l.a : null);
+      if (other == null) continue;
+      final node = _nodeOf(plan, other);
+      if (node == null || !_routingCapable.contains(node.type)) continue;
+      final otherIface = deviceIsA ? l.bIf : l.aIf;
+      // Prefer the address on the interface that faces this device.
+      for (final pass in [true, false]) {
+        for (final row in plan.addressing) {
+          if (row.node.toLowerCase() != other.toLowerCase()) continue;
+          if (pass &&
+              NetworkIntent.ifaceKey(row.iface) !=
+                  NetworkIntent.ifaceKey(otherIface)) {
+            continue;
+          }
+          final ip = row.ipCidr.split('/').first.trim();
+          if (ip.isNotEmpty && ip != '0.0.0.0') return ip;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// VLAN path check: an access port in VLAN X on a switch whose path trunk
+  /// does not carry VLAN X drops the frame. A native VLAN mismatch between
+  /// the two ends of a trunk is reported as a note, not a block: only
+  /// untagged traffic is segregated.
+  static ReasonStep? _vlanStep(NetworkIntent plan, _Path path) {
+    final notes = <String>[];
+    // Per switch on the path: access VLANs seen on its path links and the
+    // trunks on its path links. An access port in VLAN X only reaches the
+    // rest of the network through a trunk that carries VLAN X.
+    final access = <String, List<({String device, String iface, int vlan})>>{};
+    final trunks =
+        <String, List<({String device, String iface, List<int> allowed})>>{};
+    for (var i = 0; i < path.links.length; i++) {
+      final aNode = path.nodes[i];
+      final bNode = path.nodes[i + 1];
+      final link = path.links[i];
+      final aCfg = plan.interfaceConfigFor(aNode, link.aIf);
+      final bCfg = plan.interfaceConfigFor(bNode, link.bIf);
+      if (aCfg?.nativeVlan != null &&
+          bCfg?.nativeVlan != null &&
+          aCfg!.nativeVlan != bCfg!.nativeVlan) {
+        notes.add(
+          'Native VLAN mismatch on $aNode ${link.aIf} (VLAN '
+          '${aCfg.nativeVlan}) and $bNode ${link.bIf} (VLAN '
+          '${bCfg.nativeVlan}) - untagged traffic is segregated, tagged '
+          'VLANs still forward.',
+        );
+      }
+      final ends = [(aNode, link.aIf, aCfg), (bNode, link.bIf, bCfg)];
+      for (final (device, iface, cfg) in ends) {
+        if (cfg == null) continue;
+        final key = device.toLowerCase();
+        final vlan = cfg.accessVlan;
+        if (vlan != null && cfg.mode != 'trunk') {
+          access.putIfAbsent(key, () => []).add((
+            device: device,
+            iface: iface,
+            vlan: vlan,
+          ));
+        }
+        if (cfg.mode == 'trunk' || cfg.trunkAllowedVlans.isNotEmpty) {
+          trunks.putIfAbsent(key, () => []).add((
+            device: device,
+            iface: iface,
+            allowed: cfg.trunkAllowedVlans,
+          ));
+        }
+      }
+    }
+    for (final entry in access.entries) {
+      final switchTrunks = trunks[entry.key] ?? const [];
+      for (final port in entry.value) {
+        for (final trunk in switchTrunks) {
+          // An empty allowed list means all VLANs are allowed (the default).
+          if (trunk.allowed.isEmpty) continue;
+          if (trunk.allowed.contains(port.vlan)) continue;
+          return ReasonStep(
+            check: 'VLAN',
+            blocked: true,
+            detail:
+                '${port.device} ${port.iface} is an access port in VLAN '
+                '${port.vlan}, but the trunk ${trunk.device} ${trunk.iface} '
+                'on the path does not allow VLAN ${port.vlan} - frames are '
+                'dropped at the trunk.',
+            fixes: [
+              'On ${trunk.device}: interface ${trunk.iface} then '
+                  '`switchport trunk allowed vlan add ${port.vlan}`',
+            ],
+          );
+        }
+      }
+    }
+    if (notes.isEmpty) return null;
+    return ReasonStep(check: 'VLAN', detail: notes.join(' '));
+  }
+
+  /// First-match evaluation of the ACLs applied on the path's interfaces for
+  /// ICMP between the two endpoint addresses. Returns null when no ACL is
+  /// applied on the path (legacy plans). An ACL that is applied but not found
+  /// in the plan is a cannot-tell gap, never a silent pass.
+  static ReasonStep? _aclStep(
+    NetworkIntent plan,
+    _Path path,
+    String fromCidr,
+    String toCidr,
+  ) {
+    final src = fromCidr.split('/').first.trim();
+    final dst = toCidr.split('/').first.trim();
+    final permits = <String>[];
+    for (var i = 0; i < path.nodes.length; i++) {
+      final node = path.nodes[i];
+      final nodeInfo = _nodeOf(plan, node);
+      if (nodeInfo == null || !_routingCapable.contains(nodeInfo.type)) {
+        continue;
+      }
+      String? prevIf;
+      if (i > 0) {
+        final l = path.links[i - 1];
+        prevIf = l.a.toLowerCase() == node.toLowerCase() ? l.aIf : l.bIf;
+      }
+      String? nextIf;
+      if (i < path.links.length) {
+        final l = path.links[i];
+        nextIf = l.a.toLowerCase() == node.toLowerCase() ? l.aIf : l.bIf;
+      }
+      final checks = <(String iface, String acl, String direction)>[
+        if (prevIf != null &&
+            (plan.interfaceConfigFor(node, prevIf)?.aclIn ?? '').isNotEmpty)
+          (prevIf, plan.interfaceConfigFor(node, prevIf)!.aclIn!, 'in'),
+        if (nextIf != null &&
+            (plan.interfaceConfigFor(node, nextIf)?.aclOut ?? '').isNotEmpty)
+          (nextIf, plan.interfaceConfigFor(node, nextIf)!.aclOut!, 'out'),
+      ];
+      for (final (iface, aclName, direction) in checks) {
+        final acl = plan.accessLists
+            .where(
+              (a) =>
+                  a.device.toLowerCase() == node.toLowerCase() &&
+                  a.name.toLowerCase() == aclName.toLowerCase(),
+            )
+            .firstOrNull;
+        if (acl == null) {
+          return ReasonStep(
+            check: 'ACL',
+            cannotTell: true,
+            detail:
+                'Cannot tell from the plan: $node $iface applies access list '
+                '"$aclName" ($direction), but the plan does not carry its '
+                'rules.',
+            fixes: ['Add the "$aclName" rules to the plan'],
+          );
+        }
+        final verdict = _aclVerdict(acl.rules, src, dst);
+        if (verdict == null) {
+          return ReasonStep(
+            check: 'ACL',
+            cannotTell: true,
+            detail:
+                'Cannot tell from the plan: "$aclName" on $node $iface has '
+                'a rule whose match fields this reasoner cannot evaluate for '
+                'ICMP.',
+          );
+        }
+        if (verdict == 'deny') {
+          return ReasonStep(
+            check: 'ACL',
+            blocked: true,
+            detail:
+                'Access list "$aclName" on $node $iface ($direction) denies '
+                'ICMP from $src to $dst - the router drops the packet.',
+            fixes: [
+              'Add a permit before the deny on $node: permit icmp $src $dst',
+            ],
+          );
+        }
+        permits.add('$node $iface "$aclName" ($direction) permits it');
+      }
+    }
+    if (permits.isEmpty) return null;
+    return ReasonStep(check: 'ACL', detail: '${permits.join('; ')}.');
+  }
+
+  /// First matching ACL rule for ICMP src->dst, or null when a rule uses an
+  /// operand shape that cannot be evaluated. A list with no matching permit
+  /// rule ends in the implicit deny. Rules for other protocols and ports do
+  /// not match an ICMP echo.
+  static String? _aclVerdict(List<AclRule> rules, String src, String dst) {
+    for (final rule in rules) {
+      final a = rule.action.trim().toLowerCase();
+      if (a != 'permit' && a != 'deny') continue;
+      final proto = rule.protocol?.trim().toLowerCase() ?? '';
+      if (proto.isNotEmpty && proto != 'ip' && proto != 'icmp') continue;
+      if (rule.eqPort != null && rule.eqPort!.trim().isNotEmpty) continue;
+      final srcMatch = _aclOperandMatches(rule.source, src);
+      final dstMatch = _aclOperandMatches(
+        rule.destination.trim().isEmpty ? 'any' : rule.destination,
+        dst,
+      );
+      if (srcMatch == null || dstMatch == null) return null;
+      if (srcMatch && dstMatch) return a;
+    }
+    return 'deny';
+  }
+
+  /// True/false for a parsed `any` / `host X` / `X wildcard` operand, null
+  /// when the operand cannot be parsed.
+  static bool? _aclOperandMatches(String operand, String ip) {
+    final t = operand.trim().toLowerCase();
+    if (t.isEmpty || t == 'any') return true;
+    final node = _nodeOfIp(ip);
+    if (node == null) return false;
+    if (t.startsWith('host ')) {
+      final host = _nodeOfIp(t.substring(5).trim());
+      return host != null && host == node;
+    }
+    final parts = t.split(RegExp(r'\s+'));
+    if (parts.length == 1) {
+      final single = _nodeOfIp(parts[0]);
+      if (single != null) return single == node;
+      return null;
+    }
+    if (parts.length == 2) {
+      final base = _nodeOfIp(parts[0]);
+      final wild = _nodeOfIp(parts[1]);
+      if (base == null || wild == null) return null;
+      final mask = (~wild) & 0xFFFFFFFF;
+      return (node & mask) == (base & mask);
+    }
+    return null;
+  }
+
+  static int? _nodeOfIp(String ip) {
+    final parts = ip.trim().split('.');
+    if (parts.length != 4) return null;
+    var v = 0;
+    for (final p in parts) {
+      final o = int.tryParse(p.trim());
+      if (o == null || o < 0 || o > 255) return null;
+      v = (v << 8) | o;
+    }
+    return v;
+  }
+
+  /// NAT evidence along the path, read from typed interface NAT sides and
+  /// NAT rules. Informational only: it names what the plan says is translated.
+  static ReasonStep? _natStep(NetworkIntent plan, List<String> routersOnPath) {
+    final lowered = {for (final r in routersOnPath) r.toLowerCase()};
+    final sides = <String>[];
+    for (final c in plan.interfaces) {
+      if (!lowered.contains(c.device.toLowerCase())) continue;
+      if (c.natSide == null) continue;
+      sides.add('${c.device} ${c.iface} ${c.natSide}');
+    }
+    final rules = [
+      for (final r in plan.natRules)
+        if (lowered.contains(r.device.toLowerCase())) r,
+    ];
+    if (sides.isEmpty && rules.isEmpty) return null;
+    final parts = <String>[
+      if (sides.isNotEmpty) 'interfaces: ${sides.join(', ')}',
+      for (final r in rules)
+        '${r.device} ${r.kind} NAT ${r.inside} -> ${r.outside}',
+    ];
+    return ReasonStep(
+      check: 'NAT',
+      detail:
+          'The path crosses NAT (${parts.join('; ')}), so addresses are '
+          'translated as traffic crosses the boundary.',
+      command: 'show ip nat translations',
+    );
+  }
 }
 
 /// One walked path: device names end to end, with the link that joins each

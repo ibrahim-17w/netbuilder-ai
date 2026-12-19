@@ -22,6 +22,7 @@ import 'services/incoming_pkt_service.dart';
 import 'services/capability_registry.dart';
 import 'services/human_language.dart';
 import 'services/app_version.dart';
+import 'widgets/update_notice.dart';
 import 'services/context_budget.dart';
 import 'services/autopilot_service.dart';
 import 'screens/home_screen.dart';
@@ -962,6 +963,11 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
                               ? null
                               : () => _showStoreError(_storeError!),
                         ),
+                      if (settings?.loaded == true &&
+                          settings?.allowsCloud == true &&
+                          widget.startup?.value.statusOf('version')?.isReady ==
+                              true)
+                        const UpdateNotice(),
                       PktBuildJobBanner(onSave: _savePhoneBuildJob),
                       Expanded(
                         child: LayoutBuilder(

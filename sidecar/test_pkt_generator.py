@@ -13,7 +13,6 @@ import copy
 import json
 import os
 from pathlib import Path
-import xml.etree.ElementTree as ET
 
 import pytest
 
@@ -22,6 +21,10 @@ import re
 import pkt_builder
 import pkt_codec
 import pkt_template_build as tb
+import xml_guard
+
+# The invented AAA/TACACS shared key typed into test lab plans.
+LAB_KEY = "LabAdmin2026"
 
 
 def test_clones_get_distinct_unicast_bridge_and_interface_addresses():
@@ -30,7 +33,7 @@ def test_clones_get_distinct_unicast_bridge_and_interface_addresses():
                 b"<BIA>0000.0000.0000</BIA></PORT></DEVICE>")
     addresses = []
     for name in ("SW-HQ-DIST", "SW-HQ-ACCESS"):
-        device = ET.fromstring(pkt_builder._set_macs(template, f"three-site:{name}"))
+        device = xml_guard.fromstring(pkt_builder._set_macs(template, f"three-site:{name}"))
         bridge = device.findtext("BUILD_IN_ADDR")
         port = device.findtext("PORT/MACADDRESS")
         assert port == device.findtext("PORT/BIA")
@@ -479,7 +482,7 @@ class TestTemplateBuild:
         assert b"$1$mERr$" not in block
         assert b"<STARTUPCONFIG/>" in block
         assert b"\x03" not in block  # the banner delimiter is gone too
-        ET.fromstring(block)  # and the block is parseable again
+        xml_guard.fromstring(block)  # and the block is parseable again
         # A library loaded from disk can still repair an older, unparseable
         # block: this machine's 1941 was harvested before the fix.
         broken = out / manifest["devices"][0]["file"]
@@ -862,7 +865,7 @@ class TestBuild:
             b"<DEVICES>" + b"".join(devices) + b"</DEVICES>"
             b"</PACKETTRACER5>")
         pkt_builder._validate_physical_workspace(xml)
-        parsed = ET.fromstring(xml)
+        parsed = xml_guard.fromstring(xml)
         leaves = [node for node in parsed.find(".//PHYSICALWORKSPACE").iter("NODE")
                   if (node.findtext("TYPE") or "").strip() == "6"]
         assert {node.findtext("NAME") for node in leaves} == {"R1", "PC1"}
@@ -907,7 +910,7 @@ class TestBuild:
                            b"<DEVICES>" + b"".join(devices) + b"</DEVICES>"
                            b"</PACKETTRACER5>")
         pkt_builder._validate_physical_workspace(full)
-        leaves = [node for node in ET.fromstring(full)
+        leaves = [node for node in xml_guard.fromstring(full)
                   .find(".//PHYSICALWORKSPACE").iter("NODE")
                   if (node.findtext("TYPE") or "").strip() == "6"]
         assert [node.findtext("NAME") for node in leaves] == ["R1"]
@@ -954,7 +957,7 @@ class TestBuild:
                            b"<DEVICES>" + b"".join(devices) + b"</DEVICES>"
                            b"</PACKETTRACER5>")
         pkt_builder._validate_physical_workspace(full)
-        leaves = [node for node in ET.fromstring(full)
+        leaves = [node for node in xml_guard.fromstring(full)
                   .find(".//PHYSICALWORKSPACE").iter("NODE")
                   if (node.findtext("TYPE") or "").strip() == "6"]
         assert [node.findtext("NAME") for node in leaves] == ["R1"]
@@ -1558,7 +1561,7 @@ class TestBuild:
         assert b"<LINE>hostname R2</LINE>" in startup
         r2 = next(d for d in built["devices"] if d["name"] == "R2")
         assert startup.count(b"<LINE>") == r2["configLines"]
-        ET.fromstring(xml)
+        xml_guard.fromstring(xml)
 
     def test_a_control_character_in_a_config_cannot_break_the_file(self,
                                                                    library):
@@ -1571,7 +1574,7 @@ class TestBuild:
         assert b"\x03" not in built["xml"]
         assert re.search(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]", built["xml"]) \
             is None
-        ET.fromstring(built["xml"])
+        xml_guard.fromstring(built["xml"])
         assert b"banner motd" in built["xml"]
 
     def test_a_rejected_template_is_reported(self, library):
@@ -1715,9 +1718,9 @@ class TestBuild:
                 "http": {"on": True},
                 "aaa": {
                     "users": [{"username": "labadmin",
-                               "password": "LabAdmin2026"}],
+                               "password": LAB_KEY}],
                     "clients": [{"hostIp": "192.168.1.1",
-                                 "key": "LabAdmin2026",
+                                 "key": LAB_KEY,
                                  "serverType": "TACACS",
                                  "description": "HQ_Router"}]}}}}}]}
         built = pkt_builder.build_pkt(plan, library)
@@ -1954,8 +1957,7 @@ class TestSidecar:
         broken = _re.sub(rb"<POWER>true</POWER>", b"<POWER>false</POWER>",
                          xml)
         broken_path = result["path"].replace(".pkt", "-broken.pkt")
-        with open(broken_path, "wb") as stream:
-            stream.write(pkt_codec.encrypt_pkt(broken))
+        Path(broken_path).write_bytes(pkt_codec.encrypt_pkt(broken))
         broken_report = self.pt.pkt_audit_network(broken_path)
         texts = [f["text"] for d in broken_report["devices"]
                  for f in d["findings"]]

@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pt_autopilot as pt  # noqa: E402
@@ -17,8 +18,7 @@ import pt_autopilot as pt  # noqa: E402
 def test_a_real_file_resolves():
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "lab.pkt")
-        with open(path, "wb") as stream:
-            stream.write(b"PKT")
+        Path(path).write_bytes(b"PKT")
         # abspath preserves the caller's casing; resolution is identity for
         # a well-formed absolute path.
         assert pt._pkt_path(path) == os.path.abspath(path)

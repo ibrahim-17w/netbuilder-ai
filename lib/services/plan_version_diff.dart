@@ -93,6 +93,35 @@ class PlanVersionDiff {
       }
     }
 
+    final portsBefore = {
+      for (final port in before.interfaces)
+        '${port.device} ${port.iface}': port,
+    };
+    final portsAfter = {
+      for (final port in after.interfaces) '${port.device} ${port.iface}': port,
+    };
+    for (final key in {
+      ...portsBefore.keys,
+      ...portsAfter.keys,
+    }.toList()..sort()) {
+      final was = portsBefore[key];
+      final now = portsAfter[key];
+      if (was == now) continue;
+      if (was?.accessVlan != now?.accessVlan) {
+        deviceChanges.add(
+          '$key access VLAN: ${was?.accessVlan ?? "unset"} -> ${now?.accessVlan ?? "unset"}',
+        );
+      } else {
+        deviceChanges.add(
+          '$key interface settings ${now == null
+              ? "removed"
+              : was == null
+              ? "added"
+              : "changed"}',
+        );
+      }
+    }
+
     String linkKey(NetLink link) {
       final ends = ['${link.a}:${link.aIf}', '${link.b}:${link.bIf}']..sort();
       return '${ends[0]} <-> ${ends[1]}';

@@ -167,6 +167,57 @@ class PracticeExam {
     };
     return [for (final id in ids) ?GradedLabCatalog.byId(id)];
   }
+
+  /// Human-readable name for a [studySkill] value (or a question topic
+  /// used as the skill key), in English or Arabic.
+  static String skillLabel(String skill, {bool arabic = false}) =>
+      switch (skill) {
+        'ospf' => 'OSPF',
+        'dhcp' => arabic ? 'DHCP والمرحّلات' : 'DHCP and relays',
+        'trunk' =>
+          arabic ? 'روابط Trunk وVLAN الأصلية' : 'Trunks and native VLANs',
+        'Subnetting' => arabic ? 'تقسيم الشبكات' : 'Subnetting',
+        'Switching' => arabic ? 'التبديل' : 'Switching',
+        'Routing' => arabic ? 'التوجيه' : 'Routing',
+        'IP Services' => arabic ? 'خدمات IP' : 'IP services',
+        'Operations' => arabic ? 'التشغيل' : 'Operations',
+        _ => skill,
+      };
+
+  /// Fresh questions for drilling one [skill]. Questions this attempt
+  /// already asked are skipped when other questions for the skill exist, so
+  /// a drill teaches a new angle instead of only repeating a missed item;
+  /// when the pool is exhausted the asked questions are reused.
+  static List<StudyQuestion> drillSkill(
+    PracticeExamAttempt attempt,
+    String skill, {
+    int limit = 6,
+  }) {
+    final pool = StudyPack.all.where((q) => studySkill(q) == skill).toList();
+    final seen = attempt.form.questions.map((q) => q.id).toSet();
+    final unseen = pool.where((q) => !seen.contains(q.id)).toList();
+    final picked = unseen.isNotEmpty ? unseen : pool;
+    return picked.take(limit).toList();
+  }
+}
+
+/// One skill's score across the questions of an attempt.
+class SkillResult {
+  final String skill;
+  final int correct;
+  final int total;
+  final List<StudyQuestion> missed;
+
+  const SkillResult({
+    required this.skill,
+    required this.correct,
+    required this.total,
+    required this.missed,
+  });
+
+  double get accuracy => total == 0 ? 0 : correct / total;
+
+  bool get mastered => correct == total;
 }
 
 class PracticeExamForm {
@@ -319,6 +370,44 @@ class PracticeExamAttempt {
     for (final q in form.questions)
       if (answers[q.id] != q.answer) q,
   ];
+
+  /// Per-skill scores for this attempt, weakest first: lowest accuracy,
+  /// then most missed questions (more evidence), then skill name.
+  List<SkillResult> get skillResults {
+    final grouped = <String, List<StudyQuestion>>{};
+    for (final q in form.questions) {
+      (grouped[PracticeExam.studySkill(q)] ??= []).add(q);
+    }
+    final out = [
+      for (final entry in grouped.entries)
+        SkillResult(
+          skill: entry.key,
+          correct: entry.value.where((q) => answers[q.id] == q.answer).length,
+          total: entry.value.length,
+          missed: [
+            for (final q in entry.value)
+              if (answers[q.id] != q.answer) q,
+          ],
+        ),
+    ];
+    out.sort((a, b) {
+      final byAccuracy = a.accuracy.compareTo(b.accuracy);
+      if (byAccuracy != 0) return byAccuracy;
+      final byMissed = b.missed.length.compareTo(a.missed.length);
+      if (byMissed != 0) return byMissed;
+      return a.skill.compareTo(b.skill);
+    });
+    return List<SkillResult>.unmodifiable(out);
+  }
+
+  /// The skill with the most room to improve, or null when every skill is
+  /// fully correct.
+  SkillResult? get weakestSkill {
+    for (final result in skillResults) {
+      if (!result.mastered) return result;
+    }
+    return null;
+  }
 
   bool accepts(DateTime now) => !finished && now.isBefore(deadline);
 

@@ -4,6 +4,7 @@ import '../layout_engine.dart';
 import '../layout_intent.dart';
 import '../layout_preference_service.dart';
 import '../network_tools.dart';
+import '../dhcp_pool_plan.dart';
 import 'cisco_adapter.dart';
 
 /// Packet Tracer has NO public API. This adapter produces:
@@ -49,103 +50,7 @@ class PacketTracerAdapter {
   static Map<String, String> endpointIpConfig(
     NetworkIntent intent,
     String device,
-  ) {
-    final addr = intent.addressing.firstWhere(
-      (a) => a.node == device,
-      orElse: () =>
-          const InterfaceAddr(node: '', iface: '', ipCidr: '0.0.0.0/24'),
-    );
-    final endpointIp = addr.ipCidr.split('/').first;
-    final mask = NetworkTools.prefixToMask(
-      NetworkTools.parseCidr(addr.ipCidr)?.$2 ?? 24,
-    );
-    var gw = '0.0.0.0';
-
-    String normalizedPort(String value) => value
-        .toLowerCase()
-        .replaceAll('gigabitethernet', 'g')
-        .replaceAll('fastethernet', 'f')
-        .replaceAll(' ', '');
-
-    final kinds = {for (final node in intent.nodes) node.name: node.type};
-    final pending = <String>[device];
-    final visited = <String>{};
-    while (pending.isNotEmpty && gw == '0.0.0.0') {
-      final current = pending.removeAt(0);
-      if (!visited.add(current)) continue;
-      for (final link in intent.links) {
-        if (link.a != current && link.b != current) continue;
-        final other = link.a == current ? link.b : link.a;
-        if (kinds[other] == 'switch') {
-          if (!visited.contains(other)) pending.add(other);
-          continue;
-        }
-        if (kinds[other] != 'router') continue;
-        final routerPort = link.a == other ? link.aIf : link.bIf;
-        final physical = normalizedPort(routerPort);
-        final gateway = intent.addressing.where((address) {
-          if (address.node != other ||
-              !NetworkTools.sameSubnet(addr.ipCidr, address.ipCidr)) {
-            return false;
-          }
-          final candidate = normalizedPort(address.iface);
-          return candidate == physical || candidate.startsWith('$physical.');
-        }).firstOrNull;
-        if (gateway != null) {
-          gw = gateway.ipCidr.split('/').first;
-          break;
-        }
-      }
-    }
-    final out = <String, String>{'ip': endpointIp, 'mask': mask, 'gw': gw};
-    final dns = _dnsServerIp(intent);
-    if (dns != null) out['dns'] = dns;
-    // Dual-stack plan: endpoints run SLAAC against the router
-    // advertisements instead of a spelled-out address (see the builder's
-    // IPV6_ENABLED/IPV6_ADDRESS_AUTOCONFIG port fields).
-    final anyV6 = intent.addressing.any(
-      (a) =>
-          a.ip6Cidr != null &&
-          intent.nodes.any(
-            (n) =>
-                n.name == a.node &&
-                (n.type == 'router' || n.type == 'firewall'),
-          ),
-    );
-    if (anyV6) out['ipv6'] = 'true';
-    final node = intent.nodes.where((n) => n.name == device).firstOrNull;
-    final addressing = node?.serviceRules['addressing'];
-    if (addressing is Map && addressing['mode'] == 'dhcp') {
-      out.addAll({
-        'dhcp': 'true',
-        'ip': '0.0.0.0',
-        'mask': '0.0.0.0',
-        'gw': '0.0.0.0',
-        'dns': '0.0.0.0',
-      });
-    }
-    return out;
-  }
-
-  /// The first pool address of a /24: x.x.x.50 keeps the low addresses for
-  /// statically addressed gear (routers, servers).
-  static String _poolStart(String gatewayIp) {
-    final o = gatewayIp.split('.');
-    if (o.length != 4) return gatewayIp;
-    return '${o[0]}.${o[1]}.${o[2]}.50';
-  }
-
-  static String? _dnsServerIp(NetworkIntent intent) {
-    for (final node in intent.nodes) {
-      if (node.type != 'server' || !node.services.contains('dns')) continue;
-      for (final addr in intent.addressing) {
-        if (addr.node != node.name) continue;
-        final ip = addr.ipCidr.split('/').first;
-        if (ip != '0.0.0.0') return ip;
-      }
-    }
-    return null;
-  }
+  ) => DhcpPoolPlan.endpointIpConfig(intent, device);
 
   /// Kept for callers/tests written against the PC-only name.
   static Map<String, String> pcIpConfig(NetworkIntent intent, String pc) =>
@@ -168,13 +73,7 @@ class PacketTracerAdapter {
     if (node.services.isEmpty) return {};
     final ipCfg = endpointIpConfig(intent, srv);
     final srvIp = ipCfg['ip'] ?? '0.0.0.0';
-    final mask = ipCfg['mask'] ?? '255.255.255.0';
     final gw = ipCfg['gw'] ?? '0.0.0.0';
-    final oct = srvIp.split('.');
-    final prefix = oct.length == 4
-        ? '${oct[0]}.${oct[1]}.${oct[2]}'
-        : '192.168.10';
-    final poolDns = _dnsServerIp(intent) ?? '192.168.1.101';
     final out = <String, Map<String, dynamic>>{};
     Map<String, dynamic> explicitRules(String role) =>
         Map<String, dynamic>.from(
@@ -183,83 +82,7 @@ class PacketTracerAdapter {
     for (final role in node.services) {
       switch (role) {
         case 'dhcp':
-          final explicit = explicitRules('dhcp');
-          if (explicit.containsKey('pools')) {
-            out['dhcp'] = explicit;
-            break;
-          }
-          // Inter-VLAN plans: one pool per VLAN, derived from the router's
-          // dot1Q sub-interface addresses in the plan's addressing (the
-          // single source of truth), so a lease's gateway always matches
-          // the interface that actually serves that VLAN.
-          final subIfaces = intent.addressing
-              .where(
-                (a) =>
-                    intent.nodes.any(
-                      (n) => n.name == a.node && n.type == 'router',
-                    ) &&
-                    a.iface.contains('.'),
-              )
-              .toList();
-          if (subIfaces.isNotEmpty) {
-            out['dhcp'] = {
-              'pools': [
-                for (final a in subIfaces)
-                  {
-                    'poolName': 'VLAN${a.iface.split('.').last}',
-                    'gateway': a.ipCidr.split('/').first,
-                    'dnsServer': node.services.contains('dns')
-                        ? srvIp
-                        : a.ipCidr.split('/').first,
-                    'startIp': _poolStart(a.ipCidr.split('/').first),
-                    'mask': '255.255.255.0',
-                    'maxUsers': '100',
-                  },
-              ],
-            };
-            break;
-          }
-          final secDhcp = intent.security;
-          if (secDhcp.branchNetwork != null && srv == 'DHCP1') {
-            out['dhcp'] = {
-              'pools': [
-                {
-                  'poolName': 'HQ_LAN',
-                  'gateway': '192.168.1.1',
-                  'dnsServer': poolDns,
-                  'startIp': '192.168.1.150',
-                  'mask': '255.255.255.0',
-                  'maxUsers': '50',
-                },
-                {
-                  'poolName': 'BRANCH_LAN',
-                  'gateway': '192.168.2.1',
-                  'dnsServer': poolDns,
-                  'startIp': '192.168.2.100',
-                  'mask': '255.255.255.0',
-                  'maxUsers': '50',
-                },
-              ],
-            };
-          } else {
-            // The builder reads pools out of 'pools' and nothing else, so a
-            // pool described with flat keys is silently dropped and the DHCP
-            // tab ends up switched on but empty - the reported bug.
-            out['dhcp'] = {
-              'pools': [
-                {
-                  'poolName': 'LAN',
-                  'gateway': gw,
-                  // serve our own DNS when this box is also the DNS server
-                  'dnsServer': node.services.contains('dns') ? srvIp : gw,
-                  'startIp': '$prefix.100',
-                  'mask': mask,
-                  'maxUsers': '100',
-                },
-              ],
-              ...explicit,
-            };
-          }
+          out['dhcp'] = DhcpPoolPlan.configFor(intent, srv)!;
         case 'dns':
           final explicit = explicitRules('dns');
           final inferred = <Map<String, String>>[];

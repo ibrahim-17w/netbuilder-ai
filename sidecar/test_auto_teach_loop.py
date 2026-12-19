@@ -20,6 +20,7 @@ NOTHING here needs Packet Tracer, Tesseract or the RPA stack.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -214,9 +215,8 @@ def test_failure_context_carries_the_slot_the_journal_named():
          "device": "MGR1", "detail": "Terminal configuration",
          "recovered": False, "extra": {"tile": "cmd"}},
     ]
-    with open(pt.JOURNAL_FILE, "w", encoding="utf-8") as stream:
-        for row in rows:
-            stream.write(json.dumps(row) + "\n")
+    Path(pt.JOURNAL_FILE).write_text(
+        "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
     pt._JSONL_CACHE.clear()
     pt._BLOCKERS_CACHE.clear()
     failures = pt._ai_failure_context("office")

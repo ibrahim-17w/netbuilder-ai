@@ -125,6 +125,47 @@ class _DeterministicProviderChatService extends ProviderChatService {
   }
 }
 
+/// Answers the vision extraction prompt with JSON, then answers the normal
+/// planner turn with a short reply.
+class _ImagePlanProvider extends ProviderChatService {
+  _ImagePlanProvider(this.visionJson)
+    : super(
+        config: const AiProviderConfig(
+          kind: AiProviderKind.gemini,
+          model: AiProviderConfig.defaultGeminiModel,
+        ),
+      );
+
+  final String visionJson;
+  int calls = 0;
+  int visionCalls = 0;
+  final List<String> seenTexts = [];
+
+  @override
+  Stream<String> stream({
+    required List<ChatMessage> history,
+    required String text,
+    required String systemContext,
+    List<ChatImage> attachments = const [],
+    String networkContext = '',
+    String sessionState = '',
+    String memories = '',
+    String storedSummary = '',
+    String mandatoryState = '',
+    Future<void>? abortTrigger,
+    bool Function()? abortProbe,
+  }) async* {
+    calls++;
+    seenTexts.add(text);
+    if (systemContext.contains('Return ONLY one JSON object')) {
+      visionCalls++;
+      yield visionJson;
+      return;
+    }
+    yield 'Plan ready.';
+  }
+}
+
 class _FakeStore extends MemoryService {
   final Map<String, List<ChatMessage>> transcripts;
   final Map<String, String> titles;
@@ -495,6 +536,7 @@ Widget _chat(
   ProviderChatService? providerChatServiceOverride,
   ConfigurationExportPathChooser? configurationExportPathChooserOverride,
   String initialProject = '',
+  List<ChatImage> initialPendingImages = const [],
 }) => MultiProvider(
   providers: [
     ChangeNotifierProvider<SettingsService>.value(
@@ -506,6 +548,7 @@ Widget _chat(
     home: Scaffold(
       body: ChatScreen(
         initialProject: initialProject,
+        initialPendingImages: initialPendingImages,
         providerChatServiceOverride: providerChatServiceOverride,
         configurationExportPathChooserOverride:
             configurationExportPathChooserOverride,
@@ -4328,6 +4371,47 @@ end
         expect(find.text('Build .pkt'), findsNothing);
       },
     );
+
+    testWidgets(
+      'a pasted config is also compared with the standing plan',
+      (tester) async {
+        _wide(tester);
+        final base = basePlan(project: 'P1');
+        final initial = SessionState(
+          project: 'P1',
+          intentJson: jsonEncode(base.toJson(includeSecrets: false)),
+          lastBrief: '2 routers, 2 switches, 10 PCs; use static routing',
+          requestOutcomeJson: _baseOutcomeWithExplicitStaticRouting(base),
+        );
+        final store = _FakeStore(
+          transcripts: const {'P1': []},
+          stateJson: initial.encode(),
+        );
+        await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(_composer(), paste);
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+        await tester.pumpAndSettle();
+
+        // Review and plan comparison both appear, with paste-ready fixes.
+        expect(find.textContaining('Config review - R1'), findsOneWidget);
+        expect(find.textContaining('Plan check - R1'), findsOneWidget);
+        expect(find.textContaining('Suggested fixes'), findsOneWidget);
+        expect(
+          find.textContaining('192.168.10.1 255.255.255.0'),
+          findsOneWidget,
+        );
+        // The standing plan is still untouched.
+        final persisted = SessionState.decode(
+          store.savedState ?? initial.encode(),
+        );
+        final retained = NetworkIntent.fromJson(
+          jsonDecode(persisted.intentJson),
+        );
+        expect(semanticSnapshot(retained), semanticSnapshot(base));
+      },
+    );
   });
 
   // The full harvest brief, typed into the real composer: the app must
@@ -4463,6 +4547,73 @@ end
       await tester.pumpWidget(_chat(store));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('image to plan', () {
+    testWidgets('a network picture makes a draft card and builds only on tap', (
+      tester,
+    ) async {
+      _wide(tester);
+      final dir = Directory.systemTemp.createTempSync('nb_image_plan_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/topology.png');
+      file.writeAsBytesSync(const [1, 2, 3]);
+      final image = ChatImage(
+        path: file.path,
+        name: 'topology.png',
+        mimeType: 'image/png',
+        bytes: 3,
+      );
+      final provider = _ImagePlanProvider(
+        '{"title":"Branch",'
+        '"devices":[{"name":"R1","type":"router"},'
+        '{"name":"SW1","type":"switch"},'
+        '{"name":"PC0","type":"pc"}],'
+        '"links":[{"a":"R1","b":"SW1"}]}',
+      );
+      final store = _FakeStore(transcripts: {});
+      await tester.pumpWidget(
+        _chat(
+          store,
+          settings: _FakeSettings(geminiKey: 'test-key'),
+          providerChatServiceOverride: provider,
+          initialPendingImages: [image],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(_composer(), 'build this network');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+
+      expect(provider.visionCalls, 1);
+      expect(find.byKey(const ValueKey('image-plan-card')), findsOneWidget);
+      expect(find.textContaining('1 router: R1'), findsOneWidget);
+      expect(
+        find.textContaining('Build a network with 1 router, 1 switch and 1 PC'),
+        findsWidgets,
+      );
+      expect(
+        provider.calls,
+        1,
+        reason: 'the picture must not reach the planner before the user taps',
+      );
+
+      await tester.tap(find.byKey(const ValueKey('image-plan-build')));
+      await tester.pumpAndSettle();
+
+      expect(provider.calls, 2);
+      expect(
+        provider.seenTexts.last,
+        contains('Build a network with 1 router, 1 switch and 1 PC'),
+        reason: 'the confirmed draft becomes the planner brief',
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(seconds: 5));
+      }
     });
   });
 }

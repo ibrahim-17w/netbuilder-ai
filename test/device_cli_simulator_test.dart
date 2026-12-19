@@ -731,7 +731,9 @@ void main() {
         deviceName: 'SW2',
       );
       final text = joined(sw2.handle('show spanning-tree'));
-      expect(text, contains('Bridge: SW1'));
+      expect(text, contains('VLAN0001'));
+      expect(text, contains('Root ID    Priority    32769'));
+      expect(text, contains('Bridge ID  Priority    32769'));
       expect(text, contains('Fa0/1'));
       expect(text, contains('Root'));
 
@@ -740,7 +742,7 @@ void main() {
         deviceName: 'SW1',
       );
       final rootText = joined(sw1.handle('show spanning-tree'));
-      expect(rootText, contains('root bridge'));
+      expect(rootText, contains('This bridge is the root'));
       expect(rootText, contains('Desg'));
     });
   });
@@ -749,11 +751,12 @@ void main() {
     test('lists direct peers with platform and holdtime', () {
       final lines = sessionOn('R1').handle('show cdp neighbors').lines;
       final text = lines.join('\n');
+      expect(text, contains('Capability Codes:'));
       expect(text, contains('SW1'));
-      expect(text, contains('Gi0/0'));
+      expect(text, contains('Gig 0/0'));
       expect(text, contains('2960'));
       expect(text, contains('140'));
-      expect(text, contains('Fa0/1'));
+      expect(text, contains('Fas 0/1'));
     });
 
     test('detail adds entry addresses', () {
@@ -816,10 +819,11 @@ void main() {
   group('hosts expanded', () {
     test('ipconfig /all extends the plain output', () {
       final text = joined(sessionOn('PC1').handle('ipconfig /all'));
-      expect(text, contains('Host Name'));
+      expect(text, contains('Connection:(default port)'));
       expect(text, contains('Physical Address'));
       expect(text, contains('192.168.1.10'));
-      expect(text, contains('DHCP Enabled'));
+      expect(text, contains('DHCP Servers'));
+      expect(text, contains('Bluetooth Connection:'));
     });
 
     test('arp -a lists same-subnet neighbours, not self', () {

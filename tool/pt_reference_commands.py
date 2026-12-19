@@ -523,7 +523,7 @@ def _write_inventory(inventory: "dict", out: Path) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     # Compact: the document is a third of a million indexes, and indenting
     # every one of them makes a 20 MB file out of a 2 MB one.
-    with open(out, "w", encoding="utf-8", newline="\n") as handle:
+    with out.open("w", encoding="utf-8", newline="\n") as handle:
         json.dump(inventory, handle, ensure_ascii=False, separators=(",", ":"))
         handle.write("\n")
 

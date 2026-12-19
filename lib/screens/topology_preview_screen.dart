@@ -31,6 +31,7 @@ import '../theme/app_kit.dart';
 import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
 import '../widgets/topology_canvas.dart';
+import '../widgets/network_coach.dart';
 import 'break_fix_lab_screen.dart';
 import 'chat_screen.dart';
 
@@ -51,6 +52,7 @@ class TopologyPreviewScreen extends StatefulWidget {
   /// Open straight into edit mode with the palette armed - the blank-canvas
   /// start, where the user's first act is placing a device.
   final bool startInEditMode;
+  final bool diagnose;
 
   /// Conversation key the "Ask NetBuilder" actions should continue. Null
   /// falls back to the plan's project name (a new conversation).
@@ -63,6 +65,7 @@ class TopologyPreviewScreen extends StatefulWidget {
     this.onIntentSaved,
     this.initialTrace,
     this.startInEditMode = false,
+    this.diagnose = false,
     this.chatProjectKey,
   });
 
@@ -225,6 +228,26 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     _traceIndex = 0;
     _syncPacketNotifier();
     _restoreRememberedLayout();
+    if (widget.diagnose) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _diagnose();
+      });
+    }
+  }
+
+  Future<void> _diagnose() async {
+    if (_intent.nodes.isEmpty) return;
+    final name = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (_) => DiagnosePage(_intent)),
+    );
+    if (mounted && name != null) {
+      setState(() {
+        _selectedGroup
+          ..clear()
+          ..add(name);
+      });
+    }
   }
 
   void _ensureDerivedPlanCaches() {
@@ -2337,7 +2360,9 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
               PopupMenuButton<String>(
                 tooltip: 'More actions',
                 onSelected: (value) {
-                  if (value == 'simulate') {
+                  if (value == 'diagnose') {
+                    _diagnose();
+                  } else if (value == 'simulate') {
                     setState(() => _simOpen = !_simOpen);
                   } else if (value == 'export') {
                     showEngineeringDocsDialog(
@@ -2353,6 +2378,15 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   }
                 },
                 itemBuilder: (context) => [
+                  if (_intent.nodes.isNotEmpty)
+                    PopupMenuItem(
+                      value: 'diagnose',
+                      child: Text(
+                        Localizations.localeOf(context).languageCode == 'ar'
+                            ? 'تشخيص وإصلاح'
+                            : 'Diagnose & Fix',
+                      ),
+                    ),
                   PopupMenuItem(
                     value: 'simulate',
                     child: ListTile(
@@ -3449,13 +3483,16 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                           ),
                         ),
                         subtitle: Text(
-                          'PDU events derived from the plan\'s cables '
+                          'Tap any step to learn why it happens. Derived from cables '
                           'and addressing',
                           style: TextStyle(fontSize: 11),
                         ),
                       ),
-                      for (final event in _activePdu!.events)
+                      for (final (index, event) in _activePdu!.events.indexed)
                         ListTile(
+                          trailing: const Icon(Icons.help_outline, size: 16),
+                          onTap: () =>
+                              explainPacket(context, _activePdu!.events, index),
                           dense: true,
                           minTileHeight: 30,
                           contentPadding: const EdgeInsets.only(left: 12),
@@ -3468,6 +3505,13 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                               PduKind.dnsReply => Icons.dns_outlined,
                               PduKind.arpRequest ||
                               PduKind.arpReply => Icons.cable_outlined,
+                              PduKind.dhcpDiscover ||
+                              PduKind.dhcpOffer ||
+                              PduKind.dhcpRequest ||
+                              PduKind.dhcpAck =>
+                                Icons.settings_ethernet_outlined,
+                              PduKind.aclCheck => Icons.security_outlined,
+                              PduKind.natTranslation => Icons.swap_horiz,
                               _ => Icons.send_outlined,
                             },
                             size: 16,

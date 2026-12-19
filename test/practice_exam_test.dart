@@ -157,6 +157,63 @@ void main() {
   });
 
   test(
+    'skill results rank the weakest skill and list its missed questions',
+    () {
+      var attempt = PracticeExamAttempt.start(_start);
+      var now = _start;
+      for (final q in attempt.form.questions) {
+        now = now.add(const Duration(seconds: 5));
+        final miss = q.id.contains('ospf') || q.id.contains('trunk');
+        final choice = miss ? (q.answer + 1) % q.choices.length : q.answer;
+        attempt = attempt.answer(q, choice, now);
+      }
+      attempt = attempt.finish(now.add(const Duration(seconds: 5)));
+
+      final ospf = attempt.skillResults.singleWhere((r) => r.skill == 'ospf');
+      expect(ospf.total, 3);
+      expect(ospf.correct, 0);
+      expect(ospf.accuracy, 0.0);
+      expect(ospf.missed, hasLength(3));
+      expect(ospf.missed.every((q) => q.id.contains('ospf')), isTrue);
+
+      // Both missed skills score 0%; OSPF ranks first because it has more
+      // missed questions (more evidence).
+      expect(attempt.weakestSkill?.skill, 'ospf');
+      expect(attempt.skillResults.first.skill, 'ospf');
+      expect(attempt.skillResults.last.mastered, isTrue);
+      expect(attempt.skillResults.every((r) => r.correct <= r.total), isTrue);
+    },
+  );
+
+  test('a perfect attempt has no weakest skill', () {
+    var attempt = PracticeExamAttempt.start(_start);
+    var now = _start;
+    for (final q in attempt.form.questions) {
+      now = now.add(const Duration(seconds: 5));
+      attempt = attempt.answer(q, q.answer, now);
+    }
+    attempt = attempt.finish(now.add(const Duration(seconds: 5)));
+    expect(attempt.weakestSkill, isNull);
+    expect(attempt.skillResults.every((r) => r.mastered), isTrue);
+  });
+
+  test('skill drill prefers unseen questions and labels skills', () {
+    final attempt = PracticeExamAttempt.start(_start).finish(_start);
+    final seen = attempt.form.questions.map((q) => q.id).toSet();
+    final drill = PracticeExam.drillSkill(attempt, 'ospf');
+    expect(drill, isNotEmpty);
+    expect(drill.length, lessThanOrEqualTo(6));
+    expect(drill.every((q) => !seen.contains(q.id)), isTrue);
+    expect(drill.every((q) => PracticeExam.studySkill(q) == 'ospf'), isTrue);
+
+    expect(PracticeExam.skillLabel('ospf'), 'OSPF');
+    expect(PracticeExam.skillLabel('Subnetting'), 'Subnetting');
+    expect(PracticeExam.skillLabel('dhcp', arabic: true), contains('DHCP'));
+    expect(PracticeExam.skillLabel('trunk'), contains('Trunk'));
+    expect(PracticeExam.skillLabel('trunk', arabic: true), contains('Trunk'));
+  });
+
+  test(
     'versioned forms preserve older reports and retry only missed questions',
     () async {
       final original = PracticeExamAttempt.start(_start).finish(_start);

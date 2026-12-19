@@ -17,6 +17,10 @@ import '../theme/app_theme.dart';
 class ChatComposer extends StatelessWidget {
   final bool busy;
   final bool compact;
+  /// Voice input: the mic shows only when the platform can listen.
+  final bool voiceAvailable;
+  final bool listening;
+  final VoidCallback? onToggleVoice;
   final double accessoryHeight;
   final bool canCancelWhileBusy;
   final bool editing;
@@ -64,6 +68,9 @@ class ChatComposer extends StatelessWidget {
     this.planPrompt,
     this.standing = '',
     this.canCancelWhileBusy = true,
+    this.voiceAvailable = false,
+    this.listening = false,
+    this.onToggleVoice,
     this.compact = false,
     this.accessoryHeight = 210,
   });
@@ -447,6 +454,17 @@ class ChatComposer extends StatelessWidget {
                         icon: const Icon(Icons.tune),
                         onPressed: busy ? null : onOpenTools,
                       ),
+                      if (voiceAvailable && onToggleVoice != null)
+                        IconButton(
+                          tooltip: listening
+                              ? 'Stop voice input'
+                              : 'Speak your message',
+                          icon: Icon(
+                            listening ? Icons.mic : Icons.mic_none_outlined,
+                          ),
+                          color: listening ? scheme.primary : null,
+                          onPressed: busy ? null : onToggleVoice,
+                        ),
                       const SizedBox(width: 2),
                       // The send button answers the composer: an empty box gets
                       // a quiet button, a written message gets the filled,

@@ -199,12 +199,17 @@ class DeviceCliSession {
   // copy of the same rule.
   String? _currentAclHeader;
 
-  // Commands this session applied that the plan does not model yet (VLANs,
-  // trunks, static routes, routing processes, passwords, lines). They are
-  // stored verbatim, listed by `show running-config`, and cleared by their
-  // `no` form. They never edit the plan, so the canvas and the reasoner keep
-  // their single source of truth.
+  // Commands this session applied, stored verbatim for `show running-config`
+  // and cleared by their `no` form. Commands with a typed plan field (VLANs,
+  // static routes, routing processes, ACLs, interface settings) also update
+  // the plan through CliReply.updatedIntent; the rest (passwords, lines, DHCP
+  // pool lines) stay session-only because the plan has no field for them.
   final List<String> _sessionConfig = [];
+  // Active router process from `router ospf|eigrp|rip|bgp <id>` in
+  // config-router mode, so its `network` statements land on the device's
+  // typed routing instance.
+  String? _routerProtocol;
+  int? _routerProcessId;
   // Lower-cased config-if lines per canonical interface, so shows and
   // parsers keep the interface they were typed under even though the
   // interface header itself is not written to [_sessionConfig].
@@ -1834,7 +1839,6 @@ class DeviceCliSession {
       case 'vlan-name':
       case 'ip-default-gateway':
       case 'ip-routing':
-      case 'ip-route':
       case 'service-password-encryption':
       case 'banner':
       case 'line-login':
@@ -1845,8 +1849,10 @@ class DeviceCliSession {
       case 'switchport-mode-trunk':
       case 'switchport-trunk-native':
         return _storeConfigLine(original);
+      case 'ip-route':
+        return _ipRouteCommand(original);
       case 'no-ip-route':
-        return _removeConfigLine(original);
+        return _noIpRouteCommand(original);
       case 'no-description':
       case 'no-switchport-access-vlan':
         final cleared = id == 'no-description'
@@ -1856,8 +1862,9 @@ class DeviceCliSession {
         return CliReply(removed.lines, updatedIntent: cleared.updatedIntent);
       case 'router-process':
         _mode = _CliMode.configRouter;
-        return _storeConfigLine(original);
+        return _routerProcessCommand(original);
       case 'network':
+        return _routerNetworkCommand(original);
       case 'passive-interface':
       case 'router-id':
         return _storeConfigLine(original);
@@ -1914,10 +1921,10 @@ class DeviceCliSession {
       case 'ip-ssh':
         return CliReply(_showIpSsh());
       case 'acl-numbered':
-        return _storeConfigLine(original);
+        return _numberedAclCommand(original);
       case 'ip-access-list':
         _mode = _CliMode.configAcl;
-        return _storeConfigLine(original);
+        return _namedAclCommand(original);
       case 'dhcp-pool':
         _mode = _CliMode.configDhcp;
         return _storeConfigLine(original);
@@ -1932,7 +1939,9 @@ class DeviceCliSession {
         _mode = _CliMode.configIf;
         return _storeConfigLine(original);
       case 'acl-rule':
+        return _storeConfigLine(original);
       case 'no-acl-rule':
+        return _removeAclRuleCommand(original);
       case 'dhcp-network':
       case 'dhcp-default-router':
       case 'dhcp-dns-server':
@@ -3607,6 +3616,15 @@ class DeviceCliSession {
     '${_canonicalDevice.toLowerCase()}|${_canonIface(display)}',
   );
 
+  /// Deterministic serial-style identifier for the simulated hardware
+  /// labels in `show version` (the plan carries no real serial numbers).
+  String _simulatedSerial(String tag, {String prefix = 'FOC'}) {
+    final hex = _simulatedMac('${_canonicalDevice.toLowerCase()}|$tag')
+        .replaceAll(':', '')
+        .toUpperCase();
+    return '$prefix${hex.substring(0, 8)}';
+  }
+
   List<String> _showVersion() {
     final model = (_deviceNode?.model ?? '').trim();
     if (_isFirewall) {
@@ -3671,6 +3689,93 @@ class DeviceCliSession {
         'Configuration register is 0x2102',
       ];
     }
+    if (_isSwitchLike && model.toLowerCase().startsWith('2960')) {
+      final ports = _switchFastPortCount();
+      final totalPorts = ports + 2;
+      final serial = _simulatedSerial('serial');
+      final board = _simulatedSerial('board');
+      final psu = _simulatedSerial('psu', prefix: 'AZS');
+      final baseMac = _simulatedMac(_canonicalDevice)
+          .split(':')
+          .map((p) => p.toUpperCase())
+          .join(':');
+      final modelName = model.contains('-')
+          ? 'WS-C${model.toUpperCase()}-L'
+          : 'WS-C2960-24TT-L';
+      return [
+        'Cisco IOS Software, C2960 Software (C2960-LANBASEK9-M), '
+            'Version 15.0(2)SE4, RELEASE SOFTWARE (fc1)',
+        'Technical Support: http://www.cisco.com/techsupport',
+        'Copyright (c) 1986-2013 by Cisco Systems, Inc.',
+        'Compiled Wed 26-Jun-13 02:49 by mnguyen',
+        '',
+        'ROM: Bootstrap program is C2960 boot loader',
+        'BOOTLDR: C2960 Boot Loader (C2960-HBOOT-M) Version 12.2(25r)FX, '
+            'RELEASE SOFTWARE (fc4)',
+        '',
+        'Switch uptime is 0 minutes',
+        'System returned to ROM by power-on',
+        'System image file is "flash:c2960-lanbasek9-mz.150-2.SE4.bin"',
+        '',
+        '',
+        'This product contains cryptographic features and is subject to '
+            'United',
+        'States and local country laws governing import, export, transfer '
+            'and',
+        'use. Delivery of Cisco cryptographic products does not imply',
+        'third-party authority to import, export, distribute or use '
+            'encryption.',
+        'Importers, exporters, distributors and users are responsible for',
+        'compliance with U.S. and local country laws. By using this product '
+            'you',
+        'agree to comply with applicable laws and regulations. If you are '
+            'unable',
+        'to comply with U.S. and local laws, return this product immediately.',
+        '',
+        'A summary of U.S. laws governing Cisco cryptographic products may '
+            'be found at:',
+        'http://www.cisco.com/wwl/export/crypto/tool/stqrg.html',
+        '',
+        'If you require further assistance please contact us by sending '
+            'email to',
+        'export@cisco.com.',
+        '',
+        'cisco $modelName (PowerPC405) processor (revision B0) with 65536K '
+            'bytes of memory.',
+        'Processor board ID $serial',
+        'Last reset from power-on',
+        '1 Virtual Ethernet interface',
+        '$ports FastEthernet interfaces',
+        '2 Gigabit Ethernet interfaces',
+        'The password-recovery mechanism is enabled.',
+        '',
+        '64K bytes of flash-simulated non-volatile configuration memory.',
+        'Base ethernet MAC Address       : $baseMac',
+        'Motherboard assembly number     : 73-10390-03',
+        'Power supply part number        : 341-0097-02',
+        'Motherboard serial number       : $board',
+        'Power supply serial number      : $psu',
+        'Model revision number           : B0',
+        'Motherboard revision number     : B0',
+        'Model number                    : $modelName',
+        'System serial number            : $serial',
+        'Top Assembly Part Number        : 800-27221-02',
+        'Top Assembly Revision Number    : A0',
+        'Version ID                      : V02',
+        'CLEI Code Number                : COM3L00BRA',
+        'Hardware Board Revision Number  : 0x01',
+        '',
+        '',
+        'Switch Ports Model              SW Version            SW Image',
+        '------ ----- -----              ----------            ----------',
+        '*    1 ${totalPorts.toString().padLeft(2)}    '
+            '${modelName.padRight(19)}${'15.0(2)SE4'.padRight(22)}'
+            'C2960-LANBASEK9-M',
+        '',
+        '',
+        'Configuration register is 0xF',
+      ];
+    }
     return [
       'Cisco IOS Software, Version 15.1(4)M4 (simulated from this plan)',
       '$_hostname - ${model.isEmpty ? _deviceType : 'Cisco $model'}',
@@ -3704,12 +3809,34 @@ class DeviceCliSession {
       ];
       if (entries.isEmpty) return ['% Invalid interface: $filter'];
     }
+    // Packet Tracer lists interfaces in natural interface order
+    // (Fa0/0, Fa0/1, ..., Vlan1), and a router always has the Vlan1
+    // management interface even when the plan does not address it.
+    if ((filter == null || filter.isEmpty) &&
+        _deviceType == 'router' &&
+        !entries.any((e) => _canonIface(e.display) == 'vlan1')) {
+      entries = [
+        ...entries,
+        (
+          display: 'Vlan1',
+          addr: null,
+          linked: false,
+          peer: null,
+          peerIf: null,
+        ),
+      ];
+    }
+    entries = [...entries]..sort((a, b) {
+      final fa = _fullIfaceName(a.display);
+      final fb = _fullIfaceName(b.display);
+      final byFamily = _ifaceFamilyRank(fa).compareTo(_ifaceFamilyRank(fb));
+      return byFamily != 0 ? byFamily : _naturalCompare(fa, fb);
+    });
     if (entries.isEmpty) {
       return const ['% No interfaces for this device in this plan'];
     }
     final lines = <String>[];
-    for (final (index, e) in entries.indexed) {
-      if (index > 0) lines.add('');
+    for (final e in entries) {
       lines.addAll(_detailedInterfaceBlock(e));
     }
     return lines;
@@ -3719,7 +3846,38 @@ class DeviceCliSession {
   /// counters or hardware part numbers, so the counters are zero and the
   /// header follows Packet Tracer's wording (`up, line protocol is up
   /// (connected)`), while the MAC is the documented simulated one.
+  /// Packet Tracer's `show interfaces` block for the router's Vlan1
+  /// management interface (CPU Interface, no cable, protocol down).
+  List<String> _vlan1InterfaceBlock(String mac) {
+    return [
+      'Vlan1 is up, line protocol is down',
+      '  Hardware is CPU Interface, address is $mac (bia $mac)',
+      '  MTU 1500 bytes, BW 100000 Kbit, DLY 1000000 usec,',
+      '     reliability 255/255, txload 1/255, rxload 1/255',
+      '  Encapsulation ARPA, loopback not set',
+      '  ARP type: ARPA, ARP Timeout 04:00:00',
+      '  Last input 00:00:00, output never, output hang never',
+      '  Last clearing of "show interface" counters never',
+      '  Input queue: 0/75/0/0 (size/max/drops/flushes); Total output drops: 0',
+      '  Queueing strategy: fifo',
+      '  Output queue: 0/40 (size/max)',
+      '  5 minute input rate 0 bits/sec, 0 packets/sec',
+      '  5 minute output rate 0 bits/sec, 0 packets/sec',
+      '     0 packets input, 0 bytes, 0 no buffer',
+      '     Received 0 broadcasts (0 IP multicast)',
+      '     0 runts, 0 giants, 0 throttles',
+      '     0 input errors, 0 CRC, 0 frame, 0 overrun, 0 ignored',
+      '     0 packets output, 0 bytes, 0 underruns',
+      '     0 output errors, 0 interface resets',
+      '     0 output buffer failures, 0 output buffers swapped out',
+    ];
+  }
+
   List<String> _detailedInterfaceBlock(_IfaceEntry e) {
+    if (_deviceType == 'router' && _canonIface(e.display) == 'vlan1') {
+      final mac = _dottedMac(_macForIface(e.display)).toLowerCase();
+      return _vlan1InterfaceBlock(mac);
+    }
     final state = _ifaceLineState(e);
     final suffix = state.status == 'up' && state.protocol == 'up'
         ? ' (connected)'
@@ -4025,6 +4183,54 @@ class DeviceCliSession {
     _ => 'Host',
   };
 
+  /// Only network devices advertise CDP; Packet Tracer PCs, servers and
+  /// printers never show up in a neighbor table.
+  bool _cdpCapable(String type) =>
+      const {'router', 'wireless-router', 'switch', 'multilayer switch', 'firewall'}
+          .contains(type);
+
+  /// Packet Tracer's short interface spelling in the CDP neighbor table:
+  /// `FastEthernet0/1` -> `Fas 0/1`, `GigabitEthernet0/0` -> `Gig 0/0`.
+  String _cdpPort(String display) {
+    final full = _fullIfaceName(display);
+    final lower = full.toLowerCase();
+    String? abbrev;
+    String rest = '';
+    for (final (prefix, short) in const [
+      ('fastethernet', 'Fas'),
+      ('gigabitethernet', 'Gig'),
+      ('tengigabitethernet', 'Ten'),
+      ('serial', 'Ser'),
+      ('ethernet', 'Eth'),
+    ]) {
+      if (lower.startsWith(prefix)) {
+        abbrev = short;
+        rest = full.substring(prefix.length);
+        break;
+      }
+    }
+    if (abbrev == null) return full;
+    return '$abbrev $rest';
+  }
+
+  /// Packet Tracer's `show cdp neighbors` platform column: the router model
+  /// family (`C2800` for 2811) and the switch model without its port suffix
+  /// (`2960` for 2960-24TT).
+  String _cdpPlatform(String model) {
+    final m = model.trim();
+    final lower = m.toLowerCase();
+    if (lower.startsWith('2811') || lower.startsWith('2800')) return 'C2800';
+    if (lower.startsWith('2911') || lower.startsWith('2901') ||
+        lower.startsWith('2900')) {
+      return 'C2900';
+    }
+    if (lower.startsWith('1941') || lower.startsWith('1900')) return 'C1900';
+    if (lower.startsWith('2960')) return '2960';
+    if (lower.startsWith('2950')) return '2950';
+    if (lower.startsWith('3560')) return '3560';
+    return m.isEmpty ? 'Switch' : m;
+  }
+
   List<String> _showCdpNeighbors({bool detail = false}) {
     final device = _canonicalDevice;
     final rows =
@@ -4051,6 +4257,8 @@ class DeviceCliSession {
         peerIf = link.aIf;
       }
       if (localIf == null || peer == null || peerIf == null) continue;
+      final type = _typeOf(peer);
+      if (!_cdpCapable(type)) continue;
       final peerNode = _nodeByName(peer);
       rows.add((
         peer: peer,
@@ -4059,9 +4267,15 @@ class DeviceCliSession {
         platform: (peerNode?.model ?? '').trim().isNotEmpty
             ? peerNode!.model!
             : (peerNode?.type ?? ''),
-        type: _typeOf(peer),
+        type: type,
       ));
     }
+    rows.sort(
+      (a, b) => _ifaceOrder(
+        _fullIfaceName(a.localIf),
+        _fullIfaceName(b.localIf),
+      ),
+    );
     if (detail) {
       final lines = <String>[];
       for (final r in rows) {
@@ -4081,15 +4295,14 @@ class DeviceCliSession {
       }
       return lines;
     }
-    const header =
-        'Device ID        Local Intrfce     Holdtme    Capability  '
-        'Platform  Port ID';
     return [
-      header,
+      'Capability Codes: R - Router, T - Trans Bridge, B - Source Route Bridge',
+      '                  S - Switch, H - Host, I - IGMP, r - Repeater, P - Phone',
+      'Device ID    Local Intrfce   Holdtme    Capability   Platform    Port ID',
       for (final r in rows)
-        '${r.peer.padRight(17)}${r.localIf.padRight(18)}'
-            '${'140'.padRight(11)}${_cdpCapability(r.type).padRight(12)}'
-            '${r.platform.padRight(10)}${r.peerIf}',
+        '${r.peer.padRight(13)}${_cdpPort(r.localIf).padRight(17)}'
+            '${'140'.padRight(15)}${_cdpCapability(r.type).padRight(8)}'
+            '${_cdpPlatform(r.platform).padRight(12)}${_cdpPort(r.peerIf)}',
     ];
   }
 
@@ -4151,37 +4364,91 @@ class DeviceCliSession {
   List<String> _showSpanningTree() {
     final device = _canonicalDevice;
     final roles = computeStpRoles(intent);
-    final mine = <({String iface, String role, String status})>[];
+    final root = _stpRootName();
+    final isRoot = root != null && root.toLowerCase() == device.toLowerCase();
+    final ownMac = _dottedMac(_simulatedMac(device.toLowerCase()));
+    final rootMac = _dottedMac(
+      _simulatedMac((root ?? device).toLowerCase()),
+    );
+
+    StpPortRole? roleOf(String fullName) {
+      for (final entry in roles.entries) {
+        if (entry.key.$1.toLowerCase() != device.toLowerCase()) continue;
+        if (_canonIface(entry.key.$2) == _canonIface(fullName)) {
+          return entry.value;
+        }
+      }
+      return null;
+    }
+
+    // Cabled ports appear in the table; uncabled ones are not shown.
+    final ports = <String, ({String full, String short})>{};
+    for (final e in _interfaceEntries(device)) {
+      if (!e.linked) continue;
+      final full = _fullIfaceName(e.display);
+      ports[_canonIface(full)] = (full: full, short: _shortPortName(full));
+    }
     for (final entry in roles.entries) {
       if (entry.key.$1.toLowerCase() != device.toLowerCase()) continue;
-      final (role, status) = switch (entry.value) {
+      final full = _fullIfaceName(entry.key.$2);
+      ports.putIfAbsent(
+        _canonIface(full),
+        () => (full: full, short: _shortPortName(full)),
+      );
+    }
+    final ordered = ports.values.toList()
+      ..sort((a, b) => _ifaceOrder(a.full, b.full));
+
+    int portNumber(String full, int fallback) {
+      final lower = full.toLowerCase();
+      final m = RegExp(r'^[a-z-]+0/(\d+)$').firstMatch(lower);
+      final n = m == null ? null : int.tryParse(m.group(1)!);
+      if (n == null) return fallback;
+      if (lower.startsWith('gigabit')) return _switchFastPortCount() + n;
+      return n;
+    }
+
+    final rootPort = ordered.where((p) => roleOf(p.full) == StpPortRole.root).firstOrNull;
+    final lines = <String>[
+      'VLAN0001',
+      '  Spanning tree enabled protocol '
+          '${intent.security.spanningTree ? 'rstp' : 'ieee'}',
+      '  Root ID    Priority    32769',
+      '             Address     $rootMac',
+      if (isRoot)
+        '             This bridge is the root'
+      else ...[
+        '             Cost        19',
+        if (rootPort != null)
+          '             Port        ${portNumber(rootPort.full, 1)} '
+              '(${rootPort.full})',
+      ],
+      '             Hello Time  2 sec  Max Age 20 sec  Forward Delay 15 sec',
+      '',
+      '  Bridge ID  Priority    32769  (priority 32768 sys-id-ext 1)',
+      '             Address     $ownMac',
+      '             Hello Time  2 sec  Max Age 20 sec  Forward Delay 15 sec',
+      '             Aging Time  20',
+      '',
+      'Interface        Role Sts Cost      Prio.Nbr Type',
+      '---------------- ---- --- --------- -------- --------------------------------',
+    ];
+    for (final (index, p) in ordered.indexed) {
+      final role = roleOf(p.full) ?? StpPortRole.designated;
+      final (roleLabel, status) = switch (role) {
         StpPortRole.root => ('Root', 'FWD'),
         StpPortRole.designated => ('Desg', 'FWD'),
         StpPortRole.alternate => ('Altr', 'BLK'),
       };
-      mine.add((iface: entry.key.$2, role: role, status: status));
-    }
-    mine.sort((a, b) => a.iface.compareTo(b.iface));
-    final root = _stpRootName();
-    final lines = [
-      'Spanning tree enabled protocol '
-          '${intent.security.spanningTree ? 'rstp' : 'pvst'} '
-          '(simulated from plan)',
-      if (root != null && root.toLowerCase() == device.toLowerCase())
-        'This bridge is the root bridge'
-      else
-        'Root ID  Priority 32768  Bridge: ${root ?? 'unknown'}',
-    ];
-    if (mine.isEmpty) {
+      final isGig = _hwTypeOf(p.short) == 'GigabitEthernet' ||
+          _hwTypeOf(p.short) == 'TenGigabitEthernet';
+      final cost = isGig ? '4' : '19';
+      final nbr = portNumber(p.full, index + 1);
       lines.add(
-        '% No spanning-tree port roles (no switch-to-switch links in '
-        'this plan)',
+        '${p.short.padRight(17)}${roleLabel.padRight(5)}'
+            '${status.padRight(4)}${cost.padRight(10)}'
+            '${'128.$nbr'.padRight(9)}P2p',
       );
-    } else {
-      lines.add('Interface  Role  Status');
-      for (final m in mine) {
-        lines.add('${m.iface.padRight(11)}${m.role.padRight(6)}${m.status}');
-      }
     }
     return lines;
   }
@@ -4838,12 +5105,13 @@ class DeviceCliSession {
   String _traceHopLine(int n, String? ip, bool windows) {
     if (ip == null) return '  $n   * * * Request timed out.';
     return windows
-        ? '  $n    <1ms    <1ms    <1ms  $ip'
+        ? '  $n   ${'0 ms'.padRight(10)}${'0 ms'.padRight(10)}'
+            '${'0 ms'.padRight(10)}$ip'
         : '  $n   $ip  0 msec  0 msec  0 msec';
   }
 
   List<String> _traceHeader(String displayIp, bool windows) => windows
-      ? ['Tracing route to $displayIp over a maximum of 30 hops', '']
+      ? ['', 'Tracing route to $displayIp over a maximum of 30 hops: ', '']
       : [
           'Type escape sequence to abort.',
           'Tracing route to $displayIp over a maximum of 30 hops:',
@@ -4862,6 +5130,7 @@ class DeviceCliSession {
       return CliReply([
         ..._traceHeader(displayIp, windows),
         _traceHopLine(1, displayIp, windows),
+        if (windows) '',
         'Trace complete.',
       ]);
     }
@@ -4923,6 +5192,7 @@ class DeviceCliSession {
         lines.add(_traceHopLine(n, ip, windows));
       }
       if (n == 0) lines.add(_traceHopLine(1, displayIp, windows));
+      if (windows) lines.add('');
       lines.add('Trace complete.');
       return CliReply(lines);
     }
@@ -5193,30 +5463,87 @@ class DeviceCliSession {
       }
       return lines;
     }
-    final mac = _simulatedMac(
-      _canonicalDevice.toLowerCase(),
-    ).replaceAll(':', '-');
-    final lines = <String>[
-      'Host Name . . . . . . . . . . . . : $_hostname',
-      'Node Type . . . . . . . . . . . . : Hybrid',
-      'IP Routing Enabled. . . . . . . . : No',
-      'WINS Proxy Enabled. . . . . . . . : No',
+    // Packet Tracer 9's `ipconfig /all`: one block per adapter with the
+    // dotted IPv4/IPv6 label layout, a FastEthernet connection and a
+    // Bluetooth adapter. MACs, DUID and link-local address are simulated
+    // deterministically (the plan carries no burned-in addresses).
+    final entries = _interfaceEntries(_canonicalDevice);
+    final raw = entries.isEmpty
+        ? 'FastEthernet0'
+        : _fullIfaceName(entries.first.display);
+    final iface = RegExp(r'^f\d').hasMatch(raw.toLowerCase())
+        ? 'FastEthernet${raw.substring(1)}'
+        : raw;
+    final macColon = _simulatedMac(_canonicalDevice.toLowerCase());
+    final mac = _dottedMac(macColon);
+    final duid = _simulatedDuid(macColon);
+    final bluetoothMac = _dottedMac(
+      _simulatedMac('${_canonicalDevice.toLowerCase()}|bluetooth'),
+    );
+    final gateway =
+        view.gw.trim().isEmpty || view.gw == '0.0.0.0' ? '0.0.0.0' : view.gw;
+    final dhcpIp = view.dhcp && !_hostReleased ? _dhcpServerIp() : null;
+    final dns = (view.dns == null || view.dns == '0.0.0.0')
+        ? '0.0.0.0'
+        : view.dns!;
+    return [
       '',
-      'Ethernet adapter Ethernet0:',
-      '   Physical Address. . . . . . . . : $mac',
-      '   DHCP Enabled. . . . . . . . . . . : ${view.dhcp ? 'Yes' : 'No'}',
-      '   IP Address. . . . . . . . . . . . : ${view.ip}',
-      '   Subnet Mask . . . . . . . . . . . : ${view.mask}',
-      '   Default Gateway . . . . . . . . . : ${view.gw}',
+      '$iface Connection:(default port)',
+      '',
+      '   Connection-specific DNS Suffix..: ',
+      '   Physical Address................: $mac',
+      '   Link-local IPv6 Address.........: ${_linkLocalFromMac(macColon)}',
+      '   IPv6 Address....................: ::',
+      '   IPv4 Address....................: ${view.ip}',
+      '   Subnet Mask.....................: ${view.mask}',
+      '   Default Gateway.................: ::',
+      '                                     $gateway',
+      '   DHCP Servers....................: ${dhcpIp ?? '0.0.0.0'}',
+      '   DHCPv6 IAID.....................: ',
+      '   DHCPv6 Client DUID..............: $duid',
+      '   DNS Servers.....................: ::',
+      '                                     $dns',
+      '',
+      'Bluetooth Connection:',
+      '',
+      '   Connection-specific DNS Suffix..: ',
+      '   Physical Address................: $bluetoothMac',
+      '   Link-local IPv6 Address.........: ::',
+      '   IPv6 Address....................: ::',
+      '   IPv4 Address....................: 0.0.0.0',
+      '   Subnet Mask.....................: 0.0.0.0',
+      '   Default Gateway.................: ::',
+      '                                     0.0.0.0',
+      '   DHCP Servers....................: 0.0.0.0',
+      '   DHCPv6 IAID.....................: ',
+      '   DHCPv6 Client DUID..............: $duid',
+      '   DNS Servers.....................: ::',
+      '                                     0.0.0.0',
     ];
-    if (view.dns != null) {
-      lines.add('   DNS Server . . . . . . . . . . . . : ${view.dns}');
-    }
-    final dhcpIp = _dhcpServerIp();
-    if (view.dhcp && !_hostReleased && dhcpIp != null) {
-      lines.add('   DHCP Server . . . . . . . . . . . : $dhcpIp');
-    }
-    return lines;
+  }
+
+  /// EUI-64 link-local IPv6 address derived from the simulated MAC.
+  String _linkLocalFromMac(String colonMac) {
+    final b = [
+      for (final p in colonMac.split(':')) int.parse(p, radix: 16),
+    ];
+    if (b.length != 6) return '::';
+    b[0] ^= 0x02;
+    String group(int hi, int lo) =>
+        ((hi << 8) | lo).toRadixString(16).toUpperCase();
+    return 'FE80::${group(b[0], b[1])}:${group(b[2], b[3])}:FFFE:'
+        '${group(b[4], b[5])}';
+  }
+
+  /// Packet Tracer's DHCPv6 DUID shape: a fixed 8-byte prefix followed by
+  /// the adapter's 6 MAC bytes, hyphen-separated and upper-case.
+  String _simulatedDuid(String colonMac) {
+    final prefix = _simulatedMac('${_canonicalDevice.toLowerCase()}|duid')
+        .split(':')
+        .take(4)
+        .join('-');
+    final mac = colonMac.split(':').join('-');
+    return '00-01-00-01-$prefix-$mac'.toUpperCase();
   }
 
   /// `arp -a` on a host: same-subnet addressed neighbours (excluding self)
@@ -6242,11 +6569,23 @@ class DeviceCliSession {
         }
         _sessionConfig.removeRange(start, end);
       }
+      if (intent.vlans.contains(id)) {
+        final next = intent.copyWith(
+          vlans: intent.vlans.where((v) => v != id).toList(),
+        );
+        intent = next;
+        return CliReply(const [], updatedIntent: next);
+      }
       return const CliReply([]);
     }
     _mode = _CliMode.configVlan;
     final line = 'vlan $id';
     if (!_sessionConfig.contains(line)) _sessionConfig.add(line);
+    if (!intent.vlans.contains(id)) {
+      final next = intent.copyWith(vlans: [...intent.vlans, id]..sort());
+      intent = next;
+      return CliReply(const [], updatedIntent: next);
+    }
     return const CliReply([]);
   }
 
@@ -6286,7 +6625,7 @@ class DeviceCliSession {
           _sessionConfig.insert(end, line);
         }
       }
-      return const CliReply([]);
+      return _applyTypedAclRule(original);
     }
     if (!_sessionConfig.contains(line)) _sessionConfig.add(line);
     return _applyTypedInterfaceLine(lower, line);
@@ -6851,6 +7190,388 @@ class DeviceCliSession {
     return t.startsWith('permit ') ||
         t.startsWith('deny ') ||
         t.startsWith('remark ');
+  }
+
+  // --- typed plan persistence ---------------------------------------------
+
+  /// Writes [next] into the session and returns it as the intent update.
+  CliReply _withUpdatedIntent(List<String> lines, NetworkIntent next) {
+    intent = next;
+    return CliReply(lines, updatedIntent: next);
+  }
+
+  RoutingInstanceConfig? _typedInstanceFor(String device) => intent
+      .routingInstances
+      .where((r) => r.device.toLowerCase() == device.toLowerCase())
+      .firstOrNull;
+
+  NetworkIntent _withInstance(String device, RoutingInstanceConfig next) =>
+      intent.copyWith(
+        routingInstances: [
+          for (final r in intent.routingInstances)
+            if (r.device.toLowerCase() != device.toLowerCase()) r,
+          next,
+        ],
+      );
+
+  /// `router ospf|eigrp|rip|bgp <id>`: starts the process in the session and
+  /// records the typed routing instance on this device.
+  CliReply _routerProcessCommand(List<String> original) {
+    final stored = _storeConfigLine(original);
+    if (original.length < 2) return stored;
+    final protocol = original[1].toLowerCase();
+    if (!const ['ospf', 'eigrp', 'rip', 'bgp'].contains(protocol)) {
+      return stored;
+    }
+    final id = original.length > 2 ? int.tryParse(original[2]) : null;
+    _routerProtocol = protocol;
+    _routerProcessId = id;
+    final device = _canonicalDevice;
+    final existing = _typedInstanceFor(device);
+    final next = RoutingInstanceConfig(
+      device: device,
+      protocol: protocol,
+      processId: protocol == 'ospf' ? id : existing?.processId,
+      autonomousSystem: (protocol == 'eigrp' || protocol == 'bgp')
+          ? id
+          : existing?.autonomousSystem,
+      ospfAreas: existing?.ospfAreas ?? const [],
+      networks: existing?.networks ?? const [],
+      staticRoutes: existing?.staticRoutes ?? const [],
+      neighbors: existing?.neighbors ?? const [],
+    );
+    return _withUpdatedIntent(stored.lines, _withInstance(device, next));
+  }
+
+  /// `network ...` inside config-router mode: stores the statement verbatim
+  /// in the typed instance and records the OSPF area when one is stated.
+  CliReply _routerNetworkCommand(List<String> original) {
+    final stored = _storeConfigLine(original);
+    final protocol = _routerProtocol;
+    if (protocol == null || original.length < 2) return stored;
+    final device = _canonicalDevice;
+    final existing = _typedInstanceFor(device);
+    final statement = original.skip(1).join(' ').trim();
+    final networks = [...?existing?.networks];
+    if (!networks.contains(statement)) networks.add(statement);
+    final areas = [...?existing?.ospfAreas];
+    if (protocol == 'ospf') {
+      final areaAt = original.indexWhere((w) => w.toLowerCase() == 'area');
+      if (areaAt >= 0 && areaAt + 1 < original.length) {
+        final area = int.tryParse(original[areaAt + 1]);
+        if (area != null && !areas.contains(area)) areas.add(area);
+      }
+    }
+    final next = RoutingInstanceConfig(
+      device: device,
+      protocol: protocol,
+      processId:
+          existing?.processId ?? (protocol == 'ospf' ? _routerProcessId : null),
+      autonomousSystem:
+          existing?.autonomousSystem ??
+          ((protocol == 'eigrp' || protocol == 'bgp')
+              ? _routerProcessId
+              : null),
+      ospfAreas: areas,
+      networks: networks,
+      staticRoutes: existing?.staticRoutes ?? const [],
+      neighbors: existing?.neighbors ?? const [],
+    );
+    return _withUpdatedIntent(stored.lines, _withInstance(device, next));
+  }
+
+  /// Parses `ip route <net> <mask> <next-hop> [distance]` (or a CIDR prefix)
+  /// into the device's typed static route list.
+  CliReply _ipRouteCommand(List<String> original) {
+    final stored = _storeConfigLine(original);
+    final parsed = _parseRouteWords(original);
+    if (parsed == null) return stored;
+    final device = _canonicalDevice;
+    final existing = _typedInstanceFor(device);
+    if (existing != null && existing.protocol.toLowerCase() != 'static') {
+      return stored;
+    }
+    final route = StaticRouteConfig(
+      prefix: parsed.prefix,
+      prefixLength: parsed.prefixLength,
+      nextHop: parsed.nextHop,
+      administrativeDistance: parsed.distance,
+    );
+    final routes = [
+      for (final r in existing?.staticRoutes ?? const <StaticRouteConfig>[])
+        if (!(r.prefix == parsed.prefix &&
+            r.prefixLength == parsed.prefixLength))
+          r,
+      route,
+    ];
+    final next = RoutingInstanceConfig(
+      device: device,
+      protocol: 'static',
+      processId: existing?.processId,
+      autonomousSystem: existing?.autonomousSystem,
+      ospfAreas: existing?.ospfAreas ?? const [],
+      networks: existing?.networks ?? const [],
+      staticRoutes: routes,
+      neighbors: existing?.neighbors ?? const [],
+    );
+    return _withUpdatedIntent(stored.lines, _withInstance(device, next));
+  }
+
+  /// `no ip route ...`: removes the session line and the typed route.
+  CliReply _noIpRouteCommand(List<String> original) {
+    final removed = _removeConfigLine(original);
+    final parsed = _parseRouteWords(original);
+    if (parsed == null) return removed;
+    final device = _canonicalDevice;
+    final existing = _typedInstanceFor(device);
+    if (existing == null || existing.protocol.toLowerCase() != 'static') {
+      return removed;
+    }
+    final routes = [
+      for (final r in existing.staticRoutes)
+        if (!(r.prefix == parsed.prefix &&
+            r.prefixLength == parsed.prefixLength &&
+            (parsed.nextHop.isEmpty || r.nextHop == parsed.nextHop)))
+          r,
+    ];
+    if (routes.length == existing.staticRoutes.length) return removed;
+    return _withUpdatedIntent(
+      removed.lines,
+      _withInstance(device, existing.copyWith(staticRoutes: routes)),
+    );
+  }
+
+  /// Shared parser for `ip route` / `no ip route` words.
+  ({String prefix, int prefixLength, String nextHop, int? distance})?
+  _parseRouteWords(List<String> original) {
+    final at = original.indexWhere((w) => w.toLowerCase() == 'route');
+    if (at < 0 || at + 2 >= original.length) return null;
+    final rest = original.sublist(at + 1);
+    String? prefix;
+    int? prefixLength;
+    int nextAt;
+    if (rest[0].contains('/')) {
+      final parts = rest[0].split('/');
+      prefix = parts[0];
+      prefixLength = parts.length > 1 ? int.tryParse(parts[1]) : null;
+      nextAt = 1;
+    } else if (rest.length >= 3) {
+      prefix = rest[0];
+      prefixLength = _prefixFromMask(rest[1]);
+      nextAt = 2;
+    } else {
+      return null;
+    }
+    if (prefixLength == null) return null;
+    final nextHop = nextAt < rest.length ? rest[nextAt] : '';
+    final distance = nextAt + 1 < rest.length
+        ? int.tryParse(rest[nextAt + 1])
+        : null;
+    return (
+      prefix: prefix,
+      prefixLength: prefixLength,
+      nextHop: nextHop,
+      distance: distance,
+    );
+  }
+
+  NetworkIntent _withAcl(AccessListConfig next) => intent.copyWith(
+    accessLists: [
+      for (final a in intent.accessLists)
+        if (!(a.device.toLowerCase() == next.device.toLowerCase() &&
+            a.name.toLowerCase() == next.name.toLowerCase()))
+          a,
+      next,
+    ],
+  );
+
+  /// `access-list <number> permit|deny ...`: stores the numbered ACL rule in
+  /// the session and in the device's typed access lists.
+  CliReply _numberedAclCommand(List<String> original) {
+    final stored = _storeConfigLine(original);
+    if (original.length < 4) return stored;
+    final name = original[1];
+    final number = int.tryParse(name);
+    if (number == null) return stored;
+    final extended = number >= 100 && number <= 199;
+    final rule = _parseAclRuleTokens(original.sublist(2), extended: extended);
+    if (rule == null) return stored;
+    return _upsertAclRule(name, extended, rule, stored.lines);
+  }
+
+  /// `ip access-list standard|extended <name>`: registers the typed access
+  /// list on this device so rules typed in its config-acl mode land in it.
+  CliReply _namedAclCommand(List<String> original) {
+    final stored = _storeConfigLine(original);
+    if (original.length < 4) return stored;
+    final kind = original[2].toLowerCase();
+    final name = original.sublist(3).join(' ');
+    _currentAclHeader = 'ip access-list $kind $name'.toLowerCase();
+    final device = _canonicalDevice;
+    final existing = intent.accessLists
+        .where(
+          (a) =>
+              a.device.toLowerCase() == device.toLowerCase() &&
+              a.name.toLowerCase() == name.toLowerCase(),
+        )
+        .firstOrNull;
+    if (existing != null) return stored;
+    final next = _withAcl(
+      AccessListConfig(
+        device: device,
+        name: name,
+        extended: kind == 'extended',
+      ),
+    );
+    return _withUpdatedIntent(stored.lines, next);
+  }
+
+  /// A `permit`/`deny` typed inside a named ACL block.
+  CliReply _applyTypedAclRule(List<String> original) {
+    final header = _currentAclHeader;
+    if (header == null) return const CliReply([]);
+    final hw = header.trim().split(RegExp(r'\s+'));
+    if (hw.length < 4) return const CliReply([]);
+    final extended = hw[2] == 'extended';
+    final name = hw.sublist(3).join(' ');
+    final rule = _parseAclRuleTokens(original, extended: extended);
+    if (rule == null) return const CliReply([]);
+    return _upsertAclRule(name, extended, rule);
+  }
+
+  CliReply _upsertAclRule(
+    String name,
+    bool extended,
+    AclRule rule, [
+    List<String> lines = const [],
+  ]) {
+    final device = _canonicalDevice;
+    final existing = intent.accessLists
+        .where(
+          (a) =>
+              a.device.toLowerCase() == device.toLowerCase() &&
+              a.name.toLowerCase() == name.toLowerCase(),
+        )
+        .firstOrNull;
+    final base =
+        existing ??
+        AccessListConfig(device: device, name: name, extended: extended);
+    if (base.rules.contains(rule)) return CliReply(lines);
+    final next = _withAcl(base.copyWith(rules: [...base.rules, rule]));
+    return _withUpdatedIntent(lines, next);
+  }
+
+  /// `no <rule>` inside a named ACL block: removes it from session and plan.
+  CliReply _removeAclRuleCommand(List<String> original) {
+    final removed = _removeConfigLine(original);
+    final header = _currentAclHeader;
+    if (header == null || original.length < 3) return removed;
+    final hw = header.trim().split(RegExp(r'\s+'));
+    if (hw.length < 4) return removed;
+    final extended = hw[2] == 'extended';
+    final name = hw.sublist(3).join(' ');
+    final rule = _parseAclRuleTokens(original.sublist(1), extended: extended);
+    if (rule == null) return removed;
+    final device = _canonicalDevice;
+    final existing = intent.accessLists
+        .where(
+          (a) =>
+              a.device.toLowerCase() == device.toLowerCase() &&
+              a.name.toLowerCase() == name.toLowerCase(),
+        )
+        .firstOrNull;
+    if (existing == null) return removed;
+    final rules = [
+      for (final r in existing.rules)
+        if (r != rule) r,
+    ];
+    if (rules.length == existing.rules.length) return removed;
+    return _withUpdatedIntent(
+      removed.lines,
+      _withAcl(existing.copyWith(rules: rules)),
+    );
+  }
+
+  static bool _isIpv4Token(String token) {
+    final parts = token.split('.');
+    if (parts.length != 4) return false;
+    for (final p in parts) {
+      final n = int.tryParse(p);
+      if (n == null || n < 0 || n > 255) return false;
+    }
+    return true;
+  }
+
+  /// Parses the words of one ACL rule (`permit|deny [protocol] <source>
+  /// [<destination>] [eq <port>]`) into an [AclRule]. Operands are kept in
+  /// the canonical `any` / `host x.x.x.x` / `network wildcard` forms;
+  /// anything unrecognised returns null and leaves the plan untouched.
+  AclRule? _parseAclRuleTokens(List<String> tokens, {required bool extended}) {
+    if (tokens.isEmpty) return null;
+    final action = tokens.first.toLowerCase();
+    if (action != 'permit' && action != 'deny') return null;
+    var i = 1;
+    String? protocol;
+    if (extended) {
+      const protocols = {
+        'ip',
+        'icmp',
+        'tcp',
+        'udp',
+        'eigrp',
+        'ospf',
+        'gre',
+        'igmp',
+      };
+      if (i < tokens.length && protocols.contains(tokens[i].toLowerCase())) {
+        protocol = tokens[i].toLowerCase();
+        i++;
+      }
+    }
+    String? operand() {
+      if (i >= tokens.length) return null;
+      final t = tokens[i].toLowerCase();
+      if (t == 'any') {
+        i++;
+        return 'any';
+      }
+      if (t == 'host' && i + 1 < tokens.length) {
+        final host = 'host ${tokens[i + 1].toLowerCase()}';
+        i += 2;
+        return host;
+      }
+      if (_isIpv4Token(tokens[i])) {
+        if (i + 1 < tokens.length && _isIpv4Token(tokens[i + 1])) {
+          final pair =
+              '${tokens[i].toLowerCase()} ${tokens[i + 1].toLowerCase()}';
+          i += 2;
+          return pair;
+        }
+        final single = 'host ${tokens[i].toLowerCase()}';
+        i++;
+        return single;
+      }
+      return null;
+    }
+
+    final source = operand();
+    if (source == null) return null;
+    if (!extended) {
+      return AclRule(action: action, source: source, destination: 'any');
+    }
+    final destination = operand();
+    if (destination == null) return null;
+    String? eqPort;
+    if (i + 1 < tokens.length && tokens[i].toLowerCase() == 'eq') {
+      eqPort = tokens[i + 1].toLowerCase();
+    }
+    return AclRule(
+      action: action,
+      protocol: protocol,
+      source: source,
+      destination: destination,
+      eqPort: eqPort,
+    );
   }
 
   /// The `no` form: removes the stored line with the same wording.

@@ -12,6 +12,7 @@ import os
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pt_autopilot as pt  # noqa: E402
@@ -536,9 +537,8 @@ def test_journal_suggestions_cover_new_kinds():
              "device": "Server1", "recovered": False}] * 2
     rows += [{"ts": "t", "kind": "srv_fill_mismatch", "detail": "x",
               "device": "Server1", "recovered": False}] * 3
-    with open(pt.JOURNAL_FILE, "w", encoding="utf-8") as f:
-        for r in rows:
-            f.write(json.dumps(r) + "\n")
+    Path(pt.JOURNAL_FILE).write_text(
+        "".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
     out = " ".join(pt.journal_suggestions())
     assert "pool table" in out, out
     assert "read-back" in out, out

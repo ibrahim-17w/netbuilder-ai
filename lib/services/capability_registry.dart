@@ -3,6 +3,7 @@ import 'dart:io' show File;
 
 import 'package:file_picker/file_picker.dart';
 
+import 'action_ar.dart';
 import 'file_dialogs.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -182,6 +183,11 @@ class AppAction {
   final IconData icon;
   final String group;
 
+  /// The destination this action opens, when it is a navigation entry. The
+  /// action hub uses it to show the destination description in the app's
+  /// current language instead of the English [description].
+  final AppDestination? destination;
+
   /// Extra words a search should match, beyond the label and description.
   final List<String> keywords;
 
@@ -205,6 +211,7 @@ class AppAction {
     required this.icon,
     required this.group,
     required this.run,
+    this.destination,
     this.keywords = const [],
     this.needsPlan = false,
     this.touchesDevices = false,
@@ -212,10 +219,11 @@ class AppAction {
   });
 
   bool matches(String query) {
-    final q = query.trim().toLowerCase();
+    final q = normalizeActionSearch(query.trim());
     if (q.isEmpty) return true;
-    final haystack = '$label $description ${keywords.join(' ')} $group'
-        .toLowerCase();
+    final haystack = normalizeActionSearch(
+      '$label $description ${keywords.join(' ')} $group ${arabicActions[id] ?? ''} ${arabicActionDetails[id] ?? ''} ${arabicActions[group] ?? ''}',
+    );
     // Every word in the query has to appear somewhere, so "pkt fix" doesn't
     // match something that only says "fix".
     return q.split(RegExp(r'\s+')).every(haystack.contains);
@@ -372,6 +380,7 @@ class CapabilityRegistry {
     description: description.isEmpty ? destination.description : description,
     icon: icon ?? destination.icon,
     group: planGroup,
+    destination: destination,
     needsPlan: needsPlan,
     phoneAvailable: phoneAvailable,
     keywords: [..._destinations(destination), ...keywords],
@@ -560,6 +569,31 @@ class CapabilityRegistry {
           'Run the plan, approve each typed command, and prove the result on '
           'screen.',
       keywords: ['run', 'execute', 'autopilot', 'workspace'],
+    ),
+    AppAction(
+      id: 'analyze.drift',
+      label: 'Diagnose & Fix',
+      description:
+          'Compare a running configuration with the current plan and review IOS corrections.',
+      icon: Icons.troubleshoot,
+      group: analyzeGroup,
+      needsPlan: true,
+      keywords: [
+        'running-config',
+        'config drift',
+        'troubleshoot',
+        'حل مشاكل الشبكة',
+        'فحص الاعدادات',
+      ],
+      run: (context) => Future.sync(
+        () => context.push(
+          TopologyPreviewScreen(
+            intent: context.intent!,
+            diagnose: true,
+            onIntentSaved: context.savePlanEdit,
+          ),
+        ),
+      ),
     ),
     AppAction(
       id: 'plan.topology',

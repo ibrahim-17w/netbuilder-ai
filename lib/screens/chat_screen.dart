@@ -45,12 +45,16 @@ import 'lab_file_workspace.dart';
 import '../services/assistant_voice.dart';
 import '../services/autopilot_service.dart';
 import '../services/attachment_ocr.dart';
+import '../services/image_ocr_service.dart';
+import '../services/image_topology_service.dart';
+import '../services/speech_service.dart';
 import '../services/chat_export_service.dart';
 import '../services/bidi_text.dart';
 import '../services/build_guide.dart';
 import '../services/build_preflight.dart';
 import '../services/build_request_reader.dart';
 import '../services/casual_english.dart';
+import '../services/config_drift_service.dart';
 import '../services/config_explainer.dart';
 import '../services/clarification_service.dart';
 import '../services/design_brief_service.dart';
@@ -100,6 +104,7 @@ import '../services/pkt_scan_diff.dart';
 import '../services/lab_catalog.dart';
 import '../services/lab_progress_service.dart';
 import '../services/plan_version_service.dart';
+import '../services/plan_version_diff.dart';
 import '../services/lab_report.dart';
 import '../services/pkt/template_library.dart' show PktBuildFailure;
 import '../services/design_memory.dart';
@@ -137,6 +142,7 @@ import '../widgets/chat_context_report.dart';
 import '../widgets/context_window_notice.dart';
 import '../widgets/advice_card.dart';
 import '../widgets/brief_card.dart';
+import '../widgets/image_plan_card.dart';
 import '../widgets/conversation_sidebar.dart';
 import '../widgets/chat_presence.dart';
 import '../widgets/gemini_model_picker.dart';
@@ -215,6 +221,11 @@ class ChatScreen extends StatefulWidget {
   final Map<String, dynamic>? initialFileAnalysis;
   final VoidCallback? onOpenSettings;
 
+  /// Images already staged in the composer. Tests use this to exercise the
+  /// image-to-plan flow without the system file picker.
+  @visibleForTesting
+  final List<ChatImage> initialPendingImages;
+
   const ChatScreen({
     super.key,
     this.initialProject = 'default',
@@ -226,6 +237,7 @@ class ChatScreen extends StatefulWidget {
     this.initialDraft = '',
     this.initialFileAnalysis,
     this.onOpenSettings,
+    this.initialPendingImages = const [],
   });
 
   /// HH:mm in the device's local time, or '' when [createdAt] does not parse.
@@ -365,6 +377,12 @@ class _ChatScreenState extends State<ChatScreen> {
 
   final _input = TextEditingController();
   final _project = TextEditingController();
+
+  /// Voice input is listening to the microphone right now.
+  bool _listening = false;
+
+  /// The text of the answer that is being read aloud, or ''.
+  String _speakingKey = '';
 
   /// Unsent text, kept with the conversation it was typed in.
   ///
@@ -634,6 +652,9 @@ class _ChatScreenState extends State<ChatScreen> {
     if (widget.initialDraft.trim().isNotEmpty) {
       _input.text = widget.initialDraft;
     }
+    if (widget.initialPendingImages.isNotEmpty) {
+      _pending = [...widget.initialPendingImages];
+    }
     _scroll.addListener(_onScroll);
     _input.addListener(_onComposerChanged);
     _input.addListener(_rememberDraft);
@@ -796,6 +817,8 @@ class _ChatScreenState extends State<ChatScreen> {
     // Nothing this screen started may keep running after it is gone.
     _artifactWatch?.cancel();
     _generation.cancel();
+    unawaited(SpeechService.instance.stopListening());
+    unawaited(SpeechService.instance.stopSpeaking());
     _settings?.removeListener(_onSettingsChanged);
     _memoryRef?.removeListener(_onMemoryChanged);
     EngineStatus.instance.removeListener(_onEngineStatus);

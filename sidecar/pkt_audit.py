@@ -606,6 +606,9 @@ def audit(path: str, project: str = "") -> dict:
                 or "pc" in d["kind"].lower()):
             continue
         for ip_s in d["ips"]:
+            # A DHCP client has no subnet until a lease arrives.
+            if ip_s == "0.0.0.0":
+                continue
             try:
                 net = ipaddress.ip_network(f"{ip_s}/24", strict=False)
             except ValueError:

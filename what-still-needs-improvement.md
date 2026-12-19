@@ -340,3 +340,68 @@ Still open:
 - Canvas paint-budget and on-device-build-with-servers perf canaries (existing 300-device smoke + builder suites cover correctness; no new timing canary added this round).
 - Release keystore for signed split APKs (CI signing guard already verifies); Windows installer rebuild to confirm the lean sidecar bundle size on a clean machine.
 - T15 runtime proofs and the people pilot (unchanged).
+
+### 2026-12-17: protocol reasoning, CLI persistence, drift, teaching trace, learning pass
+
+Done (working tree):
+- **Protocol-aware reasoning:** STP-aware path walk, typed static/OSPF routing in both directions, VLAN/trunk checks, first-match ACL verdicts with implicit deny and cannot-tell for undefined ACLs, HSRP virtual-IP gateway, NAT note; legacy plans unchanged (`test/topology_reasoner_protocol_test.dart`, 13 tests).
+- **Design review + fixes:** typed findings for shutdown, missing plan VLAN, trunk missing an access VLAN, native VLAN mismatch, static-route gaps, DHCP hosts without DHCP service; HSRP/NAT/ACL strengths; `DesignReviewer.applyFix` applies the mechanical repairs. Blast radius rewritten with Tarjan articulation points (`test/design_review_typed_test.dart`, 8 tests including a 1200-node chain budget).
+- **CLI typed persistence:** `vlan`/`no vlan` -> `plan.vlans`; `ip route`/`no ip route` -> typed static routes; `router ...` + `network` -> typed routing instance and OSPF areas; numbered/named ACLs and rules -> typed access lists. Session output and wrong-command errors/suggestions unchanged (`test/device_cli_plan_persistence_test.dart`, 9 tests).
+- **Packet teaching trace:** DHCP DORA when the plan models a DHCP client and server; ACL check annotations (matched rule / implicit deny / undefined); NAT boundary annotations when inside/outside interfaces and typed rules exist (`test/packet_simulation_teaching_test.dart`, 11 tests).
+- **Config drift:** new `ConfigDriftService` compares a pasted IOS running-config with the plan and returns paste-ready fixes for hostname, interface IP/shutdown/mode/access VLAN/trunk/native/ACL/NAT, plan VLANs, static routes and routing protocols (`test/config_drift_service_test.dart`, 20 tests).
+- **Learning:** practice exam `skillResults`, `weakestSkill`, `drillSkill`, bilingual `skillLabel`, and an exam-report skill breakdown with a drill button (`test/practice_exam_test.dart`, 17 tests).
+- **Language:** destination descriptions localized EN/AR; action hub shows the localized description for destination actions (`test/app_l10n_test.dart`).
+- **Test isolation + perf canaries:** sidecar `conftest.py` restores LLM/AUTO_LEARN/AI_SUGGEST/LLM_ASKED/LLM_PER_DEVICE/_AUTO_SUGGEST_LAST after every test (learning-loop + auto-learning 62 tests pass in both orders); `test/performance_budget_test.dart` adds review/quality and config-drift canaries.
+
+Still open:
+- **PT recorded parity (58/86, strict 56/86):** all 28 remaining mismatches were inspected; they depend on capture-session state or volatile values (MAC/DUID, counters, ages/timers, history, LSA checksums, ping/tracert ms) or on captures truncated by the terminal screen (switch `show running-config`, CDP detail). Reaching 86/86 would require either faking fixture-specific values or weakening the comparison; the gate keeps the strict comparison. If wanted next: a separate explicitly-named "volatile-scrubbed" score alongside the strict ratchet.
+- Full localization of the action hub's labels/descriptions (only destination descriptions are localized today); capability search still matches English only.
+- `ConfigDriftService` is a service + tests only (no chat/UI entry point yet); DHCP pool lines and interface range lines are not compared.
+- Full `ValueNotifier`-scoped streaming bubble; canvas paint-budget and on-device-build-with-servers perf canaries.
+- Release signing keystore, Windows installer rebuild check, T15 runtime proofs and the people pilot.
+
+### 2026-12-18: parity review + chat config drift
+
+Reviewed and verified this pass:
+- **Full sidecar suite:** `pytest sidecar -q` -> 674 passed, 2 skipped (environment-conditional).
+- **PT recorded parity re-inspected (58/86, strict 56/86):** every one of the 28 failures carries at least one unfakeable captured value - MAC/DUID/serial numbers, counters and rates, ages/timers/holdtime, console history and syslog leftovers, clock, LSA age/checksum, ping/tracert latency - or comes from a screen-truncated capture (switch `show running-config`). Some structural differences remain alongside those values (switch `show version` and `show spanning-tree` layouts, CDP header, interface ordering, PT 9 `ipconfig /all` shape, blank lines), and closing them is useful on its own, but exact matching stays blocked until a separate explicitly-named volatile-scrubbed score is added; the strict gate and baseline are unchanged.
+- **Action hub localization checked:** `arabicActions`/`arabicActionDetails` cover every registry action (pinned by `test/network_coach_test.dart`) and `AppAction.matches` searches the normalized Arabic label, description and group, so the earlier open note is stale.
+
+Done this pass (working tree):
+- **ConfigDriftService reached chat:** the existing chat running-config paste review (`_reviewConfigPaste`) now also compares the paste with the standing plan when one is open, using the new `ConfigDriftReport.toMarkdown()` (summary, one bullet per difference, one fenced block of paste-ready fixes separated by `!`; unknown device is one note with no fix block). The plan is not modified. `test/config_drift_service_test.dart` gained 3 markdown tests; `test/chat_ui_test.dart` A52 group gained an end-to-end test that a pasted R1 config shows `Plan check - R1` and suggested fixes while the standing plan stays unchanged.
+
+Still open:
+- Volatile-scrubbed PT parity score (separate from the strict ratchet); structural CLI output gaps listed above.
+- `ConfigDriftService` does not compare DHCP pool lines or interface range lines.
+- Full `ValueNotifier`-scoped streaming bubble; canvas paint-budget and on-device-build-with-servers perf canaries.
+- Release signing keystore, Windows installer rebuild check, T15 runtime proofs and the people pilot.
+
+### 2026-12-18: PT structural output shapes
+
+Done (working tree):
+- Closed the structural PT 9 output gaps that sat alongside the volatile values in the recorded captures, with strict parity kept at 58/86 (baseline unchanged):
+  - 2960 switch `show version` now uses the full 59-line C2960 layout (simulated serials/MAC/uptime).
+  - Switch `show spanning-tree` uses the VLAN0001 PVST layout (Root ID / Bridge ID blocks, hello/aging timers, interface table with role, state, cost, prio.nbr and P2p), with simulated bridge MACs and real role/port derivation.
+  - `show cdp neighbors` now has Packet Tracer's two `Capability Codes:` lines, column header and columns, abbreviated ports (`Fas`/`Gig`), platform names (`C2800`, `2960`), network-device-only neighbors, and rows sorted by local interface.
+  - `show interfaces` sorts interfaces naturally (Fa0/0, Fa0/1, ...) and appends the router Vlan1 CPU-interface block; blocks are no longer separated by blank lines.
+  - `ipconfig /all` uses Packet Tracer 9's `Connection:(default port)` + `Bluetooth Connection:` layout with 32 lines, dotted MACs, EUI-64 link-local and DUID (all simulated deterministically).
+  - Windows `tracert` opens with a blank line, uses PT's `...hops: ` header, aligns `X ms` columns, and puts a blank line before `Trace complete.`.
+- New `test/device_cli_pt_shape_test.dart` pins each of the six shapes. The replay diff on those captures now differs only in MAC/serial/uptime/counter/timer/latency values.
+
+Still open:
+- Volatile-scrubbed PT parity score (separate from the strict ratchet); remaining structural gaps in other captures (switch `show running-config` is screen-truncated in the fixture, CDP detail layout, switch `ipconfig /all` of other host kinds).
+- Full `ValueNotifier`-scoped streaming bubble; canvas paint-budget and on-device-build-with-servers perf canaries.
+- Release signing keystore, Windows installer rebuild check, T15 runtime proofs and the people pilot.
+
+### 2026-12-18: DHCP pools and interface ranges in config drift
+
+Done (working tree):
+- `ConfigDriftService` now compares DHCP pool blocks (`ip dhcp pool`, `network`, `default-router`, `dns-server`) against the plan's pools for nodes that model the `dhcp` service; missing pools get a full paste-ready block, field mismatches get targeted fixes, and extra device pools get `no ip dhcp pool NAME`. Nodes without the `dhcp` service are still not blamed for device pools.
+- `interface range ...` blocks (such as `FastEthernet0/2 - 4`, `Fa0/2 - 3, Fa0/4` and `FastEthernet0/1 - FastEthernet0/4`) are expanded into their member interfaces, so commands inside them are compared per interface and fixes name each interface.
+- The plan's pool derivation moved into pure-Dart `lib/services/dhcp_pool_plan.dart`, shared by `PacketTracerAdapter.serverServices` and the drift check so both agree; adapter output is unchanged.
+- `test/config_drift_service_test.dart` gained 8 focused tests (5 DHCP pools, 3 interface ranges); `flutter analyze --no-fatal-infos` is clean and 177 focused tests passed (`config_drift_service`, `chat_ui`, `aaa_firewall_services`, `named_inventory_regression`, `offline_planner`, `serial_service_lab`, `pkt_service_fidelity`, `version_contract`).
+
+Still open:
+- Volatile-scrubbed PT parity score (separate from the strict ratchet); remaining structural gaps in the captures listed above.
+- Full `ValueNotifier`-scoped streaming bubble; canvas paint-budget and on-device-build-with-servers perf canaries.
+- Release signing keystore, Windows installer rebuild check, T15 runtime proofs and the people pilot.

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import sys
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,10 +16,11 @@ if str(SIDECAR) not in sys.path:
     sys.path.insert(0, str(SIDECAR))
 
 import pkt_builder  # noqa: E402
+import xml_guard  # noqa: E402
 
 
 def _extract_xml_facts(xml_bytes: bytes, built_devices: list[dict]) -> tuple[dict, dict]:
-    root = ET.fromstring(xml_bytes)
+    root = xml_guard.fromstring(xml_bytes)
     kind_by_name = {
         str(d.get("name") or ""): str(d.get("type") or "").lower()
         for d in built_devices

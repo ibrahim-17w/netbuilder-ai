@@ -574,6 +574,129 @@ extension _ChatScreenSend on _ChatScreenState {
     }());
   }
 
+  /// "Build this" or "import this" on an attached picture: read the network
+  /// (vision model when a provider is allowed and has a key, otherwise OCR),
+  /// show a draft card, and send nothing to the planner until the user taps
+  /// Build this plan.
+  Future<void> _handleImageToPlanTurn(
+    String text,
+    List<ChatImage> attachments,
+    int token,
+  ) async {
+    final conversation = _conversation;
+    final turn = _makeUserTurn(text, attachments);
+    _state.observe(turn);
+    final savedTurn = await _commitUserTurn(turn, openActivity: true);
+    final mem = _memory;
+    if (mem != null && mem.ready && savedTurn.id == null) {
+      if (mounted) {
+        _setState(() {
+          _busy = false;
+          _status =
+              'The image request could not be saved. No network changes were applied.';
+        });
+      }
+      return;
+    }
+    if (!mounted ||
+        !_generation.isCurrent(token) ||
+        _conversation != conversation) {
+      return;
+    }
+
+    final settings = _settings;
+    final isLocalHost =
+        settings != null &&
+        settings.usesOpenAi &&
+        LocalModelProber.isLocal(settings.openAiBaseUrl);
+    final hasKey =
+        _geminiKey.trim().isNotEmpty ||
+        _openAiKey.trim().isNotEmpty ||
+        isLocalHost;
+    final permitted =
+        settings == null ||
+        settings.canUseProviderUrl(
+          settings.openAiBaseUrl,
+          isOpenAiCompat: settings.usesOpenAi,
+        );
+
+    TopologyDraft? draft;
+    String visionError = '';
+    if (hasKey && permitted) {
+      _setState(() => _status = 'Reading the network from the image...');
+      try {
+        final service = _chat ?? _buildChat(settings!);
+        draft = await ImageTopologyService.extractWithVision(
+          provider: service,
+          attachments: attachments,
+          userText: text,
+          abortTrigger: _generation.abortTrigger,
+          abortProbe: () =>
+              !_generation.isCurrent(token) || _conversation != conversation,
+        );
+      } catch (e) {
+        visionError = e.toString().replaceFirst('Exception: ', '').trim();
+      }
+    }
+    if (!mounted ||
+        !_generation.isCurrent(token) ||
+        _conversation != conversation) {
+      return;
+    }
+
+    // OCR fallback: the free reader. It finds device names, never cables.
+    if (draft == null || !draft.hasDevices) {
+      final engine = _engine();
+      final healthy = await engine.healthy;
+      if (healthy || ImageOcrService.onDeviceSupported) {
+        final evidence = await AttachmentOcr.read(
+          attachments,
+          readBase64: ChatService().readBase64,
+          ocr: (encoded) => ImageOcrService.read(
+            encoded,
+            engineHealthy: healthy,
+            engineOcr: engine.ocrImageBase64,
+          ).then((result) => result.text),
+        );
+        final ocrDraft = ImageTopologyService.fromOcrText(
+          evidence.readings.map((reading) => reading.text).join('\n'),
+        );
+        if (ocrDraft.hasDevices) draft = ocrDraft;
+      }
+    }
+    if (!mounted ||
+        !_generation.isCurrent(token) ||
+        _conversation != conversation) {
+      return;
+    }
+
+    if (draft == null || !draft.hasDevices) {
+      final reason = visionError.isNotEmpty
+          ? 'The vision model could not read the image: $visionError'
+          : hasKey
+          ? 'The vision model found no network devices in the image.'
+          : 'No vision model key is set, and OCR found no device names.';
+      await _appendOfflineAnswer(
+        '$reason\n\n'
+        'To build from a picture, add an API key in Settings so a vision model '
+        'can read the drawing (Gemini has a free tier), or type the device '
+        'counts and types (for example "2 routers, 1 switch and 3 PCs"). '
+        'A .pkt file import is always exact.',
+      );
+      return;
+    }
+
+    final action = ChatAction(
+      kind: 'image_plan_card',
+      summary: 'Build from image: ${draft.devices.length} devices',
+      payload: draft.toCardPayload(),
+    );
+    await _appendOfflineAnswer(
+      ImageTopologyService.summaryMarkdown(draft),
+      actions: [action],
+    );
+  }
+
   Future<void> _handleGroundedAttachmentTurn(
     String text,
     List<ChatImage> attachments,
@@ -584,12 +707,17 @@ extension _ChatScreenSend on _ChatScreenState {
     final prior = _state;
     final request = AttachmentIntent.read(text);
     final service = _engine();
+    final healthy = await service.healthy;
     OcrEvidence evidence;
-    if (await service.healthy) {
+    if (healthy || ImageOcrService.onDeviceSupported) {
       evidence = await AttachmentOcr.read(
         attachments,
         readBase64: ChatService().readBase64,
-        ocr: service.ocrImageBase64,
+        ocr: (encoded) => ImageOcrService.read(
+          encoded,
+          engineHealthy: healthy,
+          engineOcr: service.ocrImageBase64,
+        ).then((result) => result.text),
       );
     } else {
       evidence = OcrEvidence(
@@ -712,6 +840,14 @@ extension _ChatScreenSend on _ChatScreenState {
       }
     }
     if ((text.isEmpty && _pending.isEmpty) || _busy) return;
+    if (_listening) {
+      unawaited(SpeechService.instance.stopListening());
+      _listening = false;
+    }
+    if (_speakingKey.isNotEmpty) {
+      unawaited(SpeechService.instance.stopSpeaking());
+      _speakingKey = '';
+    }
     if (text.toLowerCase().replaceAll(RegExp(r'[?.!\s]+$'), '') ==
         'not what i meant') {
       final priorUser = _messages.where((m) => m.isUser).lastOrNull;
@@ -946,6 +1082,12 @@ extension _ChatScreenSend on _ChatScreenState {
       text,
       hasAttachments: attachments.isNotEmpty,
     );
+    if (attachments.isNotEmpty &&
+        (attachmentRequest.action == AttachmentAction.buildFrom ||
+            attachmentRequest.action == AttachmentAction.import)) {
+      await _handleImageToPlanTurn(text, attachments, token);
+      return;
+    }
     if (attachments.isNotEmpty &&
         (attachmentRequest.mutationRequested ||
             attachmentRequest.requiresClarification)) {
@@ -2074,6 +2216,7 @@ extension _ChatScreenSend on _ChatScreenState {
         }
       });
       _jumpToEnd();
+      _autoSpeak(visibleText);
       // The question is answered: fold the answer into the structured state,
       // persist it, and close the activity panel (the work is done - the panel
       // stays open only while it is still happening or when it found
@@ -2530,11 +2673,16 @@ extension _ChatScreenSend on _ChatScreenState {
     var imageNote = '';
     if (attachments.isNotEmpty) {
       final svc = _engine();
-      if (await svc.healthy) {
+      final healthy = await svc.healthy;
+      if (healthy || ImageOcrService.onDeviceSupported) {
         final evidence = await AttachmentOcr.read(
           attachments,
           readBase64: ChatService().readBase64,
-          ocr: svc.ocrImageBase64,
+          ocr: (encoded) => ImageOcrService.read(
+            encoded,
+            engineHealthy: healthy,
+            engineOcr: svc.ocrImageBase64,
+          ).then((result) => result.text),
         );
         imageBlock = evidence.block;
         imageNote = evidence.note;
@@ -2555,9 +2703,8 @@ extension _ChatScreenSend on _ChatScreenState {
         }
       } else {
         imageNote =
-            'I can\'t read the attached image without the local engine '
-            '(no API key needed once it\'s running), and this reply was '
-            'written without a model.';
+            'I can\'t read the attached image on this device, and this '
+            'reply was written without a model.';
       }
     }
     // LEARNED ANSWERS: the same question answered by the keyed model
@@ -3099,7 +3246,10 @@ extension _ChatScreenSend on _ChatScreenState {
       _reveal = null;
       _revealFinish = null;
       _revealPersist = null;
-      if (onScreen) write(full);
+      if (onScreen) {
+        write(full);
+        _autoSpeak(full);
+      }
       onDone?.call();
     }
 
@@ -3128,6 +3278,79 @@ extension _ChatScreenSend on _ChatScreenState {
     _revealFinish = complete;
     _revealPersist = () => settle(onScreen: false);
     step();
+  }
+
+  // --- voice -------------------------------------------------------------
+
+  bool get _voiceArabic =>
+      Localizations.maybeLocaleOf(context)?.languageCode == 'ar';
+
+  /// Read a new answer aloud when the user turned that setting on.
+  void _autoSpeak(String text) {
+    if (!(_settings?.readRepliesAloud ?? false)) return;
+    if (text.trim().isEmpty) return;
+    unawaited(_speakMessage(text));
+  }
+
+  /// Speak one answer, or stop it when the same answer is tapped again.
+  Future<void> _speakMessage(String text) async {
+    if (_speakingKey == text) {
+      await SpeechService.instance.stopSpeaking();
+      if (mounted) _setState(() => _speakingKey = '');
+      return;
+    }
+    if (!mounted) return;
+    _setState(() => _speakingKey = text);
+    final arabic = _voiceArabic || BidiText.isRtl(text);
+    await SpeechService.instance.speak(text, arabic: arabic);
+    if (mounted && _speakingKey == text) {
+      _setState(() => _speakingKey = '');
+    }
+  }
+
+  /// Start or stop voice input. Words go into the message box so the user can
+  /// edit them before sending.
+  Future<void> _toggleVoiceInput() async {
+    if (_listening) {
+      await SpeechService.instance.stopListening();
+      if (mounted) _setState(() => _listening = false);
+      return;
+    }
+    final before = _input.text;
+    final started = await SpeechService.instance.startListening(
+      arabic: _voiceArabic,
+      onResult: (text, isFinal) {
+        if (!mounted) return;
+        final base = before.trim();
+        final next = base.isEmpty ? text : '$base $text';
+        _input.value = TextEditingValue(
+          text: next,
+          selection: TextSelection.collapsed(offset: next.length),
+        );
+        if (isFinal && _listening) {
+          _setState(() => _listening = false);
+        }
+      },
+      onError: (message) {
+        if (!mounted) return;
+        _setState(() {
+          _listening = false;
+          _status = message;
+        });
+      },
+    );
+    if (!mounted) return;
+    if (!started) {
+      final message = SpeechService.instance.lastError;
+      _setState(() {
+        _listening = false;
+        _status = message.isNotEmpty
+            ? message
+            : 'Voice input is not available on this device.';
+      });
+      return;
+    }
+    _setState(() => _listening = true);
   }
 
   // --- attachments -------------------------------------------------------

@@ -52,6 +52,7 @@ class SettingsService extends ChangeNotifier {
   static const _kReadinessDismissed = 'first_run_readiness_dismissed';
   static const _kSeenChangelog = 'seen_changelog_version';
   static const _kShareDiagnostics = 'share_diagnostics_opt_in';
+  static const _kVoiceReplies = 'voice_read_replies';
 
   final FlutterSecureStorage _secure;
   SharedPreferences? _prefs;
@@ -81,6 +82,10 @@ class SettingsService extends ChangeNotifier {
   /// Whether the live run summary is included in the prompt. It used to be a
   /// chip on the chat screen; it is a preference, so it lives here.
   bool _liveContext = true;
+
+  /// Read each new answer aloud with the device voice. Off until the user
+  /// turns it on; the free voice needs no key or account.
+  bool _voiceReplies = false;
 
   /// Build .pkt files on this device (bundled template library) instead of
   /// waiting for the local desktop engine. A phone has no engine at all, so
@@ -381,6 +386,13 @@ class SettingsService extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool get readRepliesAloud => _voiceReplies;
+  Future<void> setReadRepliesAloud(bool value) async {
+    _voiceReplies = value;
+    await _prefs?.setBool(_kVoiceReplies, value);
+    notifyListeners();
+  }
+
   bool get shareDiagnostics => _shareDiagnostics;
   Future<void> setShareDiagnostics(bool value) async {
     _shareDiagnostics = value;
@@ -579,6 +591,7 @@ class SettingsService extends ChangeNotifier {
     _autoSuggest = _prefs!.getBool(_kAutoSuggest) ?? true;
     _autoTeach = _prefs!.getBool(_kAutoTeach) ?? true;
     _liveContext = _prefs!.getBool(_kLiveContext) ?? true;
+    _voiceReplies = _prefs!.getBool(_kVoiceReplies) ?? false;
     _shareDiagnostics = _prefs!.getBool(_kShareDiagnostics) ?? false;
     _preferOnDevicePkt = SettingsService.isMobile
         ? true

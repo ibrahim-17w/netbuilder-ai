@@ -2171,6 +2171,49 @@ class NetworkIntent {
     if (!hasStanding) {
       return (plan: parsed, brief: brief);
     }
+    // A named port edit must never resize the inventory or guess a switch.
+    final portEdit = RegExp(
+      r'^(?:actually[, ]+)?(?:move|change|set|انقل|غير)\s+([\w.-]+)\s+(?:port\s+|منفذ\s+)?([a-z]+[0-9/]+)\s+(?:to|into|الى|إلى)\s+vlan\s*(\d+)(?:[, .]+keep everything else unchanged)?[. ]*$',
+      caseSensitive: false,
+    ).firstMatch(brief.trim());
+    if (portEdit != null) {
+      final device = portEdit[1]!.toLowerCase();
+      final port = portEdit[2]!.toLowerCase();
+      final vlan = int.tryParse(portEdit[3]!);
+      final matches = previous.interfaces
+          .where(
+            (i) =>
+                i.device.toLowerCase() == device &&
+                i.iface.toLowerCase() == port,
+          )
+          .toList();
+      final ar = RegExp('[ء-ي]').hasMatch(brief);
+      if (matches.length != 1 ||
+          matches.single.mode != 'access' ||
+          vlan == null ||
+          vlan < 1 ||
+          vlan > 4094 ||
+          !previous.vlans.contains(vlan)) {
+        final question = ar
+            ? 'حدد منفذ وصول موجود ورقم VLAN موجود في الخطة.'
+            : 'Which existing access port and planned VLAN should I use for ${portEdit[1]} ${portEdit[2]}?';
+        return (
+          plan: previous.copyWith(
+            questions: {...previous.questions, question}.toList(),
+          ),
+          brief: previousBrief,
+        );
+      }
+      return (
+        plan: previous.copyWith(
+          interfaces: [
+            for (final i in previous.interfaces)
+              identical(i, matches.single) ? i.copyWith(accessVlan: vlan) : i,
+          ],
+        ),
+        brief: '$previousBrief\n$brief',
+      );
+    }
     // A cabling-only turn edits the existing inventory, not a fresh parse of
     // the brief. Reparsing "Connect PC1 to SW1" invented another switch and
     // discarded configured devices when merged as an inventory request.

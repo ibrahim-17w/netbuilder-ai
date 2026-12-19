@@ -59,7 +59,30 @@ def _first_fixable() -> tuple[str, dict, str]:
 def test_apply_approved_fix_roundtrip(tmp_path, monkeypatch):
     path, fix, device = _first_fixable()
     if not path:
-        pytest.skip("no auditable .pkt fixture with a fixable finding")
+        # Clean checkouts have no user exports. Seed a real save and remove
+        # just the saved IP, keeping the IOS address for the audit to recover.
+        import pkt_builder
+        fixtures = tmp_path / "fixtures"
+        fixtures.mkdir()
+        source = fixtures / "missing-ip.pkt"
+        plan = {"steps": [
+            {"action": "create_nodes", "nodes": [
+                {"name": "R1", "type": "router", "model": "2811"},
+                {"name": "SW1", "type": "switch", "model": "2960"}]},
+            {"action": "create_links", "links": [
+                {"a": "R1", "aIf": "f0/0", "b": "SW1", "bIf": "f0/1"}]},
+            {"action": "paste_cli", "configs": {
+                "R1": "hostname R1\ninterface FastEthernet0/0\n"
+                      " ip address 192.168.1.1 255.255.255.0\n no shutdown\ninterface FastEthernet0/1\n shutdown\n"}}
+        ]}
+        pkt_builder.generate_pkt_file(plan, str(source))
+        xml = pkt_codec.decrypt_pkt(source.read_bytes())
+        assert b"<IP>192.168.1.1</IP>" in xml
+        source.write_bytes(pkt_codec.encrypt_pkt(
+            xml.replace(b"<IP>192.168.1.1</IP>", b"<IP></IP>", 1)))
+        monkeypatch.setitem(globals(), "FIXTURE_DIR", str(fixtures))
+        path, fix, device = _first_fixable()
+        assert path, "audit missed the missing saved router IP"
 
     monkeypatch.setenv("NETBUILDER_PKT_OUT", str(tmp_path / "out"))
     monkeypatch.setenv("NETBUILDER_FIX_LEDGER", str(tmp_path / "ledger.jsonl"))

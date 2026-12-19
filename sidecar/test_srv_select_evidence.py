@@ -12,6 +12,8 @@ import pt_autopilot as pt
 
 DEV = "AAA1"
 WIN = object()
+# The invented AAA shared key typed into the test's server form.
+LAB_KEY = "LabAdmin2026"
 
 
 def _run_select(words, titles, svc="aaa"):
@@ -94,7 +96,7 @@ def test_aaa_flow_reports_an_unverified_user():
                            k.get("extra") or {}))),          patch.object(pt, "log"):
         ok = pt._svc_flow_aaa(WIN, "AAA1",
                               {"users": [{"username": "netadmin",
-                                           "password": "LabAdmin2026"}]})
+                                            "password": LAB_KEY}]})
     assert ok is False
     unverified = [e for e in events if e[0] == "aaa_user_unverified"]
     assert unverified, [e[0] for e in events]

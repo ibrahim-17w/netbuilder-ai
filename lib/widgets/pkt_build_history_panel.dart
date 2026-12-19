@@ -1,5 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:convert';
+import 'runtime_ping.dart';
+import '../services/request_understanding/artifact_evidence_service.dart';
 
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
@@ -193,6 +196,45 @@ class _PktBuildHistoryPanelState extends State<PktBuildHistoryPanel> {
                       ),
                       icon: const Icon(Icons.account_tree_outlined, size: 17),
                       label: const Text('Open plan'),
+                    ),
+                  if (exists &&
+                      entry.planJson.isNotEmpty &&
+                      ArtifactEvidenceService.validHash(entry.artifactHash))
+                    TextButton.icon(
+                      icon: const Icon(Icons.network_check),
+                      label: Text(
+                        Localizations.localeOf(context).languageCode == 'ar'
+                            ? 'فحص اتصال مباشر'
+                            : 'Check live ping',
+                      ),
+                      onPressed: () {
+                        final addresses = <String>{};
+                        try {
+                          final data = jsonDecode(entry.planJson);
+                          if (data is Map && data['addressing'] is List) {
+                            for (final row in data['addressing']) {
+                              if (row is Map && row['ipCidr'] is String) {
+                                addresses.add(
+                                  (row['ipCidr'] as String).split('/').first,
+                                );
+                              }
+                            }
+                          }
+                        } on FormatException {
+                          /* Legacy record without a plan. */
+                        }
+                        if (addresses.isEmpty) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'No planned IPv4 addresses available.',
+                              ),
+                            ),
+                          );
+                          return;
+                        }
+                        checkRuntimePing(context, entry, addresses);
+                      },
                     ),
                   if (exists)
                     TextButton.icon(

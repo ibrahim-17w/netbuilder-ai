@@ -1423,6 +1423,21 @@ extension _ChatScreenUi on _ChatScreenState {
                                   message.actions[i],
                                   message.executed.contains(i.toString()),
                                 )
+                              else if (message.actions[i].kind ==
+                                  'image_plan_card')
+                                ImagePlanCardWidget(
+                                  key: ValueKey('image-plan-card-$index-$i'),
+                                  payload: message.actions[i].payload,
+                                  done: message.executed.contains(i.toString()),
+                                  onBuild: () {
+                                    final brief =
+                                        '${message.actions[i].payload['brief'] ?? ''}'
+                                            .trim();
+                                    if (brief.isEmpty) return;
+                                    _markActionExecuted(index, i);
+                                    _sendQuickReply(brief);
+                                  },
+                                )
                               else if (message.actions[i].kind == 'brief_card')
                                 BriefCardWidget(
                                   key: ValueKey('brief-card-$index-$i'),
@@ -1677,6 +1692,19 @@ extension _ChatScreenUi on _ChatScreenState {
       padding: const EdgeInsets.only(top: AppTheme.s4),
       child: Row(
         children: [
+          if (!isUser && SpeechService.ttsSupported)
+            TextButton.icon(
+              style: style,
+              onPressed: () => _speakMessage(message.text),
+              icon: Icon(
+                _speakingKey == message.text
+                    ? Icons.stop_circle_outlined
+                    : Icons.volume_up_outlined,
+                size: 14,
+                color: muted,
+              ),
+              label: Text(_speakingKey == message.text ? 'Stop' : 'Listen'),
+            ),
           Tooltip(
             message: 'Copy message',
             child: TextButton.icon(
@@ -2222,7 +2250,7 @@ extension _ChatScreenUi on _ChatScreenState {
         _lastIntent!.nodes.isNotEmpty &&
         !_hasChosenNetworkDesign(_lastIntent);
     final plan = _lastIntent;
-    return ChatActionCard(
+    final card = ChatActionCard(
       action: action,
       done: done,
       busy: _busy,
@@ -2244,6 +2272,41 @@ extension _ChatScreenUi on _ChatScreenState {
       onShowBlockers: () =>
           _sendQuickReply('what do I need to change to fix the plan?'),
       onApplyFindingFix: (fixKind) => _sendQuickReply('apply fix: $fixKind'),
+    );
+    final before = _previousIntent;
+    if (expiredBuildCard ||
+        done ||
+        action.kind != 'pkt_generate' ||
+        before == null ||
+        plan == null ||
+        before.projectName != plan.projectName ||
+        identical(before, plan)) {
+      return card;
+    }
+    final changes = PlanVersionDiff.compare(before, plan);
+    if (changes.isEmpty) return card;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ExpansionTile(
+          leading: const Icon(Icons.difference_outlined),
+          title: Text(
+            Localizations.localeOf(context).languageCode == 'ar'
+                ? 'مراجعة التغييرات قبل البناء'
+                : 'Review changes before building',
+          ),
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: SelectableText(
+                changes.toMarkdown().replaceAll('**', '').replaceAll('`', ''),
+                textDirection: TextDirection.ltr,
+              ),
+            ),
+          ],
+        ),
+        card,
+      ],
     );
   }
 
@@ -2508,6 +2571,9 @@ extension _ChatScreenUi on _ChatScreenState {
           : _planPromptCard(_planPrompt!, scheme),
       quickReplies: _skillMenu.isEmpty ? _quickReplies : const <String>[],
       pending: _pending,
+      voiceAvailable: SpeechService.speechSupported,
+      listening: _listening,
+      onToggleVoice: _toggleVoiceInput,
       onSend: _send,
       onCancelGeneration: _cancelGeneration,
       onOpenTools: _openTools,

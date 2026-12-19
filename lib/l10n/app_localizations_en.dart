@@ -81,6 +81,42 @@ class AppLocalizationsEn extends AppLocalizations {
   String get destLabsShort => 'Labs';
 
   @override
+  String get destChatDescription =>
+      'Talk to the assistant, attach evidence, approve changes';
+
+  @override
+  String get destHistoryDescription =>
+      'Every network this app has built, with its outcome';
+
+  @override
+  String get destExecutionDescription =>
+      'Edit, rebuild, and verify the open network';
+
+  @override
+  String get destAnalyzeDescription =>
+      'Live Packet Tracer audit, read-only IOS review, and approved fixes';
+
+  @override
+  String get destMemoryDescription =>
+      'Corrections, learned rules and the failure journal';
+
+  @override
+  String get destFilesDescription =>
+      'Desktop engine: open, back up, and save .pkt files in Packet Tracer';
+
+  @override
+  String get destImportDescription =>
+      'Offline .pkt audit, diff, and grading (no Packet Tracer needed)';
+
+  @override
+  String get destLabsDescription =>
+      'Practice routing, services, VLANs, and security with scored goals';
+
+  @override
+  String get destSettingsDescription =>
+      'Provider, build engine, privacy, automation and appearance';
+
+  @override
   String get appBarSearchActionsTooltip => 'Search actions (Ctrl+K)';
 
   @override

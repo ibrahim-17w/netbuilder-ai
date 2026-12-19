@@ -1,9 +1,8 @@
 """Tests for stripping multi-MB embedded payloads from harvested device blocks."""
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET
-
 import pkt_template_build as tb
+import xml_guard
 
 
 def test_clean_device_strips_large_http_file_blobs():
@@ -35,7 +34,7 @@ def test_clean_device_strips_large_http_file_blobs():
 
     cleaned = tb.clean_device(block)
     assert len(cleaned) < 2000
-    root = ET.fromstring(cleaned)
+    root = xml_guard.fromstring(cleaned)
     names = [el.text for el in root.findall(".//FILES/FILE/NAME")]
     assert "IMG_8918.JPG" not in names
     assert "index.html" in names
