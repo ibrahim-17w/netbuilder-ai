@@ -41,8 +41,7 @@ class NetworkingLanguage {
   static String understand(String text) {
     var t = text.trim();
     if (t.isEmpty || t.length > _maxLength) return t;
-    t = _collapse(t);
-    t = _spokenPrefix(t);
+    t = spokenForms(t);
     t = _numberWords(t);
     for (final (pattern, canonical, expand) in _rules) {
       if (!pattern.hasMatch(t)) continue;
@@ -75,30 +74,95 @@ class NetworkingLanguage {
     return _collapse(t);
   }
 
+  /// How an address, a prefix or an acronym is said out loud, folded onto the
+  /// form the readers match: "192 dot 168 dot 10 dot 64 slash 26" becomes
+  /// "192.168.10.64/26" and "what is o s p f" becomes "what is ospf". Voice
+  /// input writes what it hears, so the question about OSPF arrived as five
+  /// single letters and was declined as off-topic. Pure and idempotent: a
+  /// dotted address contains no " dot ", and a folded acronym is no longer
+  /// spelled out, so a second run changes nothing.
+  static String spokenForms(String text) {
+    var t = _collapse(text);
+    if (t.isEmpty) return t;
+    if (t.contains('dot')) t = _spokenDots(t);
+    if (t.contains('slash')) {
+      t = _spokenPrefix(
+        t,
+      ).replaceAllMapped(RegExp(r'\s+/(\d+)'), (m) => '/${m.group(1)}');
+    }
+    if (_singleLetterRun.hasMatch(t)) t = _spacedAcronyms(t);
+    return t;
+  }
+
+  /// Four numbers joined by the spoken word "dot": only that shape is an
+  /// address, so "dot" as a word ("dot1q", "a dot product") is left alone.
+  static final RegExp _spokenDot = RegExp(
+    r'(?<![\w.])'
+    r'(\d{1,3})\s+dot\s+(\d{1,3})\s+dot\s+(\d{1,3})\s+dot\s+(\d{1,3})'
+    r'(?![\w.])',
+  );
+
+  static String _spokenDots(String t) => t.replaceAllMapped(
+    _spokenDot,
+    (m) => '${m.group(1)}.${m.group(2)}.${m.group(3)}.${m.group(4)}',
+  );
+
+  /// Three or more single letters in a row, each its own token.
+  static final RegExp _singleLetterRun = RegExp(
+    r'(?<![a-z0-9])[a-z](?:[ .]+[a-z]){2,}(?![a-z0-9])',
+  );
+
+  /// The acronyms a reader knows, spelled out letter by letter. Only whole
+  /// runs are folded and only onto a known acronym, so "a b c" (a key someone
+  /// dictated) stays exactly as typed.
+  static final List<(RegExp, String)> _acronymFolds = [
+    for (final acronym in _acronyms)
+      (
+        RegExp(
+          '(?<![a-z0-9])${acronym.split('').join('[ .]+')}(?![a-z0-9])',
+        ),
+        acronym,
+      ),
+  ];
+
+  static const Set<String> _acronyms = {
+    'aaa', 'acl', 'arp', 'bgp', 'dhcp', 'dns', 'eigrp', 'glbp', 'gre', 'hsrp',
+    'http', 'https', 'icmp', 'lacp', 'mpls', 'nat', 'ntp', 'ospf', 'pat',
+    'ppp', 'pvst', 'qos', 'rstp', 'snmp', 'ssh', 'stp', 'tcp', 'tls', 'udp',
+    'vlan', 'vpn', 'vrrp', 'wan', 'wlan', 'wpa',
+  };
+
+  static String _spacedAcronyms(String t) {
+    for (final (pattern, acronym) in _acronymFolds) {
+      if (!pattern.hasMatch(t)) continue;
+      t = t.replaceAll(pattern, acronym);
+    }
+    return t;
+  }
+
   /// "slash 29" and "slash twenty nine" are how people say /29 out loud. The
   /// prefix is the question, so it has to become a real prefix before any
   /// matcher sees it.
   static String _spokenPrefix(String t) {
     if (!t.contains('slash')) return t;
-    return t.replaceAllMapped(
-      RegExp(
-        '\\bslash\\s+(\\d{1,2}|${_ones.keys.join('|')}'
-        '(?:[\\s-]+${_ones.keys.join('|')})?)\\b',
-      ),
-      (m) {
-        final raw = m.group(1)!;
-        final digits = int.tryParse(raw);
-        if (digits != null) return '/$digits';
-        var total = 0;
-        for (final word in raw.split(RegExp(r'[\s-]+'))) {
-          final value = _ones[word];
-          if (value == null) return m.group(0)!;
-          total += value;
-        }
-        return total > 0 ? '/$total' : m.group(0)!;
-      },
-    );
+    return t.replaceAllMapped(_spokenPrefixPattern, (m) {
+      final raw = m.group(1)!;
+      final digits = int.tryParse(raw);
+      if (digits != null) return '/$digits';
+      var total = 0;
+      for (final word in raw.split(RegExp(r'[\s-]+'))) {
+        final value = _ones[word];
+        if (value == null) return m.group(0)!;
+        total += value;
+      }
+      return '/$total';
+    });
   }
+
+  static final _spokenPrefixPattern = RegExp(
+    '\\bslash\\s+(\\d{1,2}|(?:${_ones.keys.where((key) => _ones[key]! >= 20).join('|')})[\\s-]+'
+    '(?:${_ones.keys.where((key) => _ones[key]! > 0 && _ones[key]! < 10).join('|')})|${_ones.keys.join('|')})\\b',
+  );
 
   static String _collapse(String t) => t.replaceAll(RegExp(r'\s+'), ' ').trim();
 

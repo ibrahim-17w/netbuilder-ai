@@ -91,10 +91,7 @@ void main() {
       SpeechService.describeSpeechError('error_network'),
       contains('network'),
     );
-    expect(
-      SpeechService.describeSpeechError(''),
-      contains('not available'),
-    );
+    expect(SpeechService.describeSpeechError(''), contains('not available'));
     expect(
       SpeechService.describeSpeechError('error_unknown'),
       contains('error_unknown'),
@@ -103,9 +100,7 @@ void main() {
 
   group('ChatComposer voice button', () {
     testWidgets('is hidden when voice input is not available', (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(home: Scaffold(body: _composer())),
-      );
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: _composer())));
       expect(find.byIcon(Icons.mic_none_outlined), findsNothing);
       expect(find.byIcon(Icons.mic), findsNothing);
     });
@@ -115,10 +110,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: _composer(
-              voiceAvailable: true,
-              onToggleVoice: () => taps++,
-            ),
+            body: _composer(voiceAvailable: true, onToggleVoice: () => taps++),
           ),
         ),
       );

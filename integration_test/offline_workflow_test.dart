@@ -320,8 +320,15 @@ void main() {
       ),
     );
     await _drain(tester);
+    // With saved plans listed, blueprints and package import sit in the
+    // overflow menu rather than on the page (only the empty state shows them
+    // as buttons). They must stay one tap away.
+    await tester.tap(find.byTooltip('More actions'));
+    await tester.pumpAndSettle();
     expect(find.text('Your blueprints'), findsOneWidget);
     expect(find.text('Import project'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
     // Opening the newest version uses its stored plan, never an older cache.
     await tester.ensureVisible(find.text(edited.instruction));
     await tester.tap(find.text(edited.instruction));

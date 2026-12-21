@@ -109,6 +109,10 @@ void main() {
       });
 
       await _pumpLabs(tester, memory);
+      // The landing page sorts practice into kinds; the guided
+      // troubleshooting guides sit behind their own row.
+      await _tapVisible(tester, find.text('Guided troubleshooting'));
+      await _waitFor(tester, find.text('Restore guest VLAN connectivity'));
       await _tapVisible(tester, find.text('Restore guest VLAN connectivity'));
       await _waitFor(tester, find.text('Packet Tracer verification steps'));
       await _waitFor(tester, find.text('Generate starting .pkt'));

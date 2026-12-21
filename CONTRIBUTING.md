@@ -8,12 +8,35 @@ provable changes over large rewrites.
 
 ```powershell
 flutter pub get
-pip install -r sidecar/requirements.txt
+python -m pip install --require-hashes -r sidecar/requirements.lock
+python -m pip install pytest
 ```
+
+`sidecar/requirements.lock` is the exact stack CI and the installer use: the
+direct pins plus every transitive package, one hash per artifact. To try a
+different version of something, install from `sidecar/requirements.txt`
+instead.
 
 Open the app with `flutter run -d windows`. The app starts its own engine; you
 can also run `python sidecar/pt_autopilot.py` by hand when debugging the
 sidecar.
+
+### One Flutter command at a time on Windows
+
+Two `flutter` commands running at once - a build next to a test run, or an
+editor's `pub get` next to either - can both fail with
+`PathAccessException: sqlite3.dll`, because the native database library is
+rebuilt in place while the other process has it loaded. `tool/with_flutter_lock.ps1`
+runs a command under an exclusive lock, so the second one waits instead of
+crashing:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tool/with_flutter_lock.ps1 flutter test
+powershell -ExecutionPolicy Bypass -File tool/with_flutter_lock.ps1 flutter build windows --release
+```
+
+Use it for anything that builds or runs the app; `flutter analyze`,
+`dart format` and `flutter pub outdated` are read-only and do not need it.
 
 ## Before opening a pull request
 
@@ -21,11 +44,19 @@ Run all of these from the repository root unless noted:
 
 ```powershell
 dart format --output=none --set-exit-if-changed .
-flutter analyze --fatal-infos
-flutter test
+powershell -ExecutionPolicy Bypass -File tool/with_flutter_lock.ps1 flutter analyze --fatal-infos
+powershell -ExecutionPolicy Bypass -File tool/with_flutter_lock.ps1 flutter test
+python -m pytest -q tool
+python -m pytest -q pilot
+ruff check sidecar tool pilot
+python tool/check_sidecar_lock.py
 cd sidecar
 python -m pytest -q
 ```
+
+`tool/` and `pilot/` have their own pytest suites, and `ruff` (the Python
+linter, configured in `ruff.toml`) catches undefined names, redefinitions and
+syntax errors across all three Python folders.
 
 If a Windows build is blocked by a stale `sqlite3.dll`, run:
 
@@ -36,6 +67,39 @@ powershell -ExecutionPolicy Bypass -File tool/clean_windows_build.ps1 -Force
 Add or update tests with the change. UI changes need a widget test unless the
 change is purely visual and is covered by an existing golden. Security-relevant
 changes need a test that proves the refusal or redaction, not just a comment.
+
+### Changing a sidecar dependency
+
+Edit the pin in `sidecar/requirements.txt`, then regenerate the lock and
+commit both together:
+
+```powershell
+uv pip compile --universal --generate-hashes --python-version 3.12 sidecar/requirements.txt -o sidecar/requirements.lock
+```
+
+`python tool/check_sidecar_lock.py` fails CI when a pin in one file disagrees
+with the other.
+
+### Coverage floors
+
+A few files draw a security boundary - credential redaction, the engine token,
+the path and XML guards, the model gateway - and each has a lowest acceptable
+line coverage in `tool/coverage_floor.json`. CI checks them; to check locally:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tool/with_flutter_lock.ps1 flutter test --coverage
+python tool/check_coverage_floor.py coverage/lcov.info
+```
+
+```powershell
+cd sidecar
+python -m coverage run --rcfile=../tool/coverage-sidecar-security.ini -m pytest -q
+python -m coverage json -o ../build/sidecar-coverage.json --quiet
+cd ..
+python tool/check_coverage_floor.py build/sidecar-coverage.json
+```
+
+Raise a floor when coverage goes up. Never lower one to get a build green.
 
 ## Pull request shape
 
@@ -70,7 +134,12 @@ were run, and which platforms were exercised.
 ## Tests and CI
 
 CI runs on Linux and Windows, plus a debug APK on pull requests and a signed
-APK for `v*` tags. The tag job requires these repository secrets:
+APK for `v*` tags. Every GitHub Action is pinned to a commit SHA (Dependabot
+keeps them current, see `.github/dependabot.yml`), OSV-Scanner checks the Dart
+and Python dependencies on every push, and the sidecar job installs from
+`sidecar/requirements.lock` so CI tests the stack the installer ships.
+
+The tag job requires these repository secrets:
 
 - `ANDROID_KEYSTORE_BASE64`
 - `ANDROID_KEYSTORE_PASSWORD`

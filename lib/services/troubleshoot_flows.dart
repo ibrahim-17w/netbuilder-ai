@@ -79,6 +79,21 @@ class TroubleshootFlows {
     if (raw.contains('internet') && _troubleWord.hasMatch(raw)) {
       return 'no-internet';
     }
+    // "vlan 20 hosts can't reach vlan 10 hosts": two VLANs that cannot talk
+    // is the inter-VLAN ladder, not a switch-port questionnaire. It has to be
+    // read before the generic connectivity flow claims "can't reach". The RAW
+    // words are read as well as the canonical ones, because canonicalization
+    // folds "cannot reach" to "no connectivity" first and the two-VLAN shape
+    // disappeared before this check.
+    if (_vlanToVlan.hasMatch(raw) || _vlanToVlan.hasMatch(t)) {
+      return 'vlan-trunk-broken';
+    }
+    // A wifi symptom is not a switch-port symptom. The generic flow below
+    // opens "start at the switch port the PC uses", which is the wrong first
+    // step for a laptop on wireless - "my laptop won't connect to wifi" and
+    // "wifi won't connect" both landed there, ahead of the wireless join
+    // ladder that had already matched. With the medium named, the specific
+    // ladders below and the scope answers own the symptom.
     if (pingFault ||
         portDown ||
         _any(t, const [
@@ -95,8 +110,9 @@ class TroubleshootFlows {
           'troubleshoot connectivity',
           'debug my network',
           'help me debug my network',
-          'diagnose my network',
-        ])) {
+        'diagnose my network',
+      ]) &&
+      !_wifiMedium.hasMatch(t)) {
       return 'pc-unreachable';
     }
     if (_any(t, const [
@@ -183,10 +199,26 @@ class TroubleshootFlows {
   static final RegExp _namesTarget = RegExp(
     r'\bgateway\b|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b(?:pc|router|switch|'
     r'server|laptop)\s*\d+\b|'
+    // Lab labels written the way the app names devices: "r1", "sw2", "ap3".
+    // "the link between r1 and r2" is about that pair, and the generic flow
+    // opened a switch-port questionnaire for it.
+    r'\b(?:r|sw|pc|srv|ap|fw|cs)\d{1,3}\b|'
     // Naming the remedy is naming the target: "serial link down clock
     // rate" asks how clocking works, and the corpus ladder owns it - the
     // port-down flow must not claim it just because 'link down' appears.
     r'\bclock(?:\s*rate|ing)?\b',
+  );
+
+  static final RegExp _wifiMedium = RegExp(
+    r'\b(?:wifi|wi-?fi|wireless|wlan)\b',
+  );
+
+  /// Two VLANs that cannot reach each other, in either order of mention.
+  static final RegExp _vlanToVlan = RegExp(
+    r'\bvlan\s*\d+\b[^.;\n]{0,60}?\b(?:cannot|can.t|can\s+not|unable\s+to)\s+'
+    r'(?:reach|ping|talk\s+to|see|access)\b[^.;\n]{0,60}?\bvlan\s*\d+\b|'
+    r'\b(?:cannot|can.t|can\s+not)\s+(?:reach|ping)\b[^.;\n]{0,40}?\bvlan\s*\d+'
+    r'\b[^.;\n]{0,30}?\b(?:from|hosts?\s+in)\s+vlan\s*\d+\b',
   );
 
   static bool _any(String t, List<String> phrases) => phrases.any(t.contains);

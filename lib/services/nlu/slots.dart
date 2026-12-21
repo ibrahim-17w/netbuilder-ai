@@ -208,6 +208,20 @@ class BriefSlotPipeline {
     r'(?:needed|required|wanted|used|enabled)\b',
     caseSensitive: false,
   );
+  // "each with|has|gets ...": the word introduces a per-device list.
+  static final RegExp _eachListOpener = RegExp(
+    r'^\s+(?:with|has|have|having|gets?|needs?|contains?|includes?)\b',
+  );
+  static final RegExp _onlyCommas = RegExp(r'^[\s,]*$');
+  // A comma that ends a per-repetition list: what follows belongs to the
+  // whole site ("..., and one router for the whole building", "..., plus a
+  // router in the it room").
+  static final RegExp _globalTail = RegExp(
+    r',\s*(?:and\s+|plus\s+)?(?=[^,.;]*?\b(?:for the whole\b|for all\b|'
+    r'for the entire\b|in total\b|overall\b|for the building\b|for the office\b|'
+    r'for the site\b|for the network\b|in the (?:it|server|technical|'
+    r'equipment)\s+(?:room|closet)\b))',
+  );
 
   static const _roleWords = <String, String>{
     'dhcp': 'dhcp',
@@ -820,20 +834,33 @@ class BriefSlotPipeline {
   // "5 x pc": the multiplier cross between the number and the noun. Each
   // quantity pattern below allows it, non-capturing so group 1 stays the
   // number and group 2 (where present) stays the role adjectives.
+  //
+  // Two more gaps sit in the same place in every pattern:
+  // * "two of those wireless access points" - the demonstrative between the
+  //   count and the noun. Only "of those/these": "2 of the switches" names a
+  //   subset of switches that exist, and is not a quantity of new ones;
+  // * "two 24 port switches" - a port count is part of the model being
+  //   described, not a second quantity, so it never blocked the phrase.
+  static const _qtyGap = r'(?:of\s+(?:those|these)\s+)?';
+  static const _portCount = r'(?:(?:\d{1,4})[\s-]*ports?\s+)?';
+
   static final _routerQty = RegExp(
     r'\b(\d{1,3}|a|an)\s*(?:x\s+|×\s+)?(?:(?:more|extra|additional|further)\s+)?'
+    '$_qtyGap'
     r'((?:(?:core|edge|distribution|backbone|wan|hq|branch|main|central)\s+)*)'
     r'routers?\b',
   );
 
   static final _switchQty = RegExp(
     r'\b(\d{1,3}|a|an)\s*(?:x\s+|×\s+)?(?:(?:more|extra|additional|further)\s+)?'
+    '$_qtyGap$_portCount'
     r'((?:(?:core|access|distribution|multilayer|layer\s+3|managed|unmanaged)\s+)*)'
     r'switch(?:es)?\b',
   );
 
   static final _pcQty = RegExp(
     r'(?<![\d./])\b(\d+)\s*(?:x\s+|×\s+)?(?:(?:more|extra|additional|further)\s+)?'
+    '$_qtyGap'
     // Only the plural "hosts": singular "host" is also infrastructure
     // wording ("a host route"), and counting it would invent a PC.
     // "desktops" and "end devices" are the endpoint words home and office
@@ -848,6 +875,10 @@ class BriefSlotPipeline {
 
   static final _serverQty = RegExp(
     r'\b(\d+|a|an)\s*(?:x\s+|×\s+)?(?:(?:more|extra|additional|further)\s+)?'
+    '$_qtyGap'
+    // "3 separate servers for dns dhcp and web": these say the servers are
+    // distinct boxes. They are not roles, so they stay out of group 2.
+    r'(?:(?:separate|dedicated|individual|distinct)\s+)*'
     r'((?:(?:second|web|http|https|dhcp|dns|tacacs\+?|aaa|radius|ftp|mail|email|ntp|syslog)\s+)*)'
     r'(?:servers?(?:-pt)?|nas|network attached storage)\b',
   );
@@ -857,6 +888,7 @@ class BriefSlotPipeline {
       for (final k in kind.keywords)
         k: RegExp(
           '(\\d{1,3})\\s*(?:x\\s+|×\\s+)?(?:(?:more|extra|additional|further)\\s+)?'
+          '$_qtyGap'
           '${RegExp.escape(k)}s?\\b',
         ),
   };
@@ -1108,7 +1140,15 @@ class BriefSlotPipeline {
           // "router 829" names the model, not 829 routers.
           if (modelDigits.contains(digits)) continue;
           final numberAt = m.start + m.group(0)!.lastIndexOf(digits);
-          if (_numberStartsMidToken(lower, numberAt, digits)) continue;
+          // "routers:2" and "pcs = 6": the separator belongs to this phrase,
+          // so the glue rule must not read the colon as part of a name.
+          final separatorBefore =
+              numberAt > 0 &&
+              (lower[numberAt - 1] == ':' || lower[numberAt - 1] == '=');
+          if (!separatorBefore &&
+              _numberStartsMidToken(lower, numberAt, digits)) {
+            continue;
+          }
           if (_numberIsCredentialValueAt(lower, numberAt)) continue;
           if (_softwareControllerAt(lower, m.start)) continue;
           if (_rx11.hasMatch(lower.substring(0, numberAt))) {
@@ -1214,7 +1254,29 @@ class BriefSlotPipeline {
         final beforeRecords = records
             .where((r) => r.kind == type && r.at < each.start)
             .toList();
-        eachKindRepetitions = _quantityTotal(beforeRecords, type);
+        eachKindRepetitions = _quantityTotal(beforeRecords, type) ??
+            _quantityTotal(
+              records.where((r) => r.kind == type && !r.distribution).toList(),
+              type,
+            );
+      }
+      // "3 routers, each with a switch and 2 pcs": the antecedent is the
+      // counted kind the word is attached to, and that count is the
+      // multiplier. Only a list opener after "each" introduces a per-device
+      // inventory; "3 routers each running ospf" states a property of the
+      // three, not something each of them comes with.
+      int? attachedAntecedent;
+      if (eachKindRepetitions == null &&
+          _eachListOpener.hasMatch(lower.substring(each.end))) {
+        for (final r in records) {
+          if (r.value < 2 || r.distribution || r.end > each.start) continue;
+          if (each.start - r.end > 3) continue;
+          if (!_onlyCommas.hasMatch(lower.substring(r.end, each.start))) {
+            continue;
+          }
+          attachedAntecedent = r.value;
+          antecedentKind = r.kind;
+        }
       }
       // "R1, R2 and R3 ... with a switch each": the antecedent is the
       // named device list itself.
@@ -1238,6 +1300,8 @@ class BriefSlotPipeline {
           ? int.parse(trailing.group(1)!)
           : (eachKindRepetitions != null && eachKindRepetitions > 1)
           ? eachKindRepetitions
+          : (attachedAntecedent ?? 0) > 1
+          ? attachedAntecedent!
           : namedLabels.length > 1
           ? namedLabels.length
           : NetworkIntent.siteCount(lower) ?? 1;
@@ -1254,8 +1318,24 @@ class BriefSlotPipeline {
             trailing != null &&
             lower.substring(each.end, each.end + trailing.start).contains(',');
         final itemEnd = trailingIsRestatement ? each.end + trailing.start : end;
+        // "..., and one router for the whole building": what follows the list
+        // belongs to the site, not to every repetition of it.
+        final globalTail = _globalTail.firstMatch(
+          lower.substring(each.end, end),
+        );
+        final listEnd = globalTail == null
+            ? itemEnd
+            : (itemEnd < each.end + globalTail.start
+                  ? itemEnd
+                  : each.end + globalTail.start);
+        // The antecedent's own count never multiplies itself: "4 pcs for
+        // each switch, and there are 3 switches" is four PCs per switch,
+        // not three switches per switch.
         var candidates = records
-            .where((r) => r.at >= each.end && r.at < itemEnd)
+            .where(
+              (r) =>
+                  r.at >= each.end && r.at < listEnd && r.kind != antecedentKind,
+            )
             .toList();
         if (candidates.isEmpty) {
           // "a switch each": the quantity sits right before the word.
@@ -1508,6 +1588,29 @@ class BriefSlotPipeline {
     ),
   );
 
+  static final RegExp _gapRun = RegExp(r'^\s+');
+
+  /// The device noun a wifi word modifies in "6 wireless laptops", or null
+  /// when the word stands on its own ("6 wireless access points" is already
+  /// read by the technical patterns, and a bare "wifi" is the network).
+  static ({String kind, int end})? _deviceAfter(String lower, int from) {
+    final rest = lower.substring(from);
+    final gap = _gapRun.firstMatch(rest);
+    if (gap == null) return null;
+    final nounStart = from + gap.end;
+    final tail = rest.substring(gap.end);
+    ({String kind, int end})? found;
+    for (final kind in deviceKinds) {
+      for (final keyword in kind.keywords) {
+        final m = _mentionByWord[keyword]?.matchAsPrefix(tail);
+        if (m != null && (found == null || nounStart + m.end > found.end)) {
+          found = (kind: kind.type, end: nounStart + m.end);
+        }
+      }
+    }
+    return found;
+  }
+
   /// Records a quantity for every everyday word in the brief that names a
   /// device the technical patterns never had a phrase for.
   ///
@@ -1560,14 +1663,22 @@ class BriefSlotPipeline {
           final local = at - clause.start;
           if (_negationBefore(clause.text, local)) continue;
           final moreThan = _moreThanBefore(clause.text, local);
+          // "6 wireless laptops": the wifi word is an ADJECTIVE here. Reading
+          // it as the device planned six access points and one laptop. The
+          // count belongs to the noun it modifies, and the span is extended
+          // over that noun so nothing else can claim the same number.
+          final modified = _wifiWord.hasMatch(word) ? _deviceAfter(lower, m.end) : null;
           candidates.add((
             from: at,
-            to: m.end,
-            kind: entry.key,
+            to: modified?.end ?? m.end,
+            kind: modified?.kind ?? entry.key,
             value: int.parse(m.group(1)!) + (moreThan ? 1 : 0),
             at: at,
-            end: m.end,
-            site: RequirementScopeReader(lower).siteAt(at, end: m.end),
+            end: modified?.end ?? m.end,
+            site: RequirementScopeReader(lower).siteAt(
+              at,
+              end: modified?.end ?? m.end,
+            ),
             correction: _correctionBefore(clause.text, local),
           ));
         }

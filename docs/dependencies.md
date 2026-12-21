@@ -19,76 +19,123 @@ still supports the current Windows plugin (`win32` 5), so it can ship on its
 own. The deprecated `encryptedSharedPreferences` selector was removed so the
 first access performs that migration.
 
-## Blocked on a coordinated `win32` 6 stack
+## Within-constraint updates (2026-12-20)
 
-The following cannot resolve independently on the current SDK:
+`flutter pub upgrade` moves every package that already satisfies the declared
+constraints. On Flutter 3.44.0 / Dart 3.12 it changed 26 entries in
+`pubspec.lock`, none of them a major:
 
-| Package | Target | Why it cannot move alone |
-| --- | --- | --- |
-| `file_picker` | 13.x | 13 uses `windows_file_picker` 2, which requires `win32` 6 |
-| `share_plus` | 13.x | 13 requires `win32` 6; 12 requires `win32` 5 |
-| `package_info_plus` | 10.x | 9 requires `win32` 5; 10 requires `win32` 6 |
-| `flutter_secure_storage` | 11.x | 11 requires the Windows plugin 4.2.x (`win32` 6) and removes the v9 backend |
+| Group | From -> To |
+| --- | --- |
+| `sqflite`, `sqflite_android`, `sqflite_common_ffi` | 2.4.3 -> 2.4.8 (`sqflite_common` 2.5.11 -> 2.5.19) |
+| `shared_preferences` (+ android, foundation) | 2.5.5 -> 2.5.6 (android 2.4.28 -> 2.5.5) |
+| `file_picker` (+ darwin, web) | 13.6.1 -> 13.6.3 |
+| `http` | 1.6.0 -> 1.7.0 |
+| `jni`, `jni_flutter` | 1.0.3 -> 1.3.0 / 1.1.1 |
+| `uuid`, `provider`, `crypto`, `platform`, `url_launcher_windows` | 4.6.0 -> 4.7.0, 6.1.5+1 -> 6.1.6, 3.0.7 -> 3.0.8, 3.1.6 -> 3.2.0, 3.1.6 -> 3.1.7 |
 
-A `file_picker` 13 upgrade alone fails because `share_plus` 12 pins `win32` 5.
-Adding `share_plus` 13 then fails because `package_info_plus` 9 pins `win32` 5.
-Keeping secure storage 10 also pins `win32` 5. There is no honest single-package
-order that resolves; the group has to move together.
+Verified with the full `flutter test` suite, a Windows release build with the
+startup smoke test, and an Android debug APK build.
 
-### Verified resolvable on Flutter 3.44 / Dart 3.12 (2026-11-24)
+What did NOT move. `flutter pub outdated` reports these as newer but not
+resolvable on Flutter 3.44.0 / Dart 3.12.0, and none of them is a direct
+dependency of the app, so there is no constraint of ours to relax:
 
-Moving all four in one `flutter pub get` **does** resolve - `win32` 5.15.0 ->
-6.4.0, `windows_file_picker` 2.0.2 added, 18 dependencies changed, no
-`dependency_overrides`. The resolver is settled; the code migration is the
-work:
+- **Pinned exactly by the Flutter SDK's own pubspecs** (checked in
+  `flutter/packages/`): `meta` 1.18.0 and `vector_math` 2.2.0 and
+  `material_color_utilities` 0.13.0 by `flutter`; `test_api` 0.7.11,
+  `matcher` 0.12.19, `stack_trace` 1.12.1 and `clock` 1.1.2 by
+  `flutter_test`; `intl` 0.20.2 by `flutter_localizations`. These move with
+  the SDK, never with this app.
+- **Need a newer Dart** (from each version's `environment.sdk` on pub.dev):
+  `xml` 7.2.0 and `petitparser` 7.3.0 require Dart `^3.14.0`.
+- **Held by another package's constraint or by the tool**: `cross_file`
+  0.4.1 (the `file_picker` family pins the 0.3.x line), `objective_c` 9.6.4
+  (`path_provider_foundation`), and the native-assets chain
+  `sqlite3` 3.9.3 / `hooks` 2.2.0 / `code_assets` 2.2.0 /
+  `native_toolchain_c` 0.19.7 / `record_use` 1.1.1, which the resolver will
+  not move on this SDK.
 
-- `FilePicker.platform` no longer exists; the API is top-level
-  (`FilePicker.pickFiles(...)`). 16 call sites: `chat_screen`, `import_screen`,
-  `memory_screen`, `pkt_files_screen`, `project_package_actions`,
-  `settings_screen`, `capability_registry`, `pkt_export_service`.
-- `pickFiles` returns `List<PlatformFile>` directly, so the `.files` unwrap
-  goes away, and `allowMultiple` is gone: single vs multi is which method you
-  call.
-- `withData` is gone; read through `PlatformFile.readAsBytes()`.
-- `saveFile` requires `bytes` and returns a `Uri`, so all 4 callers that treated
-  the result as a filesystem path have to change.
+`flutter pub outdated` still lists 24 packages with newer incompatible
+versions after this upgrade; all fall in the groups above.
 
-That is the same 20-call-site surface the safe order below already asks for,
-which is why it is a dependency-only PR. The native dialogs cannot be exercised
-by `flutter test`, so it still lands with the Windows release, Android debug and
-packaged-launch smoke tests.
+## Coordinated Windows dependency migration: applied
 
-### Safe order
+The current checkout already uses the four coordinated majors:
+`file_picker` 13, `share_plus` 13, `package_info_plus` 10 and
+`flutter_secure_storage` 11. The resolved Windows stack uses `win32` 6.
+These are not pending upgrades. See `pubspec.lock` for exact versions.
 
-1. Ship the v10 secure-storage build and let users open it at least once. That
-   performs the key migration while the old backend is still readable.
-2. In one dedicated dependency PR (no feature work), move
-   `flutter_secure_storage` to 11, `file_picker` to 13, `share_plus` to 13 and
-   `package_info_plus` to 10. Record why the four are one PR in the description.
-3. Migrate the file-picker call sites: `FilePicker.pickFile()` is now the
-   single-file API, `pickFiles()` always returns a list, `PlatformFile.bytes`
-   is gone (`readAsBytes()`), and `saveFile()` takes bytes and returns a URI.
-4. Smoke-test Windows release, Android debug and the packaged Windows launch.
+The group moved together because earlier plugin majors required incompatible
+`win32` versions. Do not force an incompatible mix with dependency overrides.
+Native file picking, saving and secure-storage migration still deserve manual
+platform checks when preparing a release; a passing Dart test does not prove
+that a Windows dialog or an upgrade from an older installed app works.
 
-Do not use `dependency_overrides` to force `win32` 6 under the old plugins.
-They compile against the 5.x API and can fail at runtime, which is worse than
-staying one major behind.
+For users still on secure-storage v9, preserve the two-stage upgrade path:
+open a v10-based app first so its migration can run before switching to v11.
+This checkout's dependency versions do not establish which releases users
+actually installed or whether they completed that migration.
 
 ## Sidecar pins
 
-`sidecar/requirements.txt` is the stack the PyInstaller bundle ships, so the
-`sidecar` CI jobs install from that file
-(`pip install -r sidecar/requirements.txt pytest`) instead of from unpinned
-package names. The ubuntu job also runs
+`sidecar/requirements.txt` names the direct pins, and `sidecar/requirements.lock`
+freezes the whole stack: every direct pin, every transitive package, and one
+hash per artifact. CI and `packaging/build_installer.ps1` both install from
+the lock with `pip install --require-hashes`, so two runs cannot quietly
+resolve different stacks. The `sidecar` job also runs
 `pip-audit -r sidecar/requirements.txt`, which fails the build when an
 advisory has a fixed version.
 
+After changing a pin, regenerate the lock and commit both together:
+
+```
+uv pip compile --universal --generate-hashes --python-version 3.12 sidecar/requirements.txt -o sidecar/requirements.lock
+```
+
+`python tool/check_sidecar_lock.py` fails when a pin in one file disagrees
+with the other. The lock was proven by installing it with `--require-hashes`
+into an empty virtualenv and running the full suite there.
+
+`ruff.toml` holds the Python lint rule set (undefined names, redefinitions,
+syntax errors, a few error-class rules). It is clean, and `ruff check sidecar
+tool pilot` runs in CI; widen it one rule at a time, only with a rule that is
+clean the day it is added.
+
 ## Sidecar suite status
 
-The suite is green: `635 passed, 1 skipped` on Windows with the pinned stack.
-Run it from a 3.12 virtualenv, matching the Python the CI sidecar jobs use
-(`uv venv --python 3.12 .venv`, then
-`uv pip install -r sidecar/requirements.txt pytest`).
+The suite is green: `746 passed, 2 skipped` on Windows with the locked stack,
+on Python 3.12 - the version the CI sidecar jobs use. Run it from a virtualenv
+installed from the lock:
+
+```
+python -m pip install --require-hashes -r sidecar/requirements.lock
+python -m pip install pytest
+python -m pytest -q sidecar
+```
+
+`tool/` and `pilot/` have their own suites (`python -m pytest -q tool`,
+`python -m pytest -q pilot`), and CI runs all three.
+
+### Security-boundary coverage
+
+The modules that handle a credential, a path or an XML element are measured
+on every sidecar run, and `tool/coverage_floor.json` sets the minimum percentage of
+lines each module's tests must cover:
+
+| Module | Measured | Floor |
+| --- | --- | --- |
+| `sidecar/path_guard.py` | 100% | 95% |
+| `sidecar/xml_guard.py` | 100% | 95% |
+| `sidecar/redaction.py` | 100% | 95% |
+| `sidecar/model_gateway.py` | 100% | 95% |
+
+`model_gateway.py` is where the provider key is handled, and it had no tests
+at all until 2026-12-20 (29% from incidental imports). `test_model_gateway.py`
+pins that the key reaches the provider config and nothing else, that a
+user-set base URL must be an http(s) origin, that a gateway built for one key
+is closed and never reused for another, and that privacy mode's `reset`
+drops the gateway that held the key.
 
 The seven failures this file used to list were stale test expectations, not
 product defects, and they are fixed:

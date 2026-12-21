@@ -5,6 +5,14 @@
 Security fixes are provided for the current `1.x` release line. Older builds
 are not supported; update to the latest release before reporting a problem.
 
+## Optional microphone input
+
+Voice input sends audio to the operating system's speech recognizer. Depending on
+your device and its settings, that recognizer may use the OS provider's online
+speech service. NetBuilder does not itself upload or retain a recording. To avoid
+sending audio to a recognizer, leave the microphone button unused and type.
+The normal chat privacy rules still apply to any transcript you send as a message.
+
 ## Reporting a vulnerability
 
 Please use the repository's private security advisory flow:

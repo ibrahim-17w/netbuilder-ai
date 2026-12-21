@@ -256,6 +256,19 @@ class OfflineAssistantService {
     var t = (stage.canonical.isEmpty ? normalized : stage.canonical)
         .trim()
         .toLowerCase();
+    // How addresses and acronyms are said out loud ("192 dot 168 ... slash
+    // 26", "what is o s p f") folded onto the written form before any
+    // reader sees them. Voice input writes what it hears.
+    t = NetworkingLanguage.spokenForms(t);
+    // A GREETING THAT CARRIES A REQUEST OR A QUESTION ("hi, what is OSPF?",
+    // "hey, build me a lab") is that request wearing a hello. The greeting
+    // branch below used to win outright, so the question two words later was
+    // never read. Only a message that is nothing but a greeting ("hi", "hi
+    // there", "hello, how are you") stays one; otherwise the hello is
+    // dropped and the rest of the turn is answered as if it had not been
+    // typed.
+    final hello = _greetingContent(t);
+    if (hello != null) t = hello;
     // Casual English strips filler words, and "thanks" / "please" are filler:
     // a bare thank-you normalizes to nothing. Keep a lightly cleaned original
     // for the social branches so they still recognize it.
@@ -800,16 +813,55 @@ class OfflineAssistantService {
         !arabic &&
         t.contains('printer') &&
         (t.contains('wifi') || t.contains('wi-fi') || t.contains('wireless'));
-    final flowId = (arabic || cliReport != null || pingNoBrowse || printerWifi)
+    // A REPORT THAT ALREADY NAMES ITS BOUNDARY is answered with that scope:
+    // "ping works by IP but not by name", "wifi works downstairs but not
+    // upstairs", "only remote users cannot connect". The triage layer states
+    // what each one rules out and the test that proves it, while the generic
+    // questionnaire opens "start at the switch port the PC uses" - asking
+    // what the report just said. Three kinds of scope are not boundaries and
+    // keep the flow: a time pattern ("it keeps dropping" still needs the
+    // flow's first question), a change or reboot (the fault itself is
+    // unnamed), and "my PC cannot ..." without the word "only", which says
+    // whose PC it is and not that nobody else is affected.
+    const notABoundary = {
+      'intermittent',
+      'periodic',
+      'delay-onset',
+      'after-reboot',
+      'steady-state',
+      'after-change',
+      'one-host',
+    };
+    final namedBoundary = !arabic &&
+        NetworkingTriage.scopeIds(t).any((id) => !notABoundary.contains(id));
+    final flowId = (arabic ||
+            cliReport != null ||
+            pingNoBrowse ||
+            printerWifi ||
+            namedBoundary)
         ? null
         : TroubleshootFlows.matchStart(t);
     if (flowId != null) {
-      final turn = TroubleshootFlows.open(flowId)!;
+      var turn = TroubleshootFlows.open(flowId)!;
+      // The intermittent flow's first question is the medium, and "the wifi
+      // keeps dropping" has already answered it. Stepping past the question
+      // gives the wireless fix instead of asking what the message just said.
+      if (flowId == 'intermittent') {
+        final wifi = RegExp(r'\b(?:wifi|wi-?fi|wireless|wlan)\b').hasMatch(t);
+        final wired = RegExp(r'\b(?:wired|ethernet|cable)\b').hasMatch(t);
+        final medium = wifi ? 'wifi' : wired ? 'wired' : null;
+        if (medium != null) {
+          turn = TroubleshootFlowEngine.advance(turn.state, medium);
+        }
+      }
       return AssistantReply(
-        _join(opening, turn.prompt),
+        // A turn stepped on to its fix carries the answer in [fix]; an
+        // opening turn carries its first question in [prompt].
+        _join(opening, turn.fix ?? turn.prompt),
         quickReplies: [for (final o in turn.options) o.label],
         intent: 'troubleshoot',
-        flowState: turn.state,
+        // A turn that was stepped to its fix is finished: no state to resume.
+        flowState: turn.done ? const {} : turn.state,
       );
     }
     // ADVICE: "what router should I use in this case?", "how many access
@@ -957,6 +1009,26 @@ class OfflineAssistantService {
         ),
         quickReplies: _nextStepsFor(plan, help: true),
         intent: 'howto',
+      );
+    }
+    // A BRIEF WITH NO NUMBERS IN IT: "a few routers and a couple of
+    // switches". The count is the plan - it decides the addressing, the
+    // ports and the file - so it is the one thing that must not be invented.
+    // These used to come back as a switch-versus-hub lesson or as the
+    // nearest-topic dump; the honest answer is to ask for the numbers.
+    if (!arabic && _vagueDeviceCount(t)) {
+      final kinds = _pluralDeviceKinds(t);
+      final question = 'How many ${kinds.isEmpty ? 'devices' : _naturalizeLastComma(kinds.join(', '))} do you want?';
+      return AssistantReply(
+        _join(
+          opening,
+          'I can plan that, but not by guessing the number - the count '
+          'decides the addressing, the ports and the file. $question For '
+          'example "3 routers, 2 switches and 20 PCs".',
+        ),
+        questions: [question],
+        quickReplies: _exampleReplies,
+        intent: 'vague',
       );
     }
     final intellect = NetworkingIntellect.answer(t);

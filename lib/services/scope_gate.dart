@@ -941,11 +941,12 @@ class ScopeGate {
   }
 
   /// True when the message is clearly NOT about networking and must be
-  /// declined. Always false for anything carrying networking vocabulary.
+  /// declined. False for anything carrying networking vocabulary - unless it
+  /// asks for a program, see [isProgramAsk].
   static bool isOffTopic(String text) {
     final t = text.trim().toLowerCase();
     if (t.isEmpty) return false;
-    if (isNetworking(t)) return false;
+    if (isNetworking(t) && !isProgramAsk(t)) return false;
     return _codeAsk.hasMatch(t) ||
         _codeTools.hasMatch(t) ||
         _arabicCodeAsk.hasMatch(t) ||
@@ -953,6 +954,34 @@ class ScopeGate {
         _generalAsk.hasMatch(t) ||
         _roleplay.hasMatch(t);
   }
+
+  /// A request for a program, in a named language or as a bare "script". It
+  /// stays off-topic even when its subject is a network: "write me a python
+  /// script to ping a host" is a coding request whose networking words only
+  /// say what the program would do. Routed as networking, such a request
+  /// reached the planner or came back as a generic connectivity lesson.
+  ///
+  /// Deliberately narrow. "Function", "class", "website" and "query" are
+  /// networking words too (a routing protocol's function, class of service, a
+  /// hosted website), so only a language or the words script/code/program
+  /// count - and never when the sentence goes on to name the Cisco side
+  /// ("write a config script for my routers").
+  static final RegExp _programAsk = RegExp(
+    r'\b(?:write|create|make|give|build|generate|code|program|develop)\b'
+    r'[^.?!]{0,40}?'
+    r'\b(?:python|javascript|typescript|golang|kotlin|flutter|django|'
+    r'flask|node\.js|ruby|rust|php|vba|matlab|c\+\+|c#)\b|'
+    r'\b(?:python|javascript|typescript|golang|kotlin|swift|flutter|django|'
+    r'flask|node\.js|ruby|rust|php|vba|matlab|leetcode)\b[^.?!]{0,30}?'
+    r'\b(?:script|code|program|function|app|application)\b|'
+    r'\b(?:write|create|make|generate|give\s+me)\b(?![^.!?\n]*\bconfig\b)'
+    r'[^.?!]{0,20}?\b(?:an?\s+)?(?:script|code|program)\b'
+    r'(?![^.!?\n]*\b(?:ios|cisco|routers?|switches?|configs?|vlans?|'
+    r'ospf|eigrp|bgp|interfaces?|cli)\b)',
+  );
+
+  /// True for a request for a program, whatever else the message mentions.
+  static bool isProgramAsk(String text) => _programAsk.hasMatch(text);
 
   /// The decline, with a light opener matched to what was actually asked.
   /// Short, says what this app IS, and points at the very thing it can do
@@ -977,7 +1006,11 @@ class ScopeGate {
 
   static String _openerFor(String t) {
     final List<String> pool;
-    if (_mathAsk.hasMatch(t)) {
+    // A request for a program stays a code question even when it is also
+    // arithmetic or a website: "code a subnet calculator in javascript" is
+    // about the code, not the maths.
+    final program = _codeAsk.hasMatch(t) || _codeTools.hasMatch(t);
+    if (_mathAsk.hasMatch(t) && !program) {
       pool = const [
         'Ah, arithmetic - my one blind spot. I count hosts and subnets, not exam answers.',
         'Math homework? I do subnet math gladly; general math stays with the calculator on your phone.',

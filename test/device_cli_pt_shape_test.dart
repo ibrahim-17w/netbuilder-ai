@@ -24,9 +24,17 @@ NetworkIntent shapePlan() => NetworkIntent(
   addressing: const [
     // Deliberately out of interface order: show interfaces must sort.
     InterfaceAddr(node: 'R1', iface: 'FastEthernet0/1', ipCidr: '10.0.0.1/30'),
-    InterfaceAddr(node: 'R1', iface: 'FastEthernet0/0', ipCidr: '192.168.10.1/24'),
+    InterfaceAddr(
+      node: 'R1',
+      iface: 'FastEthernet0/0',
+      ipCidr: '192.168.10.1/24',
+    ),
     InterfaceAddr(node: 'R2', iface: 'FastEthernet0/0', ipCidr: '10.0.0.2/30'),
-    InterfaceAddr(node: 'R2', iface: 'FastEthernet0/1', ipCidr: '192.168.20.1/24'),
+    InterfaceAddr(
+      node: 'R2',
+      iface: 'FastEthernet0/1',
+      ipCidr: '192.168.20.1/24',
+    ),
     InterfaceAddr(node: 'PC1', iface: 'f0', ipCidr: '192.168.10.10/24'),
     InterfaceAddr(node: 'PC2', iface: 'f0', ipCidr: '192.168.20.10/24'),
   ],
@@ -47,7 +55,10 @@ void main() {
         'Version 15.0(2)SE4, RELEASE SOFTWARE (fc1)',
       );
       expect(lines[8], startsWith('Switch uptime is '));
-      expect(lines[28], contains('cisco WS-C2960-24TT-L (PowerPC405) processor'));
+      expect(
+        lines[28],
+        contains('cisco WS-C2960-24TT-L (PowerPC405) processor'),
+      );
       expect(lines, contains('24 FastEthernet interfaces'));
       expect(lines[37], startsWith('Base ethernet MAC Address       : '));
       expect(
@@ -71,7 +82,9 @@ void main() {
       expect(
         lines[3],
         matches(
-          RegExp(r'^             Address     [0-9A-F]{4}\.[0-9A-F]{4}\.[0-9A-F]{4}$'),
+          RegExp(
+            r'^             Address     [0-9A-F]{4}\.[0-9A-F]{4}\.[0-9A-F]{4}$',
+          ),
         ),
       );
       expect(lines[4], '             This bridge is the root');
@@ -84,18 +97,9 @@ void main() {
         '  Bridge ID  Priority    32769  (priority 32768 sys-id-ext 1)',
       );
       expect(lines[10], '             Aging Time  20');
-      expect(
-        lines[12],
-        'Interface        Role Sts Cost      Prio.Nbr Type',
-      );
-      expect(
-        lines[14],
-        'Fa0/1            Desg FWD 19        128.1    P2p',
-      );
-      expect(
-        lines[15],
-        'Fa0/2            Desg FWD 19        128.2    P2p',
-      );
+      expect(lines[12], 'Interface        Role Sts Cost      Prio.Nbr Type');
+      expect(lines[14], 'Fa0/1            Desg FWD 19        128.1    P2p');
+      expect(lines[15], 'Fa0/2            Desg FWD 19        128.2    P2p');
     });
 
     test('show cdp neighbors has the capability header and PT columns', () {
@@ -118,9 +122,7 @@ void main() {
       );
       expect(
         lines[3],
-        matches(
-          RegExp(r'^R1\s+Fas 0/1\s+140\s+R\s+C2800\s+Fas 0/0$'),
-        ),
+        matches(RegExp(r'^R1\s+Fas 0/1\s+140\s+R\s+C2800\s+Fas 0/0$')),
       );
       // PC hosts do not advertise CDP, so PC1 is not listed.
       expect(lines.join('\n'), isNot(contains('PC1')));
@@ -156,7 +158,10 @@ void main() {
       );
       expect(lines[vlanAt + 6], startsWith('  Last input '));
       expect(lines[vlanAt + 14], '     Received 0 broadcasts (0 IP multicast)');
-      expect(lines.last, '     0 output buffer failures, 0 output buffers swapped out');
+      expect(
+        lines.last,
+        '     0 output buffer failures, 0 output buffers swapped out',
+      );
     });
 
     test('ipconfig /all uses the PT 9 connection and Bluetooth blocks', () {
@@ -186,10 +191,7 @@ void main() {
       expect(lines[11], '   DHCP Servers....................: 0.0.0.0');
       expect(lines[12], '   DHCPv6 IAID.....................: ');
       expect(lines[13], startsWith('   DHCPv6 Client DUID'));
-      expect(
-        lines[13],
-        matches(RegExp(r': 00-01-00-01(-[0-9A-F]{2}){10}$')),
-      );
+      expect(lines[13], matches(RegExp(r': 00-01-00-01(-[0-9A-F]{2}){10}$')));
       expect(lines[14], '   DNS Servers.....................: ::');
       expect(lines[16], '');
       expect(lines[17], 'Bluetooth Connection:');
@@ -210,9 +212,7 @@ void main() {
       expect(
         lines[3],
         matches(
-          RegExp(
-            r'^  1   0 ms      0 ms      0 ms      \d+\.\d+\.\d+\.\d+$',
-          ),
+          RegExp(r'^  1   0 ms      0 ms      0 ms      \d+\.\d+\.\d+\.\d+$'),
         ),
       );
       expect(lines[lines.length - 2], '');

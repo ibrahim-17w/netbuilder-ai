@@ -146,7 +146,17 @@ class SemanticIntentNormalizer {
           RegExp(r'\bping\s+(?:no|not)\s+(?:answer|reply|responding)\b'),
           'cannot ping',
         )
-        .replaceAll(RegExp(r'\bnot\s+ping(?:ing)?\b'), 'cannot ping');
+        .replaceAll(RegExp(r'\bnot\s+ping(?:ing)?\b'), 'cannot ping')
+        // "y is my ping failing": the single letter that opens a question is
+        // "why" typed short. Only at the start of the turn and only before a
+        // question verb, so a bare "y" stays the yes that it is.
+        .replaceFirst(
+          RegExp(
+            r'^y\s+(?=(?:is|are|was|were|do|does|did|can|could|will|would|'
+            r'should|am|have|has|not|wont|dont|cant)\b)',
+          ),
+          'why ',
+        );
     if (keepQuestionMark && hadQuestion && !joined.endsWith('?')) {
       return '$joined?';
     }

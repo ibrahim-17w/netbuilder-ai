@@ -274,12 +274,25 @@ class CasualEnglish {
     'fps',
   };
 
+  /// A possessive acronym is the acronym: "ospf's neighbours" is about OSPF.
+  /// Left alone, "ospf's" was one edit from a word no reader knows and the
+  /// sentence reached the fault corpus as "ospfs not forming", which matched
+  /// nothing. Only listed acronyms are stripped - "its" and "router's" are
+  /// real possessives and keep their form.
+  static final RegExp _possessiveAcronym = RegExp(
+    "^(aaa|acl|arp|bgp|dhcp|dns|eigrp|glbp|gre|hsrp|http|https|icmp|lacp|"
+    "lan|mpls|nat|ntp|ospf|pat|ppp|pvst|qos|rip|rstp|snmp|ssh|stp|tcp|tls|"
+    "udp|vlan|vpn|vrrp|wan|wpa|wlan)[\u2019']s\$",
+  );
+
   /// A known conversational token, for the source-mapped bridge as well as
   /// the legacy assistant path. Callers must protect literal-value ranges.
   static String normalizeToken(String token) {
     if (_dataToken.hasMatch(token) || _mixed.hasMatch(token)) return token;
     final lower = token.toLowerCase();
     if (_protectedUnits.contains(lower)) return token;
+    final possessive = _possessiveAcronym.firstMatch(lower);
+    if (possessive != null) return possessive.group(1)!;
     final mapped = _typos[lower] ?? _shorthand[lower] ?? _pluralTypo(lower);
     if (mapped != null) return mapped;
     // An exact-term hit means the token was already correct: keep the
@@ -492,6 +505,28 @@ class CasualEnglish {
     'no connection': 'no connectivity',
     'does not connect': 'no connectivity',
     'will not connect': 'no connectivity',
+    // A client that will not join the WIRELESS is a join failure, not a
+    // generic path fault. These keys are longer than the two above, so they
+    // run first and keep the sentence on the wireless triggers ("cannot
+    // connect", "connect to the wifi"); folded to "no connectivity" instead,
+    // "my laptop will not connect to the wifi" lost the join ladder to the
+    // generic one.
+    'will not connect to the wifi': 'cannot connect to the wifi',
+    'will not connect to wifi': 'cannot connect to the wifi',
+    'will not connect to wi-fi': 'cannot connect to the wifi',
+    'does not connect to the wifi': 'cannot connect to the wifi',
+    'does not connect to wifi': 'cannot connect to the wifi',
+    'not connecting to the wifi': 'cannot connect to the wifi',
+    'not connecting to wifi': 'cannot connect to the wifi',
+    // "the pcs are not getting ip addresses" is DHCP not answering, said
+    // plainly. It is the same state as "no ip address" below.
+    'not getting ip addresses': '169.254',
+    'not getting an ip address': '169.254',
+    'not getting ip address': '169.254',
+    'not getting an ip': '169.254',
+    'not getting a ip': '169.254',
+    'not getting ip': '169.254',
+    'not getting any ip': '169.254',
     // The wireless triggers carry the article ('connect to the wifi');
     // re-adding it keeps both spellings routing after the fold above.
     'connect to wifi': 'connect to the wifi',

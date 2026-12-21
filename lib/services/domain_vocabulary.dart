@@ -60,8 +60,25 @@ class DomainVocabulary {
   /// Words that stand for a device kind, keyed by the kind they stand for.
   /// Only one-directional aliases live here - `pc` is a device, but the word
   /// `staff` is not a device, it is a group of them (see [_groupWords]).
+  ///
+  /// "15 thin clients and a server" and "20 machines" are how people name
+  /// PCs in a lab brief. None of these words was read anywhere, so the count
+  /// was dropped without a word and the plan came back with the server alone.
+  /// They are counted forms only (see the everyday scan in the slot
+  /// pipeline); an uncounted "client" in an AAA brief stays what it was.
   static const Map<String, List<String>> _deviceWords = <String, List<String>>{
-    'pc': <String>['desktop', 'workstation', 'computer', 'pc', 'tower', 'imac'],
+    'pc': <String>[
+      'desktop',
+      'workstation',
+      'computer',
+      'pc',
+      'tower',
+      'imac',
+      'machine',
+      'thin client',
+      'zero client',
+      'client',
+    ],
     'laptop': <String>['laptop', 'notebook', 'macbook', 'thinkpad'],
     'tablet': <String>['tablet', 'ipad'],
     'phone': <String>[

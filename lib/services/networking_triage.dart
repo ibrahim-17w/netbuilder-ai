@@ -48,6 +48,9 @@ class NetworkingTriage {
     if (_connectedNoInternet.hasMatch(evidence)) {
       return TriageAnswer(_connectedNoInternetAnswer, 'connected-no-internet');
     }
+    if (_adminDown.hasMatch(evidence)) {
+      return TriageAnswer(_adminDownAnswer, 'administratively-down');
+    }
     if (_pingButNoBrowse.hasMatch(evidence) && !_pingClearlyFails(evidence)) {
       return TriageAnswer(_pingButNoBrowseAnswer, 'ping-no-browse');
     }
@@ -357,11 +360,23 @@ class NetworkingTriage {
 
   // --- scope reasoning -----------------------------------------------------
 
-  static List<_Scope> _scopes(String text) => [
-    for (final rule in _scopeRules)
-      if (rule.pattern.hasMatch(text))
-        _Scope(rule.id, rule.heading, rule.narrows, rule.test),
-  ];
+  static List<_Scope> _scopes(String text) {
+    final matched = [
+      for (final rule in _scopeRules)
+        if (rule.pattern.hasMatch(text)) rule,
+    ];
+    final outranked = {for (final rule in matched) ...rule.suppresses};
+    return [
+      for (final rule in matched)
+        if (!outranked.contains(rule.id))
+          _Scope(rule.id, rule.heading, rule.narrows, rule.test),
+    ];
+  }
+
+  /// The ids of the boundaries a report names, in priority order. Empty when
+  /// the report names none.
+  static List<String> scopeIds(String text) =>
+      [for (final scope in _scopes(text)) scope.id];
 
   /// True when the report describes an explicit boundary, used by tests and
   /// by callers that want to know whether triage will add anything.
@@ -505,6 +520,14 @@ class NetworkingTriage {
     r'.{0,30}?\b(?:connected|wifi works|ethernet works)\b',
   );
 
+  /// A port that is up physically and shut by configuration. "Administratively
+  /// down" is a named state with one cause, so it is answered with the one
+  /// command that proves it - it used to fall through as an unknown report.
+  static final RegExp _adminDown = RegExp(
+    r'\badministratively\s+down\b|\badmin(?:-|\s+)down\b|'
+    r'\b(?:interface|port)\b.{0,24}?\bis\s+shut(?:down)?\b',
+  );
+
   static final RegExp _pingButNoBrowse = RegExp(
     r'\bping\b.{0,30}?\b(?:works|work|is fine|succeeds|passes|good)\b'
     r'.{0,80}?\b(?:cannot browse|cannot open|cannot load|will not load|'
@@ -607,6 +630,8 @@ class NetworkingTriage {
     r'lost (?:network|connectivity|connection)|'
     r'will not work|does not work|no connectivity|no internet|'
     r'nothing (?:works?|responds?)|no longer (?:works?|responds?)|but not|'
+    // "the wifi only works near the AP" is a fault said by its boundary.
+    r'only (?:works?|has signal|connects?|gets through|reaches?)\b|'
     r'broke)\b',
   );
 
@@ -672,6 +697,60 @@ class NetworkingTriage {
       'from one device, ping the local gateway; then a host in the same VLAN '
           'on another switch; then a host at another site. The first boundary '
           'that fails is the fault domain, and it costs three pings to find.',
+    ),
+    // Read before the two medium rules, because it is the same shape as
+    // "wifi works but ..." with a different meaning: "wifi works downstairs
+    // but not upstairs" says where the wireless fails, not that the wired
+    // side is the broken one. It suppresses both medium rules.
+    _ScopeRule(
+      'one-area',
+      RegExp(
+        r'\b(?:works?|is fine|is ok|is good|has signal)\s+(?:downstairs|'
+        r'upstairs|here|in (?:this|one|some|most|the) (?:room|rooms|area|'
+        r'areas|part|parts|spot|corner|end|side|floor))\b.{0,40}?'
+        r'\b(?:but|yet|while|whereas)\b|'
+        r'\b(?:but|yet)\s+(?:not|no signal|nothing|it (?:does not|does not '
+        r'work|is dead|drops)|it is (?:dead|unusable|very slow)|very slow|'
+        r'unusable|barely works?)\s+(?:upstairs|downstairs|there|here|in '
+        r'(?:the|that|one|some|other|back|far) (?:room|rooms|area|areas|part|'
+        r'parts|corner|corners|end|side|sides|floor|floors|basement|attic|'
+        r'garage|kitchen|bedroom|bedrooms|office|classroom|classrooms|'
+        r'warehouse|workshop|wing|garden|yard)|at (?:the|that|one|some) '
+        r'(?:far )?(?:end|ends|side|sides|corner|corners|back|front|desk|desks)|'
+        r'near|by) (?:the )?(?:window|windows|back|front|server room|stairs|'
+        r'elevator|lift)\b|'
+        r'\b(?:upstairs|downstairs|in (?:the|one|some|certain|a few|most) '
+        r'(?:rooms?|areas?|parts?|corners?|ends?|sides?|wings?|floors?|'
+        r'basement|attic|garage|kitchen|bedrooms?|classrooms?|warehouse)|'
+        r'at (?:the|one|some) (?:far )?(?:end|side|corner|back)|'
+        r'(?:far|at the far end) (?:away|from)|away from the (?:ap|router))'
+        r'\b.{0,50}?\b(?:it\s+)?(?:does not work|doesn.t work|do not work|'
+        r'not working|will not work|no signal|no coverage|no wifi|weak|'
+        r'very weak|dead|drops?|keeps dropping|none|barely|unusable|'
+        r'nothing|bad|terrible|slow)\b|'
+        r'\b(?:only|just)\s+(?:when\s+)?(?:near|close to|next to|right next '
+        r'to|beside|in the same room as)\s+(?:the\s+)?(?:ap|access point|'
+        r'router)\b|\bonly works? (?:near|close to|next to)\b|'
+        r'\b(?:as soon as|once)\s+(?:i|we)\s+(?:walk|move|go)\b.{0,30}?'
+        r'\b(?:away|downstairs|upstairs|outside|to the)\b',
+      ),
+      'The fault follows location, not the client',
+      [
+        'a device that works in one spot and fails in another carries the same '
+            'configuration everywhere, so its stack, credentials, address and '
+            'VLAN are proven good - what changes between the two spots is the '
+            'radio path: coverage, AP placement, channel and power, band, or '
+            'roaming between APs',
+        'a controller-wide, RADIUS or DHCP fault is already unlikely, because '
+            'those fail in every location alike',
+      ],
+      'walk the failing area with the same device and read the signal strength '
+          'and the serving AP (`netsh wlan show interfaces` on Windows), then '
+          'compare with a working spot. A weak signal in the failing area is '
+          'coverage; a strong signal that still fails is that AP\'s uplink, '
+          'channel or capacity; a connection that only drops while moving is '
+          'roaming.',
+      suppresses: {'wireless-only', 'wired-only'},
     ),
     _ScopeRule(
       'wireless-only',
@@ -889,7 +968,15 @@ class NetworkingTriage {
         r'\d{1,3}(?:\.\d{1,3}){3}.{0,60}?\b(?:but|however)\s+'
         r'(?:not|cannot|can.t|won.t)\b.{0,50}?\b(?:[a-z0-9-]+\.(?:com|net|'
         r'org|edu|gov|io|co|local|lan|dev|me|tv|info)|name|domain|hostname|'
-        r'website|url)\b',
+        r'website|url)\b|'
+        // "I can ping by IP but not by name": no address is written at all,
+        // so the clause above never saw it.
+        r'\b(?:ping|pinging|reach|access|connect)\s+(?:\w+\s+){0,2}?by\s+'
+        r'(?:the\s+)?ip\b.{0,60}?\b(?:but|however|while|whereas)\s+'
+        r'(?:not|cannot|can.t|won.t|fails?|does not|doesn.t)\b.{0,30}?'
+        r'\b(?:name|hostname|dns|domain|url)\b|'
+        r'\bby\s+(?:the\s+)?name\b.{0,60}?\b(?:but|however|while)\b.{0,40}?'
+        r'\bby\s+(?:the\s+)?ip\b',
       ),
       'IP works and the name does not',
       [
@@ -1607,6 +1694,25 @@ class NetworkingTriage {
       'A ping that works and a browser that fails is never a cable fault. Test '
       'by IP with the same Host header before you change any network config.';
 
+  static const String _adminDownAnswer =
+      '"Administratively down" means the port is shut by configuration, not by '
+      'a fault: someone ran `shutdown` on it, or a template left it closed. '
+      'The line protocol being down is a consequence, so cable and addressing '
+      'checks come second.\n\n'
+      '1. Confirm - `show ip interface brief`: the Status column says '
+      '`administratively down` while a dead cable shows `down` with the '
+      'protocol `down`.\n'
+      '2. Bring it up - interface configuration mode, then `no shutdown`.\n'
+      '3. Verify - the status moves to `up/up`; if it goes to `down/down`, the '
+      'cable or the far end is the next problem, and that is when the physical '
+      'checks start.\n\n'
+      'If it goes back to administratively down after a reload, the `shutdown` '
+      'is still in the startup configuration - remove it, then save with '
+      '`copy running-config startup-config`. A switch port that reports '
+      '`err-disabled` instead was shut by a protection feature (port-security, '
+      'BPDU guard, loop guard): `show err-disable detect` lists what is '
+      'enabled and `show interfaces status` shows the port reason.';
+
   // --- syslog facts --------------------------------------------------------
 
   static const Map<String, _SyslogFact> _syslogFacts = {
@@ -1965,13 +2071,19 @@ class _ScopeRule {
   final List<String> narrows;
   final String test;
 
+  /// Rules this one outranks when both match. "wifi works downstairs but not
+  /// upstairs" is also shaped like "wifi works but ...", and rendering the
+  /// medium rule under it would tell the user their wired clients fail.
+  final Set<String> suppresses;
+
   const _ScopeRule(
     this.id,
     this.pattern,
     this.heading,
     this.narrows,
-    this.test,
-  );
+    this.test, {
+    this.suppresses = const {},
+  });
 }
 
 class _Change {

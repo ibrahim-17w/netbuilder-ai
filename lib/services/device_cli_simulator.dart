@@ -3619,9 +3619,9 @@ class DeviceCliSession {
   /// Deterministic serial-style identifier for the simulated hardware
   /// labels in `show version` (the plan carries no real serial numbers).
   String _simulatedSerial(String tag, {String prefix = 'FOC'}) {
-    final hex = _simulatedMac('${_canonicalDevice.toLowerCase()}|$tag')
-        .replaceAll(':', '')
-        .toUpperCase();
+    final hex = _simulatedMac(
+      '${_canonicalDevice.toLowerCase()}|$tag',
+    ).replaceAll(':', '').toUpperCase();
     return '$prefix${hex.substring(0, 8)}';
   }
 
@@ -3695,10 +3695,9 @@ class DeviceCliSession {
       final serial = _simulatedSerial('serial');
       final board = _simulatedSerial('board');
       final psu = _simulatedSerial('psu', prefix: 'AZS');
-      final baseMac = _simulatedMac(_canonicalDevice)
-          .split(':')
-          .map((p) => p.toUpperCase())
-          .join(':');
+      final baseMac = _simulatedMac(
+        _canonicalDevice,
+      ).split(':').map((p) => p.toUpperCase()).join(':');
       final modelName = model.contains('-')
           ? 'WS-C${model.toUpperCase()}-L'
           : 'WS-C2960-24TT-L';
@@ -3817,21 +3816,16 @@ class DeviceCliSession {
         !entries.any((e) => _canonIface(e.display) == 'vlan1')) {
       entries = [
         ...entries,
-        (
-          display: 'Vlan1',
-          addr: null,
-          linked: false,
-          peer: null,
-          peerIf: null,
-        ),
+        (display: 'Vlan1', addr: null, linked: false, peer: null, peerIf: null),
       ];
     }
-    entries = [...entries]..sort((a, b) {
-      final fa = _fullIfaceName(a.display);
-      final fb = _fullIfaceName(b.display);
-      final byFamily = _ifaceFamilyRank(fa).compareTo(_ifaceFamilyRank(fb));
-      return byFamily != 0 ? byFamily : _naturalCompare(fa, fb);
-    });
+    entries = [...entries]
+      ..sort((a, b) {
+        final fa = _fullIfaceName(a.display);
+        final fb = _fullIfaceName(b.display);
+        final byFamily = _ifaceFamilyRank(fa).compareTo(_ifaceFamilyRank(fb));
+        return byFamily != 0 ? byFamily : _naturalCompare(fa, fb);
+      });
     if (entries.isEmpty) {
       return const ['% No interfaces for this device in this plan'];
     }
@@ -4185,9 +4179,13 @@ class DeviceCliSession {
 
   /// Only network devices advertise CDP; Packet Tracer PCs, servers and
   /// printers never show up in a neighbor table.
-  bool _cdpCapable(String type) =>
-      const {'router', 'wireless-router', 'switch', 'multilayer switch', 'firewall'}
-          .contains(type);
+  bool _cdpCapable(String type) => const {
+    'router',
+    'wireless-router',
+    'switch',
+    'multilayer switch',
+    'firewall',
+  }.contains(type);
 
   /// Packet Tracer's short interface spelling in the CDP neighbor table:
   /// `FastEthernet0/1` -> `Fas 0/1`, `GigabitEthernet0/0` -> `Gig 0/0`.
@@ -4220,7 +4218,8 @@ class DeviceCliSession {
     final m = model.trim();
     final lower = m.toLowerCase();
     if (lower.startsWith('2811') || lower.startsWith('2800')) return 'C2800';
-    if (lower.startsWith('2911') || lower.startsWith('2901') ||
+    if (lower.startsWith('2911') ||
+        lower.startsWith('2901') ||
         lower.startsWith('2900')) {
       return 'C2900';
     }
@@ -4271,10 +4270,8 @@ class DeviceCliSession {
       ));
     }
     rows.sort(
-      (a, b) => _ifaceOrder(
-        _fullIfaceName(a.localIf),
-        _fullIfaceName(b.localIf),
-      ),
+      (a, b) =>
+          _ifaceOrder(_fullIfaceName(a.localIf), _fullIfaceName(b.localIf)),
     );
     if (detail) {
       final lines = <String>[];
@@ -4367,9 +4364,7 @@ class DeviceCliSession {
     final root = _stpRootName();
     final isRoot = root != null && root.toLowerCase() == device.toLowerCase();
     final ownMac = _dottedMac(_simulatedMac(device.toLowerCase()));
-    final rootMac = _dottedMac(
-      _simulatedMac((root ?? device).toLowerCase()),
-    );
+    final rootMac = _dottedMac(_simulatedMac((root ?? device).toLowerCase()));
 
     StpPortRole? roleOf(String fullName) {
       for (final entry in roles.entries) {
@@ -4408,7 +4403,9 @@ class DeviceCliSession {
       return n;
     }
 
-    final rootPort = ordered.where((p) => roleOf(p.full) == StpPortRole.root).firstOrNull;
+    final rootPort = ordered
+        .where((p) => roleOf(p.full) == StpPortRole.root)
+        .firstOrNull;
     final lines = <String>[
       'VLAN0001',
       '  Spanning tree enabled protocol '
@@ -4440,14 +4437,15 @@ class DeviceCliSession {
         StpPortRole.designated => ('Desg', 'FWD'),
         StpPortRole.alternate => ('Altr', 'BLK'),
       };
-      final isGig = _hwTypeOf(p.short) == 'GigabitEthernet' ||
+      final isGig =
+          _hwTypeOf(p.short) == 'GigabitEthernet' ||
           _hwTypeOf(p.short) == 'TenGigabitEthernet';
       final cost = isGig ? '4' : '19';
       final nbr = portNumber(p.full, index + 1);
       lines.add(
         '${p.short.padRight(17)}${roleLabel.padRight(5)}'
-            '${status.padRight(4)}${cost.padRight(10)}'
-            '${'128.$nbr'.padRight(9)}P2p',
+        '${status.padRight(4)}${cost.padRight(10)}'
+        '${'128.$nbr'.padRight(9)}P2p',
       );
     }
     return lines;
@@ -5106,7 +5104,7 @@ class DeviceCliSession {
     if (ip == null) return '  $n   * * * Request timed out.';
     return windows
         ? '  $n   ${'0 ms'.padRight(10)}${'0 ms'.padRight(10)}'
-            '${'0 ms'.padRight(10)}$ip'
+              '${'0 ms'.padRight(10)}$ip'
         : '  $n   $ip  0 msec  0 msec  0 msec';
   }
 
@@ -5480,8 +5478,9 @@ class DeviceCliSession {
     final bluetoothMac = _dottedMac(
       _simulatedMac('${_canonicalDevice.toLowerCase()}|bluetooth'),
     );
-    final gateway =
-        view.gw.trim().isEmpty || view.gw == '0.0.0.0' ? '0.0.0.0' : view.gw;
+    final gateway = view.gw.trim().isEmpty || view.gw == '0.0.0.0'
+        ? '0.0.0.0'
+        : view.gw;
     final dhcpIp = view.dhcp && !_hostReleased ? _dhcpServerIp() : null;
     final dns = (view.dns == null || view.dns == '0.0.0.0')
         ? '0.0.0.0'
@@ -5524,9 +5523,7 @@ class DeviceCliSession {
 
   /// EUI-64 link-local IPv6 address derived from the simulated MAC.
   String _linkLocalFromMac(String colonMac) {
-    final b = [
-      for (final p in colonMac.split(':')) int.parse(p, radix: 16),
-    ];
+    final b = [for (final p in colonMac.split(':')) int.parse(p, radix: 16)];
     if (b.length != 6) return '::';
     b[0] ^= 0x02;
     String group(int hi, int lo) =>
@@ -5538,10 +5535,9 @@ class DeviceCliSession {
   /// Packet Tracer's DHCPv6 DUID shape: a fixed 8-byte prefix followed by
   /// the adapter's 6 MAC bytes, hyphen-separated and upper-case.
   String _simulatedDuid(String colonMac) {
-    final prefix = _simulatedMac('${_canonicalDevice.toLowerCase()}|duid')
-        .split(':')
-        .take(4)
-        .join('-');
+    final prefix = _simulatedMac(
+      '${_canonicalDevice.toLowerCase()}|duid',
+    ).split(':').take(4).join('-');
     final mac = colonMac.split(':').join('-');
     return '00-01-00-01-$prefix-$mac'.toUpperCase();
   }

@@ -30,18 +30,73 @@ import 'package:flutter/foundation.dart' show compute;
 ///
 /// The single-word pass below turns "twenty five" into "20 5" - two counts
 /// where the user said one - and a hyphenated "twenty-five" is one token, so
-/// it was never read at all. These two passes run first.
-final RegExp _englishTensOnes = RegExp(
-  r'(?<![A-Za-z0-9_])(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)'
-  r'[\s-]+(one|two|three|four|five|six|seven|eight|nine)'
-  r'(?![A-Za-z0-9_])',
+/// it was never read at all. Hundreds were worse: "a hundred" went through
+/// the phrase table as "100" on its own, so "a hundred and twenty pcs"
+/// arrived as "100 and 20 pcs" and the planner built twenty of them, and
+/// "two hundred and fifty" quietly became fifty. This pass reads the whole
+/// phrase and replaces the value once.
+///
+/// "and" is accepted only right after a scale word, which is where English
+/// puts it ("two hundred and fifty"); "vlans two and three" stays a list.
+/// A lone word is left to the single-word pass, and the article only counts
+/// when a scale word follows it, so "a router" never becomes "1 router".
+/// The English cardinals that combine into larger numbers. Deliberately its
+/// own list, not the keys of [numberWords]: "single", "couple" and "pair"
+/// are counts of one kind there, but they are not words of a compound.
+const String _englishCardinals =
+    'one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|'
+    'fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|'
+    'fifty|sixty|seventy|eighty|ninety';
+
+/// See the comment above.
+final RegExp _englishNumberPhrase = RegExp(
+  '(?<![A-Za-z0-9_])(?:'
+  '(?:a|an)(?:[\\s-]+(?:hundred|thousand|million)(?:[\\s-]+and)?'
+  '(?:[\\s-]+(?:$_englishCardinals))?)+'
+  '|(?:$_englishCardinals)(?:[\\s-]+(?:hundred|thousand|million)(?:[\\s-]+and)?'
+  '|[\\s-]+(?:$_englishCardinals))+'
+  ')(?![A-Za-z0-9_])',
   caseSensitive: false,
 );
-final RegExp _englishHundreds = RegExp(
-  r'(?<![A-Za-z0-9_])(three|four|five|six|seven|eight|nine)\s+hundred'
-  r'(?![A-Za-z0-9_])',
-  caseSensitive: false,
+
+/// A spelled number followed by its digits in brackets is one number: "two
+/// (2) routers" was read as two routers plus one, and "six (6) pcs" as six
+/// plus a bare PC.
+final RegExp _spelledThenDigits = RegExp(
+  r'(?<![A-Za-z0-9_])([A-Za-z]+)\s*\(\s*(\d{1,4})\s*\)',
 );
+final RegExp _digitsThenDigits = RegExp(
+  r'(?<![\d.])(\d{1,4})\s*\(\s*(\d{1,4})\s*\)',
+);
+
+/// The value of one spelled English number phrase, or null when a word in it
+/// is not a number (the caller then leaves the phrase as written).
+int? _spelledNumberValue(String phrase) {
+  const scales = {'hundred': 100, 'thousand': 1000, 'million': 1000000};
+  var total = 0;
+  var current = 0;
+  for (final word in phrase.toLowerCase().split(RegExp(r'[\s-]+'))) {
+    if (word == 'and') continue;
+    if (word == 'a' || word == 'an') {
+      current = 1;
+      continue;
+    }
+    final scale = scales[word];
+    if (scale != null) {
+      current = current == 0 ? scale : current * scale;
+      if (scale >= 1000) {
+        total += current;
+        current = 0;
+      }
+      continue;
+    }
+    final value = numberWords[word];
+    if (value == null) return null;
+    current += value;
+  }
+  final number = total + current;
+  return number > 0 ? number : null;
+}
 
 /// Plural device words typed with an apostrophe: "5 pc's", "2 router's".
 /// Only forms whose plural is the word plus "s" are listed, so "switch's"
@@ -1177,15 +1232,18 @@ Map<String, int>? perSiteCounts(String text) {
     }
   }
   // A segment that places a device globally - "router at top",
-  // "server at headquarters" - ends the per-site spec the same way: that
-  // device is one, shared by every site, not one per site. Without this,
-  // "3 floors, each floor 10 pcs, 1 switch per floor, router at top"
-  // multiplied the router too and planned three of them.
+  // "server at headquarters", "one router for the whole building" - ends
+  // the per-site spec the same way: that device is one, shared by every
+  // site, not one per site. Without this, "3 floors, each floor 10 pcs,
+  // 1 switch per floor, router at top" multiplied the router too and
+  // planned three of them.
   {
     var offset = 0;
     for (final segment in clause.split(',')) {
       if (RegExp(
-        r'\b(?:at\s+(?:the\s+)?(?:top|hq|headquarters|center|centre|core)|on\s+top|centrally|in\s+the\s+(?:center|centre|middle))\b',
+        r'\b(?:at\s+(?:the\s+)?(?:top|hq|headquarters|center|centre|core)|on\s+top|centrally|in\s+the\s+(?:center|centre|middle)|'
+        r'for\s+the\s+whole\b|for\s+all\b|for\s+the\s+entire\b|'
+        r'in\s+the\s+(?:it|server|technical|equipment)\s+(?:room|closet))\b',
         caseSensitive: false,
       ).hasMatch(segment)) {
         clause = clause.substring(0, offset);
@@ -1337,14 +1395,18 @@ NormalizedMessage bridgeBriefWithMapping(String raw) {
   tracked.replaceAll(_arabicConjunction, (_) => 'and ');
   // One value for a spelled number, before the single-word pass below can
   // split it into two counts.
-  tracked.replaceAll(_englishTensOnes, (match) {
-    final tens = numberWords[match.group(1)!.toLowerCase()] ?? 0;
-    final ones = numberWords[match.group(2)!.toLowerCase()] ?? 0;
-    return '${tens + ones}';
+  tracked.replaceAll(_englishNumberPhrase, (match) {
+    final value = _spelledNumberValue(match.group(0)!);
+    return value == null ? match.group(0)! : '$value';
   });
-  tracked.replaceAll(_englishHundreds, (match) {
-    final n = numberWords[match.group(1)!.toLowerCase()] ?? 1;
-    return '${n * 100}';
+  // "two (2) routers" and "2 (2) routers" are one number, said twice.
+  tracked.replaceAll(_digitsThenDigits, (match) =>
+      match.group(1) == match.group(2) ? match.group(1)! : match.group(0)!);
+  tracked.replaceAll(_spelledThenDigits, (match) {
+    final value = numberWords[match.group(1)!.toLowerCase()];
+    return value != null && '$value' == match.group(2)
+        ? match.group(2)!
+        : match.group(0)!;
   });
   // "5 pc's" is five PCs, not one possessive. A digit is required, so "the
   // router's port" is untouched.

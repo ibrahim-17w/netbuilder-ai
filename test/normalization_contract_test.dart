@@ -63,6 +63,32 @@ void main() {
     }
   });
 
+  test('spoken subnet prefixes consume the complete number', () {
+    for (final (input, prefix) in [
+      ('slash twenty six', '/26'),
+      ('slash twenty-nine', '/29'),
+      ('slash thirty', '/30'),
+      ('slash sixty four', '/64'),
+      ('slash 29', '/29'),
+      ('slash zero', '/0'),
+    ]) {
+      final turn = TextNormalizationPipeline.run('mask for $input');
+      expect(turn.understood, endsWith(prefix), reason: turn.understood);
+      expect(
+        TextNormalizationPipeline.run(turn.understood).understood,
+        turn.understood,
+      );
+    }
+    expect(
+      TextNormalizationPipeline.run('mask for 192.168.1.0/26').understood,
+      contains('192.168.1.0/26'),
+    );
+    expect(
+      TextNormalizationPipeline.run('slash cables').understood,
+      equals('slash cable'),
+    );
+  });
+
   test('the pipeline is idempotent on its own output', () {
     for (final input in [
       '2 routers and 4 switches with ospf',

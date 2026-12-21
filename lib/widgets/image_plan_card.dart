@@ -95,7 +95,11 @@ class ImagePlanCardWidget extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(Icons.image_search_outlined, size: 18, color: scheme.primary),
+              Icon(
+                Icons.image_search_outlined,
+                size: 18,
+                color: scheme.primary,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(

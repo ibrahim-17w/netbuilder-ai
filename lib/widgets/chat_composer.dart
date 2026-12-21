@@ -17,6 +17,7 @@ import '../theme/app_theme.dart';
 class ChatComposer extends StatelessWidget {
   final bool busy;
   final bool compact;
+
   /// Voice input: the mic shows only when the platform can listen.
   final bool voiceAvailable;
   final bool listening;

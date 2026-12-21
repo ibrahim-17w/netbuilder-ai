@@ -46,16 +46,57 @@ bool _isAck(String t) =>
 /// (نعم, أيوه, ايوة) ride along: an Arabic "yes" used to fall through to
 /// the vague reply, so the confirm branch it was meant to reach never
 /// fired.
+///
+/// Every alternative is anchored to the whole turn. The first one used to be
+/// open at the end (`^yes|...|^y|^ok|^right`), so any message that merely
+/// STARTED with one of those words was read as agreement: "y is my ping
+/// failing", "okay so what is ospf" and "you said ospf is link state" (that
+/// "you" begins with a "y") all came back as "Great - what should I build?".
 final RegExp _yesPattern = RegExp(
-  r'^(yes|yeah|yep|yup|sure|do it|go ahead|go on|please do|please|of '
+  r'^(?:yes|yeah|yep|yup|sure|do it|go ahead|go on|please do|please|of '
   r'course|correct|right|y|ok|okay|alright|absolutely|definitely|'
-  r'(yes|yeah|sure|ok|okay)[,!.]?\s+(please\s+)?(do|go|build|make|create|'
-  r'run|start|apply|edit|write|save)\b.*|'
-  r'(go ahead|do it|build it|make it|run it|try it|please do|sounds good)'
-  r'[.!]*$)',
+  r'yes please|sure thing)[.!]*$|'
+  r'^(?:yes|yeah|yep|yup|sure|ok|okay)[,!.]?\s+(?:please\s+)?(?:do|go|build|'
+  r'make|create|run|start|apply|edit|write|save)\b.*|'
+  r'^(?:go ahead|do it|build it|make it|run it|try it|please do|sounds good)'
+  r'[.!]*$',
 );
 
-bool _isYes(String t) => _yesPattern.hasMatch(t);
+/// An agreement followed by more words. The rest of the turn decides whether
+/// it is still an agreement (see [_isYes]).
+final RegExp _yesLead = RegExp(
+  r'^(?:yes|yeah|yep|yup|sure|correct|right|y|ok|okay|alright|absolutely|'
+  r'definitely|of course)[\s,.!?]+',
+);
+
+/// Words that may follow an agreement without turning the turn into a new
+/// request: "ok then build this network", "yes the second one", "sure, go
+/// ahead". A device, a number, a protocol or a question word is content, and
+/// the agreement was only the first word of it.
+const Set<String> _yesTail = {
+  'please', 'thanks', 'thank', 'you', 'then', 'so', 'now', 'just', 'go', 'on',
+  'ahead', 'and', 'do', 'it', 'that', 'this', 'the', 'them', 'those', 'these',
+  'one', 'ones', 'first', 'second', 'third', 'last', 'other', 'same', 'thing',
+  'sure', 'yes', 'yeah', 'yep', 'ok', 'okay', 'let', 'lets', 'us', 's',
+  'build', 'make', 'create', 'run', 'start', 'apply', 'edit', 'write', 'save',
+  'proceed', 'continue', 'try', 'keep', 'confirm', 'accept', 'network', 'lab',
+  'plan', 'design', 'file', 'pkt', 'everything', 'all', 'for', 'with', 'to',
+  'of', 'at', 'there', 'is', 'are', 'was', 'be', 'fine', 'good', 'great',
+  'perfect', 'works', 'sounds', 'if', 'can', 'could', 'would', 'like', 'want',
+  'need', 'my', 'me', 'we', 'i', 'but', 'not', 'no', 'very', 'much', 'cool',
+  'nice', 'love',
+};
+
+bool _isYes(String t) {
+  if (_yesPattern.hasMatch(t)) return true;
+  final lead = _yesLead.firstMatch(t);
+  if (lead == null) return false;
+  final rest = t.substring(lead.end);
+  if (rest.contains('?')) return false;
+  return RegExp(
+    r"[a-z0-9']+",
+  ).allMatches(rest).every((word) => _yesTail.contains(word.group(0)));
+}
 
 /// The bare Arabic agreements: نعم (yes) and the dialectal أيوه/ايوة/
 /// أي والله spellings. Checked as whole words anchored to the turn, the
@@ -400,9 +441,54 @@ bool _isGreeting(String t) {
       s.startsWith('howdy ') ||
       s.startsWith('greetings ') ||
       s.startsWith('good day ') ||
-      s.startsWith('مرحبا ') ||
-      s.startsWith('اهلا ') ||
-      s.startsWith('أهلا ');
+  s.startsWith('مرحبا ') ||
+  s.startsWith('اهلا ') ||
+  s.startsWith('أهلا ');
+}
+
+/// A greeting that opens a LONGER message: "hi", "hello", "hey", "good
+/// morning" and the Arabic openers, followed by a separator. [_isGreeting]
+/// treats every one of these as a greeting turn however much follows it, so
+/// "hi, what is OSPF?" was answered with a hello and the question two words
+/// later was never read. The reply reads what comes after instead (see
+/// [_afterGreeting]).
+final RegExp _greetingLead = RegExp(
+  r'^(?:hiya|heyo|hello|howdy|greetings|good\s+day|good\s+(?:morning|'
+  r'afternoon|evening)|hey|hi|yo|sup|مرحباً|مرحبا|اهلا|أهلاً|أهلا|هلا|'
+  r'السلام عليكم|صباح الخير|مساء الخير)[\s,.!؟]+',
+);
+
+/// What may follow a greeting without turning the message into a request:
+/// "hi there", "hello everyone", "hey, how are you".
+final RegExp _greetingFiller = RegExp(
+  r'^(?:there|you|netbuilder|again|all|everyone|everybody|guys|team|people|'
+  r'friend|buddy|pal|my friend|my dear|sir|ma.?am|how are you|how are you '
+  r'doing|how(?:.?s| is) it going|how do you do|whats up|what is up|'
+  r'كيف حالك|كيف الحال|كيفك|شخبارك)'
+  r'(?:[\s,.!؟?-]+(?:there|you|again|all|everyone|everybody|guys|team|people|'
+  r'netbuilder|how are you))*[\s,.!؟?-]*$',
+);
+
+/// The part of [t] after a leading greeting, or null when [t] does not open
+/// with one. A blank result means the greeting was the whole message.
+String? _afterGreeting(String t) {
+  final s = ScopeGate.repairSocialTypos(t);
+  final lead = _greetingLead.firstMatch(s);
+  return lead == null ? null : s.substring(lead.end);
+}
+
+/// The request or question a greeting is carrying, or null when the message
+/// is only a greeting ("hi", "hi there", "hello, how are you").
+String? _greetingContent(String t) {
+  final after = _afterGreeting(t);
+  if (after == null) return null;
+  final rest = after.trim();
+  if (rest.isEmpty || _greetingFiller.hasMatch(rest)) return null;
+  // Arabic greetings carry social tails the English list above has never
+  // heard of ("السلام عليكم جميعا", "هلا والله"). The Arabic reader already
+  // knows them all, so it decides whether anything of substance is left.
+  if (ArabicSocialWords.isSocialOnly(t)) return null;
+  return after;
 }
 
 /// Farewells. "later" is a goodbye here, not a "no", so this is read
@@ -452,7 +538,10 @@ final RegExp _identitySkills = RegExp(
   r'\bwhat\s+is\s+(this\s+)?(app|netbuilder)\b|'
   r'\b(?:can|could)\s+(?:you|u)\s+help\b|'
   r'\bhelp\s+me\b|\bi\s+need\s+help\b|'
-  r"what(?:'?s|\s+is)\s+new\b",
+  r"what(?:'?s|\s+is)\s+new\b|"
+  // "what can I ask you" is the same request seen from the user's side: a
+  // list of things worth asking, not a list of app features.
+  r'\bwhat\s+(?:can|could|should|do)\s+i\s+(?:ask|say|type)\b',
 );
 
 /// "what isn't implemented", "what can't you do", "your limitations". The
@@ -495,6 +584,51 @@ final RegExp _identityOfflineKey = RegExp(
   r'\bdo\s+you\s+work\s+without\s+(a\s+key|an\s+api\s+key)\b|'
   r'\bwork(s|ing)?\s+(without|with\s+no)\s+(an?\s+)?(api\s+)?key\b|'
   r'\bkey\s+(needed|required)\b',
+);
+
+/// "which model are you using", "what are you running on" - the model
+/// question in its active voice. [_identityAi] only hears "are you an AI" and
+/// "do you use a model", so this one was declined as small talk.
+final RegExp _identityModel = RegExp(
+  r'\b(?:which|what)\s+(?:ai\s+|llm\s+|language\s+)?model\s+(?:are|r)\s+you\s+'
+  r'(?:using|running|built\s+on|based\s+on|powered\s+by)\b|'
+  r'\b(?:which|what)\s+model\s+(?:do|does)\s+(?:you|this\s+app)\s+use\b|'
+  r'\bwhat\s+model\s+(?:are|r)\s+you\b|'
+  r'\bare\s+you\s+(?:using|running|powered\s+by|built\s+on)\s+'
+  r'(?:a\s+|an\s+|any\s+)?(?:model|llm|gpt|gemini|claude|llama|deepseek|qwen)\b|'
+  r'\b(?:which|what)\s+(?:ai|llm|bot)\s+(?:are|r)\s+you\b|'
+  r'\bdo\s+you\s+use\s+(?:a\s+|an\s+)?(?:local\s+|different\s+)?(?:model|llm)\b',
+);
+
+/// "is my data private", "do you collect anything", "does this leave my
+/// device" - the trust question. It is answered with what the app does on
+/// each path, because a flat "everything is private" would be untrue for a
+/// user who has typed an API key or pressed the microphone button.
+final RegExp _identityPrivacy = RegExp(
+  r'\b(?:is|are)\s+(?:my|this|the)?\s*(?:data|conversation|chat|chats|'
+  r'messages?|info|information|traffic)\s+(?:private|secure|safe|encrypted|'
+  r'stored|saved|shared|sent\s+anywhere|kept)\b|'
+  r'\bis\s+(?:this|it|the\s+app)\s+(?:private|secure|safe)\b|'
+  r'\b(?:do|does)\s+(?:you|this\s+app|it|netbuilder)\s+(?:collect|store|save|'
+  r'share|sell|send|upload|track|log|record|remember|keep|listen|spy|watch)\b|'
+  r'\b(?:anything|something|nothing|what|my\s+\w+)\s+(?:leave|leaves|leaving|'
+  r'sent|shared|uploaded)\b|'
+  r'\bleave\s+(?:my|this|the)\s+(?:device|computer|phone|machine)\b|'
+  r'\b(?:my|this)\s+(?:data|messages?|chats?|conversation|voice|audio)\s+'
+  r'(?:safe|secure|private|stored|saved|recorded|kept)\b|'
+  r'\bprivacy\b|\btelemetry\b|\banalytics\b|\btracking\s+me\b',
+);
+
+/// "how do I use this app", "how do I start": the getting-started answer,
+/// which is three steps and not a feature list.
+final RegExp _identityUsage = RegExp(
+  r'\bhow\s+(?:do|does|can|should)\s+(?:i|one|you)\s+(?:use|start\s+using|'
+  r'get\s+started\s+with|begin\s+(?:with|using))\b.{0,30}?'
+  r'\b(?:this|the|your|netbuilder)\b|'
+  r'\bhow\s+(?:do|does)\s+i\s+(?:use|start)\s*(?:this|here|it)?\b|'
+  r'\bget(?:ting)?\s+started\s+guide\b|'
+  r'\bhow\s+to\s+use\s+(?:this\s+app|netbuilder)\b|'
+  r'\bwhere\s+is\s+the\s+(?:user\s+)?guide\b|\bis\s+there\s+a\s+tutorial\b',
 );
 
 /// Arabic identity questions, matched by substring: word-boundary regexes
@@ -589,6 +723,9 @@ String? _identityKind(String t) {
   if (_identityOfflineKey.hasMatch(t)) return 'offline';
   if (_identityMadeBy.hasMatch(t)) return 'made';
   if (_identityAi.hasMatch(t)) return 'ai';
+  if (_identityModel.hasMatch(t)) return 'model';
+  if (_identityPrivacy.hasMatch(t)) return 'privacy';
+  if (_identityUsage.hasMatch(t)) return 'usage';
   if (_identityLimits.hasMatch(t)) return 'limits';
   if (_identitySkills.hasMatch(t)) return 'skills';
   if (_identityWho.hasMatch(t)) return 'who';
@@ -627,6 +764,45 @@ String _identityAnswer(String kind, int seed, {String tone = ''}) {
           'answer, and why nothing you type ever leaves this device. When '
           'a question needs one more detail, I ask for it instead of '
           'guessing.';
+    case 'model':
+      return 'This answer comes from the local, rule-based assistant, so no '
+          'model is involved: the same question gets the same answer, on '
+          'this device, with no key. If you enter your own API key under '
+          'Settings > "AI provider and API key", NetBuilder can send '
+          'questions to the model you chose there instead - that is off '
+          'until you turn it on, and Private mode pauses it.';
+    case 'usage':
+      return 'Three steps, all on this device:\n\n'
+          '1. Describe the network in plain words - "2 routers, 1 switch and '
+          '4 PCs with OSPF", or "a small office for 20 people with guest '
+          'wifi". I plan it and show the devices, links and addressing.\n'
+          '2. Adjust it by talking - "add a server", "use OSPF", "make it 3 '
+          'switches" - or ask for a check: "validate the plan", "fix the '
+          'plan".\n'
+          '3. Press "Build the .pkt" to compile the real Packet Tracer file. '
+          'The Action Hub exports the same plan as IOS config, a GNS3 '
+          'project or Terraform.\n\n'
+          'In between, ask any networking question - "what is a wildcard '
+          'mask?", "why is my OSPF neighbor stuck?" - or open Practice labs '
+          'for a scored CCNA exam.';
+    case 'privacy':
+      return 'Here is what happens on each path, without a blanket promise:\n\n'
+          '- **Typed messages** are read on this device. This assistant has '
+          'no model and no network code behind it; the conversation is kept '
+          'in the local store only.\n'
+          '- **With your own API key** (Settings > "AI provider and API '
+          'key"): the messages you send, with the plan context, go to that '
+          'provider. That is the only way chat text leaves the device, and '
+          'it is off until you turn it on.\n'
+          '- **Voice input**: the microphone button hands your audio to the '
+          'operating system\'s speech recognizer, which on some devices is '
+          'an online service of the OS vendor. NetBuilder does not upload '
+          'audio itself and keeps no recording - type instead if that '
+          'matters on your network.\n'
+          '- **Update check**: one plain request to the update feed, cached '
+          'for 12 hours. It carries no message, plan or key.\n\n'
+          'Memories and rules are stored locally, and diagnostics are local '
+          'and redacted - exported only when you choose to export them.';
     case 'skills':
       return 'I can do a few concrete things, all on this device:\n\n'
           '- Plan a lab from plain words: "2 routers, 1 switch and 4 PCs '
@@ -746,6 +922,40 @@ String _identityAnswerAr(String kind, int seed) {
           'API. لهذا يكون الجواب نفسه دائماً للسؤال نفسه، ولا يخرج شيء '
           'مما تكتبه من جهازك. وأقول بصراحة عندما يكون السؤال خارج ما '
           'أغطيه دون اتصال.';
+    case 'model':
+      return 'هذا الجواب يأتي من المساعد المحلي الذي يعمل بالقواعد، فلا '
+          'نموذج في الأمر: السؤال نفسه يعطي الجواب نفسه، على جهازك، ودون '
+          'مفتاح. إذا أدخلت مفتاح API خاصاً بك في الإعدادات تحت "AI provider '
+          'and API key" يمكن لـ NetBuilder إرسال الأسئلة إلى النموذج الذي '
+          'اخترته هناك بدلاً من ذلك - وهذا غير مفعّل حتى تشغّله، ووضع '
+          'Private mode يوقفه.';
+    case 'usage':
+      return 'ثلاث خطوات، وكلها على جهازك:\n\n'
+          '- صِف الشبكة بكلماتك: "2 routers, 1 switch and 4 PCs with OSPF" '
+          'أو "a small office for 20 people with guest wifi"، فأخططها وأعرض '
+          'الأجهزة والروابط والعناوين.\n'
+          '- عدّلها بالحديث: "add a server" أو "use OSPF" أو "make it 3 '
+          'switches"، أو اطلب فحصاً: "validate the plan" أو "fix the plan".\n'
+          '- اضغط "Build the .pkt" لتوليد ملف Packet Tracer الحقيقي، وصدّر '
+          'الخطة نفسها من Action Hub كإعداد IOS أو مشروع GNS3 أو Terraform.\n\n'
+          'وفي الأثناء اسأل أي سؤال شبكي - "what is a wildcard mask?" - أو '
+          'افتح Practice labs لامتحان CCNA مصحّح.';
+    case 'privacy':
+      return 'هذا ما يحدث في كل مسار، دون وعد عام:\n\n'
+          '- **الرسائل المكتوبة** تُقرأ على جهازك. هذا المساعد لا نموذج خلفه '
+          'ولا شيفرة شبكية؛ والمحادثة تُحفظ في المخزن المحلي فقط.\n'
+          '- **بمفتاح API خاص بك** (الإعدادات > "AI provider and API key"): '
+          'الرسائل التي ترسلها مع سياق الخطة تذهب إلى ذلك المزود. هذا هو '
+          'الطريق الوحيد الذي يخرج به نص المحادثة من الجهاز، وهو غير مفعّل '
+          'حتى تشغّله.\n'
+          '- **الإدخال الصوتي**: زر الميكروفون يسلّم صوتك إلى خدمة التعرف '
+          'على الكلام في نظام التشغيل، وهي على بعض الأجهزة خدمة عبر '
+          'الإنترنت تابعة لصانع النظام. NetBuilder نفسه لا يرفع الصوت ولا '
+          'يحتفظ بتسجيل - اكتب بدلاً من ذلك إذا كان هذا مهماً عندك.\n'
+          '- **فحص التحديثات**: طلب واحد بسيط إلى خلاصة التحديثات يُحفظ '
+          'لـ 12 ساعة، ولا يحمل رسالة ولا خطة ولا مفتاحاً.\n\n'
+          'الذكريات والقواعد محفوظة محلياً، والتشخيصات محلية ومنقّاة - ولا '
+          'تُصدَّر إلا عندما تختار ذلك.';
     case 'skills':
       return 'أستطيع أشياء محددة، وكلها على جهازك:\n\n'
           '- تخطيط معمل من وصف بسيط: "2 routers, 1 switch and 4 PCs with '
@@ -1768,3 +1978,46 @@ const List<String> _vagueQuestions = [
   'Should routing be static or OSPF?',
   'Do you need security (port security, an ACL, or a VPN)?',
 ];
+
+/// Devices named in the plural, for the question a countless brief gets.
+const List<String> _pluralDevices = [
+  'routers',
+  'switches',
+  'pcs',
+  'servers',
+  'laptops',
+  'phones',
+  'access points',
+  'firewalls',
+  'tablets',
+  'printers',
+  'hubs',
+];
+
+List<String> _pluralDeviceKinds(String t) => [
+  for (final kind in _pluralDevices)
+    if (RegExp('\\b${RegExp.escape(kind)}\\b').hasMatch(t)) kind,
+];
+
+/// A quantity word with no number behind it.
+final RegExp _vagueQuantity = RegExp(
+  r'\b(?:a\s+few|few|some|several|a\s+couple\s+of|couple\s+of|'
+  r'a\s+bunch\s+of|bunch\s+of|lots\s+of|a\s+lot\s+of|plenty\s+of|'
+  r'a\s+handful\s+of|a\s+number\s+of|various|certain|many|loads\s+of|'
+  r'tons\s+of|some\s+more|a\s+little)\b',
+);
+
+/// True for a brief that names devices with a quantity word and no number:
+/// "a few routers and a couple of switches". False for a question, a fault
+/// report, a change to the standing plan or anything with a digit in it -
+/// those all carry information that a request for counts would bury.
+bool _vagueDeviceCount(String t) {
+  if (t.isEmpty || t.contains(RegExp(r'\d'))) return false;
+  if (!_vagueQuantity.hasMatch(t)) return false;
+  if (_pluralDeviceKinds(t).isEmpty) return false;
+  if (t.contains('?') || _whWord.hasMatch(t) || _howtoShaped(t)) return false;
+  if (FaultReport.isReport(t)) return false;
+  if (_isChange(t)) return false;
+  final shaped = NetworkIntent.classifyBrief(t);
+  return shaped != 'change' && shaped != 'addition';
+}

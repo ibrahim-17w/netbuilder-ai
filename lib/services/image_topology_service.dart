@@ -132,8 +132,7 @@ class ImageTopologyService {
   static String normalizeType(String raw) {
     final t = raw.toLowerCase().trim();
     if (RegExp(r'\b(router|isr|gateway)\b').hasMatch(t) ||
-        RegExp(r'\b(19|29|43)\d\d\b').hasMatch(t) &&
-            !t.contains('switch')) {
+        RegExp(r'\b(19|29|43)\d\d\b').hasMatch(t) && !t.contains('switch')) {
       return t.contains('switch') ? 'switch' : 'router';
     }
     if (t.contains('switch') ||
@@ -197,9 +196,7 @@ class ImageTopologyService {
         final type = normalizeType(
           (entry['type'] ?? entry['kind'] ?? '').toString(),
         );
-        var name = (entry['name'] ?? entry['label'] ?? '')
-            .toString()
-            .trim();
+        var name = (entry['name'] ?? entry['label'] ?? '').toString().trim();
         if (name.isEmpty) {
           name = '${_typeKey(type)}${devices.length + 1}';
         }
@@ -240,19 +237,18 @@ class ImageTopologyService {
         links.add(
           TopologyLinkDraft(
             a: a,
-            aPort: (entry['aPort'] ??
-                    entry['fromPort'] ??
-                    entry['sourcePort'] ??
-                    '')
-                .toString()
-                .trim(),
+            aPort:
+                (entry['aPort'] ??
+                        entry['fromPort'] ??
+                        entry['sourcePort'] ??
+                        '')
+                    .toString()
+                    .trim(),
             b: b,
-            bPort: (entry['bPort'] ??
-                    entry['toPort'] ??
-                    entry['targetPort'] ??
-                    '')
-                .toString()
-                .trim(),
+            bPort:
+                (entry['bPort'] ?? entry['toPort'] ?? entry['targetPort'] ?? '')
+                    .toString()
+                    .trim(),
             kind: (entry['kind'] ?? entry['cable'] ?? '').toString().trim(),
           ),
         );
@@ -316,9 +312,7 @@ class ImageTopologyService {
       final key = raw.toLowerCase();
       if (key.isEmpty || seen.contains(key)) continue;
       seen.add(key);
-      devices.add(
-        TopologyDeviceDraft(name: raw, type: _typeFromName(raw)),
-      );
+      devices.add(TopologyDeviceDraft(name: raw, type: _typeFromName(raw)));
     }
     return TopologyDraft(devices: devices, fromVision: false);
   }
@@ -408,7 +402,9 @@ class ImageTopologyService {
     }
     final unknown = counts['unknown'] ?? 0;
     if (unknown > 0) {
-      parts.add('$unknown ${unknown == 1 ? 'unclear device' : 'unclear devices'}');
+      parts.add(
+        '$unknown ${unknown == 1 ? 'unclear device' : 'unclear devices'}',
+      );
     }
     final deviceLine = parts.join(', ');
     final source = draft.fromVision

@@ -1392,6 +1392,19 @@ const List<DiagnosticPlaybook> diagnosticPlaybooks = [
       'giving ip',
       'dhcp is not working',
       'dhcp failing',
+      // The way a roomful of blank addresses is reported: "the pcs are not
+      // getting ip addresses". None of these contain "an ip", so the state
+      // fell through as an unknown report.
+      'not getting ip',
+      'not getting addresses',
+      'not getting an address',
+      'no ip addresses',
+      'getting no ip',
+      'do not get an ip',
+      'do not get ip',
+      'dont get an ip',
+      'dont get ip',
+      'will not get an ip',
     ],
     meaning:
         'When a DHCP client self-assigns a 169.254.x.x address, it means '
@@ -2171,6 +2184,24 @@ const List<DiagnosticPlaybook> diagnosticPlaybooks = [
       'cannot join the wifi',
       'will not join the wifi',
       'new laptop cannot get on the wifi',
+      // The expanded and negated spellings of the join failure. Each is a
+      // sentence someone typed about a wireless client, and each reached the
+      // generic connectivity ladder because the only signals here were the
+      // contracted ones.
+      'will not connect',
+      'does not connect',
+      'doesnt connect',
+      'not connecting',
+      'will not join',
+      'does not join',
+      'wifi is not working',
+      'wifi does not work',
+      'wifi is down',
+      'wifi is not showing up',
+      'ssid is not showing up',
+      'cannot see the ssid',
+      'cant see the wifi',
+      'cannot see the wifi',
     ],
     meaning:
         'A wireless join has four stages: discover the SSID, associate, '

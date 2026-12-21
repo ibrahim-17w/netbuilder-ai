@@ -126,6 +126,24 @@ live provider request; a real keyed run is the normal
 - Phones build `.pkt` files on-device. Remote engine control is experimental
   and unsupported.
 
+What leaves the device, and when:
+
+- **Typed messages** never leave it unless you enter your own API key in
+  Settings. Without a key every answer is computed on this device. With a key,
+  the messages you send (and the plan context attached to them) go to the
+  provider you configured, under that provider's terms.
+- **Voice input (the microphone button)** hands your audio to the operating
+  system's speech recognizer. Depending on the device and its language
+  settings that recognizer may be an online service run by the OS vendor
+  (for example Google or Microsoft speech services). NetBuilder does not
+  upload audio itself and keeps no recording; if that matters on your
+  network, leave the microphone button unused and type. Voice output uses the
+  voices installed on the device and is local.
+- **The update check** makes one plain request to
+  `https://netbuilder.vercel.app/api/updates` (cached for 12 hours). It sends
+  no message content, plan, key or identifier - only what any HTTPS request
+  carries (IP address and standard request headers).
+
 ## License
 
 MIT - see [LICENSE](LICENSE).

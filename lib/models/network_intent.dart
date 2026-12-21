@@ -290,6 +290,12 @@ class NetworkIntent {
   static final RegExp _rx102 = RegExp(
     r'\bvlans?\s*(\d{1,4}(?:\s*(?:,|and|&|\+|\/)\s*\d{1,4}|\s+\d{1,4})+)',
   );
+  // A number OF VLANs rather than an ID after the keyword: "3 vlans",
+  // "divided into 4 vlans". "vlan 10" is an ID and never matches, and
+  // "vlan 10 and 20" is a list - both are read above.
+  static final RegExp _vlanCount = RegExp(
+    r'(?<![\d.])\b(\d{1,2})\s+vlans\b(?!\s*[:=])',
+  );
   static final RegExp _rx103 = RegExp(r'^f0/(\d+)$');
   static final RegExp _rx104 = RegExp(r'^f0/(\d+)$');
   static final RegExp _rx105 = RegExp(
@@ -1538,6 +1544,27 @@ class NetworkIntent {
     final t = brief.toLowerCase();
     // Naming devices is a re-plan, not a tweak: leave it to the parser.
     if (namesAnyDeviceIn(t)) return null;
+    // "remove ospf", "drop eigrp": the protocol the lab runs is the object
+    // of a removal and nothing is asked for in its place, so the lab goes
+    // back to static routing. Until now the sentence selected no protocol,
+    // so this returned null and the plan came back unchanged.
+    if (_removalVerb.hasMatch(t) &&
+        previous.routing != 'static' &&
+        resolveRouting(t) == null &&
+        RegExp('\\b${RegExp.escape(previous.routing)}\\b').hasMatch(t)) {
+      final json = previous.toJson();
+      final removed = previous.routing;
+      json['routing'] = 'static';
+      json['notes'] = <String>[
+        ...previous.notes,
+        'Routing set to static from the conversation: $removed removed.',
+      ];
+      try {
+        return NetworkIntent.fromJson(json);
+      } catch (_) {
+        return null;
+      }
+    }
     final asksToChange = _rx12.hasMatch(t);
     if (!asksToChange) return null;
     final protocol = resolveRouting(t);
@@ -2304,6 +2331,12 @@ class NetworkIntent {
       project: project,
     );
     if (inventoryEdit != null) return inventoryEdit;
+    // "remove ospf from r1": a protocol named for removal with a device as
+    // its scope. Routing belongs to the whole lab, so taking it off one
+    // router is not planned; nothing is removed, and the user is told what
+    // the planner can do instead.
+    final scoped = _scopedProtocolRemoval(brief, previous, previousBrief);
+    if (scoped != null) return scoped;
     // "we will need more than 1 router and 1 switch and 1 server" states
     // FLOORS, not exact counts: the standing lab grows to meet them and is
     // never shrunk back to the stated minimums (a discussed 2-site network
@@ -2410,6 +2443,45 @@ class NetworkIntent {
     return (plan: previous, brief: previousBrief);
   }
 
+  /// A protocol named for removal with a device as its scope: "remove ospf
+  /// from r1", "drop eigrp on r2". Only when the lab runs that protocol and
+  /// the device is one of its own; otherwise the sentence is left to the
+  /// other readers.
+  static final RegExp _protocolFromDevice = RegExp(
+    r'\b(?:remove|removing|removed|delete|deleting|deleted|drop|dropping|'
+    r'take\s+out|get\s+rid\s+of|strip\s+out|eliminate|discard)\b'
+    r'[\w\s]{0,12}?\b(ospf|eigrp|rip|bgp)\b\s+(?:from|on|off\s+of)\s+'
+    r'([a-z]+\d+)\b',
+    caseSensitive: false,
+  );
+
+  static ({NetworkIntent plan, String brief})? _scopedProtocolRemoval(
+    String brief,
+    NetworkIntent previous,
+    String previousBrief,
+  ) {
+    final match = _protocolFromDevice.firstMatch(brief);
+    if (match == null) return null;
+    final protocol = match.group(1)!.toLowerCase();
+    final label = match.group(2)!.toLowerCase();
+    if (previous.routing != protocol) return null;
+    final named = previous.nodes.cast<NetNode?>().firstWhere(
+      (node) => node!.name.toLowerCase() == label,
+      orElse: () => null,
+    );
+    if (named == null) return null;
+    final question =
+        'Taking ${protocol.toUpperCase()} off ${named.name} alone is not planned yet: '
+        'routing belongs to the whole lab. Say "remove $protocol" to drop it '
+        'everywhere, or keep the plan as it is.';
+    return (
+      plan: previous.copyWith(
+        questions: {...previous.questions, question}.toList(),
+      ),
+      brief: previousBrief,
+    );
+  }
+
   /// Land the credentials a short follow-up states onto the standing lab.
   ///
   /// Only what the lab LACKS: an account on a server that already has one,
@@ -2509,12 +2581,29 @@ class NetworkIntent {
   // sentence happened to name. These readers decide WHAT the edit changes, and
   // the plan is changed in place instead of being replaced.
 
-  /// Verbs that take something out of the lab.
+  /// Verbs that take something out of the lab. "take r1 out" puts the device
+  /// between the verb and its "out", so the words may be up to three apart.
   static final RegExp _removalVerb = RegExp(
     r'\b(?:remove|removing|removed|delete|deleting|deleted|drop|dropping|'
-    r'dropped|take\s+out|takes\s+out|taking\s+out|get\s+rid\s+of|'
-    r'strip\s+out|eliminate|discard|lose)\b',
+    r'dropped|takes?\s+(?:\w+\s+){0,3}?out|taking\s+(?:\w+\s+){0,3}?out|'
+    r'get\s+rid\s+of|strip\s+out|strip\s+(?:\w+\s+){0,3}?out|eliminate|discard|lose)\b',
     caseSensitive: false,
+  );
+
+  /// The same verbs as single words, for reading which device a removal
+  /// names (see [_readInventoryEdit]). "take" and "rid" stand on their own
+  /// because "of" and "out" follow them inside the same phrase.
+  static final RegExp _removalWord = RegExp(
+    r'^(?:remove|removing|removed|delete|deleting|deleted|drop|dropping|'
+    r'dropped|take|takes|taking|strip|rid|eliminate|discard|lose)$',
+  );
+
+  /// Words after which a device is where the removal reaches, not what it
+  /// takes out: "from r1", "on sw2", "between r1 and r2". "of" is left out
+  /// on purpose ("get rid of r1").
+  static final RegExp _scopeWord = RegExp(
+    r'^(?:from|on|between|into|onto|off|under|over|near|behind|beside|with|'
+    r'without|via|through|across|along|against|at|to|than|instead)$',
   );
 
   /// Verbs and words that put something into it.
@@ -2618,7 +2707,18 @@ class NetworkIntent {
   /// "another server", "one more switch" - an addition written without a
   /// number of its own.
   static final RegExp _anotherKind = RegExp(
-    '\\b(?:another|an\\s+extra|one\\s+more)\\s+($_kindNouns)\\b',
+    r'\b(?:another|an\s+extra|one\s+more)\s+($_kindNouns)\b',
+    caseSensitive: false,
+  );
+
+  /// "add wifi", "also add wireless": an access point asked for by the name
+  /// of the network alone. A longer device phrase after the word is that
+  /// other kind's own request ("add a wireless router"), not an access point.
+  static final RegExp _bareWifiAdd = RegExp(
+    r'\b(?:add|adding|added|also|include|including|plus|give|provision|deploy)'
+    r'(?:\s+\w+){0,3}?\s+(?:wifi|wi-fi|wireless|wlan)\b'
+    r'(?!\s*[-\s]+(?:routers?|controllers?|clients?|end\s+devices?|'
+    r'access\s+points?|aps?|lans?|laptops?|pcs?|printers?|phones?)\b)',
     caseSensitive: false,
   );
 
@@ -2727,12 +2827,23 @@ class NetworkIntent {
     final named = <String>{};
 
     if (standing.isNotEmpty && _removalVerb.hasMatch(lower)) {
-      // "remove PC3", "delete SRV1": a device the lab actually has.
+      // "remove PC3", "delete SRV1": a device the lab actually has. It has
+      // to be the OBJECT of the removal: after "from", "on" or "between" a
+      // device is the scope or a companion ("remove ospf from r1" is a
+      // routing change, "remove the link between r1 and r2" a cable), and
+      // reading it as the object deleted the router.
       final known = {
         for (final node in standing) node.name.toLowerCase(): node.name,
       };
+      var inObject = false;
       for (final token in lower.split(_rx57)) {
-        final name = known[token];
+        if (token.isEmpty) continue;
+        if (_removalWord.hasMatch(token)) {
+          inObject = true;
+        } else if (_scopeWord.hasMatch(token)) {
+          inObject = false;
+        }
+        final name = inObject ? known[token] : null;
         if (name != null) named.add(name);
       }
     }
@@ -2776,6 +2887,12 @@ class NetworkIntent {
         final type = _kindByNoun[match.group(1)!.replaceAll(_rx58, ' ')];
         if (type == null) continue;
         additions[type] = (additions[type] ?? 0) + 1;
+      }
+      // "add wifi", "also add wireless": the network word on its own is one
+      // access point. It carries no article or number, so no count pattern
+      // above sees it, and the request used to change nothing at all.
+      for (final match in _bareWifiAdd.allMatches(lower)) {
+        additions['wireless'] = (additions['wireless'] ?? 0) + 1;
       }
     }
     // "delete the server" / "remove a switch": a kind named for removal with
@@ -2858,7 +2975,9 @@ class NetworkIntent {
         _makeKindCount.hasMatch(lower);
     final additive =
         !_rx60.hasMatch(lower) &&
-        (_additiveCountWording.hasMatch(lower) || _anotherKind.hasMatch(lower));
+        (_additiveCountWording.hasMatch(lower) ||
+            _anotherKind.hasMatch(lower) ||
+            _bareWifiAdd.hasMatch(lower));
     if (!structural && !additive) return null;
     if (correctionTurn && !structural) return null;
 
@@ -3367,18 +3486,32 @@ class NetworkIntent {
   /// is a comparison whose SECOND number is the rejected one, and reading
   /// the cue there would correct the lab to the count the user just
   /// withdrew.
+  ///
+  /// A leading "no," followed by a count is the same cue: "no, 4 switches"
+  /// and "no 4 switches" correct the switch count of the lab on the table.
+  /// Neither carried a cue, so the sentence was read as a fresh request and
+  /// a 2-router, 2-switch, 4-PC lab became four switches and nothing else.
+  /// The word alone stays what it was ("no servers" is an exclusion).
   static final RegExp _countCorrectionCue = RegExp(
-    r'\b(?:actually|rather(?!\s+than)|no\s+wait|i\s+mean|i\s+meant|meant|correction)\b',
+    r'\b(?:actually|rather(?!\s+than)|no\s+wait|i\s+mean|i\s+meant|meant|correction)\b'
+    r'|(?<!\w)no(?=\s*[,.!?])|(?<!\w)no\s+(?=\d)',
     caseSensitive: false,
   );
 
   /// A correction cue followed directly by a bare count - "actually 8",
-  /// "no wait, 8" - with no device word of its own. An address must not
-  /// read as one ("actually 192.168.1.0/24"), so a number that continues
+  /// "no wait, 8", "no, 8" - with no device word of its own. An address must
+  /// not read as one ("actually 192.168.1.0/24"), so a number that continues
   /// into dotted or slashed form is refused.
   static final RegExp _bareCountCorrection = RegExp(
-    r'\b(?:actually|rather(?!\s+than)|no\s+wait|i\s+mean|i\s+meant|meant|correction)'
-    r'\s*,?\s*(\d{1,3})\b(?!\s*[./]\d)',
+    r'(?<!\w)(?:(?:actually|rather(?!\s+than)|no\s+wait|i\s+mean|i\s+meant|meant|correction)'
+    r'\s*,?|no\s*[,.!]?)\s*(\d{1,3})\b(?!\s*[./]\d)',
+    caseSensitive: false,
+  );
+
+  /// A leading "no," that opens a correction, for rewriting as the cue it is
+  /// (see [_mergeCountCorrection]).
+  static final RegExp _leadingNoCue = RegExp(
+    r'^\s*no(?!\s+wait\b)\s*[,.!]?\s*',
     caseSensitive: false,
   );
 
@@ -3500,10 +3633,15 @@ class NetworkIntent {
   }) {
     final base = previousBrief.trim();
     if (base.isEmpty) return null;
-    final lower = brief.toLowerCase();
+    // "no, 4 switches" and "no 4 switches": the leading "no" is the
+    // correction cue, not a negation of the count after it. Read as a
+    // negation it corrected nothing, and the lab came back with one bare
+    // switch. "no wait" is left alone: it is already a cue of its own.
+    final text = brief.replaceFirst(_leadingNoCue, 'actually ');
+    final lower = text.toLowerCase();
     final stated = BriefSlotPipeline.extractCounts(
       lower,
-      brief,
+      text,
       // The tiny-office default would grow a router and a switch out of a
       // correction that names none - the standing lab already has its own.
       tinyOfficeDefault: false,
@@ -3572,7 +3710,7 @@ class NetworkIntent {
     // lose the correction cue sitting in front of the tally.
     final stripTail = _rx63;
     final baseClean = base.replaceAll(stripTail, '');
-    final briefClean = brief.trim().replaceAll(stripTail, '');
+    final briefClean = text.trim().replaceAll(stripTail, '');
     final combined =
         '$baseClean. $briefClean. Global totals: actually ${tally.join(' ')}'
             .trim();
@@ -5280,6 +5418,19 @@ class NetworkIntent {
       for (final d in _rx36.allMatches(m.group(1)!)) {
         final v = int.parse(d.group(0)!);
         if (v > 0 && v <= 4094 && !vlans.contains(v)) vlans.add(v);
+      }
+    }
+    // "two vlans", "8 pcs with 3 vlans", "divided into 4 vlans": a COUNT of
+    // VLANs names no IDs, and until now it named nothing at all - the brief's
+    // VLANs were dropped without a word and the lab came back flat. With no
+    // IDs stated, the count gets the IDs a course lab uses, 10, 20, 30...;
+    // the plan lists them, so the choice is visible and can be corrected.
+    if (vlans.isEmpty) {
+      for (final m in _vlanCount.allMatches(lower)) {
+        final n = int.parse(m.group(1)!);
+        if (n < 2 || n > 32) continue;
+        vlans.addAll([for (var i = 1; i <= n; i++) 10 * i]);
+        break;
       }
     }
     // Router-on-a-stick is the default meaning of VLANs + a router-switch

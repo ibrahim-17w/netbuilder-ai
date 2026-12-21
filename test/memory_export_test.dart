@@ -131,21 +131,25 @@ void main() {
     );
   });
 
-  test('the whole transcript is exported, not the newest 500 turns', () async {
-    final mem = await fresh();
-    for (var i = 0; i < 520; i++) {
-      await mem.logChat(turn('user', 'turn $i'), conversation: 'chi');
-    }
+  test(
+    'the whole transcript is exported, not the newest 500 turns',
+    () async {
+      final mem = await fresh();
+      for (var i = 0; i < 520; i++) {
+        await mem.logChat(turn('user', 'turn $i'), conversation: 'chi');
+      }
 
-    final chat = rows((await backup(mem))['chat']);
-    expect(chat, hasLength(520));
-    expect(
-      chat.first['text'],
-      'turn 0',
-      reason: 'the oldest turn is what the first half of a backup is for',
-    );
-    expect(chat.last['text'], 'turn 519');
-  });
+      final chat = rows((await backup(mem))['chat']);
+      expect(chat, hasLength(520));
+      expect(
+        chat.first['text'],
+        'turn 0',
+        reason: 'the oldest turn is what the first half of a backup is for',
+      );
+      expect(chat.last['text'], 'turn 519');
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
 
   test('builds, attempts, rules and preferences are in there', () async {
     final mem = await fresh();

@@ -4372,46 +4372,40 @@ end
       },
     );
 
-    testWidgets(
-      'a pasted config is also compared with the standing plan',
-      (tester) async {
-        _wide(tester);
-        final base = basePlan(project: 'P1');
-        final initial = SessionState(
-          project: 'P1',
-          intentJson: jsonEncode(base.toJson(includeSecrets: false)),
-          lastBrief: '2 routers, 2 switches, 10 PCs; use static routing',
-          requestOutcomeJson: _baseOutcomeWithExplicitStaticRouting(base),
-        );
-        final store = _FakeStore(
-          transcripts: const {'P1': []},
-          stateJson: initial.encode(),
-        );
-        await tester.pumpWidget(_chat(store, initialProject: 'P1'));
-        await tester.pumpAndSettle();
+    testWidgets('a pasted config is also compared with the standing plan', (
+      tester,
+    ) async {
+      _wide(tester);
+      final base = basePlan(project: 'P1');
+      final initial = SessionState(
+        project: 'P1',
+        intentJson: jsonEncode(base.toJson(includeSecrets: false)),
+        lastBrief: '2 routers, 2 switches, 10 PCs; use static routing',
+        requestOutcomeJson: _baseOutcomeWithExplicitStaticRouting(base),
+      );
+      final store = _FakeStore(
+        transcripts: const {'P1': []},
+        stateJson: initial.encode(),
+      );
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
 
-        await tester.enterText(_composer(), paste);
-        await tester.testTextInput.receiveAction(TextInputAction.send);
-        await tester.pumpAndSettle();
+      await tester.enterText(_composer(), paste);
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
 
-        // Review and plan comparison both appear, with paste-ready fixes.
-        expect(find.textContaining('Config review - R1'), findsOneWidget);
-        expect(find.textContaining('Plan check - R1'), findsOneWidget);
-        expect(find.textContaining('Suggested fixes'), findsOneWidget);
-        expect(
-          find.textContaining('192.168.10.1 255.255.255.0'),
-          findsOneWidget,
-        );
-        // The standing plan is still untouched.
-        final persisted = SessionState.decode(
-          store.savedState ?? initial.encode(),
-        );
-        final retained = NetworkIntent.fromJson(
-          jsonDecode(persisted.intentJson),
-        );
-        expect(semanticSnapshot(retained), semanticSnapshot(base));
-      },
-    );
+      // Review and plan comparison both appear, with paste-ready fixes.
+      expect(find.textContaining('Config review - R1'), findsOneWidget);
+      expect(find.textContaining('Plan check - R1'), findsOneWidget);
+      expect(find.textContaining('Suggested fixes'), findsOneWidget);
+      expect(find.textContaining('192.168.10.1 255.255.255.0'), findsOneWidget);
+      // The standing plan is still untouched.
+      final persisted = SessionState.decode(
+        store.savedState ?? initial.encode(),
+      );
+      final retained = NetworkIntent.fromJson(jsonDecode(persisted.intentJson));
+      expect(semanticSnapshot(retained), semanticSnapshot(base));
+    });
   });
 
   // The full harvest brief, typed into the real composer: the app must

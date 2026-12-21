@@ -27,6 +27,12 @@ class SpeechService {
   bool _speechInitialized = false;
   String _lastError = '';
 
+  /// The error callback of the CURRENT listening session. The recognizer is
+  /// initialized once, so its platform error handler can only be registered
+  /// once; capturing the first session's callback there meant every later
+  /// session's errors were reported to a screen that had already gone.
+  void Function(String message)? _sessionOnError;
+
   /// The last user-facing voice error, or ''.
   String get lastError => _lastError;
 
@@ -42,8 +48,7 @@ class SpeechService {
   static bool get speechSupported => supported;
 
   /// The language tag for the device engine.
-  static String localeFor({required bool arabic}) =>
-      arabic ? 'ar' : 'en-US';
+  static String localeFor({required bool arabic}) => arabic ? 'ar' : 'en-US';
 
   /// Turn a markdown answer into plain text that reads well aloud.
   ///
@@ -74,6 +79,22 @@ class SpeechService {
     return s;
   }
 
+  /// What is said when the selected language has no voice on this device.
+  /// Returned instead of speaking: an Arabic answer read by an English voice
+  /// is noise, not a fallback.
+  static const String arabicVoiceMissing =
+      'No Arabic voice is installed on this device, so I cannot read the '
+      'answer aloud. Install an Arabic text-to-speech voice in the system '
+      'settings, or read the answer on screen.';
+
+  /// What is said when the selected language has no speech pack. Listening
+  /// in another language would transcribe the words as something else, so
+  /// the session is refused instead.
+  static const String arabicSpeechMissing =
+      'Arabic speech recognition is not installed on this device. Add Arabic '
+      'under the system language settings (on Windows: Settings > Time & '
+      'language > Language), or type the message instead.';
+
   /// Turn a recognizer error code into a short sentence a person can act on.
   static String describeSpeechError(String code) {
     switch (code) {
@@ -89,6 +110,10 @@ class SpeechService {
         return 'Speech recognition is busy. Try again in a moment.';
       case 'error_audio':
         return 'The microphone is busy or not available.';
+      case 'error_language_not_supported':
+      case 'error_language_unavailable':
+        return 'The speech language for this selection is not installed on '
+            'this device.';
       default:
         return code.isEmpty
             ? 'Speech recognition is not available on this device.'
@@ -112,6 +137,10 @@ class SpeechService {
   }
 
   /// Read [text] aloud. Stops any speech already playing.
+  ///
+  /// An Arabic answer is only read when an Arabic voice exists. The engine
+  /// used to fall back to the US English voice, which read Arabic text as
+  /// noise; now the answer stays on screen and [lastError] says why.
   Future<void> speak(String text, {required bool arabic}) async {
     if (!ttsSupported) {
       _lastError = 'Voice output is not available on this platform.';
@@ -126,12 +155,18 @@ class SpeechService {
       await tts.setSpeechRate(0.5);
       await tts.setPitch(1.0);
       await tts.setVolume(1.0);
+      var languageOk = false;
       try {
         final chosen = await tts.setLanguage(localeFor(arabic: arabic));
-        if (chosen == 0 || chosen == false) {
-          await tts.setLanguage('en-US');
-        }
+        languageOk = !(chosen == 0 || chosen == false || chosen == null);
       } catch (_) {
+        languageOk = false;
+      }
+      if (!languageOk) {
+        if (arabic) {
+          _lastError = arabicVoiceMissing;
+          return;
+        }
         try {
           await tts.setLanguage('en-US');
         } catch (_) {
@@ -174,12 +209,14 @@ class SpeechService {
     }
     try {
       await stopSpeaking();
+      // A new session: errors from here on belong to this caller.
+      _sessionOnError = onError;
       if (!_speechInitialized) {
         final ok = await _speech.initialize(
           onError: (SpeechRecognitionError error) {
             listening.value = false;
             _lastError = describeSpeechError(error.errorMsg);
-            onError?.call(_lastError);
+            _sessionOnError?.call(_lastError);
           },
           onStatus: (String status) {
             if (status == 'done' || status == 'notListening') {
@@ -195,6 +232,15 @@ class SpeechService {
         _speechInitialized = true;
       }
       final localeId = await _pickLocale(arabic: arabic);
+      // An Arabic request with no Arabic speech locale installed must not
+      // fall back to the system language: the recognizer would then listen
+      // in English and return unrelated words for Arabic speech. Refused
+      // with the reason instead of transcribing something else.
+      if (arabic &&
+          (localeId == null || !localeId.toLowerCase().startsWith('ar'))) {
+        _lastError = arabicSpeechMissing;
+        return false;
+      }
       _lastError = '';
       await _speech.listen(
         onResult: (SpeechRecognitionResult result) {
@@ -230,17 +276,31 @@ class SpeechService {
     }
   }
 
+  /// The locale a listening session uses, from the locales the recognizer
+  /// offers. English falls back to the system language; Arabic does not,
+  /// because a recognizer listening in another language transcribes Arabic
+  /// speech as unrelated words - the caller refuses the session instead and
+  /// [lastError] says why. Pure, so the choice is tested without a device.
+  static String? chooseSpeechLocale({
+    required bool arabic,
+    required List<String> availableLocales,
+    String? systemLocale,
+  }) {
+    final prefix = arabic ? 'ar' : 'en';
+    for (final locale in availableLocales) {
+      if (locale.toLowerCase().startsWith(prefix)) return locale;
+    }
+    return arabic ? null : systemLocale;
+  }
+
   Future<String?> _pickLocale({required bool arabic}) async {
     try {
       final locales = await _speech.locales();
-      final prefix = arabic ? 'ar' : 'en';
-      for (final locale in locales) {
-        if (locale.localeId.toLowerCase().startsWith(prefix)) {
-          return locale.localeId;
-        }
-      }
-      final system = await _speech.systemLocale();
-      return system?.localeId;
+      return chooseSpeechLocale(
+        arabic: arabic,
+        availableLocales: [for (final locale in locales) locale.localeId],
+        systemLocale: (await _speech.systemLocale())?.localeId,
+      );
     } catch (_) {
       return null;
     }

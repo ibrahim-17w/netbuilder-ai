@@ -38,7 +38,7 @@ class FaultReport {
     r'(?:(?:very|really|extremely|pretty|a\s+bit|a\s+little|quite|'
     r'completely|totally|slightly|randomly|constantly|repeatedly|'
     r'intermittently|only|still|again|also|just|suddenly|going|going\s+down|'
-    r'going\s+out|down|back)\s+){0,3}'
+    r'going\s+out|down|back|administratively)\s+){0,3}'
     r'(?:down|out|off|dead|red|orange|amber|yellow|unreachable|disabled|'
     r'wrong|missing|broken|lost|flapping|err-?disabled?|shut\s?down|'
     r'saturated|overloaded|unstable|slow|sluggish|flaky|intermittent|laggy|'
@@ -119,6 +119,18 @@ class FaultReport {
     r'for\s+no\s+reason)\b',
   );
 
+  /// Something that should be configured is not: "the clock rate is not set",
+  /// "ospf is not configured on r2". A statement about a device, not an
+  /// instruction - "the clock rate is not set" used to be read as "set the
+  /// clock rate" and answered as a change to the plan.
+  static final RegExp _unconfigured = RegExp(
+    r'\b(?:is|are|was|were|seems?|looks?|reads?|shows?|appears?)\s+'
+    r'(?:not|never)\s+(?:been\s+)?(?:set|configured|enabled|applied|'
+    r'defined|present)\b|'
+    r'\b(?:has|have)\s+(?:not|never)\s+been\s+'
+    r'(?:set|configured|enabled|applied)\b',
+  );
+
   /// An instruction to build or change something is not a report, whatever
   /// words it contains: "add a PC that cannot ping the server" is a brief
   /// with a goal, and the planner owns it.
@@ -126,6 +138,15 @@ class FaultReport {
     r'^(?:(?:please|pls|now|can\s+you|could\s+you)\s+)*'
     r'(?:build|create|make|plan|design|draw|generate|add|remove|delete|'
     r'replace|rename|use|connect|put|place|set|give\s+me|show\s+me|list)\b',
+  );
+
+  /// The instruction that follows a missing-configuration statement: "the
+  /// default route is not set, add one". The missing piece is then the reason
+  /// for a change the planner owns, not a fault to diagnose.
+  static final RegExp _instructionAfter = RegExp(
+    r'(?:,|;|\band\b|\bthen\b|\bso\b)\s*(?:please\s+|can\s+you\s+)?'
+    r'(?:build|create|make|plan|add|remove|delete|replace|use|connect|put|'
+    r'place|set|configure|enable|disable|fix|turn\s+on)\b',
   );
 
   /// True when [text] describes something not working.
@@ -146,7 +167,9 @@ class FaultReport {
         _afterChange.hasMatch(evidence) ||
         _changedNow.hasMatch(evidence) ||
         _lostConnection.hasMatch(evidence) ||
-        _abrupt.hasMatch(evidence);
+        _abrupt.hasMatch(evidence) ||
+        (_unconfigured.hasMatch(evidence) &&
+            !_instructionAfter.hasMatch(evidence));
   }
 
   /// True when a fault is tied to a change that was just made: "I changed

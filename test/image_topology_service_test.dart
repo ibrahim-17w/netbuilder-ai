@@ -81,7 +81,10 @@ void main() {
     });
 
     test('returns null when the reply has no JSON object', () {
-      expect(ImageTopologyService.parseVisionJson('I cannot see a network.'), isNull);
+      expect(
+        ImageTopologyService.parseVisionJson('I cannot see a network.'),
+        isNull,
+      );
       expect(ImageTopologyService.parseVisionJson(''), isNull);
       expect(ImageTopologyService.parseVisionJson('{not json}'), isNull);
     });
@@ -136,7 +139,10 @@ void main() {
       expect(draft.fromVision, isFalse);
       expect(draft.links, isEmpty);
       final names = draft.devices.map((d) => d.name).toList();
-      expect(names, containsAll(['Router0', 'Switch0', 'PC0', 'PC1', 'R1', 'Laptop0']));
+      expect(
+        names,
+        containsAll(['Router0', 'Switch0', 'PC0', 'PC1', 'R1', 'Laptop0']),
+      );
       expect(
         draft.devices.where((d) => d.name == 'R1').length,
         1,
@@ -168,12 +174,7 @@ void main() {
         TopologyDeviceDraft(name: 'SRV1', type: 'server'),
       ],
       links: [
-        TopologyLinkDraft(
-          a: 'R1',
-          aPort: 'Gi0/0',
-          b: 'SW1',
-          bPort: 'Gi0/1',
-        ),
+        TopologyLinkDraft(a: 'R1', aPort: 'Gi0/0', b: 'SW1', bPort: 'Gi0/1'),
       ],
       fromVision: true,
     );
@@ -211,7 +212,10 @@ void main() {
       final summary = ImageTopologyService.summaryMarkdown(ocr);
       expect(summary, contains('OCR'));
       expect(summary, contains('cannot see cables'));
-      expect(ImageTopologyService.briefForPlanner(ocr), 'Build a network with 1 PC.');
+      expect(
+        ImageTopologyService.briefForPlanner(ocr),
+        'Build a network with 1 PC.',
+      );
     });
   });
 
@@ -268,12 +272,7 @@ void main() {
           TopologyDeviceDraft(name: 'SW1', type: 'switch'),
         ],
         links: [
-          TopologyLinkDraft(
-            a: 'R1',
-            aPort: 'Gi0/0',
-            b: 'SW1',
-            bPort: 'Gi0/1',
-          ),
+          TopologyLinkDraft(a: 'R1', aPort: 'Gi0/0', b: 'SW1', bPort: 'Gi0/1'),
         ],
         fromVision: true,
       );
