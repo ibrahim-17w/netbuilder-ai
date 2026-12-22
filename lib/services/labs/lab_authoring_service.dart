@@ -36,8 +36,7 @@ class AuthoredLab {
 /// vlanDefined (graded_lab_catalog.dart), `address`/`deviceType` for
 /// interfaceAddress, `area` for ospfAllInArea, and `subnet`/`gateway`/
 /// `serverAddress` for dhcpPool. interfaceAddress additionally records the
-/// source `node`/`iface`/`ipCidr` from the plan; the grader reads only
-/// `address` and `deviceType`.
+/// source `node` and `iface` so the grader checks the exact port.
 class LabAuthoringService {
   const LabAuthoringService._();
 
@@ -148,7 +147,9 @@ class LabAuthoringService {
     for (final address in target.addressing) {
       final nodeName = address.node.trim();
       final cidr = address.ipCidr.trim();
-      if (cidr.isEmpty || nodeName.isEmpty) continue;
+      if (cidr.isEmpty || nodeName.isEmpty || address.iface.trim().isEmpty) {
+        continue;
+      }
       if (!routerNames.contains(nodeName.toLowerCase())) continue;
       final key =
           '${nodeName.toLowerCase()}|${address.iface.trim().toLowerCase()}|'

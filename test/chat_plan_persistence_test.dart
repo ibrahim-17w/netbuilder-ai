@@ -21,6 +21,53 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+const _exportCampus0 =
+    r'''Build a network for a university with one physical site named Campus.
+
+The Campus contains three departments: Engineering, Administration and Science.
+
+Each department has 100 end devices and its own VLAN and /25 IPv4 subnet. Provide sufficient access switches for all devices.
+
+Use a separate server VLAN containing a central DHCP server. Configure DHCP relay where necessary.
+
+Use OSPF area 0 as the single project-wide routing protocol between routing devices. No independently scoped routing protocols are required.
+
+Ensure inter-VLAN connectivity, valid IP addressing, sufficient switch port capacity and successful DHCP allocation.
+
+Validate the topology and configurations before generating the Cisco Packet Tracer .pkt file.''';
+
+const _exportCampus1 =
+    r'''Build a university network with one physical site named Campus.
+
+Use exactly 111 devices:
+
+- 100 PCs: 40 for Engineering, 30 for Administration and 30 for Science.
+- 6 Cisco 2960 switches: 2 per department.
+- 3 Cisco 2911 routers: 1 per department.
+- 2 servers: 1 central DHCP server and 1 DNS and web server.
+
+Network requirements:
+
+- VLAN 10 — Engineering: 192.168.10.0/26.
+- VLAN 20 — Administration: 192.168.20.0/26.
+- VLAN 30 — Science: 192.168.30.0/26.
+- VLAN 40 — Servers: 192.168.40.0/28.
+- Connect the servers to the Engineering switching infrastructure using dedicated VLAN 40 access ports.
+- Configure VLAN trunks where required.
+- Configure router-on-a-stick for Engineering and the server VLAN.
+- Connect the three routers in a linear topology using separate /30 transit subnets.
+- Use OSPF area 0 as the single project-wide routing protocol.
+- Configure centralized DHCP and DHCP relay where necessary.
+- Configure DNS and HTTP services.
+- Ensure all PCs can communicate across departments and access both servers.
+- Organize the visual topology into clearly labeled department groups.
+
+All devices belong to the same physical site, Campus. Departments are logical groups, not separate sites.
+
+Validate IP addressing, switch port capacity, routing, DHCP and connectivity before generating the .pkt file.
+
+Do not reduce the device count or silently change the requirements.''';
+
 class _PersistenceSettings extends SettingsService {
   _PersistenceSettings({required this.enabled});
 
@@ -264,6 +311,41 @@ void main() {
     await settle(tester);
     await waitForAutoTitle(tester, memory);
   }
+
+  testWidgets('exact export campus briefs never replace the existing draft', (
+    tester,
+  ) async {
+    final memory = await freshMemory(tester);
+    await tester.pumpWidget(chatApp(memory, providerEnabled: false));
+    await settle(tester);
+    await send(
+      tester,
+      'Build a network with 1 router, 1 switch and 2 PCs',
+      memory,
+    );
+    await settle(tester);
+    final baseline = await recordedPlan(tester, memory);
+    expect(baseline, isNotNull);
+    await send(tester, _exportCampus1, memory);
+    await settle(tester);
+    expect((await recordedPlan(tester, memory))?.revision, baseline!.revision);
+    await send(tester, 'fix the plan', memory);
+    await settle(tester);
+    expect((await recordedPlan(tester, memory))?.revision, baseline.revision);
+    await send(tester, _exportCampus0, memory);
+    await settle(tester);
+    expect((await recordedPlan(tester, memory))?.revision, baseline.revision);
+    List<ChatMessage> chat = [];
+    await tester.runAsync(
+      () async => chat = await memory.recentChat(conversation: 'default'),
+    );
+    final result = chat.where((m) => !m.isUser).map((m) => m.text).join('\n');
+    expect(result, contains('192.168.10.0/26'));
+    expect(result, contains('192.168.40.0/28'));
+    expect(result, contains('department-to-device and access-port allocation'));
+    expect(result, isNot(contains('device count cannot be negative')));
+    expect(result, isNot(contains('Fixed 21 issues')));
+  });
 
   testWidgets('the offline answer shows and records the same plan', (
     tester,

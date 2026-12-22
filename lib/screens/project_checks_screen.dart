@@ -9,12 +9,19 @@ import '../models/pkt_verification.dart';
 import '../services/autopilot_service.dart';
 import '../services/memory_service.dart';
 import '../services/project_checks.dart';
+import 'department_service_matrix_screen.dart';
+import 'local_study_views_screen.dart';
+import 'local_campus_extension_screen.dart';
+import '../services/offline_project_checks.dart';
+import '../services/offline_check_repair.dart';
 import '../services/plan_version_service.dart';
 import '../services/settings_service.dart';
 import '../services/pkt_build_job_service.dart';
 import '../services/request_understanding/artifact_evidence_service.dart';
 import '../services/request_understanding/build_action_identity.dart';
 import '../widgets/pkt_verification_status.dart';
+import '../widgets/pkt_plan_save_preflight.dart';
+import '../widgets/named_project_check_dialog.dart';
 
 class ProjectChecksScreen extends StatefulWidget {
   final BuildRecord record;
@@ -30,6 +37,8 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
   late ProjectChecks store;
   List<ProjectCheck> checks = [];
   bool busy = true;
+  bool _offlineBusy = false;
+  OfflineCheckRun? _offline;
   bool _running = false;
   bool _stopRequested = false;
   int _runSequence = 0;
@@ -37,9 +46,123 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
   AutopilotService? _runEngine;
   String error = '';
 
+  BuildRecord? _repairVersion;
+  BuildRecord get _activeRecord => _repairVersion ?? widget.record;
+
+  Future<void> _reviewRepair(ProjectCheck row) async {
+    final original = plan;
+    final rows = List<ProjectCheck>.of(checks);
+    final oldVersion = _activeRecord;
+    String cidr = '';
+    LocalCheckRepair? proposal;
+    final approved = await showDialog<LocalCheckRepair>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, refresh) => AlertDialog(
+          title: const Text('Fix with AI: review local plan'),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(row.label),
+                  const Text(
+                    'Offline rule-based review. Enter the intended IPv4 subnet from your design. The app can propose a supported source-mask correction only; it never guesses your subnet or changes your network.',
+                  ),
+                  TextField(
+                    decoration: const InputDecoration(
+                      labelText: 'Intended IPv4 subnet (CIDR)',
+                    ),
+                    maxLength: 19,
+                    onChanged: (value) => refresh(() {
+                      cidr = value;
+                      proposal = null;
+                    }),
+                  ),
+                  TextButton(
+                    onPressed: () => refresh(() {
+                      proposal = OfflineCheckRepair.propose(
+                        original,
+                        rows,
+                        row,
+                        cidr,
+                      );
+                    }),
+                    child: const Text('Preview proposal'),
+                  ),
+                  if (proposal case final change?) ...[
+                      Text(
+                        '${change.device} ${change.port}: ${change.before} → ${change.after}. Reviewed against saved expectations.',
+                      ),
+                      PktPlanSaveMismatchNotice(
+                        reasons: pktPlanSaveMismatches(
+                          change.plan, oldVersion.target,
+                        ),
+                      ),
+                  ],
+                  if (proposal == null)
+                    const Text(
+                      'Without a supported proposal, review cabling, addressing or policy manually. A failed modeled ping does not prove a policy or a live failure.',
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: proposal == null
+                  ? null
+                  : () => Navigator.pop(ctx, proposal),
+              child: const Text('Save new local revision'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (approved == null ||
+        !mounted ||
+        busy ||
+        _offlineBusy ||
+        !identical(plan, original) ||
+        !identical(_activeRecord, oldVersion))
+      return;
+    final currentStore = store;
+    setState(() {
+      busy = true;
+      error = '';
+    });
+    try {
+      final saved = await PlanVersionService.saveEditedPlan(
+        memory: currentStore.memory,
+        intent: approved.plan,
+        previous: oldVersion,
+      );
+      if (!mounted || !identical(store, currentStore)) return;
+      setState(() {
+        _repairVersion = saved;
+        plan = approved.plan;
+        busy = false;
+      });
+      await _runOffline();
+    } catch (_) {
+      if (mounted && identical(store, currentStore)) {
+        setState(() {
+          busy = false;
+          error = 'Could not save the repair revision.';
+        });
+      }
+    }
+  }
+
   BuildActionIdentity get _action {
-    final outcome = PlanVersionService.requestOutcomeOf(widget.record);
-    final stored = PlanVersionService.actionIdentityOf(widget.record);
+    final outcome = PlanVersionService.requestOutcomeOf(_activeRecord);
+    final stored = PlanVersionService.actionIdentityOf(_activeRecord);
     final outcomeProject = outcome?.interpretation.projectId;
     final projectId = stored?.projectId.isNotEmpty == true
         ? stored!.projectId
@@ -90,6 +213,7 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
       _running = false;
       _runId = '';
       _runEngine = null;
+      _repairVersion = null;
       plan = NetworkIntent.fromJson(
         Map<String, dynamic>.from(jsonDecode(widget.record.intentJson)),
       );
@@ -98,6 +222,8 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
         PlanVersionService.projectKeyOf(widget.record),
       );
       checks = [];
+      _offline = null;
+      _offlineBusy = false;
       busy = true;
       error = '';
       unawaited(_load());
@@ -108,8 +234,12 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
     final loadingStore = store;
     try {
       final rows = await loadingStore.load();
+      final offline = await OfflineProjectChecks(loadingStore).load();
       if (mounted && identical(store, loadingStore)) {
-        setState(() => checks = rows);
+        setState(() {
+          checks = rows;
+          _offline = offline;
+        });
       }
     } catch (_) {
       if (mounted && identical(store, loadingStore)) {
@@ -205,8 +335,147 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
     }
   }
 
+  Future<void> _addNamed() async {
+    final addingStore = store;
+    final row = await showDialog<ProjectCheck>(
+      context: context,
+      builder: (_) => NamedProjectCheckDialog(plan: plan),
+    );
+    if (row == null || !mounted || !identical(addingStore, store)) return;
+    try {
+      await _save([...checks, row]);
+    } catch (_) {
+      if (mounted && identical(addingStore, store)) {
+        setState(() => error = 'The named check could not be saved.');
+      }
+    }
+  }
+
+  Future<void> _runOffline() async {
+    if (busy || _offlineBusy || checks.isEmpty) return;
+    final currentStore = store;
+    final currentPlan = plan;
+    final rows = List<ProjectCheck>.of(checks);
+    setState(() {
+      _offlineBusy = true;
+      error = '';
+    });
+    try {
+      final result = await OfflineProjectChecks(
+        currentStore,
+      ).run(currentPlan, rows);
+      if (mounted && identical(store, currentStore)) {
+        setState(() => _offline = result);
+      }
+    } catch (_) {
+      if (mounted && identical(store, currentStore)) {
+        setState(() => error = 'Could not save the offline check results.');
+      }
+    } finally {
+      if (mounted && identical(store, currentStore)) {
+        setState(() => _offlineBusy = false);
+      }
+    }
+  }
+
+  Future<void> _openOfflineHistory() async {
+    final selected = store;
+    List<OfflineCheckRun> runs;
+    try {
+      runs = await OfflineProjectChecks(selected).history();
+    } catch (_) {
+      if (mounted && identical(store, selected)) {
+        setState(() => error = 'Offline check history could not be opened.');
+      }
+      return;
+    }
+    if (!mounted || !identical(store, selected)) return;
+    final names = {for (final row in checks) row.id: row.label};
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (context) {
+          final locale = MaterialLocalizations.of(context);
+          String timeLabel(OfflineCheckRun run) {
+            final time = run.recordedAt?.toLocal();
+            if (time == null) return 'Earlier result (time unavailable)';
+            return '${locale.formatCompactDate(time)} • ${locale.formatTimeOfDay(TimeOfDay.fromDateTime(time))}';
+          }
+
+          String outcomeLabel(ModeledCheckOutcome outcome) => switch (outcome) {
+            ModeledCheckOutcome.matches => 'Matches expectation',
+            ModeledCheckOutcome.differs => 'Differs from expectation',
+            ModeledCheckOutcome.notEvaluated => 'Not evaluated',
+          };
+          final series = <String, List<OfflineCheckRun>>{};
+          for (final run in runs) {
+            for (final id in run.outcomes.keys) {
+              series.putIfAbsent(id, () => []).add(run);
+            }
+          }
+          final ids = [...series.keys];
+          return Scaffold(
+            appBar: AppBar(title: const Text('Offline check history')),
+            body: ListView.builder(
+              itemCount: ids.length + 1,
+              itemBuilder: (context, index) {
+                if (index == 0) {
+                  return Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(
+                      runs.isEmpty
+                          ? 'No offline checks have been run.'
+                          : 'Modeled results only. ${runs.length} saved runs, newest first.',
+                    ),
+                  );
+                }
+                final id = ids[index - 1];
+                final observations = series[id]!;
+                return ExpansionTile(
+                  title: Text(names[id] ?? 'Removed check • $id'),
+                  subtitle: Text(
+                    outcomeLabel(observations.first.outcomes[id]!),
+                  ),
+                  children: [
+                    for (final run in observations)
+                      ListTile(
+                        title: Text(outcomeLabel(run.outcomes[id]!)),
+                        subtitle: Text(timeLabel(run)),
+                      ),
+                  ],
+                );
+              },
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  String? _modelStatus(ProjectCheck row) {
+    final run = _offline;
+    final result = run?.outcomes[row.id];
+    if (run == null || result == null) return null;
+    if (run.revision != plan.revision) {
+      final reasons = run.staleReasons(plan);
+      if (reasons.isEmpty) {
+        return 'Modeled evidence is stale. The saved fields do not identify a specific edit. Run offline checks again.';
+      }
+      final summary = reasons.take(3).join('; ');
+      final remaining = reasons.length > 3
+          ? ' (+${reasons.length - 3} more)'
+          : '';
+      return 'Modeled evidence is stale: $summary$remaining. Run offline checks again.';
+    }
+    final status = switch (result) {
+      ModeledCheckOutcome.matches => 'Modeled: matches expectation',
+      ModeledCheckOutcome.differs => 'Modeled: differs from expectation',
+      ModeledCheckOutcome.notEvaluated => 'Not evaluated by the offline model',
+    };
+    return run.changed.contains(row.id) ? '$status (changed)' : status;
+  }
+
   Future<void> _run() async {
-    if (busy) return;
+    if (busy || !checks.any((row) => row.isPing)) return;
     final action = _action;
     final sequence = ++_runSequence;
     final engine = AutopilotService.of(context);
@@ -390,7 +659,17 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Project checks')),
+    appBar: AppBar(
+      title: const Text('Project checks'),
+      actions: [
+        IconButton(
+          onPressed: busy || _offlineBusy ? null : () => Navigator.push<void>(
+            context, MaterialPageRoute(builder: (_) => LocalStudyViewsScreen(plan: plan))),
+          icon: const Icon(Icons.school_outlined),
+          tooltip: Localizations.maybeLocaleOf(context)?.languageCode == 'ar' ? 'عروض الدراسة' : 'Study views',
+        ),
+      ],
+    ),
     body: ListView(
       padding: const EdgeInsets.all(20),
       children: [
@@ -420,14 +699,52 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
         Wrap(
           spacing: 12,
           children: [
+            OutlinedButton.icon(
+              onPressed: busy || _offlineBusy || checks.isEmpty
+                  ? null
+                  : _runOffline,
+              icon: const Icon(Icons.fact_check_outlined),
+              label: const Text('Run offline checks'),
+            ),
+            OutlinedButton.icon(
+              onPressed: busy || _offlineBusy ? null : _openOfflineHistory,
+              icon: const Icon(Icons.history),
+              label: const Text('Check history'),
+            ),
             FilledButton.icon(
-              onPressed: busy ? null : _add,
+              onPressed: busy || _offlineBusy ? null : _add,
               icon: const Icon(Icons.add),
               label: const Text('Add check'),
             ),
+            OutlinedButton.icon(
+              onPressed: busy || _offlineBusy ? null : _addNamed,
+              icon: const Icon(Icons.add_task),
+              label: const Text('Add named offline check'),
+            ),
+            OutlinedButton(
+              onPressed: busy || _offlineBusy ? null : () => Navigator.push<void>(
+                context, MaterialPageRoute(builder: (_) => DepartmentServiceMatrixScreen(plan: plan))),
+              child: const Text('Department service matrix'),
+            ),
+            OutlinedButton(
+              onPressed: busy || _offlineBusy ? null : () => Navigator.push<void>(
+                context, MaterialPageRoute(builder: (_) => LocalTeacherRubricScreen(plan: plan, checks: List<ProjectCheck>.of(checks)))),
+              child: const Text('Teacher rubric'),
+            ),
+            for (final expansion in [true, false])
+              OutlinedButton(
+                onPressed: busy || _offlineBusy ? null : () => Navigator.push<void>(
+                  context, MaterialPageRoute(builder: (_) => LocalCampusExtensionScreen(
+                    plan: plan, memory: store.memory, expansion: expansion))),
+                child: Text(expansion ? 'Expansion branch' : 'Room-move checklist'),
+              ),
+
             OutlinedButton(
               onPressed:
-                  busy || checks.isEmpty || !SettingsService.canHostEngine
+                  busy ||
+                      _offlineBusy ||
+                      !checks.any((row) => row.isPing) ||
+                      !SettingsService.canHostEngine
                   ? null
                   : _run,
               child: const Text('Run in Packet Tracer'),
@@ -442,14 +759,37 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
               ),
           ],
         ),
-        if (busy) const LinearProgressIndicator(),
+        if (busy || _offlineBusy) const LinearProgressIndicator(),
         if (!busy && checks.isEmpty) const Text('No checks saved yet.'),
         for (final c in checks)
           Card(
             child: ListTile(
               title: Text(c.label),
-              subtitle: Text(
-                '${c.statusFor(plan)}${c.evidence.isEmpty ? '' : '\n${c.evidence}'}',
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (c.isNamed)
+                    Text(
+                      c.expectedPort.isNotEmpty
+                          ? '${c.source} → ${c.destination}; expect ${c.expectedPort}. Offline only.'
+                          : '${c.source} ${c.destination}; expect ${c.allow ? 'enabled' : 'shut down'}. Offline only.',
+                    )
+                  else
+                    Text(
+                      '${c.statusFor(plan)}${c.evidence.isEmpty ? '' : '\n${c.evidence}'}',
+                    ),
+                  if (_modelStatus(c) case final status?) Text(status),
+                  if (!busy &&
+                      !_offlineBusy &&
+                      c.isPing &&
+                      c.allow &&
+                      _offline?.revision == plan.revision &&
+                      _offline?.outcomes[c.id] == ModeledCheckOutcome.differs)
+                    TextButton(
+                      onPressed: () => _reviewRepair(c),
+                      child: const Text('Fix with AI'),
+                    ),
+                ],
               ),
               onTap: () => showDialog<void>(
                 context: context,
@@ -469,7 +809,7 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
               trailing: IconButton(
                 tooltip: 'Delete check',
                 icon: const Icon(Icons.delete_outline),
-                onPressed: busy
+                onPressed: busy || _offlineBusy
                     ? null
                     : () async {
                         try {

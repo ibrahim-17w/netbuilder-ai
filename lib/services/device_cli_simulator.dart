@@ -20,6 +20,7 @@ import '../models/network_intent.dart';
 import '../models/typed_plan_config.dart';
 import 'adapters/packet_tracer_adapter.dart';
 import 'device_cli_pt_help.dart';
+import 'dhcp_pool_plan.dart';
 import 'network_tools.dart';
 import 'protocol_state.dart';
 import 'topology_reasoner.dart';
@@ -170,7 +171,12 @@ typedef _IfaceEntry = ({
 class DeviceCliSession {
   DeviceCliSession({required this.intent, required String deviceName})
     : _deviceName = deviceName,
-      _hostname = _sanitizeHostname(deviceName);
+      _hostname = _sanitizeHostname(deviceName) {
+    _initialIntent = intent;
+    _initialDeviceName = deviceName;
+    // Capture the initial router startup output before the first edit.
+    _initialStartup.length;
+  }
 
   static String _sanitizeHostname(String raw) {
     final parts = raw.trim().split(RegExp(r'\s+'));
@@ -218,7 +224,39 @@ class DeviceCliSession {
   // True after `copy run start` / `write memory`: `show startup-config`
   // has something to print. A fresh switch has no startup-config in PT, so
   // its show answers `startup-config is not present` until copied.
-  bool _savedStartup = false;
+  late final _initialStartup = _isSwitchLike
+      ? const ['startup-config is not present']
+      : _compactStartupConfig();
+  NetworkIntent? _bootIntent;
+  String? _bootHostname;
+  String? _bootDeviceName;
+  late final String _initialDeviceName;
+  final _bootConfig = <String>[];
+  final _bootInterfaces = <String, List<String>>{};
+  final _bootInterfaceLabels = <String, String>{};
+  List<String>? _bootText;
+  late final NetworkIntent _initialIntent;
+
+  void _saveStartup() {
+    _bootIntent = intent;
+    _bootHostname = _hostname;
+    _bootDeviceName = _deviceName;
+    _bootText = List.of(
+      _isSwitchLike ? _showRunningConfig() : _compactStartupConfig(),
+    );
+    _bootConfig
+      ..clear()
+      ..addAll(_sessionConfig);
+    _bootInterfaces
+      ..clear()
+      ..addAll(
+        _ifaceSessionLines.map((key, lines) => MapEntry(key, List.of(lines))),
+      );
+    _bootInterfaceLabels
+      ..clear()
+      ..addAll(_ifaceDisplayByCanon);
+  }
+
   // Typed lines of this session, oldest first, capped at 20, so
   // `show history` can echo them (the line being asked is recorded before
   // it is dispatched, exactly as Packet Tracer lists it last).
@@ -228,10 +266,6 @@ class DeviceCliSession {
   // /renew restores the planned static address or assigns a deterministic
   // lease from the plan's DHCP pool (see [_ipconfigLines]).
   bool _hostReleased = false;
-  String? _hostLeaseIp;
-  String? _hostLeaseMask;
-  String? _hostLeaseGw;
-  String? _hostLeaseDns;
 
   static const _invalidInput = "% Invalid input detected at '^' marker.";
   static const _ambiguous = '% Ambiguous command.';
@@ -454,6 +488,70 @@ class DeviceCliSession {
       _CliMode.configDhcp => '$_hostname(dhcp-config)#',
       _CliMode.configAcl => '$_hostname(config-acl)#',
     };
+  }
+
+  /// Beginner guidance derived from this console's live mode. Only commands
+  /// accepted by this exact simulator context can be offered as drafts.
+  List<({String command, String why})> get beginnerCommands {
+    final choices = isHost
+        ? const [
+            (
+              command: 'ipconfig /all',
+              why: 'Inspect this host’s addressing and DNS.',
+            ),
+          ]
+        : switch (_mode) {
+            _CliMode.user => const [
+              (
+                command: 'show version',
+                why: 'Inspect simulated device information.',
+              ),
+              (
+                command: 'enable',
+                why: 'Enter privileged mode to see more diagnostic commands.',
+              ),
+            ],
+            _CliMode.privileged => const [
+              (
+                command: 'show ip interface brief',
+                why: 'Check interfaces and their IP addresses.',
+              ),
+              (
+                command: 'show vlan brief',
+                why: 'Check switch VLAN membership.',
+              ),
+              (
+                command: 'show running-config',
+                why: 'Review the modeled configuration.',
+              ),
+              (
+                command: 'configure terminal',
+                why:
+                    'Enter configuration mode. This does not configure an interface yet.',
+              ),
+            ],
+            _CliMode.config => const [
+              (
+                command: 'end',
+                why: 'Return to privileged mode to verify a configuration.',
+              ),
+            ],
+            _ => const [
+              (
+                command: 'exit',
+                why: 'Go back to the parent configuration mode.',
+              ),
+              (
+                command: 'end',
+                why:
+                    'Return to privileged mode before running verification commands.',
+              ),
+            ],
+          };
+    return [
+      for (final choice in choices)
+        if (assess(choice.command).state == CliTyping.valid) choice,
+    ];
   }
 
   /// True at privileged EXEC and in both config submodes.
@@ -1743,12 +1841,31 @@ class DeviceCliSession {
         if (_mode == _CliMode.user) return const CliReply([_invalidInput]);
         _mode = _CliMode.user;
         _currentIface = null;
-        return const CliReply([
+        _currentIfaceIsRange = false;
+        _currentAclHeader = null;
+        _routerProtocol = null;
+        _routerProcessId = null;
+        final baseline = _bootIntent ?? _initialIntent;
+        _deviceName = _bootDeviceName ?? _initialDeviceName;
+        _hostname = _bootHostname ?? _sanitizeHostname(_initialDeviceName);
+        _sessionConfig
+          ..clear()
+          ..addAll(_bootConfig);
+        _ifaceSessionLines
+          ..clear()
+          ..addAll(
+            _bootInterfaces.map((key, lines) => MapEntry(key, List.of(lines))),
+          );
+        _ifaceDisplayByCanon
+          ..clear()
+          ..addAll(_bootInterfaceLabels);
+        return _withUpdatedIntent(const [
           'Reload simulated - session reset to user mode',
-        ]);
+          'Restored the local startup configuration.',
+        ], baseline);
       case 'copy':
         if (_mode == _CliMode.user) return const CliReply([_invalidInput]);
-        _savedStartup = true;
+        _saveStartup();
         return const CliReply(['Building configuration... [OK]']);
       case 'erase':
         if (_mode == _CliMode.user) return const CliReply([_invalidInput]);
@@ -1880,7 +1997,7 @@ class DeviceCliSession {
       case 'username':
         return _storeUsername(original);
       case 'write':
-        _savedStartup = true;
+        _saveStartup();
         return const CliReply(['Building configuration...', '[OK]']);
       case 'clear-counters':
         return const CliReply([
@@ -2793,7 +2910,7 @@ class DeviceCliSession {
     const header =
         'Neighbor ID     Pri   State           Dead Time   Address         '
         'Interface';
-    if (intent.routing.trim().toLowerCase() != 'ospf') {
+    if (!_ospfRunning) {
       return const ['% OSPF is not running on this device in this plan'];
     }
     final device = _canonicalDevice;
@@ -2823,6 +2940,16 @@ class DeviceCliSession {
       if (localIp == null || remoteIp == null) continue;
       if (!NetworkTools.sameSubnet(localAddr!.ipCidr, remoteAddr!.ipCidr)) {
         mismatches.add('% OSPF: no adjacency - subnet mismatch on $localIface');
+        continue;
+      }
+      final localArea = _ospfAreaFor(device, localIface, localAddr);
+      final remoteArea = _ospfAreaFor(remote, remoteIface, remoteAddr);
+      if (localArea == null || remoteArea == null) continue;
+      if (localArea != remoteArea) {
+        mismatches.add(
+          '% OSPF: no adjacency - area mismatch on $localIface '
+          '($localArea vs $remoteArea)',
+        );
         continue;
       }
       // Deterministic 2-router rule (PT's highest router-id wins): the
@@ -2867,7 +2994,40 @@ class DeviceCliSession {
 
   static const _ospfProcessId = 1;
 
-  bool get _ospfRunning => intent.routing.trim().toLowerCase() == 'ospf';
+  bool get _ospfRunning =>
+      (_typedInstanceFor(_canonicalDevice)?.protocol ?? intent.routing)
+          .trim()
+          .toLowerCase() ==
+      'ospf';
+
+  int? _ospfAreaFor(String node, String iface, InterfaceAddr address) {
+    final cfg = _typedInstanceFor(node);
+    if ((cfg?.protocol ?? intent.routing).trim().toLowerCase() != 'ospf') {
+      return null;
+    }
+    if (cfg == null) return 0;
+    final key = _canonIface(iface);
+    for (final entry in cfg.ospfInterfaceAreas.entries) {
+      if (_canonIface(entry.key) == key) return entry.value;
+    }
+    final ip = NetworkTools.ipToInt(address.ipCidr.split('/').first);
+    for (final raw in cfg.networks) {
+      final words = raw.trim().toLowerCase().split(RegExp(r'\s+'));
+      if (words.length != 4 || words[2] != 'area' || ip == null) continue;
+      final base = NetworkTools.ipToInt(words[0]);
+      final wildcard = NetworkTools.ipToInt(words[1]);
+      final area = int.tryParse(words[3]) ?? NetworkTools.ipToInt(words[3]);
+      if (base == null || wildcard == null || area == null) continue;
+      final mask = 0xffffffff ^ wildcard;
+      if ((ip & mask) == (base & mask)) return area;
+    }
+    final areas = cfg.ospfAreas.toSet();
+    if (cfg.ospfInterfaceAreas.isNotEmpty ||
+        cfg.networks.isNotEmpty ||
+        areas.length > 1)
+      return null;
+    return areas.firstOrNull ?? 0;
+  }
 
   static const _ospfNotRunning =
       '% OSPF is not running on this device in this plan';
@@ -2936,6 +3096,10 @@ class DeviceCliSession {
       if (!NetworkTools.sameSubnet(localAddr.ipCidr, remoteAddr!.ipCidr)) {
         continue;
       }
+      final localArea = _ospfAreaFor(device, localIface, localAddr);
+      if (localArea == null ||
+          localArea != _ospfAreaFor(remote, remoteIface, remoteAddr))
+        continue;
       final routerId = _ospfRouterIdOf(remote);
       if (routerId == null) continue;
       rows.add((
@@ -3141,6 +3305,8 @@ class DeviceCliSession {
     for (final (entryIndex, entry) in entries.indexed) {
       final ip = _validIp(entry.addr)!;
       final prefix = NetworkTools.parseCidr(entry.addr!.ipCidr)?.$2 ?? 24;
+      final area = _ospfAreaFor(device, entry.display, entry.addr!);
+      if (area == null) continue;
       final onIface = [
         for (final a in adjacencies)
           if (_canonIface(a.localIface) == _canonIface(entry.display)) a,
@@ -3161,7 +3327,7 @@ class DeviceCliSession {
       lines.addAll([
         '${entry.display} is ${lineState.status}, line protocol is '
             '${lineState.protocol}',
-        '  Internet address is $ip/$prefix, Area 0',
+        '  Internet address is $ip/$prefix, Area $area',
         '  Process ID $_ospfProcessId, Router ID $ownId, Network Type '
             '$networkType, Cost: 1',
         '  Transmit Delay is 1 sec, State $state, Priority 1',
@@ -3198,6 +3364,19 @@ class DeviceCliSession {
   List<String> _showOspfDatabase() {
     if (!_ospfRunning) return const [_ospfNotRunning];
     final routerId = _ospfRouterIdOf(_canonicalDevice) ?? '0.0.0.0';
+    final typed = _typedInstanceFor(_canonicalDevice);
+    final configuredAreas = {
+      ...?typed?.ospfAreas,
+      ...?typed?.ospfInterfaceAreas.values,
+    };
+    if (configuredAreas.any((area) => area != 0)) {
+      final ordered = configuredAreas.toList()..sort();
+      return [
+        'Simulated OSPF areas: ${ordered.join(', ')}',
+        'LSA database details are modeled only for backbone-only labs.',
+        'Use show ip ospf interface and show ip ospf neighbor for this plan.',
+      ];
+    }
     final database = _ospfDatabaseRows();
     String row(String linkId, String adv, int? linkCount) =>
         '${linkId.padRight(16)}${adv.padRight(16)}'
@@ -3410,11 +3589,7 @@ class DeviceCliSession {
   /// start` the saved copy answers with the running configuration. Routers
   /// keep answering from the generated plan configuration.
   List<String> _showStartupConfig() {
-    if (_isSwitchLike) {
-      if (!_savedStartup) return const ['startup-config is not present'];
-      return _showRunningConfig();
-    }
-    return _compactStartupConfig();
+    return _bootText ?? _initialStartup;
   }
 
   /// Packet Tracer's saved startup-config is the compact copy of the
@@ -4035,6 +4210,24 @@ class DeviceCliSession {
     };
   }
 
+  int _nativeVlanFor(String iface) {
+    const command = 'switchport trunk native vlan ';
+    for (final line in _sessionLinesForIface(iface).reversed) {
+      if (line == 'no switchport trunk native vlan') return 1;
+      if (line.startsWith(command)) {
+        final vlan = int.tryParse(line.substring(command.length).trim());
+        if (vlan != null) return vlan;
+      }
+    }
+    return (intent.interfaceConfigFor(
+                  _canonicalDevice,
+                  _shortPortName(iface),
+                ) ??
+                intent.interfaceConfigFor(_canonicalDevice, iface))
+            ?.nativeVlan ??
+        1;
+  }
+
   List<String> _showInterfacesTrunk({String? filter}) {
     var entries = _interfaceEntries(_canonicalDevice);
     final trunk = _canonTrunkPorts();
@@ -4057,7 +4250,7 @@ class DeviceCliSession {
       header,
       for (final e in entries)
         '${e.display.padRight(12)}on           802.1q         '
-            'trunking      1',
+            'trunking      ${_nativeVlanFor(e.display)}',
       'Port      Vlans allowed on trunk',
       for (final e in entries)
         '${e.display.padRight(10)}'
@@ -4121,10 +4314,7 @@ class DeviceCliSession {
           typed?.accessVlan ??
           int.tryParse(sessionValue('switchport access vlan ') ?? '') ??
           1;
-      final nativeVlan =
-          typed?.nativeVlan ??
-          int.tryParse(sessionValue('switchport trunk native vlan ') ?? '') ??
-          1;
+      final nativeVlan = _nativeVlanFor(e.display);
       final allowedVlans = typed != null && typed.trunkAllowedVlans.isNotEmpty
           ? typed.trunkAllowedVlans.join(',')
           : (sessionValue('switchport trunk allowed vlan ') ?? 'All');
@@ -5317,9 +5507,11 @@ class DeviceCliSession {
   }
 
   String? _dhcpServerIp() {
-    final server = _dhcpServerNode();
-    if (server == null) return null;
-    for (final row in _addressingFor(server.name)) {
+    final name =
+        _leases[_canonicalDevice.toLowerCase()]?.server ??
+        _dhcpServerNode()?.name;
+    if (name == null) return null;
+    for (final row in _addressingFor(name)) {
       final ip = _validIp(row);
       if (ip != null) return ip;
     }
@@ -5343,12 +5535,13 @@ class DeviceCliSession {
         dhcp: true,
       );
     }
-    if (_hostLeaseIp != null) {
+    final lease = _leases[_canonicalDevice.toLowerCase()];
+    if (lease != null) {
       return (
-        ip: _hostLeaseIp!,
-        mask: _hostLeaseMask ?? '0.0.0.0',
-        gw: _hostLeaseGw ?? '0.0.0.0',
-        dns: _hostLeaseDns,
+        ip: lease.ip,
+        mask: lease.mask,
+        gw: lease.gateway,
+        dns: lease.dns,
         dhcp: true,
       );
     }
@@ -5370,81 +5563,226 @@ class DeviceCliSession {
   /// only meaningfully releases DHCP hosts).
   List<String> _ipconfigRelease() {
     _hostReleased = true;
-    _hostLeaseIp = null;
-    _hostLeaseMask = null;
-    _hostLeaseGw = null;
-    _hostLeaseDns = null;
+    _leases.remove(_canonicalDevice.toLowerCase());
     return const [];
   }
 
-  /// `ipconfig /renew`: a statically planned host gets its planned address
-  /// back. A DHCP host (no planned address) gets a deterministic lease
-  /// from the first pool `serverServices` derives for the plan's DHCP
-  /// server: pool startIp plus a name-hash offset bounded by maxUsers and
-  /// clamped inside the pool subnet - stable for a given plan and device
-  /// name, and exactly the pool the adapter would configure on the server.
-  /// With no DHCP server/pool in the plan the renew fails with the
-  /// unavailable line and the host stays released.
+  /// DHCP leases are local simulation state, shared by consoles viewing
+  /// the same plan object. They never send packets or mutate the plan.
+  static ({String ip, String server, String pool})? offlineLeaseEvidence(
+      NetworkIntent plan, String source) {
+    final lease = _leasesByPlan[plan]?[source.toLowerCase()];
+    return lease == null ? null : (ip: lease.ip, server: lease.server, pool: lease.pool);
+  }
+
+  static final _leasesByPlan =
+      Expando<
+        Map<
+          String,
+          ({
+            String ip,
+            String server,
+            String pool,
+            String mask,
+            String gateway,
+            String? dns,
+          })
+        >
+      >();
+  Map<
+    String,
+    ({
+      String ip,
+      String server,
+      String pool,
+      String mask,
+      String gateway,
+      String? dns,
+    })
+  >
+  get _leases => _leasesByPlan[intent] ??= {};
+
+  List<
+    ({
+      String server,
+      String name,
+      String start,
+      String mask,
+      String gateway,
+      String? dns,
+      int size,
+      int? excludedFirst,
+      int? excludedLast,
+    })
+  >
+  _plannedDhcpPools() {
+    final result =
+        <
+          ({
+            String server,
+            String name,
+            String start,
+            String mask,
+            String gateway,
+            String? dns,
+            int size,
+            int? excludedFirst,
+            int? excludedLast,
+          })
+        >[];
+    for (final node in intent.nodes) {
+      if (node.type == 'router' &&
+          node.serviceRules['dhcp'] is Map &&
+          (node.serviceRules['dhcp'] as Map)['mode'] == 'server') {
+        for (final pool in DhcpPoolPlan.routerPools(intent, node.name)) {
+          final start = NetworkTools.ipToInt(pool.network);
+          if (start == null || pool.prefixLength > 30) continue;
+          result.add((
+            server: node.name,
+            name: pool.name,
+            start: NetworkTools.intToIp(start + 1),
+            mask: pool.mask,
+            gateway: pool.gateway,
+            dns: pool.dnsServer,
+            size: (1 << (32 - pool.prefixLength)) - 2,
+            excludedFirst: NetworkTools.ipToInt(pool.excludedFirst),
+            excludedLast: NetworkTools.ipToInt(pool.excludedLast),
+          ));
+        }
+        continue;
+      }
+      if (node.type != 'server' || !node.services.contains('dhcp')) continue;
+      final pools = DhcpPoolPlan.configFor(intent, node.name)?['pools'];
+      if (pools is! List) continue;
+      for (final raw in pools) {
+        if (raw is! Map) continue;
+        final count = int.tryParse('${raw['maxUsers'] ?? 100}') ?? 100;
+        final start = raw['startIp']?.toString() ?? '';
+        final mask = raw['mask']?.toString() ?? '';
+        if (count < 1 ||
+            NetworkTools.ipToInt(start) == null ||
+            _prefixFromMask(mask) == null)
+          continue;
+        result.add((
+          server: node.name,
+          name: '${raw['poolName'] ?? raw['name'] ?? 'LAN'}',
+          start: start,
+          mask: mask,
+          gateway: '${raw['gateway'] ?? '0.0.0.0'}',
+          dns: raw['dnsServer']?.toString(),
+          size: count,
+          excludedFirst: null,
+          excludedLast: null,
+        ));
+      }
+    }
+    return result;
+  }
+
+  /// A switch-only walk provides direct LAN evidence when a plan has no
+  /// planned client address. Do not choose among competing pools blindly.
+  Set<String> _dhcpBroadcastAttachments() {
+    final result = <String>{_canonicalDevice};
+    final pending = <String>[_canonicalDevice];
+    while (pending.isNotEmpty) {
+      final current = pending.removeLast();
+      for (final link in intent.links) {
+        final peer = link.a == current
+            ? link.b
+            : link.b == current
+            ? link.a
+            : null;
+        if (peer == null || !result.add(peer)) continue;
+        if (intent.nodes.any((n) => n.name == peer && n.type == 'switch')) {
+          pending.add(peer);
+        }
+      }
+    }
+    return result;
+  }
+
   List<String> _ipconfigRenew() {
     final cfg = _endpointCfg();
-    final plannedIp = cfg['ip'] ?? '0.0.0.0';
+    final pools = _plannedDhcpPools();
     final isDhcpHost =
         cfg['dhcp'] == 'true' ||
-        (plannedIp == '0.0.0.0' && _dhcpServerNode() != null);
+        ((cfg['ip'] ?? '0.0.0.0') == '0.0.0.0' && pools.isNotEmpty);
     if (!isDhcpHost) {
       _hostReleased = false;
-      _hostLeaseIp = null;
       return const [];
     }
-    final server = _dhcpServerNode();
-    Map<String, dynamic>? pool;
-    if (server != null) {
-      try {
-        final pools = PacketTracerAdapter.serverServices(
-          intent,
-          server.name,
-        )['dhcp']?['pools'];
-        if (pools is List && pools.isNotEmpty && pools.first is Map) {
-          pool = Map<String, dynamic>.from(pools.first as Map);
-        }
-      } catch (_) {
-        pool = null;
-      }
-    }
-    final startIp = pool?['startIp']?.toString();
-    final startInt = startIp == null ? null : NetworkTools.ipToInt(startIp);
-    if (pool == null || startInt == null) {
-      return const [
-        'DHCP server unavailable - no DHCP server or pool in this plan. '
-            'Request timed out.',
+    final planned = _addressingFor(
+      _canonicalDevice,
+    ).where((a) => _validIp(a) != null).firstOrNull;
+    final lan = planned == null
+        ? _dhcpBroadcastAttachments()
+        : const <String>{};
+    final matching = pools.where((pool) {
+      final prefix = _prefixFromMask(pool.mask)!;
+      if (planned == null) return lan.contains(pool.server);
+      return NetworkTools.sameSubnet(planned.ipCidr, '${pool.start}/$prefix');
+    }).toList();
+    if (matching.length != 1) {
+      return [
+        matching.isEmpty
+            ? 'DHCP server unavailable - no DHCP pool matches this client LAN. Request timed out.'
+            : 'Multiple DHCP pools match this client LAN; cannot select one safely.',
       ];
     }
-    final mask = pool['mask']?.toString() ?? cfg['mask'] ?? '255.255.255.0';
-    final gateway = pool['gateway']?.toString() ?? cfg['gw'] ?? '0.0.0.0';
-    final dnsText = pool['dnsServer']?.toString();
-    var maxUsers = int.tryParse(pool['maxUsers']?.toString() ?? '') ?? 100;
-    if (maxUsers < 1) maxUsers = 1;
-    if (maxUsers > 1000) maxUsers = 1000;
-    var hash = 0x811c9dc5;
-    for (final c in _canonicalDevice.toLowerCase().codeUnits) {
-      hash ^= c;
-      hash = (hash * 0x01000193) & 0xFFFFFFFF;
+    final pool = matching.single;
+    final key = _canonicalDevice.toLowerCase();
+    final previous = _leases[key];
+    if (previous?.server == pool.server && previous?.pool == pool.name) {
+      _hostReleased = false;
+      return const [];
     }
-    var leaseInt = startInt + (hash % maxUsers);
-    final prefix = _prefixFromMask(mask);
-    if (prefix != null && gateway != '0.0.0.0') {
-      final info = NetworkTools.subnet('$gateway/$prefix');
-      final lastInt = info == null ? null : NetworkTools.ipToInt(info.lastHost);
-      if (info != null && lastInt != null && leaseInt > lastInt) {
-        leaseInt = lastInt;
+    final prefix = _prefixFromMask(pool.mask)!;
+    final subnet = NetworkTools.subnet('${pool.start}/$prefix');
+    final start = NetworkTools.ipToInt(pool.start)!;
+    final first = subnet == null
+        ? null
+        : NetworkTools.ipToInt(subnet.firstHost);
+    final last = subnet == null ? null : NetworkTools.ipToInt(subnet.lastHost);
+    if (first == null || last == null || prefix > 30) {
+      return const ['DHCP pool has no usable client addresses.'];
+    }
+    final taken = <String>{
+      pool.gateway,
+      for (final row in intent.addressing)
+        if (!intent.nodes.any(
+          (n) =>
+              n.name == row.node &&
+              n.serviceRules['addressing'] is Map &&
+              (n.serviceRules['addressing'] as Map)['mode'] == 'dhcp',
+        ))
+          row.ipCidr.split('/').first,
+      for (final lease in _leases.entries)
+        if (lease.key != key) lease.value.ip,
+    };
+    var candidate = math.max(start, first);
+    final limit = math.min(start + pool.size - 1, last);
+    while (candidate <= limit) {
+      if (pool.excludedFirst != null &&
+          pool.excludedLast != null &&
+          candidate >= pool.excludedFirst! &&
+          candidate <= pool.excludedLast!) {
+        candidate = pool.excludedLast! + 1;
+        continue;
       }
+      final ip = NetworkTools.intToIp(candidate++);
+      if (taken.contains(ip)) continue;
+      _leases[key] = (
+        ip: ip,
+        server: pool.server,
+        pool: pool.name,
+        mask: pool.mask,
+        gateway: pool.gateway,
+        dns: pool.dns == '0.0.0.0' ? null : pool.dns,
+      );
+      _hostReleased = false;
+      return const [];
     }
-    _hostLeaseIp = NetworkTools.intToIp(leaseInt);
-    _hostLeaseMask = mask;
-    _hostLeaseGw = gateway;
-    _hostLeaseDns = (dnsText != null && dnsText != '0.0.0.0') ? dnsText : null;
-    _hostReleased = false;
-    return const [];
+    return const ['DHCP pool exhausted - no free client address.'];
   }
 
   List<String> _ipconfigLines({bool all = false}) {
@@ -5481,6 +5819,25 @@ class DeviceCliSession {
     final gateway = view.gw.trim().isEmpty || view.gw == '0.0.0.0'
         ? '0.0.0.0'
         : view.gw;
+    final primaryKey = entries.isEmpty
+        ? ''
+        : _canonIface(entries.first.display);
+    var globalV6 = '::';
+    var linkLocalV6 = _linkLocalFromMac(macColon);
+    for (final addr in intent.addressing) {
+      final prefix = addr.ip6Cidr?.trim() ?? '';
+      if (addr.node.toLowerCase() != _canonicalDevice.toLowerCase() ||
+          _canonIface(addr.iface) != primaryKey ||
+          prefix.isEmpty) {
+        continue;
+      }
+      final ip = prefix.split('/').first;
+      if (ip.toLowerCase().startsWith('fe80:')) {
+        linkLocalV6 = ip;
+      } else {
+        globalV6 = ip;
+      }
+    }
     final dhcpIp = view.dhcp && !_hostReleased ? _dhcpServerIp() : null;
     final dns = (view.dns == null || view.dns == '0.0.0.0')
         ? '0.0.0.0'
@@ -5491,8 +5848,8 @@ class DeviceCliSession {
       '',
       '   Connection-specific DNS Suffix..: ',
       '   Physical Address................: $mac',
-      '   Link-local IPv6 Address.........: ${_linkLocalFromMac(macColon)}',
-      '   IPv6 Address....................: ::',
+      '   Link-local IPv6 Address.........: $linkLocalV6',
+      '   IPv6 Address....................: $globalV6',
       '   IPv4 Address....................: ${view.ip}',
       '   Subnet Mask.....................: ${view.mask}',
       '   Default Gateway.................: ::',
@@ -7232,6 +7589,7 @@ class DeviceCliSession {
           ? id
           : existing?.autonomousSystem,
       ospfAreas: existing?.ospfAreas ?? const [],
+      ospfInterfaceAreas: existing?.ospfInterfaceAreas ?? const {},
       networks: existing?.networks ?? const [],
       staticRoutes: existing?.staticRoutes ?? const [],
       neighbors: existing?.neighbors ?? const [],
@@ -7269,6 +7627,7 @@ class DeviceCliSession {
               ? _routerProcessId
               : null),
       ospfAreas: areas,
+      ospfInterfaceAreas: existing?.ospfInterfaceAreas ?? const {},
       networks: networks,
       staticRoutes: existing?.staticRoutes ?? const [],
       neighbors: existing?.neighbors ?? const [],
@@ -7306,6 +7665,7 @@ class DeviceCliSession {
       processId: existing?.processId,
       autonomousSystem: existing?.autonomousSystem,
       ospfAreas: existing?.ospfAreas ?? const [],
+      ospfInterfaceAreas: existing?.ospfInterfaceAreas ?? const {},
       networks: existing?.networks ?? const [],
       staticRoutes: routes,
       neighbors: existing?.neighbors ?? const [],
@@ -7686,15 +8046,22 @@ class DeviceCliSession {
   }
 
   List<String> _showDhcpBinding() {
-    final server = _dhcpServerNode();
-    if (server == null ||
-        server.name.toLowerCase() != _canonicalDevice.toLowerCase()) {
+    final local = _canonicalDevice.toLowerCase();
+    if (!_plannedDhcpPools().any((p) => p.server.toLowerCase() == local)) {
       return const ['% DHCP service is not enabled on this device'];
     }
-    return const [
+    final active =
+        _leases.entries
+            .where((entry) => entry.value.server.toLowerCase() == local)
+            .toList()
+          ..sort((a, b) => a.key.compareTo(b.key));
+    return [
       'IP address       Client-ID/              Lease expiration        Type',
       '                 Hardware address',
-      '% No active leases in this session - leases are simulated',
+      if (active.isEmpty) '% No active leases in this simulated plan',
+      for (final lease in active)
+        '${lease.value.ip.padRight(17)}${lease.key.padRight(24)}'
+            'Simulated               Automatic',
     ];
   }
 
@@ -7728,35 +8095,28 @@ class DeviceCliSession {
       if (lines.length == 1) lines.add(' No settings yet.');
       return lines;
     }
-    final server = _dhcpServerNode();
-    if (server == null) {
-      return const ['% DHCP service is not enabled on this device'];
+    final local = _canonicalDevice.toLowerCase();
+    final pools = _plannedDhcpPools()
+        .where((p) => p.server.toLowerCase() == local)
+        .toList();
+    if (pools.isEmpty) {
+      return const ['% No DHCP pool on this device'];
     }
-    Map<String, dynamic>? pool;
-    try {
-      final pools = PacketTracerAdapter.serverServices(
-        intent,
-        server.name,
-      )['dhcp']?['pools'];
-      if (pools is List && pools.isNotEmpty && pools.first is Map) {
-        pool = Map<String, dynamic>.from(pools.first as Map);
-      }
-    } catch (_) {
-      pool = null;
+    final lines = <String>[];
+    for (final pool in pools) {
+      final count = _leases.values
+          .where(
+            (lease) => lease.server == pool.server && lease.pool == pool.name,
+          )
+          .length;
+      lines.addAll([
+        'Pool ${pool.name} :',
+        ' Starting address               : ${pool.start}',
+        ' Subnet mask                    : ${pool.mask}',
+        ' Leased addresses               : $count',
+      ]);
     }
-    if (pool == null) return const ['% No DHCP pool in this plan'];
-    final maxUsers = pool['maxUsers'] ?? 100;
-    return [
-      'Pool ${pool['name'] ?? 'serverPool'} :',
-      ' Utilization mark (high/low)    : 100 / 0',
-      ' Subnet size (first/next)       : $maxUsers / 0',
-      ' Total addresses                : $maxUsers',
-      ' Leased addresses               : 0',
-      ' Pending event                  : none',
-      ' 1 subnet is currently in the pool :',
-      ' Current index        IP address range                    Leased addresses',
-      ' ${pool['startIp'] ?? '0.0.0.0'}    ${pool['mask'] ?? '255.255.255.0'}     0',
-    ];
+    return lines;
   }
 
   List<String> _showCountersErrors() {

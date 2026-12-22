@@ -1,18 +1,28 @@
+import '../widgets/offline_lab_dialog.dart';
+import '../widgets/bidirectional_path_dialog.dart';
+import '../widgets/topology_lookup_dialog.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show setEquals;
+import 'package:flutter/foundation.dart' show mapEquals, setEquals;
 import 'package:flutter/material.dart';
+import '../services/cable_port_swap.dart';
+import '../widgets/cable_port_swap_sheet.dart';
+import '../services/validator_service.dart';
+import '../widgets/pkt_logical_drawing_notice.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 
 import '../models/network_intent.dart';
 import '../services/engineering_doc_export_service.dart';
 import '../services/topology_reasoner.dart';
+import '../services/lab_handout.dart';
+import '../widgets/lab_handout_dialog.dart';
 import '../services/human_language.dart';
 import '../services/network_block_service.dart';
 import '../services/layout_preference_service.dart';
+import '../services/topology_draft_store.dart';
 import '../services/adapters/packet_tracer_adapter.dart';
 import '../services/autopilot_service.dart';
 import '../services/config_explainer.dart';
@@ -22,8 +32,25 @@ import '../services/packet_simulation_service.dart';
 import '../services/labs/dynamic_break_fix_generator.dart';
 import '../services/protocol_state.dart';
 import '../services/topology_edit_service.dart';
+import '../services/topology_dependency_edits.dart';
 import '../services/packet_tracer/catalog.dart';
 import '../services/packet_tracer/hardware_check.dart';
+import '../widgets/address_import_dialog.dart';
+import '../widgets/ip_renumber_dialog.dart';
+import '../widgets/topology_editor_batch_dialogs.dart';
+import '../services/topology_editor_batch.dart';
+import '../widgets/local_plan_preflight_dialogs.dart';
+import '../widgets/android_pkt_fit_dialog.dart';
+import 'modeled_link_focus_screen.dart';
+import '../services/packet_tracer_export_layout.dart';
+import '../widgets/pkt_plan_save_preflight.dart';
+import '../services/anchored_topology_note.dart';
+import '../services/design_invariant_review.dart';
+import 'scratch_rehearsal_screen.dart';
+import '../services/topology_scope.dart';
+import '../widgets/topology_scope_dialog.dart';
+import '../widgets/bulk_port_descriptions_dialog.dart';
+import '../widgets/device_port_rack.dart';
 import '../widgets/engineering_docs_dialog.dart';
 import '../widgets/packet_tracer_catalog.dart';
 import '../widgets/packet_tracer_connection_editor.dart';
@@ -34,6 +61,13 @@ import '../widgets/topology_canvas.dart';
 import '../widgets/network_coach.dart';
 import 'break_fix_lab_screen.dart';
 import 'chat_screen.dart';
+import 'plan_health_review.dart';
+import 'subnet_worksheet_screen.dart';
+import 'topology_outline_screen.dart';
+import 'unplugged_link_screen.dart';
+import 'modeled_what_if_screen.dart';
+import 'plan_offline_reviews_screen.dart';
+import 'classroom_capacity_screen.dart';
 
 T? _firstOrNull<T>(Iterable<T> values, bool Function(T value) matches) {
   for (final value in values) {
@@ -57,6 +91,9 @@ class TopologyPreviewScreen extends StatefulWidget {
   /// Conversation key the "Ask NetBuilder" actions should continue. Null
   /// falls back to the plan's project name (a new conversation).
   final String? chatProjectKey;
+  final String? projectStorageId;
+  final String? projectDraftBase;
+  final String? artifactTarget;
 
   const TopologyPreviewScreen({
     super.key,
@@ -67,6 +104,9 @@ class TopologyPreviewScreen extends StatefulWidget {
     this.startInEditMode = false,
     this.diagnose = false,
     this.chatProjectKey,
+    this.projectStorageId,
+    this.projectDraftBase,
+    this.artifactTarget,
   });
 
   @override
@@ -190,6 +230,31 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   bool _immersive = false;
   bool _dirty = false;
   bool _saving = false;
+  final _draftStore = TopologyDraftStore();
+  late final String _draftBase =
+      widget.projectDraftBase ?? widget.intent.buildRevision;
+  String? get _draftScope {
+    final chat = widget.chatProjectKey;
+    return widget.projectStorageId ??
+        (chat == null || chat.isEmpty
+            ? null
+            : LocalProjectScope.conversation(chat));
+  }
+
+  Timer? _draftTimer;
+  late final AppLifecycleListener _draftLifecycle;
+  Future<void> _draftWrites = Future<void>.value();
+  NetworkIntent? _recoveryCandidate;
+  Map<String, Offset?> _legacyLayout = {};
+  DraftWrite? _draftStatus;
+  int _draftChange = 0;
+  int _draftWrittenChange = -1;
+
+  bool get _currentDraftRecoverable =>
+      _draftStatus == DraftWrite.saved && _draftChange == _draftWrittenChange;
+  bool _exitPrompt = false;
+  bool _allowExit = false;
+
   String? _connectFrom;
   final List<_TopologyEditSnapshot> _undo = [];
   final List<_TopologyEditSnapshot> _redo = [];
@@ -218,6 +283,12 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   @override
   void initState() {
     super.initState();
+    _draftLifecycle = AppLifecycleListener(
+      onStateChange: (state) {
+        if (state != AppLifecycleState.resumed && _draftTimer?.isActive == true)
+          _flushDraft();
+      },
+    );
     _intent = widget.intent;
     _parseAnnotations();
     _poweredOff = poweredOffByNote(_intent);
@@ -285,18 +356,286 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   /// A plan with no drawing of its own inherits the arrangement saved for this
   /// project the last time the user tidied it. Explicit plan positions win.
   Future<void> _restoreRememberedLayout() async {
-    if (_intent.layout.isNotEmpty) return;
+    final scope = _draftScope;
     try {
-      final merged = await LayoutPreferenceService.mergeFor(_intent);
-      if (!mounted || merged.isEmpty) return;
+      if (scope != null) {
+        final saved = await _draftStore.read(
+          scope,
+          _draftBase,
+          committed: true,
+        );
+        final recovered = await _draftStore.read(scope, _draftBase);
+        final legacy = await LayoutPreferenceService.legacyCopyCandidate(
+          widget.intent,
+        );
+        if (!mounted || _dirty) return;
+        if (saved != null) {
+          setState(() => _restoreLocalPlan(saved, dirty: false));
+        }
+        setState(() {
+          _recoveryCandidate = recovered;
+          _legacyLayout = legacy;
+        });
+      }
+      if (_intent.layout.isNotEmpty) return;
+      final merged = scope == null
+          ? const <String, Offset?>{}
+          : await LayoutPreferenceService.mergeScoped(_intent, scope);
+      if (!mounted || _dirty || merged.isEmpty) return;
       setState(() => _layout = merged);
     } catch (_) {
-      // A preferences failure must never stop the editor from opening.
+      // Preferences are optional. Opening the saved plan must still work.
     }
+  }
+
+  void _restoreLocalPlan(NetworkIntent intent, {required bool dirty}) {
+    _intent = intent;
+    _layout = Map<String, Offset?>.of(intent.layout);
+    _dirty = dirty;
+    _canvasNotes.clear();
+    _canvasRects.clear();
+    _parseAnnotations();
+    _poweredOff = poweredOffByNote(intent);
+    _selectedGroup.clear();
+    _connectFrom = null;
+  }
+
+  String _draftText(String en, String ar) =>
+      Localizations.localeOf(context).languageCode == 'ar' ? ar : en;
+
+  void _queueDraft() {
+    if (_draftScope == null || !_dirty) return;
+    _draftChange++;
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 180), _flushDraft);
+  }
+
+  void _flushDraft() {
+    _draftTimer?.cancel();
+    _draftTimer = null;
+    final scope = _draftScope;
+    if (scope == null || !_dirty) return;
+    final draft = _intentWithCurrentLayout;
+    final change = _draftChange;
+    _draftWrites = _draftWrites.then((_) async {
+      try {
+        final result = await _draftStore.write(scope, _draftBase, draft);
+        if (!mounted || change != _draftChange) return;
+        setState(() {
+          _draftStatus = result;
+          _draftWrittenChange = change;
+        });
+      } catch (_) {
+        if (mounted && change == _draftChange) {
+          setState(() {
+            _draftStatus = DraftWrite.sensitiveOrLarge;
+            _draftWrittenChange = change;
+          });
+        }
+      }
+    });
+  }
+
+  Future<void> _recoverDraft() async {
+    final candidate = _recoveryCandidate;
+    if (candidate == null || _dirty) return;
+    final restore = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(
+          _draftText('Recover your topology draft?', 'استعادة مسودة المخطط؟'),
+        ),
+        content: Text(
+          _draftText(
+            'The draft is local, and it has not replaced your saved plan.',
+            'المسودة محلية ولم تستبدل المخطط المحفوظ.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: Text(_draftText('Not now', 'ليس الآن')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: Text(_draftText('Recover draft', 'استعادة المسودة')),
+          ),
+        ],
+      ),
+    );
+    if (restore != true || !mounted || _dirty) return;
+    setState(() {
+      _recordUndo();
+      _restoreLocalPlan(candidate, dirty: true);
+      _mode = _PreviewMode.edit;
+      _recoveryCandidate = null;
+    });
+  }
+
+  Future<void> _copyLegacyLayout() async {
+    if (_legacyLayout.isEmpty || _dirty) return;
+    final copy = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(_draftText('Copy older drawing?', 'نسخ الرسم القديم؟')),
+        content: Text(
+          _draftText(
+            'This older drawing used only the project name. Copy it only if you recognize it. The old data stays untouched.',
+            'كان الرسم القديم يعتمد على اسم المشروع فقط. انسخه فقط إذا كنت تعرفه. تبقى البيانات الأصلية دون تغيير.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: Text(_draftText('Cancel', 'إلغاء')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: Text(_draftText('Copy drawing', 'نسخ الرسم')),
+          ),
+        ],
+      ),
+    );
+    if (copy != true || !mounted || _dirty) return;
+    setState(() {
+      _recordUndo();
+      _layout = Map.of(_legacyLayout);
+      _dirty = true;
+      _legacyLayout = {};
+      _mode = _PreviewMode.edit;
+    });
+    _queueDraft();
+  }
+
+  Future<void> _organizePacketTracerCoordinates() async {
+    final before = _intentWithCurrentLayout;
+    final spots = packetTracerCampusCoordinates(before);
+    if (spots.isEmpty || mapEquals(spots, before.layout)) return;
+    final apply = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        title: Text(
+          _draftText('Organize for Packet Tracer', 'رتّب مخطط باكيت تريسر'),
+        ),
+        content: Text(
+          _draftText(
+            'Arrange routers, switches and their clients in lanes. This replaces the current device positions; Undo restores them. Cables and settings stay unchanged. Save the plan before the next .pkt build. Packet Tracer draws its own cables; NetBuilder’s bends and colors are preview-only.',
+            'رتّب الموجّهات والمحوّلات والعملاء في صفوف. سيستبدل ذلك مواقع الأجهزة الحالية، ويمكن التراجع. تبقى التوصيلات والإعدادات كما هي. احفظ المخطط قبل إنشاء الملف التالي. يرسم باكيت تريسر كابلاته، والانحناءات والألوان هنا للمعاينة فقط.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: Text(_draftText('Cancel', 'إلغاء')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: Text(_draftText('Apply device lanes', 'طبّق صفوف الأجهزة')),
+          ),
+        ],
+      ),
+    );
+    if (!mounted ||
+        apply != true ||
+        _saving ||
+        before.buildRevision != _intentWithCurrentLayout.buildRevision) {
+      return;
+    }
+    _recordUndo();
+    setState(() {
+      _layout = Map<String, Offset?>.of(spots);
+      _dirty = true;
+      _mode = _PreviewMode.edit;
+    });
+    _queueDraft();
+  }
+
+  Future<void> _requestEditorExit() async {
+    if (_exitPrompt || _saving || !_dirty) return;
+    setState(() => _exitPrompt = true);
+    final String? choice;
+    try {
+      choice = await showDialog<String>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(
+            _draftText('Unsaved topology changes', 'تغييرات غير محفوظة'),
+          ),
+          content: Text(
+            _draftText(
+              'Save this plan before leaving, or discard your edits.',
+              'احفظ المخطط قبل الخروج، أو تجاهل تعديلاتك.',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, 'keep'),
+              child: Text(_draftText('Keep editing', 'متابعة التحرير')),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, 'discard'),
+              child: Text(_draftText('Discard', 'تجاهل')),
+            ),
+            if (widget.onIntentSaved != null ||
+                widget.onLayoutChanged != null ||
+                _draftScope != null)
+              FilledButton(
+                onPressed: () => Navigator.pop(dialog, 'save'),
+                child: Text(_draftText('Save', 'حفظ')),
+              ),
+          ],
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _exitPrompt = false);
+    }
+    if (!mounted) return;
+    if (choice == 'save') {
+      await _save();
+    } else if (choice == 'discard') {
+      try {
+        _draftTimer?.cancel();
+        _draftTimer = null;
+        setState(() => _saving = true);
+        await _draftWrites;
+        final scope = _draftScope;
+        if (scope != null) await _draftStore.discard(scope, _draftBase);
+        if (!mounted) return;
+        _closeEditor();
+      } catch (_) {
+        if (!mounted) return;
+        setState(() => _saving = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              _draftText(
+                'Could not discard the local draft. Your edits are still here.',
+                'تعذر تجاهل المسودة. تعديلاتك لا تزال موجودة.',
+              ),
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  void _closeEditor() {
+    setState(() {
+      _dirty = false;
+      _saving = false;
+      _allowExit = true;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && ModalRoute.of(context)?.isCurrent == true)
+        Navigator.of(context).pop();
+    });
   }
 
   @override
   void dispose() {
+    if (_draftTimer?.isActive == true) _flushDraft();
+    _draftLifecycle.dispose();
     _traceTimer?.cancel();
     _packetNotifier.dispose();
     super.dispose();
@@ -349,7 +688,12 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   }
 
   void _change(NetworkIntent next) {
-    next = _syncAnnotations(next);
+    if (_saving) return;
+    next = AnchoredTopologyNote.reconcile(
+      _syncAnnotations(next),
+      previous: _intent,
+      positions: {..._displayedBoardPositions, ...?_layout},
+    );
     _recordUndo();
     final from = _traceFrom;
     final to = _traceTo;
@@ -387,6 +731,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       }
     });
     _syncPacketNotifier();
+    _queueDraft();
   }
 
   void _recordUndo() {
@@ -422,16 +767,19 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     _restoreEdit(_redo.removeLast());
   }
 
-  void _restoreEdit(_TopologyEditSnapshot snapshot) => setState(() {
-    _intent = snapshot.intent;
-    _layout = snapshot.layout == null
-        ? null
-        : Map<String, Offset?>.of(snapshot.layout!);
-    _dirty = true;
-    _mode = _PreviewMode.edit;
-    _selectedGroup.clear();
-    _connectFrom = null;
-  });
+  void _restoreEdit(_TopologyEditSnapshot snapshot) {
+    setState(() {
+      _intent = snapshot.intent;
+      _layout = snapshot.layout == null
+          ? null
+          : Map<String, Offset?>.of(snapshot.layout!);
+      _dirty = true;
+      _mode = _PreviewMode.edit;
+      _selectedGroup.clear();
+      _connectFrom = null;
+    });
+    _queueDraft();
+  }
 
   /// Several VLANs are defined, but nothing in the plan routes between them:
   /// no router-on-a-stick subinterface and no inter-VLAN routing flag. Each
@@ -506,29 +854,77 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     );
   }
 
-  void _duplicateSelectedGroup() {
-    if (_selectedGroup.isEmpty) return;
+  Future<void> _duplicateSelectedGroup() async {
+    if (_saving || _selectedGroup.isEmpty) return;
+    final base = _intent;
+    final source = _intentWithCurrentLayout;
     final selected = Set<String>.of(_selectedGroup);
-    final block = NetworkBlock.fromSelection(
-      name: 'Copy',
-      intent: _intentWithCurrentLayout,
-      selected: selected,
+    final proposal = NetworkBlockService.previewSelection(source, selected);
+    final result = proposal.result;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Preview selected fragment'),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  "${HumanLanguage.count(proposal.block.nodes.length, 'device')} and "
+                  "${HumanLanguage.count(proposal.block.links.length, 'internal cable')}",
+                ),
+                Text(
+                  "${HumanLanguage.count(proposal.outsideCables, 'cable')} "
+                  'to unselected devices will not be copied.',
+                ),
+                const Text(
+                  'Copied devices receive new names. Service settings, credentials and typed configurations are not copied.',
+                ),
+                if (result.addressConflicts.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Duplicate addresses will stay blank in the copy:',
+                  ),
+                  for (final item in result.addressConflicts) Text(item),
+                ] else
+                  const Text('No duplicate addresses found.'),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Insert copy'),
+          ),
+        ],
+      ),
     );
-    final result = NetworkBlockService.addTo(
-      _intent,
-      block,
-      currentLayout: _layout ?? _intent.layout,
-    );
+    if (!mounted || accepted != true) return;
+    if (_saving ||
+        !identical(base, _intent) ||
+        !setEquals(selected, _selectedGroup) ||
+        !mapEquals(source.layout, _intentWithCurrentLayout.layout)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('The topology changed. Review the copy again.'),
+        ),
+      );
+      return;
+    }
     _change(result.intent);
-    _layout = result.intent.layout;
+    setState(() => _layout = result.intent.layout);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          result.clearedAddressCount == 0
-              ? 'Duplicated ${HumanLanguage.count(selected.length, 'device')} '
-                    'and their internal cables.'
-              : 'Duplicated the group; cleared '
-                    '${HumanLanguage.count(result.clearedAddressCount, 'conflicting address')}.',
+          'Copied ${proposal.block.nodes.length} devices and ${proposal.block.links.length} internal cables.',
         ),
       ),
     );
@@ -729,27 +1125,322 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
         'addresses, VLANs, gateways, and routing still matter.';
   }
 
-  Future<void> _save() async {
-    if (_saving || !_dirty) return;
-    setState(() => _saving = true);
-    final next = _intent.copyWith(
-      layout: _layout == null
-          ? _intent.layout
-          : <String, Offset?>{for (final e in _layout!.entries) e.key: e.value},
-    );
+  Set<DesignInvariant>? _designInvariants;
+
+  String _invariantLabel(DesignInvariant kind) => switch (kind) {
+    DesignInvariant.devices => _draftText(
+      'Keep existing devices',
+      'الحفاظ على الأجهزة الحالية',
+    ),
+    DesignInvariant.addresses => _draftText(
+      'Keep assigned addresses',
+      'الحفاظ على العناوين المسندة',
+    ),
+    DesignInvariant.cables => _draftText(
+      'Keep existing cables',
+      'الحفاظ على الوصلات الحالية',
+    ),
+  };
+
+  Future<Set<DesignInvariant>> _readDesignInvariants() async {
+    final scope = _draftScope;
+    final cached = _designInvariants;
+    if (cached != null) return cached;
+    if (scope == null) return {};
     try {
-      await widget.onIntentSaved?.call(next);
-      widget.onLayoutChanged?.call(next.layout);
-      await LayoutPreferenceService.remember(next.projectName, next.layout);
+      return await DesignInvariantReview.read(scope);
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> _configureDesignInvariants() async {
+    final flags = {...await _readDesignInvariants()};
+    if (!mounted) return;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, rebuild) => AlertDialog(
+          title: Text(_draftText('Design invariants', 'ثوابت التصميم')),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  _draftText(
+                    'Optional warnings before saving this local plan. Nothing is blocked permanently.',
+                    'تنبيهات اختيارية قبل حفظ هذه الخطة محلياً. لا تمنع التعديلات بشكل دائم.',
+                  ),
+                ),
+                for (final kind in DesignInvariant.values)
+                  CheckboxListTile(
+                    title: Text(_invariantLabel(kind)),
+                    value: flags.contains(kind),
+                    onChanged: (enabled) => rebuild(() {
+                      if (enabled == true) {
+                        flags.add(kind);
+                      } else {
+                        flags.remove(kind);
+                      }
+                    }),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: Text(_draftText('Cancel', 'إلغاء')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: Text(_draftText('Use warnings', 'استخدام التنبيهات')),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    _designInvariants = Set.unmodifiable(flags);
+    final scope = _draftScope;
+    if (scope == null) return;
+    try {
+      if (await DesignInvariantReview.write(scope, flags)) return;
+    } catch (_) {}
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _draftText(
+              'Warnings apply in this view only. Preferences could not be stored.',
+              'تسري التنبيهات في هذه الشاشة فقط. تعذّر حفظ التفضيلات.',
+            ),
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<bool> _confirmDesignInvariantChanges(NetworkIntent candidate) async {
+    final enabled = await _readDesignInvariants();
+    if (enabled.isEmpty) return mounted;
+    final losses = DesignInvariantReview.losses(
+      widget.intent,
+      candidate,
+      enabled,
+    );
+    if (!mounted) return false;
+    if (losses.isEmpty) return true;
+    return await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: Text(
+              _draftText('Review design changes', 'مراجعة تعديلات التصميم'),
+            ),
+            content: SizedBox(
+              width: 480,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _draftText(
+                        'Saving will remove or replace these entries from the original plan:',
+                        'سيزيل الحفظ العناصر التالية من الخطة الأصلية أو يستبدلها:',
+                      ),
+                    ),
+                    for (final loss in losses)
+                      ListTile(
+                        title: Text(
+                          loss.detail,
+                          textDirection: TextDirection.ltr,
+                        ),
+                        subtitle: Text(_invariantLabel(loss.kind)),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(c, false),
+                child: Text(_draftText('Keep editing', 'متابعة التحرير')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(c, true),
+                child: Text(_draftText('Save anyway', 'الحفظ على أي حال')),
+              ),
+            ],
+          ),
+        ) ==
+        true;
+  }
+
+  bool _confirmingInvariantSave = false;
+
+  Future<bool> _confirmPktSave(NetworkIntent next) async {
+    final reasons = pktPlanSaveMismatches(next, widget.artifactTarget);
+    if (reasons.isEmpty) return true;
+    return await showDialog<bool>(
+          context: context,
+          builder: (dialog) => AlertDialog(
+            title: Text(_draftText('.pkt compatibility', 'توافق ملف .pkt')),
+            content: SingleChildScrollView(
+              child: PktPlanSaveMismatchNotice(reasons: reasons),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog, false),
+                child: Text(_draftText('Keep editing', 'متابعة التعديل')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialog, true),
+                child: Text(_draftText('Save plan only', 'حفظ المخطط فقط')),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
+  Future<void> _save({NetworkIntent? retryDraft}) async {
+    if (_saving || _confirmingInvariantSave || !_dirty) return;
+    final next = retryDraft ?? _intentWithCurrentLayout;
+    _confirmingInvariantSave = true;
+    final bool approved;
+    try {
+      approved =
+          await _confirmDesignInvariantChanges(next) &&
+          mounted &&
+          (next.revision == widget.intent.revision ||
+              await _confirmPktSave(next));
+    } finally {
+      _confirmingInvariantSave = false;
+    }
+    if (!approved || !mounted) return;
+    setState(() => _saving = true);
+    final scope = _draftScope;
+    try {
+      _draftTimer?.cancel();
+      _draftTimer = null;
+      await _draftWrites;
+      if (widget.onIntentSaved != null) {
+        await widget.onIntentSaved!.call(next);
+      } else if (scope != null) {
+        final result = await _draftStore.write(
+          scope,
+          _draftBase,
+          next,
+          committed: true,
+        );
+        if (result != DraftWrite.saved) {
+          throw StateError('Local plan could not be stored.');
+        }
+      } else {
+        throw StateError('Local project storage is unavailable.');
+      }
+    } catch (_) {
       if (!mounted) return;
-      Navigator.of(context).pop();
-    } catch (e) {
+      _flushDraft();
+      await _draftWrites;
+      if (!mounted) return;
+      setState(() => _saving = false);
+      await _showSaveRecovery(next);
+      return;
+    }
+    // A drawing callback is secondary; if the plan is already durable, never
+    // offer Retry on its account (which would append another version).
+    try {
+      widget.onLayoutChanged?.call(next.layout);
+    } catch (_) {}
+    // Saving the plan and clearing an optional recovery copy are separate.
+    if (scope != null) {
+      try {
+        await LayoutPreferenceService.rememberScoped(scope, next.layout);
+        await _draftStore.discard(scope, _draftBase);
+      } catch (_) {
+        // The primary plan is already saved. A leftover recovery copy will
+        // not automatically replace it.
+      }
+    }
+    if (mounted) _closeEditor();
+  }
+
+  Future<void> _showSaveRecovery(NetworkIntent failedDraft) async {
+    final canRecover = _currentDraftRecoverable;
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(_draftText('Plan not saved', 'لم يُحفظ المخطط')),
+        content: Text(
+          canRecover
+              ? _draftText(
+                  'The original plan was not replaced. Your exact edits are still open and available in Lab Recovery.',
+                  'لم يُستبدل المخطط الأصلي. تعديلاتك ما زالت مفتوحة ومتاحة في قسم الاسترداد.',
+                )
+              : _draftText(
+                  'Your exact edits are still open. Recovery storage could not safely persist this draft; keep the editor open.',
+                  'تعديلاتك ما زالت مفتوحة. تعذّر تخزين هذه المسودة بأمان، لذا أبقِ المحرر مفتوحًا.',
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: Text(_draftText('Keep editing', 'متابعة التعديل')),
+          ),
+          OutlinedButton(
+            onPressed: () => Navigator.pop(c, 'copy'),
+            child: Text(_draftText('Save a copy', 'حفظ نسخة')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, 'retry'),
+            child: Text(_draftText('Retry', 'إعادة المحاولة')),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (choice == 'retry') {
+      await _save(retryDraft: failedDraft);
+    } else if (choice == 'copy') {
+      await _saveRecoveryCopy(failedDraft);
+    }
+  }
+
+  Future<void> _saveRecoveryCopy(NetworkIntent failedDraft) async {
+    final title = failedDraft.projectName.trim();
+    final name =
+        title.substring(0, title.length > 56 ? 56 : title.length) +
+        ' recovery copy';
+    try {
+      final entry = await _draftStore.saveRecoveryCopy(failedDraft, name);
+      if (!mounted) return;
+      if (entry == null) {
+        throw StateError('Recovery copy unavailable.');
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _draftText(
+              'Independent copy saved in Lab Recovery. Your original and current edits are unchanged.',
+              'حُفظت نسخة مستقلة في قسم الاسترداد. المخطط الأصلي وتعديلاتك الحالية لم يتغيّرا.',
+            ),
+          ),
+        ),
+      );
+    } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not save this plan version: $e')),
+        SnackBar(
+          content: Text(
+            _draftText(
+              'Could not safely save a copy. Your edits are still open.',
+              'تعذّر حفظ نسخة بأمان. تعديلاتك ما زالت مفتوحة.',
+            ),
+          ),
+        ),
       );
-    } finally {
-      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -899,6 +1590,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       // connect could not use it, the editor opens on it instead of
       // substituting its own guess.
       preferredCableId: existing == null ? preferredCableId : null,
+      onViewExisting: _inspectOccupiedCable,
     );
     if (link == null || !mounted) return;
     _change(
@@ -1270,6 +1962,27 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                             trailing: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
+                                if (link.exactPorts)
+                                  IconButton(
+                                    tooltip:
+                                        Localizations.localeOf(
+                                              context,
+                                            ).languageCode ==
+                                            'ar'
+                                        ? 'تبديل منفذي كابل محددين'
+                                        : 'Swap two exact cable ports',
+                                    icon: const Icon(Icons.swap_calls),
+                                    onPressed: () async {
+                                      await _reviewPortSwap(
+                                        link,
+                                        Localizations.localeOf(
+                                              context,
+                                            ).languageCode ==
+                                            'ar',
+                                      );
+                                      if (context.mounted) refresh(() {});
+                                    },
+                                  ),
                                 IconButton(
                                   tooltip: 'Change cable type',
                                   icon: const Icon(Icons.swap_horiz),
@@ -1309,19 +2022,47 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     final node = _firstOrNull(_intent.nodes, (n) => n.name == name);
     if (node == null) return;
     final nameCtl = TextEditingController(text: node.name);
-    final currentAddressIndex = _intent.addressing.indexWhere(
-      (a) => a.node == name,
-    );
-    final currentAddress = currentAddressIndex < 0
-        ? null
-        : _intent.addressing[currentAddressIndex];
+    final portNames = <String, String>{};
+    void addPort(String port) {
+      if (port.isNotEmpty) portNames.putIfAbsent(ptPortName(port), () => port);
+    }
+
+    for (final address in _intent.addressing) {
+      if (address.node == name) addPort(address.iface);
+    }
+    for (final config in _intent.interfaces) {
+      if (config.device == name) addPort(config.iface);
+    }
+    for (final link in _intent.wiredLinks) {
+      if (link.a == name) addPort(link.aIf);
+      if (link.b == name) addPort(link.bIf);
+    }
+    for (final port in _catalogPortsFor(node)) {
+      if (RegExp(
+        r'^(?:fa|gi|g|te|et|eth|f|se|s|lo|vl)',
+        caseSensitive: false,
+      ).hasMatch(ptPortName(port.name))) {
+        addPort(port.name);
+      }
+    }
+    if (portNames.isEmpty) addPort(_defaultPort(node.type, 0));
+    String? currentIpv4(String port) => _intent.addressing
+        .where((a) => a.node == name && ptPortName(a.iface) == ptPortName(port))
+        .firstOrNull
+        ?.ipCidr;
+
+    final initialPort = portNames.values.firstOrNull;
+    var selectedPort = initialPort;
     final addressCtl = TextEditingController(
-      text: currentAddress?.ipCidr ?? '',
+      text: initialPort == null ? '' : currentIpv4(initialPort) ?? '',
     );
     String? error;
+    String? addressError;
     PtDeviceChoice? hardware;
-    final result = await showDialog<(String, String, PtDeviceChoice?)?>(
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final route = DialogRoute<(String, String, PtDeviceChoice?, String?)>(
       context: context,
+      themes: InheritedTheme.capture(from: context, to: navigator.context),
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, refresh) => AlertDialog(
           title: Text('Edit ${node.name}'),
@@ -1353,15 +2094,35 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                     errorText: error,
                   ),
                 ),
-                TextField(
-                  controller: addressCtl,
-                  decoration: const InputDecoration(
-                    labelText: 'Primary IPv4 address / CIDR',
-                    hintText: '192.168.1.10/24',
-                    helperText: 'Leave blank to clear this device address.',
+                if (selectedPort != null) ...[
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedPort,
+                    decoration: const InputDecoration(labelText: 'Interface'),
+                    isExpanded: true,
+                    items: [
+                      for (final port in portNames.values)
+                        DropdownMenuItem(value: port, child: Text(port)),
+                    ],
+                    onChanged: (port) {
+                      if (port == null) return;
+                      refresh(() {
+                        selectedPort = port;
+                        addressError = null;
+                        addressCtl.text = currentIpv4(port) ?? '';
+                      });
+                    },
                   ),
-                  keyboardType: TextInputType.text,
-                ),
+                  TextField(
+                    controller: addressCtl,
+                    decoration: InputDecoration(
+                      labelText: 'IPv4 address / CIDR',
+                      hintText: '192.168.1.10/24',
+                      helperText: 'A bare IPv4 keeps the existing prefix.',
+                      errorText: addressError,
+                    ),
+                    keyboardType: TextInputType.text,
+                  ),
+                ],
               ],
             ),
           ),
@@ -1385,17 +2146,35 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                           r'^\d{1,3}(?:\.\d{1,3}){3}(?:/(?:[0-9]|[12][0-9]|3[0-2]))?$',
                         ).hasMatch(address) &&
                         _validIpv4(address.split('/').first);
-                if (newName.isEmpty || duplicate || !validAddress) {
-                  refresh(
-                    () => error = newName.isEmpty
+                final port = selectedPort;
+                final resolved = TopologyEditService.resolveIpv4Edit(
+                  address,
+                  port == null ? null : currentIpv4(port),
+                );
+                if (newName.isEmpty ||
+                    duplicate ||
+                    !validAddress ||
+                    resolved == null) {
+                  refresh(() {
+                    error = newName.isEmpty
                         ? 'Enter a name'
                         : duplicate
                         ? 'That name is already used'
-                        : 'Enter an IPv4 address, optionally with /CIDR',
-                  );
+                        : null;
+                    addressError = !validAddress
+                        ? 'Enter a valid IPv4 address and prefix'
+                        : resolved == null
+                        ? 'Choose a CIDR prefix for this interface'
+                        : null;
+                  });
                   return;
                 }
-                Navigator.pop(dialogContext, (newName, address, hardware));
+                Navigator.pop(dialogContext, (
+                  newName,
+                  resolved,
+                  hardware,
+                  port,
+                ));
               },
               child: const Text('Save device'),
             ),
@@ -1403,21 +2182,53 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
         ),
       ),
     );
+    final result = await navigator.push(route);
+    // A popped dialog can still render while its exit animation finishes.
+    await route.completed;
     nameCtl.dispose();
     addressCtl.dispose();
     if (result == null || !mounted) return;
-    final (newName, rawAddress, hardwareChoice) = result;
-    final address = rawAddress.isEmpty || rawAddress.contains('/')
-        ? rawAddress
-        : '$rawAddress/24';
+    final (newName, address, hardwareChoice, port) = result;
     var next = TopologyEditService.editDevice(
       intent: _intentWithCurrentLayout,
       oldName: name,
       newName: newName,
       primaryIpv4: address,
       fallbackInterface: _defaultPort(node.type, 0),
+      interfaceName: port,
     );
     if (hardwareChoice != null) {
+      final conflicts = TopologyDependencyEdits.incompatiblePorts(
+        next,
+        newName,
+        hardwareChoice.variant,
+      );
+      if (conflicts.isNotEmpty) {
+        final manage = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            scrollable: true,
+            title: const Text('Hardware swap needs port changes'),
+            content: Text(
+              'These ports are not confirmed on the replacement: '
+              '${conflicts.join(', ')}. The plan is unchanged. Review Connections '
+              'and device interface settings before retrying.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Keep current hardware'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('Review connections'),
+              ),
+            ],
+          ),
+        );
+        if (manage == true && mounted) await _manageCables();
+        return;
+      }
       next = next.copyWith(
         nodes: [
           for (final n in next.nodes)
@@ -1435,6 +2246,25 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
         ],
       );
     }
+    if (newName != name) {
+      next = next.copyWith(
+        notes: [
+          for (final raw in next.notes)
+            if (AnchoredTopologyNote.decode(raw) case final note?
+                when note.device == name &&
+                    !note.orphan &&
+                    note.attached(_intent))
+              AnchoredTopologyNote(
+                newName,
+                note.port,
+                note.text,
+                note.last,
+              ).encode()
+            else
+              raw,
+        ],
+      );
+    }
     _change(next);
     _layout = next.layout;
   }
@@ -1449,13 +2279,29 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     ];
     if (role.contains('router')) {
       out.addAll([
-        ('Enable OSPF', 'Enable OSPF across all routers'),
-        ('No shut interfaces', 'Enable all shut interfaces'),
+        (
+          'Review OSPF on $name',
+          'Explain the OSPF settings on $name only. Do not change the plan.',
+        ),
+        for (final config in _intent.interfaces)
+          if (config.device == name && config.shutdown == true)
+            (
+              'Review ${config.iface} on $name',
+              'Explain how to enable ${config.iface} on $name only. Do not change the plan.',
+            ),
       ]);
     } else if (role.contains('switch')) {
       out.addAll([
-        ('Create VLAN 20', 'Create VLAN 20 on $name'),
-        ('Allow trunk VLANs', 'Configure trunk on $name GigabitEthernet0/1'),
+        (
+          'Review VLANs on $name',
+          'Explain the VLAN settings on $name only. Do not change the plan.',
+        ),
+        for (final config in _intent.interfaces)
+          if (config.device == name && config.mode == 'trunk')
+            (
+              'Review trunk ${config.iface}',
+              'Explain the allowed VLANs on $name ${config.iface} only. Do not change the plan.',
+            ),
       ]);
     } else if (role.contains('server')) {
       out.addAll([
@@ -1557,7 +2403,422 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     );
   }
 
-  Future<void> _showDevicePanel(String name) async {
+  ({String name, int request})? _deviceFocus;
+
+  TopologyScope _topologyScope = (site: null, vlan: null);
+
+  Future<void> _chooseCanvasScope() async {
+    final chosen = await chooseTopologyScope(context, _intent, _topologyScope);
+    if (mounted && chosen != null) setState(() => _topologyScope = chosen);
+  }
+
+  Future<void> _bulkPortDescriptions() async {
+    final base = _intent;
+    final changed = await showDialog<NetworkIntent>(
+      context: context,
+      builder: (_) => BulkPortDescriptionsDialog(
+        plan: _intentWithCurrentLayout,
+        devices: Set.unmodifiable(_selectedGroup),
+      ),
+    );
+    if (changed == null || !mounted || !identical(base, _intent)) return;
+    setState(() => _mode = _PreviewMode.edit);
+    _change(changed);
+  }
+
+  Future<void> _openPlanHealthReview() async {
+    final target = await Navigator.of(context).push<ReviewTarget>(
+      MaterialPageRoute(builder: (_) => PlanHealthReview(plan: _intent)),
+    );
+    if (target != null && mounted) {
+      await _showDevicePanel(target.device, focusPort: target.port);
+    }
+  }
+
+  Future<void> _openSubnetWorksheet() async {
+    final base = _intent;
+    final changed = await Navigator.of(context).push<NetworkIntent>(
+      MaterialPageRoute(
+        builder: (_) => SubnetWorksheetScreen(plan: _intentWithCurrentLayout),
+      ),
+    );
+    if (!mounted || changed == null || !identical(base, _intent)) return;
+    setState(() => _mode = _PreviewMode.edit);
+    _change(changed);
+  }
+
+  Future<void> _openTopologyOutline() async {
+    final selected = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) =>
+            TopologyOutlineScreen(plan: _intent, projectScope: _draftScope),
+      ),
+    );
+    if (selected != null && mounted) await _showDevicePanel(selected);
+  }
+
+  Future<void> _reviewOfflineHardware() async {
+    final base = _intent;
+    final target = await showLocalHardwarePreflight(context, base);
+    if (target == null || !mounted || !identical(base, _intent)) return;
+    setState(
+      () => _deviceFocus = (
+        name: target.device,
+        request: (_deviceFocus?.request ?? 0) + 1,
+      ),
+    );
+    await _showDevicePanel(target.device, focusPort: target.port);
+  }
+
+  Future<void> _planReservedRanges() async {
+    final base = _intent;
+    final updated = await showDialog<NetworkIntent>(
+      context: context,
+      builder: (_) => ReservationPlanner(plan: _intentWithCurrentLayout),
+    );
+    if (updated == null || !mounted || !identical(base, _intent)) return;
+    setState(() => _mode = _PreviewMode.edit);
+    _change(updated);
+  }
+
+  Future<void> _addAndWire([String? source]) async {
+    final base = _intent;
+    var from =
+        source ?? (_selectedGroup.length == 1 ? _selectedGroup.single : null);
+    from ??= await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Choose source device'),
+        children: [
+          if (base.nodes.isEmpty)
+            const SimpleDialogOption(
+              child: Text('Add a first device before wiring.'),
+            ),
+          for (final node in base.nodes)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, node.name),
+              child: Text(node.name),
+            ),
+        ],
+      ),
+    );
+    if (from == null || !mounted || !identical(base, _intent)) return;
+    final picked = await PacketTracerCatalogSheet.show(
+      context,
+      selectDevice: true,
+    );
+    if (picked == null || !mounted || !identical(base, _intent)) return;
+    final draft = AddWireDraft(base, from, picked.device, picked.variant);
+    final wire = await chooseAddWire(context, draft);
+    if (wire == null || !mounted || !identical(base, _intent)) return;
+    final origin =
+        _layout?[from] ??
+        base.layout[from] ??
+        _displayedBoardPositions[from] ??
+        const Offset(180, 180);
+    final layout = <String, Offset?>{
+      ...base.layout,
+      ...?_layout,
+      draft.node.name: origin + const Offset(155, 75),
+    };
+    setState(() => _mode = _PreviewMode.edit);
+    _change(
+      base.copyWith(
+        nodes: [...base.nodes, draft.node],
+        links: [...base.links, wire.link],
+        layout: layout,
+      ),
+    );
+    setState(() => _layout = layout);
+  }
+
+  Future<void> _openAddressClashes() async {
+    final base = _intent;
+    final choice = await chooseAddressClash(context, base);
+    if (choice == null || !mounted || !identical(base, _intent)) return;
+    final target = choice.target.row;
+    if (choice.edit) {
+      await _renumberInterface(initial: target, ipv6: choice.target.ipv6);
+    } else {
+      setState(
+        () => _deviceFocus = (
+          name: target.node,
+          request: (_deviceFocus?.request ?? 0) + 1,
+        ),
+      );
+      await _showDevicePanel(target.node, focusPort: target.iface);
+    }
+  }
+
+  Future<void> _bulkAccessVlan() async {
+    final base = _intent;
+    final next = await showDialog<NetworkIntent>(
+      context: context,
+      builder: (_) => BulkAccessVlanDialog(
+        plan: _intentWithCurrentLayout,
+        selectedDevices: Set.unmodifiable(_selectedGroup),
+      ),
+    );
+    if (next == null || !mounted || !identical(base, _intent)) return;
+    setState(() => _mode = _PreviewMode.edit);
+    _change(next);
+  }
+
+  Future<void> _renumberInterface({
+    InterfaceAddr? initial,
+    bool ipv6 = false,
+  }) async {
+    final base = _intent;
+    final next = await showDialog<NetworkIntent>(
+      context: context,
+      builder: (_) => IpRenumberDialog(
+        plan: _intentWithCurrentLayout,
+        initial: initial,
+        ipv6: ipv6,
+      ),
+    );
+    if (next == null || !mounted || !identical(base, _intent)) return;
+    setState(() => _mode = _PreviewMode.edit);
+    _change(next);
+  }
+
+  Future<void> _attachTopologyNote(String device, String? initialPort) async {
+    final base = _intent;
+    final ports = AnchoredTopologyNote.knownPorts(base, device);
+    var port =
+        ports
+            .where(
+              (p) =>
+                  initialPort != null &&
+                  ptPortName(p) == ptPortName(initialPort),
+            )
+            .firstOrNull ??
+        '';
+    var text = '';
+    final note = await showDialog<AnchoredTopologyNote>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, refresh) => AlertDialog(
+          scrollable: true,
+          title: Text('Attach note to $device'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: port,
+                decoration: const InputDecoration(labelText: 'Anchor'),
+                items: [
+                  const DropdownMenuItem(value: '', child: Text('Device')),
+                  for (final p in ports)
+                    DropdownMenuItem(value: p, child: Text(p)),
+                ],
+                onChanged: (p) => refresh(() => port = p ?? ''),
+              ),
+              TextField(
+                maxLength: 220,
+                onChanged: (value) => refresh(() => text = value.trim()),
+                decoration: const InputDecoration(labelText: 'Note text'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: text.isEmpty
+                  ? null
+                  : () => Navigator.pop(
+                      context,
+                      AnchoredTopologyNote(
+                        device,
+                        port.isEmpty ? null : port,
+                        text,
+                        _layout?[device] ??
+                            _intent.layout[device] ??
+                            _displayedBoardPositions[device] ??
+                            Offset.zero,
+                      ),
+                    ),
+              child: const Text('Attach note'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (note == null ||
+        !mounted ||
+        !identical(base, _intent) ||
+        !note.attached(base)) {
+      return;
+    }
+    setState(() => _mode = _PreviewMode.edit);
+    _change(base.copyWith(notes: [...base.notes, note.encode()]));
+  }
+
+  Map<String, Offset> _displayedBoardPositions = const {};
+
+  Future<void> _listTopologyNotes() async {
+    final base = _intent;
+    final entries = [
+      for (final raw in base.notes)
+        if (AnchoredTopologyNote.decode(raw) case final note?) (raw, note),
+    ];
+    final removed = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('Anchored notes'),
+        content: entries.isEmpty
+            ? const Text('No anchored notes. Add one in a device inspector.')
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final (raw, note) in entries)
+                    ListTile(
+                      title: Text(
+                        (note.attached(base) ? note : note.orphaned()).caption,
+                      ),
+                      subtitle: Text(
+                        note.attached(base)
+                            ? 'Attached to ${note.device}'
+                            : 'Former target: ${note.device}. This note will not reattach automatically.',
+                      ),
+                      trailing: IconButton(
+                        tooltip: 'Remove anchored note',
+                        icon: const Icon(Icons.delete_outline),
+                        onPressed: () => Navigator.pop(context, raw),
+                      ),
+                    ),
+                ],
+              ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || removed == null || !identical(base, _intent)) return;
+    final notes = base.notes.toList()..remove(removed);
+    setState(() => _mode = _PreviewMode.edit);
+    _change(base.copyWith(notes: notes));
+  }
+
+  Future<void> _importAddressCsv() async {
+    final base = _intent;
+    final proposal = await showDialog<NetworkIntent>(
+      context: context,
+      builder: (_) => AddressImportDialog(plan: _intentWithCurrentLayout),
+    );
+    if (proposal == null || !mounted || !identical(base, _intent)) return;
+    setState(() => _mode = _PreviewMode.edit);
+    _change(proposal);
+  }
+
+  Future<void> _keyboardConnect() async {
+    final names = _intent.nodes.map((node) => node.name).toSet().toList();
+    if (names.length < 2) return;
+    final base = _intent;
+    String? from;
+    String? to;
+    final pair = await showDialog<(String, String)>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, refresh) => AlertDialog(
+          scrollable: true,
+          title: const Text('Connect devices by keyboard'),
+          content: SizedBox(
+            width: 440,
+            child: Column(
+              children: [
+                const Text(
+                  'Tab between controls. Use arrows and Enter to choose a device. Escape cancels without adding a cable.',
+                ),
+                DropdownButtonFormField<String>(
+                  decoration: const InputDecoration(labelText: 'From device'),
+                  autofocus: true,
+                  isExpanded: true,
+                  items: [
+                    for (final name in names)
+                      DropdownMenuItem(value: name, child: Text(name)),
+                  ],
+                  onChanged: (value) => refresh(() => from = value),
+                ),
+                DropdownButtonFormField<String>(
+                  decoration: const InputDecoration(labelText: 'To device'),
+                  isExpanded: true,
+                  items: [
+                    for (final name in names)
+                      DropdownMenuItem(value: name, child: Text(name)),
+                  ],
+                  onChanged: (value) => refresh(() => to = value),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: from == null || to == null || from == to
+                  ? null
+                  : () => Navigator.pop(dialogContext, (from!, to!)),
+              child: const Text('Choose cable and ports'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (pair == null || !mounted || !identical(base, _intent)) return;
+    final link = await PacketTracerConnectionEditor.show(
+      context,
+      intent: base,
+      a: pair.$1,
+      b: pair.$2,
+      onViewExisting: _inspectOccupiedCable,
+    );
+    if (link == null || !mounted || !identical(base, _intent)) return;
+    setState(() {
+      _mode = _PreviewMode.edit;
+      _connectFrom = null;
+    });
+    _change(_intent.copyWith(links: [..._intent.links, link]));
+  }
+
+  Future<void> _findPlannedDevice() async {
+    final base = _intent;
+    final hit = await showDialog<TopologyLookupHit>(
+      context: context,
+      builder: (_) => TopologyLookupDialog(
+        plan: base,
+        arabic: Localizations.localeOf(context).languageCode == 'ar',
+      ),
+    );
+    if (!mounted || hit == null || !identical(base, _intent)) return;
+    if (hit.vlan case final vlan?) {
+      setState(() => _topologyScope = (site: null, vlan: vlan));
+      return;
+    }
+    final name = hit.node;
+    if (name == null ||
+        base.nodes.where((node) => node.name == name).length != 1)
+      return;
+    setState(() {
+      if (TopologyScopeIndex(base).matching(_topologyScope)?.contains(name) ==
+          false) {
+        _topologyScope = (site: null, vlan: null);
+      }
+      _deviceFocus = (name: name, request: (_deviceFocus?.request ?? 0) + 1);
+    });
+    await _showDevicePanel(name, focusPort: hit.port);
+  }
+
+  Future<void> _showDevicePanel(String name, {String? focusPort}) async {
     final node = _nodeNamed(name);
     if (node == null) return;
     final cli = PacketTracerAdapter.deviceConfigs(_intent)[name] ?? '';
@@ -1662,7 +2923,28 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       icon: const Icon(Icons.route_outlined, size: 18),
                       label: const Text('Trace path from here'),
                     ),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(sheetContext);
+                        _addAndWire(name);
+                      },
+                      icon: const Icon(Icons.cable_outlined, size: 18),
+                      label: const Text('Add & Wire from here'),
+                    ),
                   ],
+                ),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(sheetContext);
+                    _attachTopologyNote(name, focusPort);
+                  },
+                  icon: const Icon(Icons.sticky_note_2_outlined),
+                  label: const Text('Attach device or port note'),
+                ),
+                DevicePortRack(
+                  plan: _intent,
+                  device: node,
+                  focusPort: focusPort,
                 ),
                 const SizedBox(height: AppTheme.s16),
                 Text(
@@ -1871,16 +3153,28 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
 
   Future<void> _removeDevices(Set<String> names) async {
     if (names.isEmpty) return;
+    final before = _intentWithCurrentLayout;
+    final after = TopologyDependencyEdits.remove(before, names);
+    final summary = TopologyDependencyEdits.removalSummary(before, after);
+    final revision = _intent;
     final ok = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
+        scrollable: true,
         title: Text(
           names.length == 1
               ? 'Remove ${names.single}?'
               : 'Remove ${names.length} devices?',
         ),
-        content: const Text(
-          'Their cables, addresses, and saved positions will also be removed.',
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'This changes only the local plan. Undo restores the devices and their settings.',
+            ),
+            for (final entry in summary.entries)
+              Text('${entry.key}: ${entry.value}'),
+          ],
         ),
         actions: [
           TextButton(
@@ -1894,26 +3188,9 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
         ],
       ),
     );
-    if (ok != true || !mounted) return;
-    final layout = Map<String, Offset?>.from(_intentWithCurrentLayout.layout)
-      ..removeWhere((key, _) => names.contains(key));
-    final securityJson = _intent.security.toJson();
-    for (final field in ['aaaServer', 'aaaRouter', 'vpnPeerA', 'vpnPeerB']) {
-      if (names.contains(securityJson[field])) securityJson.remove(field);
-    }
-    final next = _intentWithCurrentLayout.copyWith(
-      nodes: _intent.nodes.where((n) => !names.contains(n.name)).toList(),
-      links: _intent.links
-          .where((l) => !names.contains(l.a) && !names.contains(l.b))
-          .toList(),
-      addressing: _intent.addressing
-          .where((a) => !names.contains(a.node))
-          .toList(),
-      layout: layout,
-      security: SecurityIntent.fromJson(securityJson),
-    );
-    _change(next);
-    _layout = layout;
+    if (ok != true || !mounted || !identical(_intent, revision)) return;
+    _change(after);
+    _layout = after.layout;
     setState(() => _selectedGroup.removeAll(names));
   }
 
@@ -2121,43 +3398,79 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       return;
     }
     if (link == null || !mounted) return;
+    await _inspectOccupiedCable(link);
+  }
+
+  Future<void> _reviewPortSwap(NetLink link, bool arabic) async {
+    final before = _intent;
+    final result = await showCablePortSwap(
+      context: context,
+      first: link,
+      arabic: arabic,
+      choices: cablePortSwaps(before, link, _effectiveCableId),
+    );
+    if (mounted && identical(before, _intent) && result != null) {
+      _change(before.copyWith(links: result.links));
+    }
+  }
+
+  Future<void> _inspectOccupiedCable(NetLink link) async {
+    if (!mounted || !_intent.links.any((known) => identical(known, link)))
+      return;
+    final arabic = Localizations.localeOf(context).languageCode == 'ar';
     final cable = PacketTracerCatalog.instance.cable(link.cable);
     final action = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.cable),
-              title: Text('${link.a} ${link.aIf} → ${link.b} ${link.bIf}'),
-              subtitle: Text(
-                cable?.label ?? 'Cable: ${link.cable ?? 'unknown'}',
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.cable),
+                title: Text('${link.a} ${link.aIf} → ${link.b} ${link.bIf}'),
+                subtitle: Text(
+                  cable?.label ?? 'Cable: ${link.cable ?? 'unknown'}',
+                ),
               ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.edit_outlined),
-              title: const Text('Edit ports or cable type'),
-              onTap: () => Navigator.pop(sheetContext, 'edit'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.swap_horiz),
-              title: const Text('Change cable type'),
-              onTap: () => Navigator.pop(sheetContext, 'cable'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.link_off),
-              title: const Text('Remove this connection'),
-              onTap: () => Navigator.pop(sheetContext, 'remove'),
-            ),
-            const SizedBox(height: 8),
-          ],
+              ListTile(
+                leading: const Icon(Icons.edit_outlined),
+                title: const Text('Edit ports or cable type'),
+                onTap: () => Navigator.pop(sheetContext, 'edit'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.swap_horiz),
+                title: const Text('Change cable type'),
+                onTap: () => Navigator.pop(sheetContext, 'cable'),
+              ),
+              if (link.exactPorts)
+                ListTile(
+                  leading: const Icon(Icons.swap_calls),
+                  title: Text(
+                    arabic
+                        ? 'تبديل منفذي كابل محددين'
+                        : 'Swap two exact cable ports',
+                  ),
+                  onTap: () => Navigator.pop(sheetContext, 'swap-ports'),
+                ),
+              ListTile(
+                leading: const Icon(Icons.link_off),
+                title: const Text('Remove this connection'),
+                onTap: () => Navigator.pop(sheetContext, 'remove'),
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
         ),
       ),
     );
     if (!mounted || action == null) return;
-    if (action == 'edit') {
+    if (action == 'swap-ports') {
+      await _reviewPortSwap(link, arabic);
+    } else if (action == 'edit') {
       await _connectDevices(link.a, link.b, existing: link);
     } else if (action == 'cable') {
       await _changeCableType(link);
@@ -2282,582 +3595,978 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   @override
   Widget build(BuildContext context) {
     _ensureDerivedPlanCaches();
+    final compactToolbar = MediaQuery.sizeOf(context).width < 460;
     final blockingHardware = _cachedHardwareIssues
         .where((i) => i.blocking)
         .toList(growable: false);
-    return CallbackShortcuts(
-      bindings: <ShortcutActivator, VoidCallback>{
-        const SingleActivator(LogicalKeyboardKey.keyZ, control: true):
-            _undoEdit,
-        const SingleActivator(LogicalKeyboardKey.keyY, control: true):
-            _redoEdit,
-        const SingleActivator(
-          LogicalKeyboardKey.keyZ,
-          control: true,
-          shift: true,
-        ): _redoEdit,
-        const SingleActivator(LogicalKeyboardKey.delete): () =>
-            unawaited(_deleteSelection()),
-        const SingleActivator(LogicalKeyboardKey.backspace): () =>
-            unawaited(_deleteSelection()),
-        const SingleActivator(LogicalKeyboardKey.keyA, control: true):
-            _selectAllDevices,
-        const SingleActivator(LogicalKeyboardKey.keyD, control: true):
-            _duplicateSelectedGroup,
-        const SingleActivator(LogicalKeyboardKey.escape): _escapeMode,
+    return PopScope<void>(
+      canPop: _allowExit || (!_dirty && !_saving),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_requestEditorExit());
       },
-      child: Focus(
-        autofocus: true,
-        child: Scaffold(
-          appBar: AppBar(
-            title: Text(
-              '${_intent.projectName} - topology',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            actions: [
-              if (_editing) ...[
-                IconButton(
-                  tooltip: 'Undo',
-                  onPressed: _undo.isEmpty ? null : _undoEdit,
-                  icon: const Icon(Icons.undo),
-                ),
-                IconButton(
-                  tooltip: 'Redo',
-                  onPressed: _redo.isEmpty ? null : _redoEdit,
-                  icon: const Icon(Icons.redo),
-                ),
-              ],
-              if (_editing)
-                TextButton(
-                  onPressed: () => setState(() {
-                    _mode = _PreviewMode.view;
-                    _placingChoice = null;
-                    _rectCorner = null;
-                    _selectedGroup.clear();
-                    _connectFrom = null;
-                  }),
-                  child: const Text('Done'),
-                )
-              else
-                TextButton.icon(
-                  onPressed: () => setState(() => _mode = _PreviewMode.edit),
-                  icon: const Icon(Icons.edit_outlined),
-                  label: const Text('Edit'),
-                ),
-              if (_dirty)
-                FilledButton.icon(
-                  onPressed: _saving ? null : _save,
-                  icon: _saving
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.save_outlined),
-                  label: Text(_saving ? 'Saving' : 'Save'),
-                ),
-              PopupMenuButton<String>(
-                tooltip: 'More actions',
-                onSelected: (value) {
-                  if (value == 'diagnose') {
-                    _diagnose();
-                  } else if (value == 'simulate') {
-                    setState(() => _simOpen = !_simOpen);
-                  } else if (value == 'export') {
-                    showEngineeringDocsDialog(
-                      context,
-                      EngineeringDocExportService.fromPlan(_intent),
-                    );
-                  } else if (value == 'fault') {
-                    _practiceFault();
-                  } else if (value == 'mirror') {
-                    _showLiveMirror();
-                  } else if (value == 'immersive') {
-                    setState(() => _immersive = !_immersive);
-                  }
-                },
-                itemBuilder: (context) => [
-                  if (_intent.nodes.isNotEmpty)
-                    PopupMenuItem(
-                      value: 'diagnose',
-                      child: Text(
-                        Localizations.localeOf(context).languageCode == 'ar'
-                            ? 'تشخيص وإصلاح'
-                            : 'Diagnose & Fix',
-                      ),
-                    ),
-                  PopupMenuItem(
-                    value: 'simulate',
-                    child: ListTile(
-                      dense: true,
-                      leading: const Icon(Icons.route_outlined),
-                      title: Text(
-                        _simOpen
-                            ? 'Hide packet simulation'
-                            : 'Simulate packet path',
+      child: CallbackShortcuts(
+        bindings: _saving
+            ? const {}
+            : <ShortcutActivator, VoidCallback>{
+                const SingleActivator(LogicalKeyboardKey.keyC, alt: true):
+                    _keyboardConnect,
+                const SingleActivator(LogicalKeyboardKey.keyZ, control: true):
+                    _undoEdit,
+                const SingleActivator(LogicalKeyboardKey.keyY, control: true):
+                    _redoEdit,
+                const SingleActivator(
+                  LogicalKeyboardKey.keyZ,
+                  control: true,
+                  shift: true,
+                ): _redoEdit,
+                const SingleActivator(LogicalKeyboardKey.delete): () =>
+                    unawaited(_deleteSelection()),
+                const SingleActivator(LogicalKeyboardKey.backspace): () =>
+                    unawaited(_deleteSelection()),
+                const SingleActivator(LogicalKeyboardKey.keyA, control: true):
+                    _selectAllDevices,
+                const SingleActivator(LogicalKeyboardKey.keyD, control: true):
+                    _duplicateSelectedGroup,
+                const SingleActivator(
+                  LogicalKeyboardKey.keyF,
+                  control: true,
+                ): () =>
+                    unawaited(_findPlannedDevice()),
+                const SingleActivator(
+                  LogicalKeyboardKey.keyF,
+                  meta: true,
+                ): () =>
+                    unawaited(_findPlannedDevice()),
+                const SingleActivator(LogicalKeyboardKey.escape): _escapeMode,
+              },
+        child: Focus(
+          autofocus: true,
+          child: Scaffold(
+            appBar: AppBar(
+              leading: Navigator.of(context).canPop()
+                  ? BackButton(
+                      onPressed: () {
+                        if (_saving) return;
+                        if (_dirty) {
+                          unawaited(_requestEditorExit());
+                        } else {
+                          unawaited(Navigator.of(context).maybePop());
+                        }
+                      },
+                    )
+                  : null,
+              title: Text(
+                '${_intent.projectName} - topology',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              actions: [
+                if (_recoveryCandidate != null && !_dirty)
+                  TextButton(
+                    onPressed: _recoverDraft,
+                    child: Text(
+                      _draftText(
+                        'Recover local draft',
+                        'استعادة المسودة المحلية',
                       ),
                     ),
                   ),
-                  const PopupMenuItem(
-                    value: 'export',
-                    child: ListTile(
-                      dense: true,
-                      leading: Icon(Icons.description_outlined),
-                      title: Text('Export engineering docs'),
+                if (_dirty &&
+                    _draftStatus != null &&
+                    _draftStatus != DraftWrite.saved)
+                  Tooltip(
+                    message: _draftText(
+                      'No automatic recovery copy for these changes. Save before leaving.',
+                      'لا توجد نسخة استعادة تلقائية لهذه التعديلات. احفظ قبل الخروج.',
                     ),
+                    child: const Icon(Icons.warning_amber_outlined),
                   ),
-                  const PopupMenuItem(
-                    value: 'fault',
-                    child: ListTile(
-                      dense: true,
-                      leading: Icon(Icons.healing_outlined),
-                      title: Text('Practice a fault on this network'),
-                    ),
+                if (_editing && !compactToolbar) ...[
+                  IconButton(
+                    tooltip: 'Undo',
+                    onPressed: _undo.isEmpty ? null : _undoEdit,
+                    icon: const Icon(Icons.undo),
                   ),
-                  const PopupMenuItem(
-                    value: 'mirror',
-                    child: ListTile(
-                      dense: true,
-                      leading: Icon(Icons.screen_share_outlined),
-                      title: Text('Live Packet Tracer mirror'),
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'immersive',
-                    child: ListTile(
-                      dense: true,
-                      leading: Icon(
-                        _immersive ? Icons.fullscreen_exit : Icons.fullscreen,
-                      ),
-                      title: Text(
-                        _immersive
-                            ? 'Exit immersive workspace'
-                            : 'Immersive workspace',
-                      ),
-                    ),
+                  IconButton(
+                    tooltip: 'Redo',
+                    onPressed: _redo.isEmpty ? null : _redoEdit,
+                    icon: const Icon(Icons.redo),
                   ),
                 ],
-              ),
-            ],
-          ),
-          body: Column(
-            children: [
-              if (!_immersive)
-                AppToolbar(
-                  // One line, always: a wrapping status strip ate a
-                  // second row of canvas height on phones.
-                  leading: Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          '${_intent.nodes.length} devices · '
-                          '${_intent.links.length} cables'
-                          '${_intent.routing.trim().isEmpty ? '' : ' · ${_intent.routing.toUpperCase()}'}'
-                          '${_intent.vlans.isEmpty ? '' : ' · ${_intent.vlans.length} VLANs'}',
-                          style: Theme.of(context).textTheme.labelLarge,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                if (_editing)
+                  TextButton(
+                    onPressed: () => setState(() {
+                      _mode = _PreviewMode.view;
+                      _placingChoice = null;
+                      _rectCorner = null;
+                      _selectedGroup.clear();
+                      _connectFrom = null;
+                    }),
+                    child: const Text('Done'),
+                  )
+                else
+                  TextButton.icon(
+                    onPressed: () => setState(() => _mode = _PreviewMode.edit),
+                    icon: const Icon(Icons.edit_outlined),
+                    label: const Text('Edit'),
+                  ),
+                if (_dirty)
+                  FilledButton.icon(
+                    onPressed: _saving ? null : _save,
+                    icon: _saving
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.save_outlined),
+                    label: Text(_saving ? 'Saving' : 'Save'),
+                  ),
+                PopupMenuButton<String>(
+                  tooltip: 'More actions',
+                  onSelected: (value) {
+                    if (value == 'compact-undo') {
+                      _undoEdit();
+                    } else if (value == 'compact-redo') {
+                      _redoEdit();
+                    } else if (value == 'scratch-rehearsal') {
+                      final rehearsalBase = _intentWithCurrentLayout;
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              ScratchRehearsalScreen(original: rehearsalBase),
                         ),
+                      );
+                    } else if (value == 'design-invariants') {
+                      _configureDesignInvariants();
+                    } else if (value == 'topology-scope') {
+                      _chooseCanvasScope();
+                    } else if (value == 'bulk-port-descriptions') {
+                      _bulkPortDescriptions();
+                    } else if (value == 'subnet-worksheet') {
+                      _openSubnetWorksheet();
+                    } else if (value == 'topology-outline') {
+                      _openTopologyOutline();
+                    } else if (value == 'address-import') {
+                      _importAddressCsv();
+                    } else if (value == 'modeled-link-focus') {
+                      final plan = _intentWithCurrentLayout;
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => ModeledLinkFocusScreen(plan: plan),
+                        ),
+                      );
+                    } else if (value == 'organize-packet-tracer') {
+                      _organizePacketTracerCoordinates();
+                    } else if (value == 'android-pkt-fit') {
+                      final design = _intentWithCurrentLayout;
+                      showAndroidPktFit(
+                        context,
+                        design,
+                        projectScope: _draftScope,
+                      ).then((sample) {
+                        if (!mounted || sample == null) return;
+                        Navigator.of(this.context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => TopologyPreviewScreen(
+                              intent: sample,
+                              projectStorageId:
+                                  'android-sample:${DateTime.now().microsecondsSinceEpoch}',
+                            ),
+                          ),
+                        );
+                      });
+                    } else if (value == 'offline-hardware') {
+                      _reviewOfflineHardware();
+                    } else if (value == 'reserve-ranges') {
+                      _planReservedRanges();
+                    } else if (value == 'add-wire') {
+                      _addAndWire();
+                    } else if (value == 'address-clashes') {
+                      _openAddressClashes();
+                    } else if (value == 'bulk-access-vlan') {
+                      _bulkAccessVlan();
+                    } else if (value == 'ip-renumber') {
+                      _renumberInterface();
+                    } else if (value == 'anchored-notes') {
+                      _listTopologyNotes();
+                    } else if (value == 'keyboard-connect') {
+                      _keyboardConnect();
+                    } else if (value == 'find-device') {
+                      _findPlannedDevice();
+                    } else if (value == 'copyLegacyLayout') {
+                      _copyLegacyLayout();
+                    } else if (value == 'preflight') {
+                      _openPlanHealthReview();
+                    } else if (value == 'diagnose') {
+                      _diagnose();
+                    } else if (value == 'modeled-what-if') {
+                      Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) => ModeledWhatIfScreen(plan: _intent),
+                        ),
+                      );
+                    } else if (value == 'classroom-growth') {
+                      final arabic =
+                          Localizations.localeOf(context).languageCode == 'ar';
+                      Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) => ClassroomCapacityScreen(
+                            plan: _intent,
+                            arabic: arabic,
+                          ),
+                        ),
+                      );
+                    } else if (value == 'outage-impact' ||
+                        value == 'department-handout') {
+                      final arabic =
+                          Localizations.localeOf(context).languageCode == 'ar';
+                      Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) => value == 'outage-impact'
+                              ? OutageImpactScreen(
+                                  plan: _intent,
+                                  arabic: arabic,
+                                )
+                              : DepartmentHandoutScreen(
+                                  plan: _intent,
+                                  arabic: arabic,
+                                ),
+                        ),
+                      );
+                    } else if (value == 'unplugged-link-exercise') {
+                      Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) => UnpluggedLinkScreen(
+                            plan: _intentWithCurrentLayout,
+                            arabic:
+                                Localizations.localeOf(context).languageCode ==
+                                'ar',
+                          ),
+                        ),
+                      );
+                    } else if (value == 'simulate') {
+                      setState(() => _simOpen = !_simOpen);
+                    } else if (value == 'export') {
+                      showEngineeringDocsDialog(
+                        context,
+                        EngineeringDocExportService.fromPlan(_intent),
+                      );
+                    } else if (value == 'lab-handout') {
+                      showLabHandoutDialog(
+                        context,
+                        LabHandout.fromPlan(_intent),
+                      );
+                    } else if (value == 'fault') {
+                      _practiceFault();
+                    } else if (value == 'mirror') {
+                      _showLiveMirror();
+                    } else if (value == 'immersive') {
+                      setState(() => _immersive = !_immersive);
+                    }
+                  },
+                  itemBuilder: (context) => [
+                    if (_editing && compactToolbar) ...[
+                      PopupMenuItem(
+                        value: 'compact-undo',
+                        enabled: _undo.isNotEmpty,
+                        child: Text(_draftText('Undo', 'تراجع')),
                       ),
-                      const SizedBox(width: AppTheme.s6),
-                      Expanded(
-                        child: Text(
-                          _editing
-                              ? (_placing
-                                    ? 'Tap the workspace to place ${_placingChoice?.device.model ?? 'device'} · Done to stop'
-                                    : _noting
-                                    ? 'Tap the workspace to add a note'
-                                    : _recting
-                                    ? (_rectCorner == null
-                                          ? 'Tap one corner of the rectangle'
-                                          : 'Tap the opposite corner')
-                                    : _selectingGroup
-                                    ? 'Tap or lasso devices; align tools tidy the group'
-                                    : _removing
-                                    ? 'Select a device to remove'
-                                    : _connecting
-                                    ? (_connectFrom == null
-                                          ? 'Select the first device'
-                                          : 'Select the second device')
-                                    : 'Select a device to edit')
-                              : 'Pinch to zoom, drag canvas, tap for details',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
+                      PopupMenuItem(
+                        value: 'compact-redo',
+                        enabled: _redo.isNotEmpty,
+                        child: Text(_draftText('Redo', 'إعادة')),
                       ),
                     ],
-                  ),
-                ),
-              if (!_immersive && _vlanPlanUnrouted)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppTheme.s12,
-                    vertical: 4,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.info_outline,
-                        size: 18,
-                        color: Theme.of(context).colorScheme.tertiary,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'VLANs ${_intent.vlans.join(', ')} are defined, but '
-                          'this plan has no inter-VLAN routing: each switch '
-                          'keeps its clients in one broadcast domain. Add '
-                          'router-on-a-stick if the VLANs must talk to each '
-                          'other.',
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall,
+                    PopupMenuItem(
+                      value: 'modeled-link-focus',
+                      enabled: _intent.links.isNotEmpty,
+                      child: Text(_draftText('Link focus', 'تركيز على وصلة')),
+                    ),
+                    PopupMenuItem(
+                      value: 'organize-packet-tracer',
+                      child: Text(
+                        _draftText(
+                          'Organize for Packet Tracer',
+                          'رتّب مخطط باكيت تريسر',
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-              if (!_immersive && _editing)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppTheme.s12,
-                    vertical: AppTheme.s6,
-                  ),
-                  // One horizontally scrolling row, never a wrapped
-                  // second row: on a phone the wrap cost the canvas a
-                  // full button row of height.
-                  child: SizedBox(
-                    height: 44,
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Wrap(
-                        spacing: AppTheme.s8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: _selectingGroup
-                            ? [
-                                OutlinedButton.icon(
-                                  onPressed: _finishGroupSelection,
-                                  icon: const Icon(Icons.done),
-                                  label: Text(
-                                    'Done (${_selectedGroup.length})',
-                                  ),
-                                ),
-                                OutlinedButton.icon(
-                                  onPressed: _selectedGroup.isEmpty
-                                      ? null
-                                      : _duplicateSelectedGroup,
-                                  icon: const Icon(Icons.copy_outlined),
-                                  label: const Text('Duplicate'),
-                                ),
-                                OutlinedButton.icon(
-                                  onPressed: _selectedGroup.length < 2
-                                      ? null
-                                      : _autoWireSelectedGroup,
-                                  icon: const Icon(Icons.cable_outlined),
-                                  label: const Text('Auto-wire'),
-                                ),
-                                OutlinedButton.icon(
-                                  onPressed: _selectedGroup.isEmpty
-                                      ? null
-                                      : _saveSelectedBlock,
-                                  icon: const Icon(Icons.bookmark_add_outlined),
-                                  label: const Text('Save as block'),
-                                ),
-                              ]
-                            : [
-                                OutlinedButton.icon(
-                                  onPressed: _addDevice,
-                                  icon: const Icon(Icons.add),
-                                  label: const Text('Add device'),
-                                ),
-                                OutlinedButton.icon(
-                                  onPressed: () => setState(() {
-                                    _mode = _connecting
-                                        ? _PreviewMode.edit
-                                        : _PreviewMode.connect;
-                                    _connectFrom = null;
-                                  }),
-                                  icon: const Icon(Icons.cable_outlined),
-                                  label: Text(
-                                    _connecting ? 'Cancel' : 'Connect cable',
-                                  ),
-                                ),
-                                OutlinedButton.icon(
-                                  onPressed: () => setState(() {
-                                    _mode = _noting
-                                        ? _PreviewMode.edit
-                                        : _PreviewMode.note;
-                                    _placingChoice = null;
-                                    _rectCorner = null;
-                                    _connectFrom = null;
-                                  }),
-                                  icon: const Icon(
-                                    Icons.sticky_note_2_outlined,
-                                  ),
-                                  label: const Text('Note'),
-                                  style: _noting
-                                      ? OutlinedButton.styleFrom(
-                                          backgroundColor: Theme.of(
-                                            context,
-                                          ).colorScheme.primaryContainer,
-                                        )
-                                      : null,
-                                ),
-                                OutlinedButton.icon(
-                                  onPressed: () => setState(() {
-                                    _mode = _recting
-                                        ? _PreviewMode.edit
-                                        : _PreviewMode.rect;
-                                    _placingChoice = null;
-                                    _rectCorner = null;
-                                    _connectFrom = null;
-                                  }),
-                                  icon: const Icon(Icons.crop_free_outlined),
-                                  label: const Text('Rectangle'),
-                                  style: _recting
-                                      ? OutlinedButton.styleFrom(
-                                          backgroundColor: Theme.of(
-                                            context,
-                                          ).colorScheme.primaryContainer,
-                                        )
-                                      : null,
-                                ),
-                                PopupMenuButton<String>(
-                                  tooltip: 'More network tools',
-                                  onSelected: (value) {
-                                    switch (value) {
-                                      case 'connections':
-                                        _manageCables();
-                                        break;
-                                      case 'catalog':
-                                        PacketTracerCatalogSheet.show(context);
-                                        break;
-                                      case 'devices':
-                                        _openDeviceList();
-                                        break;
-                                      case 'select':
-                                        setState(() {
-                                          _mode = _PreviewMode.group;
-                                          _selectedGroup.clear();
-                                        });
-                                        break;
-                                      case 'remove':
-                                        setState(() {
-                                          _mode = _removing
-                                              ? _PreviewMode.edit
-                                              : _PreviewMode.remove;
-                                          _connectFrom = null;
-                                        });
-                                        break;
-                                      case 'path':
-                                        _openPathExplorer();
-                                        break;
-                                      case 'blocks':
-                                        _openReusableBlocks();
-                                        break;
-                                      case 'snap':
-                                        setState(
-                                          () => _snapToGrid = !_snapToGrid,
-                                        );
-                                        break;
-                                      case 'labels':
-                                        setState(
-                                          () => _showLabels = !_showLabels,
-                                        );
-                                        break;
-                                      case 'grid':
-                                        setState(() => _showGrid = !_showGrid);
-                                        break;
-                                    }
-                                  },
-                                  itemBuilder: (context) => [
-                                    const PopupMenuItem(
-                                      value: 'connections',
-                                      child: Text('Manage connections'),
-                                    ),
-                                    const PopupMenuItem(
-                                      value: 'catalog',
-                                      child: Text('Device and cable catalog'),
-                                    ),
-                                    const PopupMenuItem(
-                                      value: 'devices',
-                                      child: Text('Device list'),
-                                    ),
-                                    const PopupMenuDivider(),
-                                    const PopupMenuItem(
-                                      value: 'select',
-                                      child: Text('Select a device group'),
-                                    ),
-                                    const PopupMenuItem(
-                                      value: 'remove',
-                                      child: Text('Remove a device'),
-                                    ),
-                                    const PopupMenuItem(
-                                      value: 'path',
-                                      child: Text('Explore a network path'),
-                                    ),
-                                    const PopupMenuItem(
-                                      value: 'blocks',
-                                      child: Text('Reusable network blocks'),
-                                    ),
-                                    const PopupMenuDivider(),
-                                    CheckedPopupMenuItem(
-                                      value: 'snap',
-                                      checked: _snapToGrid,
-                                      child: const Text('Snap to grid'),
-                                    ),
-                                    CheckedPopupMenuItem(
-                                      value: 'labels',
-                                      checked: _showLabels,
-                                      child: const Text('Device labels'),
-                                    ),
-                                    CheckedPopupMenuItem(
-                                      value: 'grid',
-                                      checked: _showGrid,
-                                      child: const Text('Dot grid'),
-                                    ),
-                                  ],
-                                  child: const Padding(
-                                    padding: EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 8,
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(Icons.tune, size: 18),
-                                        SizedBox(width: 6),
-                                        Text('More'),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ],
                       ),
                     ),
-                  ),
-                ),
-              if (!_immersive && blockingHardware.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 4,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.info_outline,
-                        size: 18,
-                        color: Theme.of(context).colorScheme.error,
+                    PopupMenuItem(
+                      value: 'android-pkt-fit',
+                      child: Text(
+                        _draftText('Android .pkt capacity', 'سعة ملف أندرويد'),
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          blockingHardware.first.message,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const PopupMenuItem(
+                      value: 'offline-hardware',
+                      child: Text('Offline hardware preflight'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'reserve-ranges',
+                      child: Text('Reserve IP / VLAN ranges'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'add-wire',
+                      child: Text('Add & Wire'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'address-clashes',
+                      child: Text('Address clashes'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'bulk-access-vlan',
+                      child: Text('Bulk access VLAN'),
+                    ),
+                    PopupMenuItem(
+                      value: 'scratch-rehearsal',
+                      child: Text(
+                        _draftText('Scratch rehearsal', 'تمرين على نسخة مؤقتة'),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'design-invariants',
+                      child: Text(
+                        _draftText('Design invariants', 'ثوابت التصميم'),
+                      ),
+                    ),
+                    const PopupMenuItem(
+                      value: 'topology-scope',
+                      child: Text('Filter canvas by VLAN or site'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'bulk-port-descriptions',
+                      child: Text('Bulk port descriptions'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'subnet-worksheet',
+                      child: Text('Subnet worksheet'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'topology-outline',
+                      child: Text('Topology outline'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'address-import',
+                      child: Text('Import IP addresses (CSV)'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'ip-renumber',
+                      child: Text('IP renumber preview'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'anchored-notes',
+                      child: Text('Anchored notes'),
+                    ),
+                    PopupMenuItem(
+                      value: 'keyboard-connect',
+                      enabled: _intent.nodes.length >= 2,
+                      child: const Text('Connect by keyboard (Alt+C)'),
+                    ),
+                    PopupMenuItem(
+                      value: 'find-device',
+                      child: ListTile(
+                        dense: true,
+                        leading: const Icon(Icons.search),
+                        title: Text(
+                          _draftText('Search topology', 'البحث في المخطط'),
                         ),
                       ),
-                    ],
-                  ),
-                ),
-              if (!_immersive && _simOpen) _buildSimulatorBar(context),
-              if (_immersive)
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton.icon(
-                      onPressed: () => _askInChat(
-                        'Explain this topology in plain English: devices, links, routing and anything that looks wrong.',
-                      ),
-                      icon: const Icon(Icons.chat_bubble_outline, size: 18),
-                      label: const Text('Ask NetBuilder'),
                     ),
-                    IconButton(
-                      tooltip: 'Exit immersive workspace',
-                      onPressed: () => setState(() => _immersive = false),
-                      icon: const Icon(Icons.fullscreen_exit),
+                    if (_legacyLayout.isNotEmpty && !_dirty)
+                      PopupMenuItem(
+                        value: 'copyLegacyLayout',
+                        child: Text(
+                          _draftText('Copy older drawing', 'نسخ الرسم القديم'),
+                        ),
+                      ),
+                    PopupMenuItem(
+                      value: 'preflight',
+                      child: Text(
+                        Localizations.localeOf(context).languageCode == 'ar'
+                            ? 'مراجعة الاتصال'
+                            : 'Connectivity review',
+                      ),
+                    ),
+                    if (_intent.nodes.isNotEmpty)
+                      PopupMenuItem(
+                        value: 'diagnose',
+                        child: Text(
+                          Localizations.localeOf(context).languageCode == 'ar'
+                              ? 'تشخيص وإصلاح'
+                              : 'Diagnose & Fix',
+                        ),
+                      ),
+                    const PopupMenuItem(
+                      value: 'modeled-what-if',
+                      child: Text('Modeled path what-if'),
+                    ),
+                    PopupMenuItem(
+                      value: 'classroom-growth',
+                      child: Text(
+                        _draftText(
+                          'DHCP arrival & growth',
+                          'سعة DHCP عند الوصول والتوسّع',
+                        ),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'outage-impact',
+                      child: Text(
+                        _draftText(
+                          'Offline outage impact',
+                          'أثر الانقطاع في النموذج',
+                        ),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'department-handout',
+                      child: Text(
+                        _draftText('Department handout', 'ورقة القسم'),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'unplugged-link-exercise',
+                      child: Text(
+                        _draftText(
+                          'What if one cable is unplugged?',
+                          'ماذا لو فُصل كابل واحد؟',
+                        ),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'simulate',
+                      child: ListTile(
+                        dense: true,
+                        leading: const Icon(Icons.route_outlined),
+                        title: Text(
+                          _simOpen
+                              ? 'Hide packet simulation'
+                              : 'Simulate packet path',
+                        ),
+                      ),
+                    ),
+                    const PopupMenuItem(
+                      value: 'export',
+                      child: ListTile(
+                        dense: true,
+                        leading: Icon(Icons.description_outlined),
+                        title: Text('Export engineering docs'),
+                      ),
+                    ),
+                    const PopupMenuItem(
+                      value: 'lab-handout',
+                      child: ListTile(
+                        dense: true,
+                        leading: Icon(Icons.school_outlined),
+                        title: Text('Lab handout and answer key'),
+                      ),
+                    ),
+                    const PopupMenuItem(
+                      value: 'fault',
+                      child: ListTile(
+                        dense: true,
+                        leading: Icon(Icons.healing_outlined),
+                        title: Text('Practice a fault on this network'),
+                      ),
+                    ),
+                    const PopupMenuItem(
+                      value: 'mirror',
+                      child: ListTile(
+                        dense: true,
+                        leading: Icon(Icons.screen_share_outlined),
+                        title: Text('Live Packet Tracer mirror'),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'immersive',
+                      child: ListTile(
+                        dense: true,
+                        leading: Icon(
+                          _immersive ? Icons.fullscreen_exit : Icons.fullscreen,
+                        ),
+                        title: Text(
+                          _immersive
+                              ? 'Exit immersive workspace'
+                              : 'Immersive workspace',
+                        ),
+                      ),
                     ),
                   ],
                 ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: TopologyCanvas(
-                    intent: _intent,
-                    downIfaces: _cachedDownIfaces,
-                    selectedNode: _connectFrom,
-                    workspaceMargin: _placing ? 280 : 0,
-                    allowNodeDrag:
-                        _editing && !_connecting && !_removing && !_placing,
-                    layout: _layout?.cast<String, Offset?>(),
-                    onNodeTap: _tapDevice,
-                    onNodeSecondaryTap: _showNodeMenu,
-                    onWorkspaceTap: _tapWorkspace,
-                    snapToGrid: _snapToGrid,
-                    marqueeSelection: _selectingGroup,
-                    onMarqueeSelected: (names) =>
-                        setState(() => _selectedGroup.addAll(names)),
-                    showLayoutTools: _selectingGroup,
-                    showLabels: _showLabels,
-                    showGrid: _showGrid,
-                    showLegend: !_immersive,
-                    selectedNodes: _selectedSnapshot(),
-                    traceNodes: _activeTrace?.hopNodes ?? const [],
-                    activeTraceIndex: (_activeTrace?.hopNodes.length ?? 0) >= 2
-                        ? _traceIndex
-                        : null,
-                    traceFailedAtActive:
-                        _activeTrace != null &&
-                        _activeTrace!.reachable == false &&
-                        _activeTrace!.hopNodes.isNotEmpty &&
-                        _traceIndex == _activeTrace!.hopNodes.length - 1,
-                    packetListenable: _packetNotifier,
-                    poweredOffNodes: _poweredOff,
-                    stpRoles: _cachedStpRoles,
-                    ospfAdjacency: _cachedOspfAdjacency,
-                    canvasNotes: _canvasNotes,
-                    canvasRects: _canvasRects,
-                    onDeviceDropped: _placeDeviceAtType,
-                    onModelDropped: _placeModelAt,
-                    onCableDroppedOnNode: (cableId, node) {
-                      if (_connectFrom == null || _connectFrom == node) {
+              ],
+            ),
+            body: Column(
+              children: [
+                if (!_immersive)
+                  AppToolbar(
+                    // One line, always: a wrapping status strip ate a
+                    // second row of canvas height on phones.
+                    leading: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            '${_intent.nodes.length} devices · '
+                            '${_intent.links.length} cables'
+                            '${_intent.routing.trim().isEmpty ? '' : ' · ${_intent.routing.toUpperCase()}'}'
+                            '${_intent.vlans.isEmpty ? '' : ' · ${_intent.vlans.length} VLANs'}',
+                            style: Theme.of(context).textTheme.labelLarge,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: AppTheme.s6),
+                        Expanded(
+                          child: Text(
+                            _editing
+                                ? (_placing
+                                      ? 'Tap the workspace to place ${_placingChoice?.device.model ?? 'device'} · Done to stop'
+                                      : _noting
+                                      ? 'Tap the workspace to add a note'
+                                      : _recting
+                                      ? (_rectCorner == null
+                                            ? 'Tap one corner of the rectangle'
+                                            : 'Tap the opposite corner')
+                                      : _selectingGroup
+                                      ? 'Tap or lasso devices; align tools tidy the group'
+                                      : _removing
+                                      ? 'Select a device to remove'
+                                      : _connecting
+                                      ? (_connectFrom == null
+                                            ? 'Select the first device'
+                                            : 'Select the second device')
+                                      : 'Select a device to edit')
+                                : 'Pinch to zoom, drag canvas, tap for details',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (!_immersive && _vlanPlanUnrouted)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppTheme.s12,
+                      vertical: 4,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.info_outline,
+                          size: 18,
+                          color: Theme.of(context).colorScheme.tertiary,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'VLANs ${_intent.vlans.join(', ')} are defined, but '
+                            'this plan has no inter-VLAN routing: each switch '
+                            'keeps its clients in one broadcast domain. Add '
+                            'router-on-a-stick if the VLANs must talk to each '
+                            'other.',
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (!_immersive && _editing)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppTheme.s12,
+                      vertical: AppTheme.s6,
+                    ),
+                    // One horizontally scrolling row, never a wrapped
+                    // second row: on a phone the wrap cost the canvas a
+                    // full button row of height.
+                    child: SizedBox(
+                      height: 44,
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Wrap(
+                          spacing: AppTheme.s8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: _selectingGroup
+                              ? [
+                                  OutlinedButton.icon(
+                                    onPressed: _finishGroupSelection,
+                                    icon: const Icon(Icons.done),
+                                    label: Text(
+                                      'Done (${_selectedGroup.length})',
+                                    ),
+                                  ),
+                                  OutlinedButton.icon(
+                                    onPressed: _selectedGroup.isEmpty
+                                        ? null
+                                        : _duplicateSelectedGroup,
+                                    icon: const Icon(Icons.copy_outlined),
+                                    label: const Text('Duplicate'),
+                                  ),
+                                  OutlinedButton.icon(
+                                    onPressed: _selectedGroup.length < 2
+                                        ? null
+                                        : _autoWireSelectedGroup,
+                                    icon: const Icon(Icons.cable_outlined),
+                                    label: const Text('Auto-wire'),
+                                  ),
+                                  OutlinedButton.icon(
+                                    onPressed: _selectedGroup.isEmpty
+                                        ? null
+                                        : _saveSelectedBlock,
+                                    icon: const Icon(
+                                      Icons.bookmark_add_outlined,
+                                    ),
+                                    label: const Text('Save as block'),
+                                  ),
+                                ]
+                              : [
+                                  OutlinedButton.icon(
+                                    onPressed: _addDevice,
+                                    icon: const Icon(Icons.add),
+                                    label: const Text('Add device'),
+                                  ),
+                                  OutlinedButton.icon(
+                                    onPressed: () => setState(() {
+                                      _mode = _connecting
+                                          ? _PreviewMode.edit
+                                          : _PreviewMode.connect;
+                                      _connectFrom = null;
+                                    }),
+                                    icon: const Icon(Icons.cable_outlined),
+                                    label: Text(
+                                      _connecting ? 'Cancel' : 'Connect cable',
+                                    ),
+                                  ),
+                                  OutlinedButton.icon(
+                                    onPressed: () => setState(() {
+                                      _mode = _noting
+                                          ? _PreviewMode.edit
+                                          : _PreviewMode.note;
+                                      _placingChoice = null;
+                                      _rectCorner = null;
+                                      _connectFrom = null;
+                                    }),
+                                    icon: const Icon(
+                                      Icons.sticky_note_2_outlined,
+                                    ),
+                                    label: const Text('Note'),
+                                    style: _noting
+                                        ? OutlinedButton.styleFrom(
+                                            backgroundColor: Theme.of(
+                                              context,
+                                            ).colorScheme.primaryContainer,
+                                          )
+                                        : null,
+                                  ),
+                                  OutlinedButton.icon(
+                                    onPressed: () => setState(() {
+                                      _mode = _recting
+                                          ? _PreviewMode.edit
+                                          : _PreviewMode.rect;
+                                      _placingChoice = null;
+                                      _rectCorner = null;
+                                      _connectFrom = null;
+                                    }),
+                                    icon: const Icon(Icons.crop_free_outlined),
+                                    label: const Text('Rectangle'),
+                                    style: _recting
+                                        ? OutlinedButton.styleFrom(
+                                            backgroundColor: Theme.of(
+                                              context,
+                                            ).colorScheme.primaryContainer,
+                                          )
+                                        : null,
+                                  ),
+                                  PopupMenuButton<String>(
+                                    tooltip: 'More network tools',
+                                    onSelected: (value) {
+                                      switch (value) {
+                                        case 'connections':
+                                          _manageCables();
+                                          break;
+                                        case 'catalog':
+                                          PacketTracerCatalogSheet.show(
+                                            context,
+                                          );
+                                          break;
+                                        case 'devices':
+                                          _openDeviceList();
+                                          break;
+                                        case 'select':
+                                          setState(() {
+                                            _mode = _PreviewMode.group;
+                                            _selectedGroup.clear();
+                                          });
+                                          break;
+                                        case 'remove':
+                                          setState(() {
+                                            _mode = _removing
+                                                ? _PreviewMode.edit
+                                                : _PreviewMode.remove;
+                                            _connectFrom = null;
+                                          });
+                                          break;
+                                        case 'path':
+                                          _openPathExplorer();
+                                          break;
+                                        case 'blocks':
+                                          _openReusableBlocks();
+                                          break;
+                                        case 'snap':
+                                          setState(
+                                            () => _snapToGrid = !_snapToGrid,
+                                          );
+                                          break;
+                                        case 'labels':
+                                          setState(
+                                            () => _showLabels = !_showLabels,
+                                          );
+                                          break;
+                                        case 'grid':
+                                          setState(
+                                            () => _showGrid = !_showGrid,
+                                          );
+                                          break;
+                                      }
+                                    },
+                                    itemBuilder: (context) => [
+                                      const PopupMenuItem(
+                                        value: 'connections',
+                                        child: Text('Manage connections'),
+                                      ),
+                                      const PopupMenuItem(
+                                        value: 'catalog',
+                                        child: Text('Device and cable catalog'),
+                                      ),
+                                      const PopupMenuItem(
+                                        value: 'devices',
+                                        child: Text('Device list'),
+                                      ),
+                                      const PopupMenuDivider(),
+                                      const PopupMenuItem(
+                                        value: 'select',
+                                        child: Text('Select a device group'),
+                                      ),
+                                      const PopupMenuItem(
+                                        value: 'remove',
+                                        child: Text('Remove a device'),
+                                      ),
+                                      const PopupMenuItem(
+                                        value: 'path',
+                                        child: Text('Explore a network path'),
+                                      ),
+                                      const PopupMenuItem(
+                                        value: 'blocks',
+                                        child: Text('Reusable network blocks'),
+                                      ),
+                                      const PopupMenuDivider(),
+                                      CheckedPopupMenuItem(
+                                        value: 'snap',
+                                        checked: _snapToGrid,
+                                        child: const Text('Snap to grid'),
+                                      ),
+                                      CheckedPopupMenuItem(
+                                        value: 'labels',
+                                        checked: _showLabels,
+                                        child: const Text('Device labels'),
+                                      ),
+                                      CheckedPopupMenuItem(
+                                        value: 'grid',
+                                        checked: _showGrid,
+                                        child: const Text('Dot grid'),
+                                      ),
+                                    ],
+                                    child: const Padding(
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 8,
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(Icons.tune, size: 18),
+                                          SizedBox(width: 6),
+                                          Text('More'),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                        ),
+                      ),
+                    ),
+                  ),
+                if (!_immersive &&
+                    ValidatorService.isPacketTracerTarget(
+                      widget.artifactTarget ?? '',
+                    ) &&
+                    _intent.links.isNotEmpty)
+                  const PktLogicalDrawingNotice(),
+                if (!_immersive && _editing)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 4,
+                    ),
+                    child: Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        !_dirty
+                            ? _draftText(
+                                'No unsaved edits',
+                                'لا توجد تعديلات غير محفوظة',
+                              )
+                            : _currentDraftRecoverable
+                            ? _draftText(
+                                'Local recovery draft saved · plan unchanged',
+                                'حُفظت مسودة الاسترداد محلياً · الخطة لم تتغير',
+                              )
+                            : _draftText('Unsaved edits', 'تعديلات غير محفوظة'),
+                        style: Theme.of(context).textTheme.labelMedium,
+                      ),
+                    ),
+                  ),
+                if (!_immersive && blockingHardware.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 4,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.info_outline,
+                          size: 18,
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            blockingHardware.first.message,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (!_immersive && _simOpen) _buildSimulatorBar(context),
+                if (_immersive)
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      TextButton.icon(
+                        onPressed: () => _askInChat(
+                          'Explain this topology in plain English: devices, links, routing and anything that looks wrong.',
+                        ),
+                        icon: const Icon(Icons.chat_bubble_outline, size: 18),
+                        label: const Text('Ask NetBuilder'),
+                      ),
+                      IconButton(
+                        tooltip: 'Exit immersive workspace',
+                        onPressed: () => setState(() => _immersive = false),
+                        icon: const Icon(Icons.fullscreen_exit),
+                      ),
+                    ],
+                  ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: TopologyCanvas(
+                      intent: _intent,
+                      downIfaces: _cachedDownIfaces,
+                      selectedNode: _connectFrom,
+                      focusRequest: _deviceFocus,
+                      scopeNodes:
+                          (_topologyScope.site == null &&
+                              _topologyScope.vlan == null)
+                          ? null
+                          : TopologyScopeIndex(
+                              _intent,
+                            ).matching(_topologyScope),
+                      workspaceMargin: _placing ? 280 : 0,
+                      allowNodeDrag:
+                          _editing && !_connecting && !_removing && !_placing,
+                      layout: _layout?.cast<String, Offset?>(),
+                      onNodeTap: _tapDevice,
+                      onNodeSecondaryTap: _showNodeMenu,
+                      onWorkspaceTap: _tapWorkspace,
+                      snapToGrid: _snapToGrid,
+                      marqueeSelection: _selectingGroup,
+                      onMarqueeSelected: (names) =>
+                          setState(() => _selectedGroup.addAll(names)),
+                      showLayoutTools: _selectingGroup,
+                      showLabels: _showLabels,
+                      showGrid: _showGrid,
+                      showLegend: !_immersive,
+                      selectedNodes: _selectedSnapshot(),
+                      traceNodes: _activeTrace?.hopNodes ?? const [],
+                      activeTraceIndex:
+                          (_activeTrace?.hopNodes.length ?? 0) >= 2
+                          ? _traceIndex
+                          : null,
+                      traceFailedAtActive:
+                          _activeTrace != null &&
+                          _activeTrace!.reachable == false &&
+                          _activeTrace!.hopNodes.isNotEmpty &&
+                          _traceIndex == _activeTrace!.hopNodes.length - 1,
+                      packetListenable: _packetNotifier,
+                      poweredOffNodes: _poweredOff,
+                      stpRoles: _cachedStpRoles,
+                      ospfAdjacency: _cachedOspfAdjacency,
+                      canvasNotes: _canvasNotes,
+                      onWorkspacePositions: (positions) =>
+                          _displayedBoardPositions = positions,
+                      canvasRects: _canvasRects,
+                      onDeviceDropped: _placeDeviceAtType,
+                      onModelDropped: _placeModelAt,
+                      onCableDroppedOnNode: (cableId, node) {
+                        if (_connectFrom == null || _connectFrom == node) {
+                          setState(() {
+                            _pendingCableId = cableId;
+                            _placingChoice = null;
+                            _mode = _PreviewMode.connect;
+                            _connectFrom = node;
+                          });
+                        } else {
+                          final from = _connectFrom!;
+                          setState(() {
+                            _connectFrom = null;
+                            _mode = _PreviewMode.edit;
+                          });
+                          _connectDevices(
+                            from,
+                            node,
+                            preferredCableId: cableId,
+                          );
+                        }
+                      },
+                      onLayoutChanged: (positions) {
+                        if (_saving) return;
+                        _recordUndo();
                         setState(() {
-                          _pendingCableId = cableId;
-                          _placingChoice = null;
-                          _mode = _PreviewMode.connect;
-                          _connectFrom = node;
+                          _layout = {
+                            for (final e in positions.entries) e.key: e.value,
+                          };
+                          _dirty = true;
                         });
-                      } else {
-                        final from = _connectFrom!;
-                        setState(() {
-                          _connectFrom = null;
-                          _mode = _PreviewMode.edit;
-                        });
-                        _connectDevices(from, node, preferredCableId: cableId);
-                      }
-                    },
-                    onLayoutChanged: (positions) {
-                      _recordUndo();
-                      setState(() {
-                        _layout = {
-                          for (final e in positions.entries) e.key: e.value,
-                        };
-                        _dirty = true;
-                      });
-                    },
+                        _queueDraft();
+                      },
+                    ),
                   ),
                 ),
-              ),
-              if (!_immersive && _editing && !_selectingGroup) _paletteBar(),
-              if (!_immersive &&
-                  _activeTrace != null &&
-                  _activeTrace!.hopNodes.length >= 2)
-                _buildTraceBar(context, _activeTrace!),
-            ],
+                if (!_immersive && _editing && !_selectingGroup) _paletteBar(),
+                if (!_immersive &&
+                    _activeTrace != null &&
+                    _activeTrace!.hopNodes.length >= 2)
+                  _buildTraceBar(context, _activeTrace!),
+              ],
+            ),
           ),
         ),
       ),
@@ -2930,6 +4639,41 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   },
             child: const Text('Trace'),
           ),
+          if (canTrace)
+            TextButton(
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (_) =>
+                    BidirectionalPathDialog(plan: _intent, from: from, to: to),
+              ),
+              child: const Text('Forward & reply'),
+            ),
+          if (canTrace)
+            TextButton(
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (_) => OfflineLabDialog(
+                  plan: _intent,
+                  from: from,
+                  to: to,
+                  linkReplay: false,
+                ),
+              ),
+              child: const Text('Service checks'),
+            ),
+          if (canTrace && _intent.links.isNotEmpty)
+            TextButton(
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (_) => OfflineLabDialog(
+                  plan: _intent,
+                  from: from,
+                  to: to,
+                  linkReplay: true,
+                ),
+              ),
+              child: const Text('Replay link loss'),
+            ),
         ],
       ),
     );
@@ -2993,6 +4737,14 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   /// compatible pair exists; picking a device arms tap-to-place.
   Widget _paletteBar() {
     final scheme = Theme.of(context).colorScheme;
+    BoxDecoration tileFrame(bool selected) => BoxDecoration(
+      color: selected ? scheme.primaryContainer : scheme.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(AppTheme.rSm),
+      border: Border.all(
+        width: selected ? 1.6 : 1,
+        color: selected ? scheme.primary : scheme.outlineVariant,
+      ),
+    );
     String shortLabel(String id) => switch (id) {
       'auto' => 'Auto',
       'copper' => 'Copper',
@@ -3024,22 +4776,23 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
             _connectFrom = null;
           }),
           child: Container(
-            width: 56,
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            decoration: BoxDecoration(
-              color: selected ? scheme.primaryContainer : Colors.transparent,
-              borderRadius: BorderRadius.circular(AppTheme.rSm),
-            ),
+            width: 68,
+            margin: const EdgeInsetsDirectional.only(end: 5),
+            padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 3),
+            decoration: tileFrame(selected),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 swatch,
                 const SizedBox(height: 2),
                 Text(
-                  shortLabel(id),
+                  selected ? '✓ ${shortLabel(id)}' : shortLabel(id),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 9),
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  ),
                 ),
               ],
             ),
@@ -3058,7 +4811,12 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
               : SizedBox(
                   width: 44,
                   height: 18,
-                  child: CustomPaint(painter: _CableSwatchPainter(id)),
+                  child: CustomPaint(
+                    painter: _CableSwatchPainter(
+                      id,
+                      lighten: scheme.brightness == Brightness.dark,
+                    ),
+                  ),
                 ),
         ),
         childWhenDragging: Opacity(opacity: 0.4, child: tile),
@@ -3068,6 +4826,8 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
 
     Widget modelTile(PtDevice device) {
       final selected = _placing && _placingChoice?.device.model == device.model;
+      final kind = ptGlyphKind(device.type);
+      final glyph = PtGlyphPainter(kind: kind, fill: ptGlyphSurface(kind));
       final tile = Tooltip(
         message: device.model,
         child: InkWell(
@@ -3076,28 +4836,27 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
             PtDeviceChoice(device, device.variants.first),
           ),
           child: Container(
-            width: 58,
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            decoration: BoxDecoration(
-              color: selected ? scheme.primaryContainer : Colors.transparent,
-              borderRadius: BorderRadius.circular(AppTheme.rSm),
-            ),
+            width: 80,
+            margin: const EdgeInsetsDirectional.only(end: 5, top: 2),
+            padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 4),
+            decoration: tileFrame(selected),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 SizedBox(
                   width: 40,
                   height: 28,
-                  child: CustomPaint(
-                    painter: PtGlyphPainter(kind: ptGlyphKind(device.type)),
-                  ),
+                  child: CustomPaint(painter: glyph),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  device.model,
+                  selected ? '✓ ${device.model}' : device.model,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 9),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  ),
                 ),
               ],
             ),
@@ -3113,9 +4872,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
           child: SizedBox(
             width: 48,
             height: 34,
-            child: CustomPaint(
-              painter: PtGlyphPainter(kind: ptGlyphKind(device.type)),
-            ),
+            child: CustomPaint(painter: glyph),
           ),
         ),
         childWhenDragging: Opacity(opacity: 0.4, child: tile),
@@ -3166,8 +4923,13 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
               children: [
                 Icon(Icons.devices_outlined, size: 18, color: scheme.primary),
                 const SizedBox(width: AppTheme.s8),
-                const Text('Devices & cables'),
-                const Spacer(),
+                const Expanded(
+                  child: Text(
+                    'Devices & cables',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
                 Icon(Icons.expand_more, color: scheme.onSurfaceVariant),
               ],
             ),
@@ -3220,7 +4982,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       width: 34,
                       height: 14,
                       child: CustomPaint(
-                        painter: _CableSwatchPainter(cable.id),
+                        painter: _CableSwatchPainter(
+                          cable.id,
+                          lighten: scheme.brightness == Brightness.dark,
+                        ),
                       ),
                     ),
                   ),
@@ -3540,13 +5305,16 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
 /// draws it: solid/dashed stroke, or the zigzag for serial/coaxial kinds.
 class _CableSwatchPainter extends CustomPainter {
   final String cableId;
-  const _CableSwatchPainter(this.cableId);
+  final bool lighten;
+  const _CableSwatchPainter(this.cableId, {required this.lighten});
 
   @override
   void paint(Canvas canvas, Size size) {
     final style = ptCableStyle(cableId);
     final paint = Paint()
-      ..color = style.color
+      ..color = lighten
+          ? Color.lerp(style.color, Colors.white, 0.40)!
+          : style.color
       ..strokeWidth = math.max(1.6, style.width * 1.5)
       ..strokeCap = StrokeCap.round;
     final y = size.height / 2;
@@ -3582,7 +5350,7 @@ class _CableSwatchPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _CableSwatchPainter old) =>
-      old.cableId != cableId;
+      old.cableId != cableId || old.lighten != lighten;
 }
 
 /// The device roster: every device with its cables and addresses, searchable,
@@ -3833,6 +5601,60 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel>
   /// normal submit path, as if it had been typed; one that still needs
   /// its argument (`ping <ip-or-hostname>`) is filled in with the
   /// placeholder selected instead of running literally.
+  Future<void> _showBeginnerHelp() async {
+    final choices = _session.beginnerCommands;
+    final draft = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('CLI guide: ${_session.prompt}'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'This is an offline simulation, not a connected device. '
+                'These options match your current prompt. Devices and commands '
+                'not modeled here must be checked manually in your simulator.',
+              ),
+              const SizedBox(height: 8),
+              if (choices.isEmpty)
+                const Text(
+                  'No guided command in this mode. Use ? to see available syntax.',
+                ),
+              for (final choice in choices)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(choice.command),
+                  subtitle: Text(choice.why),
+                  trailing: const Icon(
+                    Icons.edit_outlined,
+                    semanticLabel: 'Draft only',
+                  ),
+                  onTap: () => Navigator.pop(dialogContext, choice.command),
+                ),
+              const Text(
+                'Choosing a command fills the input. It does not run it.',
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || draft == null) return;
+    _controller.value = TextEditingValue(
+      text: draft,
+      selection: TextSelection.collapsed(offset: draft.length),
+    );
+    _focus.requestFocus();
+  }
+
   void _runSuggestion(CliSuggestion suggestion) {
     final command = suggestion.command;
     final open = command.indexOf('<');
@@ -3948,6 +5770,13 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: _showBeginnerHelp,
+                child: const Text('CLI guide'),
+              ),
+            ),
             ConstrainedBox(
               // With the keyboard open the console gives up height so the
               // prompt and the typed line stay on screen.

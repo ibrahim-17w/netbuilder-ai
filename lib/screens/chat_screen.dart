@@ -5,11 +5,14 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import '../services/request_understanding/campus_scope_clarifier.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import 'design_comparison_screen.dart';
 import '../widgets/chat_markdown.dart';
+import '../widgets/pkt_conversion_review.dart';
 import '../models/chat_message.dart';
 import '../models/design_brief.dart';
 import '../models/environment_profile.dart';
@@ -54,6 +57,8 @@ import '../services/build_guide.dart';
 import '../services/build_preflight.dart';
 import '../services/build_request_reader.dart';
 import '../services/casual_english.dart';
+import '../services/chat_turn_continuity.dart';
+import '../services/counted_addition.dart';
 import '../services/config_drift_service.dart';
 import '../services/config_explainer.dart';
 import '../services/clarification_service.dart';
@@ -98,7 +103,9 @@ import '../services/pkt/pkt_followup_resolver.dart';
 import '../services/pkt_build_job_service.dart';
 import '../services/pkt/pkt_export_service.dart';
 import '../services/pkt_analysis_chat.dart';
+import '../services/pkt_capture_continuation.dart';
 import '../services/pkt_import_request.dart';
+import '../services/network_advice_evidence.dart';
 import '../services/pkt_plan_import_service.dart';
 import '../services/pkt_scan_diff.dart';
 import '../services/lab_catalog.dart';
@@ -111,6 +118,7 @@ import '../services/design_memory.dart';
 import '../services/design_review.dart';
 import '../services/engine_status.dart';
 import '../services/memory_service.dart';
+import '../services/local_plan_diff.dart';
 import '../services/phrasing_memory_service.dart';
 import '../services/runtime_window.dart';
 import '../services/scope_gate.dart';
@@ -137,6 +145,7 @@ import 'package:path_provider/path_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/chat_activity.dart';
 import '../widgets/chat_action_card.dart';
+import '../widgets/addition_interpretation_dialog.dart';
 import '../widgets/chat_composer.dart';
 import '../widgets/chat_context_report.dart';
 import '../widgets/context_window_notice.dart';
@@ -158,6 +167,7 @@ part 'chat/chat_screen_pkt.dart';
 part 'chat/chat_screen_send.dart';
 part 'chat/chat_screen_actions.dart';
 part 'chat/chat_screen_ui.dart';
+part 'chat/chat_screen_plan_undo.dart';
 
 /// Chooses the destination for an automatically requested configuration
 /// export. The regular app uses the system file picker; tests can return a
@@ -213,6 +223,12 @@ class ChatScreen extends StatefulWidget {
   @visibleForTesting
   final ConfigurationExportPathChooser? configurationExportPathChooserOverride;
 
+  /// Deterministic review fixtures can provide an already-read plan without
+  /// constructing or parsing a Packet Tracer save.
+  @visibleForTesting
+  final Future<ImportedPktPlan> Function(List<int> bytes, String name)?
+  pktReviewLoaderOverride;
+
   /// Text the composer opens with. The capability hub uses it to send the
   /// user here with the question already written - "explain the plan",
   /// "what is wrong?" - so a button in the hub ends in a sent message
@@ -234,6 +250,7 @@ class ChatScreen extends StatefulWidget {
     this.activeContext,
     this.providerChatServiceOverride,
     this.configurationExportPathChooserOverride,
+    this.pktReviewLoaderOverride,
     this.initialDraft = '',
     this.initialFileAnalysis,
     this.onOpenSettings,
@@ -392,6 +409,8 @@ class _ChatScreenState extends State<ChatScreen> {
   /// in memory for the session; sending or clearing the box removes the entry.
   final Map<String, String> _drafts = <String, String>{};
   final _scroll = ScrollController();
+  ChatMessage? _transcriptAnchor;
+  int _transcriptSeek = 0;
 
   /// Named so "Edit and resend" can put the caret back in the composer where
   /// the user just sent the text.
@@ -469,8 +488,10 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _busy = false;
   bool _exportingChats = false;
   bool _buildInFlight = false;
-  int? _editingMessageIndex;
   ChatMessage? _editingMessage;
+  String _pendingChatPlanCheckpoint = '';
+  bool _additionReviewShowing = false;
+  bool _chatPlanForkPending = false;
 
   /// The structured plan from the user's own words. It is what the
   /// `.pkt` builder compiles, so generation does not depend on the model.
@@ -732,7 +753,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _messages = [];
     _pending = [];
     _editingMessage = null;
-    _editingMessageIndex = null;
+    _pendingChatPlanCheckpoint = '';
     _lastIntent = null;
     _previousIntent = null;
     _appliedDesign = null;
@@ -895,7 +916,7 @@ class _ChatScreenState extends State<ChatScreen> {
   /// the load carries the epoch it started in and gives up if a newer load
   /// began: two quick switches used to let the slower one overwrite the newer
   /// transcript.
-  Future<void> _load() async {
+  Future<void> _load({bool localPlanFork = false}) async {
     final epoch = ++_loadEpoch;
     final settings = _settings;
     final mem = _memory;
@@ -1050,6 +1071,7 @@ class _ChatScreenState extends State<ChatScreen> {
           }
         });
         _publishActiveContext(conversationId: conversation);
+        if (localPlanFork) return;
         await _refreshArtifactClaims();
         // Restore the file and conversation immediately. A slow/unavailable
         // keychain must not leave "edit it" pointing at an empty session.

@@ -65,6 +65,110 @@ class BreakFixScenario {
     required this.cliMatcher,
   });
 
+  static const _subnetScenarioId = 'bf-gateway-mask';
+  bool get usesSubnetModel => id == _subnetScenarioId;
+
+  /// Apply only a complete host address instruction, never prose or a snippet.
+  NetworkIntent? applySubnetFix(
+    String input, {
+    String? device,
+    NetworkIntent? current,
+  }) {
+    if (!usesSubnetModel) return null;
+    final selected = fixOptions.where((o) => o.id == input.trim()).firstOrNull;
+    if (selected == null && (device ?? sourceNode) != sourceNode) return null;
+    final match = RegExp(
+      r'^ip\s+address\s+(\d{1,3}(?:\.\d{1,3}){3})(?:/(\d{1,2})|\s+(\d{1,3}(?:\.\d{1,3}){3}))$',
+      caseSensitive: false,
+    ).firstMatch((selected?.cliCommand ?? input).trim());
+    if (match == null) return null;
+    final ip = match[1]!;
+    if (ip.split('.').any((p) => int.parse(p) > 255)) return null;
+    int? prefix = int.tryParse(match[2] ?? '');
+    if (prefix == null) {
+      final octets = match[3]!.split('.').map(int.parse).toList();
+      if (octets.any((n) => n > 255)) return null;
+      final bits = octets.map((n) => n.toRadixString(2).padLeft(8, '0')).join();
+      if (!RegExp(r'^1*0*$').hasMatch(bits)) return null;
+      prefix = bits.split('0').first.length;
+    }
+    if (prefix > 32) return null;
+    final plan = current ?? buildBrokenPlan();
+    return plan.copyWith(
+      addressing: [
+        for (final row in plan.addressing)
+          if (row.node == sourceNode && row.iface == 'Fa0')
+            InterfaceAddr(
+              node: row.node,
+              iface: row.iface,
+              ipCidr: '$ip/$prefix',
+              ip6Cidr: row.ip6Cidr,
+            )
+          else
+            row,
+      ],
+    );
+  }
+
+  String subnetDiagnostic(NetworkIntent plan, String device, String command) {
+    final low = command.trim().toLowerCase();
+    final address = plan.addressing.where((a) => a.node == device).firstOrNull;
+    if (low == 'ipconfig' || low == 'ipconfig /all') {
+      if (device != sourceNode || address == null) {
+        return 'Not a PC command on this device.';
+      }
+      final parts = address.ipCidr.split('/');
+      final prefix = int.parse(parts.last);
+      final mask = 0xffffffff & (0xffffffff << (32 - prefix));
+      final dotted = [
+        24,
+        16,
+        8,
+        0,
+      ].map((shift) => (mask >> shift) & 255).join('.');
+      return 'IPv4 Address: ${parts.first}\nSubnet Mask: $dotted\nDefault Gateway: 192.168.30.1';
+    }
+    if (low == 'show ip interface brief') {
+      return address == null
+          ? 'No addressed interface.'
+          : '${address.iface}  ${address.ipCidr}  up  up';
+    }
+    final match = RegExp(r'^ping\s+(\S+)$').firstMatch(low);
+    if (match != null) {
+      final endpoint = plan.addressing
+          .where((a) => a.ipCidr.split('/').first == match[1])
+          .firstOrNull;
+      if (endpoint == null) return 'Destination not present in this lab.';
+      final ok =
+          device == endpoint.node ||
+          TopologyReasoner.explain(
+                plan: plan,
+                from: device,
+                to: endpoint.node,
+                target: match[1]!,
+              ).reachable ==
+              true;
+      return ok ? 'Reply from ${match[1]}.' : 'Destination unreachable.';
+    }
+    return 'Command not modeled in this lab.';
+  }
+
+  bool subnetRepaired(NetworkIntent plan) =>
+      usesSubnetModel &&
+      plan.addressing.any(
+        (r) =>
+            r.node == sourceNode &&
+            r.iface == 'Fa0' &&
+            r.ipCidr == '192.168.30.200/24',
+      ) &&
+      TopologyReasoner.explain(
+            plan: plan,
+            from: sourceNode,
+            to: targetNode,
+            target: targetNode,
+          ).reachable ==
+          true;
+
   NetworkIntent buildBrokenPlan() => planFactory(fixed: false);
 
   NetworkIntent buildFixedPlan() => planFactory(fixed: true);
@@ -79,7 +183,28 @@ class BreakFixScenario {
   }) => cliFactory(device, command, fixed: fixed);
 
   ({bool passed, String feedback, String feedbackAr, String cliApplied})
-  gradeFix(String optionIdOrCli) {
+  gradeFix(String optionIdOrCli, {String? device, NetworkIntent? current}) {
+    if (usesSubnetModel) {
+      final updated = applySubnetFix(
+        optionIdOrCli,
+        device: device,
+        current: current,
+      );
+      final passed = updated != null && subnetRepaired(updated);
+      final choice = fixOptions
+          .where((o) => o.id == optionIdOrCli.trim())
+          .firstOrNull;
+      return (
+        passed: passed,
+        feedback: passed
+            ? fixOptions.firstWhere((o) => o.isCorrect).explanation
+            : 'PC1 must keep its IP, share the gateway subnet, and reach R1. Apply the address on PC1.',
+        feedbackAr: passed
+            ? fixOptions.firstWhere((o) => o.isCorrect).explanationAr
+            : '\u0644\u0645 \u064a\u062a\u0645 \u0625\u0635\u0644\u0627\u062d \u0627\u0644\u0627\u062a\u0635\u0627\u0644 PC1 - R1.',
+        cliApplied: choice?.cliCommand ?? optionIdOrCli.trim(),
+      );
+    }
     final trimmed = optionIdOrCli.trim();
     if (trimmed.isEmpty) {
       return (

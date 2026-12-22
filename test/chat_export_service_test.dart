@@ -18,6 +18,38 @@ void main() {
     if (await root.exists()) await root.delete(recursive: true);
   });
 
+  test(
+    'flags a reported inventory loss after a strictly additive turn only',
+    () {
+      final out = ChatExportService.buildBundle(
+        documents: root,
+        memory: {
+          'conversations': [
+            {'id': 'sample'},
+          ],
+          'chat': [
+            for (final pair in [
+              ['user', 'ad 12 pc'],
+              [
+                'model',
+                "Here's what changed: -3 routers, -3 switches, -1 server.",
+              ],
+              ['user', 'remove 2 switches'],
+              ['model', "Here's what changed: -2 switches."],
+            ])
+              {'conversation': 'sample', 'role': pair[0], 'text': pair[1]},
+          ],
+        },
+      );
+      final json = jsonDecode(utf8.decode(out.bytes));
+      final flagged = (json['findings'] as List).where(
+        (e) => e['kind'] == 'unexpected-inventory-removal',
+      );
+      expect(flagged, hasLength(1));
+      expect(flagged.single['replyMessageIndex'], 1);
+    },
+  );
+
   test('bundles chats, generated files and open questions', () {
     final chatDir = Directory(p.join(root.path, 'netbuilder', 'chat'))
       ..createSync(recursive: true);

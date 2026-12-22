@@ -16,6 +16,7 @@ class CustomLabDraft {
   final String titleAr;
   final List<LabObjective> objectives;
   final List<String> notes;
+  final List<String> omissions;
 
   const CustomLabDraft({
     required this.sourceText,
@@ -24,11 +25,22 @@ class CustomLabDraft {
     required this.titleAr,
     required this.objectives,
     required this.notes,
+    this.omissions = const [],
   });
 
   bool get supported => objectives.isNotEmpty;
 
-  GradedLab toLab({String? title, List<LabObjective>? rubrics}) {
+  GradedLab toLab({
+    String? title,
+    List<LabObjective>? rubrics,
+    List<String> practiceCheckpoints = const [],
+  }) {
+    final checkpoints = GradedLab.validatedPracticeCheckpoints(
+      practiceCheckpoints,
+    );
+    if (checkpoints == null) {
+      throw ArgumentError('Invalid practice checkpoints');
+    }
     final chosen = rubrics ?? objectives;
     final points = chosen.fold(0, (sum, row) => sum + row.points);
     return GradedLab(
@@ -51,13 +63,17 @@ class CustomLabDraft {
         for (final row in chosen) '${row.titleAr} (${row.points} نقطة)',
       ],
       flexibleEn: const [
-        'Device names, port numbers and the order you configure them.',
+        'Device names and port numbers unless specified by an objective; configuration order is flexible.',
       ],
       flexibleAr: const ['أسماء الأجهزة وأرقام المنافذ وترتيب الإعداد.'],
       objectives: chosen,
-      rubricVersion: 1,
+      rubricVersion:
+          chosen.any((row) => row.params.containsKey('alternateAddress'))
+          ? 2
+          : 1,
       examTopics: 'Custom rubric · $points points',
       custom: true,
+      practiceCheckpoints: checkpoints,
     );
   }
 }
@@ -90,6 +106,7 @@ class CustomAssignmentBuilder {
     final raw = text.trim();
     final isArabic = arabic ?? BidiText.isRtl(raw);
     final notes = <String>[];
+    final omissions = <String>[];
     final objectives = <LabObjective>[];
     final seen = <String>{};
 
@@ -112,12 +129,12 @@ class CustomAssignmentBuilder {
       ..sort();
     final sortedVlans = allVlans.take(8).toList();
     if (allVlans.length > sortedVlans.length) {
-      notes.add(
+      omissions.add(
         isArabic
             ? 'ذُكرت أكثر من 8 VLANs؛ صيغت المعايير لأول 8 فقط. أضف الباقي '
                   'يدوياً بعد المراجعة.'
             : 'More than 8 VLANs were mentioned; the draft covers the first 8. '
-                  'Add the rest by hand after review.',
+                  'Review which VLANs are omitted before approval.',
       );
     }
 
@@ -153,7 +170,7 @@ class CustomAssignmentBuilder {
     ).hasMatch(raw);
     if (asksForAccess) {
       if (sortedVlans.isEmpty) {
-        notes.add(
+        omissions.add(
           isArabic
               ? 'ذُكرت منافذ Access دون VLAN، فلا يمكن ربطها بشيء يُقيَّم.'
               : 'Access ports were mentioned without a VLAN, so there is '
@@ -166,13 +183,13 @@ class CustomAssignmentBuilder {
       }
     }
     if (asksForTrunk) {
-      if (sortedVlans.length >= 2) {
+      if (sortedVlans.isNotEmpty) {
         add(_trunk(sortedVlans));
-      } else if (notes.isEmpty) {
-        notes.add(
+      } else {
+        omissions.add(
           isArabic
               ? 'ذُكر Trunk لكن لم تُذكر VLANان، فلا يمكن تقييم ما يحمله.'
-              : 'A trunk was mentioned but fewer than two VLANs, so what it '
+              : 'A trunk was mentioned but no VLANs, so what it '
                     'must carry cannot be graded.',
         );
       }
@@ -209,6 +226,13 @@ class CustomAssignmentBuilder {
         ));
       }
     }
+    if (addresses.map((row) => row.cidr).toSet().length > 1) {
+      omissions.add(
+        isArabic
+            ? 'قد لا يغطي المسوّدة جميع عناوين IPv4 المذكورة. راجع معيار العنونة واختر بديلاً فقط إذا كان أيّ من الخيارين مقبولاً.'
+            : 'The draft may not cover every IPv4 address in the brief. Review the address criteria. Add an alternative only if either outcome is acceptable.',
+      );
+    }
     String? subnet;
     String? gateway;
     if (dhcpWanted) {
@@ -242,7 +266,7 @@ class CustomAssignmentBuilder {
         gateway ??= _firstUsable(subnet);
         add(_dhcpPool(subnet, gateway));
       } else {
-        notes.add(
+        omissions.add(
           isArabic
               ? 'ذُكر DHCP دون شبكة صريحة؛ أضف الشبكة في الموجز ليُقيَّم الـ pool.'
               : 'DHCP was mentioned without a subnet. State the subnet in the '
@@ -251,7 +275,24 @@ class CustomAssignmentBuilder {
       }
     }
     if (!dhcpWanted && addresses.isNotEmpty) {
-      add(_interfaceAddress(addresses.first.cidr));
+      final addr = addresses.first.cidr;
+      // Recognize only a clear device + interface alongside the exact CIDR.
+      // Other word orders can still be scoped explicitly in rubric review.
+      final endpoint = RegExp(
+        r'\b([a-z][a-z0-9_-]{0,31})\s+(?:interface\s+|المنفذ\s+)?'
+        r'((?:[a-z-]+)\d+(?:/\d+){1,3}(?:\.\d+)?)\s*'
+        r'(?:[:=]|with\s+|has\s+|بالعنوان\s+)?\s*'
+        "${RegExp.escape(addr)}"
+        r'(?!\d)',
+        caseSensitive: false,
+      ).firstMatch(raw);
+      add(
+        _interfaceAddress(
+          addr,
+          node: endpoint?[1] ?? '',
+          iface: endpoint?[2] ?? '',
+        ),
+      );
     }
 
     if (RegExp(r'\bssh\b|إس\s*إس\s*إتش', caseSensitive: false).hasMatch(raw)) {
@@ -292,7 +333,8 @@ class CustomAssignmentBuilder {
       add(_devices(type, count));
     });
 
-    _surfaceUnsupported(raw, isArabic, notes);
+    _surfaceUnsupported(raw, isArabic, omissions);
+    notes.addAll(omissions);
 
     if (objectives.isEmpty) {
       notes.insert(
@@ -313,6 +355,7 @@ class CustomAssignmentBuilder {
       titleAr: title,
       objectives: _normalize(objectives),
       notes: notes,
+      omissions: omissions,
     );
   }
 
@@ -343,6 +386,7 @@ class CustomAssignmentBuilder {
       'acl': 'ACLs',
       'nat': 'NAT',
       'ipv6': 'IPv6',
+      'dns': 'DNS',
       'eigrp': 'EIGRP',
       'bgp': 'BGP',
       'etherchannel': 'EtherChannel',
@@ -506,7 +550,7 @@ class CustomAssignmentBuilder {
         minimum: _intParam(params['minimum'], fallback: 1),
       ),
       LabRequirementType.trunkCarries =>
-        vlans.length >= 2 ? _trunk(vlans) : objective,
+        vlans.isNotEmpty ? _trunk(vlans) : objective,
       LabRequirementType.ospfAllInArea => _ospfArea(
         _intParam(params['area'], fallback: 0),
       ),
@@ -516,7 +560,13 @@ class CustomAssignmentBuilder {
             ? objective
             : _dhcpPool(subnet, '${params['gateway'] ?? ''}'),
       LabRequirementType.interfaceAddress =>
-        address.isEmpty ? objective : _interfaceAddress(address),
+        address.isEmpty
+            ? objective
+            : _interfaceAddress(
+                address,
+                node: '${params['node'] ?? ''}'.trim(),
+                iface: '${params['iface'] ?? ''}'.trim(),
+              ),
       LabRequirementType.sshConfigured => _ssh(),
       LabRequirementType.portSecurity => _portSecurity(),
       LabRequirementType.devicesOfType => _devices(
@@ -525,7 +575,44 @@ class CustomAssignmentBuilder {
       ),
       _ => objective,
     };
-    return rebuilt.copyWith(id: objective.id, points: objective.points);
+    final adjusted = objective.type == LabRequirementType.interfaceAddress
+        ? _withAddressAlternative(rebuilt, params)
+        : rebuilt;
+    return adjusted.copyWith(id: objective.id, points: objective.points);
+  }
+
+  static LabObjective _withAddressAlternative(
+    LabObjective main,
+    Map<String, dynamic> params,
+  ) {
+    String read(String key) => '${params[key] ?? ''}'.trim();
+    final alt = read('alternateAddress'),
+        node = read('alternateNode'),
+        port = read('alternateIface');
+    if (alt.isEmpty && node.isEmpty && port.isEmpty) {
+      return main.copyWith(
+        params: {
+          ...main.params,
+          if (read('deviceType').isNotEmpty) 'deviceType': read('deviceType'),
+        },
+      );
+    }
+    final second = _interfaceAddress(alt, node: node, iface: port);
+    return main.copyWith(
+      title: 'Either IPv4 outcome (scores once)',
+      titleAr: 'أحد خياري IPv4 (يُحتسب مرة واحدة)',
+      params: {
+        ...main.params,
+        if (read('deviceType').isNotEmpty) 'deviceType': read('deviceType'),
+        if (alt.isNotEmpty) 'alternateAddress': alt,
+        if (node.isNotEmpty) 'alternateNode': node,
+        if (port.isNotEmpty) 'alternateIface': port,
+      },
+      expected:
+          'Either A: ${main.expected} Or B: ${second.expected} The points count once.',
+      expectedAr:
+          'إما أ: ${main.expectedAr} أو ب: ${second.expectedAr} تُحسب النقاط مرة واحدة.',
+    );
   }
 
   static LabObjective _vlanDefined(int vlan, {int minimum = 1}) => LabObjective(
@@ -669,20 +756,49 @@ class CustomAssignmentBuilder {
     lookHereAr: 'على المزوّد: `show ip dhcp pool` و`show ip dhcp binding`.',
   );
 
-  static LabObjective _interfaceAddress(String address) => LabObjective(
-    id: 'custom-address',
-    points: _weight(LabRequirementType.interfaceAddress),
-    type: LabRequirementType.interfaceAddress,
-    params: {'address': address},
-    title: 'An interface is configured with $address',
-    titleAr: 'إحدى الواجهات مُهيأة بالعنوان $address',
-    expected: 'Some routed interface carries exactly $address.',
-    expectedAr: 'إحدى الواجهات الموجهة تحمل بالضبط $address.',
-    lookHere:
-        'On the device: `show ip interface brief` and '
-        '`show running-config`.',
-    lookHereAr: 'على الجهاز: `show ip interface brief` و`show running-config`.',
-  );
+  static LabObjective _interfaceAddress(
+    String address, {
+    String node = '',
+    String iface = '',
+  }) {
+    final scoped = node.isNotEmpty || iface.isNotEmpty;
+    final exact = node.isNotEmpty && iface.isNotEmpty;
+    return LabObjective(
+      id: 'custom-address',
+      points: _weight(LabRequirementType.interfaceAddress),
+      type: LabRequirementType.interfaceAddress,
+      params: {
+        'address': address,
+        if (node.isNotEmpty) 'node': node,
+        if (iface.isNotEmpty) 'iface': iface,
+      },
+      title: exact
+          ? '$node $iface has $address'
+          : scoped
+          ? 'IPv4 objective needs both device and port'
+          : 'An interface is configured with $address',
+      titleAr: exact
+          ? 'عنوان $node $iface هو $address'
+          : scoped
+          ? 'حدّد الجهاز والمنفذ لتقييم عنوان IPv4'
+          : 'إحدى الواجهات مُهيأة بالعنوان $address',
+      expected: exact
+          ? '$node $iface carries exactly $address.'
+          : scoped
+          ? 'Set both fields for an exact check.'
+          : 'Some routed interface carries exactly $address.',
+      expectedAr: exact
+          ? 'يحمل $node $iface العنوان $address.'
+          : scoped
+          ? 'حدّد اسم الجهاز والمنفذ للتقييم الدقيق.'
+          : 'تحمل إحدى الواجهات الموجّهة العنوان $address.',
+      lookHere:
+          'On the device: `show ip interface brief` and '
+          '`show running-config`.',
+      lookHereAr:
+          'على الجهاز: `show ip interface brief` و`show running-config`.',
+    );
+  }
 
   static LabObjective _ssh() => LabObjective(
     id: 'custom-ssh',

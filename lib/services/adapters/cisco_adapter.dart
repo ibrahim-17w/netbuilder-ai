@@ -245,14 +245,51 @@ class CiscoAdapter {
     switch (cfg.protocol) {
       case 'ospf':
         sb.writeln('router ospf ${cfg.processId ?? 1}');
-        final area = cfg.ospfAreas.isEmpty ? 0 : cfg.ospfAreas.first;
+        String ospfIfaceKey(String name) => _normIface(
+          name.replaceFirstMapped(
+            RegExp(r'^(Gi|Fa|Se)(?=\d)', caseSensitive: false),
+            (m) => m.group(0)!.substring(0, 1),
+          ),
+        );
+        final areas = cfg.ospfAreas.toSet();
+        final defaultArea = areas.length <= 1 ? (areas.firstOrNull ?? 0) : null;
+        final ifaceAreas = {
+          for (final entry in cfg.ospfInterfaceAreas.entries)
+            ospfIfaceKey(entry.key): entry.value,
+        };
+        if (ifaceAreas.isNotEmpty) {
+          final known = {for (final addr in addrs) ospfIfaceKey(addr.iface)};
+          for (final iface in ifaceAreas.keys) {
+            if (!known.contains(iface)) {
+              sb.writeln(
+                '! NetBuilder: no IPv4 address on OSPF interface $iface.',
+              );
+            }
+          }
+          for (final addr in addrs) {
+            final area = ifaceAreas[ospfIfaceKey(addr.iface)];
+            if (area != null && area >= 0 && area <= 4294967295) {
+              sb.writeln(
+                ' network ${_netHost(addr.ipCidr)} 0.0.0.0 area $area',
+              );
+            }
+          }
+        }
         final networks = cfg.networks.isNotEmpty
             ? cfg.networks
-            : derivedNetworks();
+            : ifaceAreas.isEmpty
+            ? derivedNetworks()
+            : const <String>[];
         for (final net in networks) {
-          sb.writeln(
-            net.contains('area') ? ' network $net' : ' network $net area $area',
-          );
+          if (RegExp(r'\barea\s+\d+', caseSensitive: false).hasMatch(net)) {
+            sb.writeln(' network $net');
+          } else if (defaultArea != null && ifaceAreas.isEmpty) {
+            sb.writeln(' network $net area $defaultArea');
+          } else {
+            sb.writeln(
+              '! NetBuilder: assign an OSPF area explicitly for $net.',
+            );
+          }
         }
         sb.writeln('exit');
       case 'eigrp':

@@ -328,12 +328,14 @@ class ChatMarkdown {
 /// find it the way they find [ChatLinkSpan].
 class ChatFilePathSpan extends StatelessWidget {
   final String path;
+  final String? label;
   final TextStyle style;
   final VoidCallback onTap;
 
   const ChatFilePathSpan({
     super.key,
     required this.path,
+    this.label,
     required this.style,
     required this.onTap,
   });
@@ -342,7 +344,7 @@ class ChatFilePathSpan extends StatelessWidget {
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
-      label: 'Open $path',
+      label: 'Open ${label ?? path}',
       child: MouseRegion(
         // A tappable file path must say so on hover: the arrow-to-hand
         // switch is what makes "this opens something" true before the click.
@@ -350,7 +352,7 @@ class ChatFilePathSpan extends StatelessWidget {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: onTap,
-          child: Text(path, style: style),
+          child: Text(label ?? path, style: style),
         ),
       ),
     );
@@ -437,6 +439,27 @@ class ChatMarkdownView extends StatelessWidget {
         );
 
       case MdKind.bullet:
+        final generatedFile = RegExp(
+          r'^File: `((?:[A-Za-z]:[\\/]|/(?!/))[^\r\n`]+\.pkt)`$',
+          caseSensitive: false,
+        ).firstMatch(block.text)?.group(1);
+        if (generatedFile != null && onFilePathTap != null) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ChatFilePathSpan(
+                path: generatedFile,
+                label: generatedFile.split(RegExp(r'[\\/]')).last,
+                style: base.copyWith(
+                  color: linkColor,
+                  decoration: TextDecoration.underline,
+                ),
+                onTap: () => onFilePathTap(generatedFile),
+              ),
+              Text('Path: $generatedFile', style: base),
+            ],
+          );
+        }
         return Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

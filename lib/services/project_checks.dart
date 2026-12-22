@@ -4,15 +4,22 @@ import 'package:uuid/uuid.dart';
 import '../models/network_intent.dart';
 import 'memory_service.dart';
 import 'topology_reasoner.dart';
+import 'modeled_check_details.dart';
+import 'packet_tracer/catalog.dart';
 
 class ProjectCheck {
   final String id, source, destination, kind, evidence, testedRevision, status;
   final bool allow;
+  final String name, expectedPort;
+  bool get isPing => kind == 'ping';
+  bool get isNamed => ModeledCheckDetails.isNamedKind(kind);
   const ProjectCheck({
     required this.id,
     required this.source,
     required this.destination,
     this.kind = 'ping',
+    this.name = '',
+    this.expectedPort = '',
     this.allow = true,
     this.evidence = '',
     this.testedRevision = '',
@@ -23,6 +30,8 @@ class ProjectCheck {
     'source': source,
     'destination': destination,
     'kind': kind,
+    if (name.isNotEmpty) 'name': name,
+    if (expectedPort.isNotEmpty) 'expectedPort': expectedPort,
     'allow': allow,
     'evidence': evidence,
     'testedRevision': testedRevision,
@@ -33,6 +42,8 @@ class ProjectCheck {
     source: j['source'] as String,
     destination: j['destination'] as String,
     kind: j['kind'] as String? ?? 'ping',
+    name: j['name'] as String? ?? '',
+    expectedPort: j['expectedPort'] as String? ?? '',
     allow: j['allow'] as bool? ?? true,
     evidence: j['evidence'] as String? ?? '',
     testedRevision: j['testedRevision'] as String? ?? '',
@@ -42,8 +53,9 @@ class ProjectCheck {
       testedRevision.isNotEmpty && testedRevision != plan.revision
       ? 'stale'
       : status;
-  String get label =>
-      '$source → $destination: ${allow ? 'must respond' : 'must be blocked'}';
+  String get label => isNamed
+      ? name
+      : '$source → $destination: ${allow ? 'must respond' : 'must be blocked'}';
 }
 
 class ProjectChecks {
@@ -91,7 +103,51 @@ class ProjectChecks {
     );
   }
 
+  static ProjectCheck createNamed(
+    NetworkIntent plan, {
+    required String name,
+    required String kind,
+    required String device,
+    required String subject,
+    bool allow = true,
+    String expectedPort = '',
+  }) {
+    final port = ptPortName(expectedPort);
+    final matching = plan.nodes.where((n) => n.name == device).toList();
+    final ports = ModeledCheckDetails.ports(plan, device);
+    if (name.trim().isEmpty ||
+        name.trim().length > 80 ||
+        matching.length != 1 ||
+        !ModeledCheckDetails.validSubject(kind, subject) ||
+        (kind == modeledAdminCheck && !ports.contains(ptPortName(subject))) ||
+        (kind == modeledRouteCheck &&
+            (!ports.contains(port) ||
+                !{'router', 'firewall'}.contains(matching.single.type)))) {
+      throw ArgumentError('Name the check and choose valid modeled inputs.');
+    }
+    return ProjectCheck(
+      id: const Uuid().v4(),
+      source: device,
+      destination: subject.trim(),
+      kind: kind,
+      name: name.trim(),
+      allow: allow,
+      expectedPort: kind == modeledRouteCheck ? port : '',
+    );
+  }
+
   static String preview(ProjectCheck check, NetworkIntent plan) {
+    if (check.isNamed) {
+      return ModeledCheckDetails.inspect(
+        plan,
+        kind: check.kind,
+        device: check.source,
+        subject: check.destination,
+        allow: check.allow,
+        expectedPort: check.expectedPort,
+      ).detail;
+    }
+    if (!check.isPing) return 'This offline check type is not supported.';
     final base =
         'Offline design assessment only; live result remains unverified.\n${TopologyReasoner.explain(plan: plan, from: check.source, to: check.destination, target: check.label).toText()}';
     // What live proof would look like for this plan's services, so a tester
@@ -133,13 +189,17 @@ class ProjectChecks {
     List<ProjectCheck> checks,
   ) => {
     ...plan.toPlannerJson(),
-    'customChecks': checks.map((c) => c.toJson()).toList(),
+    'customChecks': checks
+        .where((c) => c.isPing)
+        .map((c) => c.toJson())
+        .toList(),
   };
   static ProjectCheck applyReport(
     ProjectCheck check,
     NetworkIntent plan,
     Map<String, dynamic> report,
   ) {
+    if (!check.isPing) return check;
     final rows = (report['tests'] as List? ?? []).whereType<Map>();
     final row = rows.where((r) => r['checkId'] == check.id).firstOrNull;
     var status = row == null || !check.allow

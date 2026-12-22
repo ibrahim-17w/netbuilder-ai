@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.7
+
+- The local design editor and on-device Packet Tracer file workflow no longer use fixed device-count ceilings. Hardware compatibility, available ports and addresses, working data, and writable staging storage still gate what can be planned and saved. The separately invoked desktop GUI placement workflow retains its execution safeguard.
+- Generated file replies survive reopening. They display a clickable filename and a separate plain path. Imported files show a review before conversion, and the original file remains untouched. The viewer distinguishes saved-byte evidence from modeled reachability and external runtime confirmation.
+- Topology tools include a Packet Tracer device-lane layout, exact link focus, and a reviewable two-port swap. Preview cable bends are not exported as Packet Tracer Logical geometry.
+- Project Checks include history, named checks, route explanations, scoped what-if comparisons, and a reviewable local subnet-mask repair for supported failed modeled pings. Intentional denials and ambiguous cases are not changed.
+- Classroom tools include a service matrix, capacity and DHCP rehearsals, equipment and uplink planning, outage impact, handouts, practice checkpoints, and revision-aware rubrics. Study views bring a compact routing table, branch view, and bilingual glossary to phones.
+- Offline networking content now contains 1,733 indexed records, with separate English and Arabic retrieval checks. A focused replay covers 12 previously missed natural-language questions.
+
+
 ## 1.3.6 - Local candidate
 
 - Windows and Android can check for stable downloads at startup, on resume and in Settings. Automatic results are cached for 12 hours. Local-only and offline modes skip these checks.

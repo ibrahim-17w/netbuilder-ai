@@ -297,12 +297,63 @@ class LabConfig {
 
   static const empty = LabConfig({}, {}, [], 0);
 
+  /// Logical interfaces live in saved IOS configuration, not physical
+  /// Packet Tracer port records. Retain the actual encapsulation VLAN:
+  /// the numeric suffix is a local name and need not equal the VLAN ID.
+  List<Map<String, dynamic>> get routerVlanInterfaces {
+    final encapsulation = RegExp(
+      r'^encapsulation\s+dot1q\s+(\d+)(\s+native)?$',
+      caseSensitive: false,
+    );
+    final address = RegExp(
+      r'^ip\s+address\s+(\S+)\s+(\S+)$',
+      caseSensitive: false,
+    );
+    final rows = <Map<String, dynamic>>[];
+    for (final iface in interfaces.values) {
+      final name = canonicalInterface(iface.name);
+      final parentName = RegExp(r'^(.+/\d+)\.\d+$').firstMatch(name)?.group(1);
+      if (parentName == null) continue;
+      var shutdown = false;
+      RegExpMatch? vlan;
+      RegExpMatch? ipLine;
+      for (final line in iface.lines) {
+        final lower = line.toLowerCase();
+        if (lower == 'shutdown') shutdown = true;
+        if (lower == 'no shutdown') shutdown = false;
+        if (lower.startsWith('no encapsulation dot1q')) vlan = null;
+        if (lower == 'no ip address' || lower == 'ip address dhcp')
+          ipLine = null;
+        vlan = encapsulation.firstMatch(line) ?? vlan;
+        ipLine = address.firstMatch(line) ?? ipLine;
+      }
+      if (vlan == null || shutdown) continue;
+      final vlanId = int.tryParse(vlan.group(1)!);
+      if (vlanId == null || vlanId < 1 || vlanId > 4094) continue;
+      final ip = ipLine?.group(1);
+      final mask = ipLine?.group(2);
+      final validIp =
+          ip != null &&
+          ip != '0.0.0.0' &&
+          mask != null &&
+          LabIpv4.cidrOf(ip, mask) != null;
+      rows.add({
+        'name': iface.name,
+        'parentPort': parentName,
+        'dot1qVlan': vlanId,
+        'dot1qNative': vlan.group(2) != null,
+        if (validIp) ...{'ip': ip, 'mask': mask},
+      });
+    }
+    return rows;
+  }
+
   LabInterface? interfaceNamed(String? name) {
     if (name == null || name.trim().isEmpty) return null;
     return interfaces[canonicalInterface(name)];
   }
 
-  factory LabConfig.parse(String text) {
+  factory LabConfig.parse(String text, {bool mergeInterfaceStanzas = false}) {
     final interfaces = <String, LabInterface>{};
     final vlans = <int>{};
     final networks = <LabOspfNetwork>[];
@@ -313,10 +364,12 @@ class LabConfig {
 
     void closeInterface() {
       if (currentName == null) return;
-      interfaces[canonicalInterface(currentName!)] = LabInterface(
-        currentName!,
-        currentLines,
-      );
+      final name = canonicalInterface(currentName!);
+      final earlier = mergeInterfaceStanzas ? interfaces[name] : null;
+      interfaces[name] = LabInterface(currentName!, [
+        if (earlier != null) ...earlier.lines,
+        ...currentLines,
+      ]);
       currentName = null;
       currentLines = <String>[];
     }

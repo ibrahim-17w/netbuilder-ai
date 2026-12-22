@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../file_dialogs.dart';
+import 'pkt_storage_preflight.dart';
 
 /// Where a built .pkt ended up, and what the app can honestly say about it.
 class PktExport {
@@ -123,6 +124,7 @@ class PktExportService {
     File? companion,
     String? suggestedName,
     String? protectedPath,
+    Uint8List? exactSnapshot,
     Future<String?> Function({
       required String fileName,
       required Uint8List bytes,
@@ -130,6 +132,7 @@ class PktExportService {
       String? dialogTitle,
     })?
     saveBytes,
+    PktStorageRead? androidWorkspaceCheck,
   }) async {
     Future<String?> saver({
       required String fileName,
@@ -154,9 +157,28 @@ class PktExportService {
 
     final name = suggestedName ?? file.uri.pathSegments.last;
     try {
+      // Use the real payload length and an additional staging cushion. Do
+      // nothing different on desktop; tests can inject the Android check.
+      PktStorageReview? storage;
+      if ((Platform.isAndroid && saveBytes == null) ||
+          androidWorkspaceCheck != null) {
+        storage = await PktStoragePreflight.review(
+          payloadBytes: exactSnapshot?.length ?? await file.length(),
+          companionBytes: companion != null && await companion.exists()
+              ? await companion.length()
+              : 0,
+          read: androidWorkspaceCheck ?? PktStoragePreflight.readAndroid,
+        );
+        if (storage.state != PktStorageState.ready) {
+          return PktExport(
+            failed: true,
+            message: PktStoragePreflight.message(storage),
+          );
+        }
+      }
       final saved = await saver(
         fileName: name,
-        bytes: await file.readAsBytes(),
+        bytes: exactSnapshot ?? await file.readAsBytes(),
         type: _ext(name).isEmpty ? null : _ext(name),
         dialogTitle: 'Save $name',
       );
@@ -197,7 +219,8 @@ class PktExportService {
         companionPath: manifestPath,
         message:
             'Saved to $saved'
-            '${manifestPath == null ? '' : '. Manifest saved to $manifestPath'}.',
+            '${manifestPath == null ? '' : '. Manifest saved to $manifestPath'}.'
+            '${storage == null ? '' : ' ${PktStoragePreflight.message(storage)}'}',
       );
     } catch (e) {
       return PktExport(

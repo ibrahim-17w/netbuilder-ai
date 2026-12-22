@@ -145,7 +145,7 @@ extension _ChatScreenSend on _ChatScreenState {
   /// commit starts; if that local write is in flight, settle it before the
   /// composer can start another turn.
   void _cancelGeneration() {
-    if (!_busy) return;
+    if (!_busy || _chatPlanForkPending) return;
     _generation.cancel();
     final requestToken = _activeRequestToken;
     final snapshotPending =
@@ -823,6 +823,31 @@ extension _ChatScreenSend on _ChatScreenState {
     );
   }
 
+  /// Keep a non-mutating clarification/cancellation in the current transcript.
+  Future<void> _appendAdditionReviewTurn(
+    String text,
+    String answer,
+    String conversationId, {
+    List<String> replies = const [],
+  }) async {
+    _input.clear();
+    _setState(() {
+      _busy = true;
+      _quickReplies = const [];
+    });
+    final turn = await _commitUserTurn(_makeUserTurn(text, const []));
+    if (!mounted || conversationId != _conversation) return;
+    _state.observe(turn);
+    await _appendOfflineAnswer(answer);
+    if (!mounted ||
+        conversationId != _conversation ||
+        replies.isEmpty ||
+        _busy ||
+        _messages.lastOrNull?.text != answer)
+      return;
+    _setState(() => _quickReplies = replies);
+  }
+
   Future<void> _send() async {
     var text = _input.text.trim();
     final conversationId = _conversation;
@@ -839,7 +864,41 @@ extension _ChatScreenSend on _ChatScreenState {
         text = replacement;
       }
     }
-    if ((text.isEmpty && _pending.isEmpty) || _busy) return;
+    if ((text.isEmpty && _pending.isEmpty) || _busy || _additionReviewShowing) {
+      return;
+    }
+    if (editingMessage != null) {
+      await _sendEditedBranch(editingMessage, text);
+      return;
+    }
+    final captureReply = PktCaptureContinuation.answer(
+      text: text,
+      attachments: _pending,
+      history: _messages,
+      captureJson: _state.captureAnalysisJson,
+    );
+    if (captureReply != null) {
+      final ask = _makeUserTurn(text, List<ChatImage>.of(_pending));
+      _input.clear();
+      _setState(() {
+        _pending = [];
+        _busy = true;
+        _quickReplies = const [];
+      });
+      final savedTurn = await _commitUserTurn(ask);
+      if (!mounted || conversationId != _conversation) return;
+      _state.observe(savedTurn);
+      await _appendOfflineAnswer(captureReply);
+      return;
+    }
+    _pendingChatPlanCheckpoint = SessionState(
+      project: conversationId,
+      intentJson: _lastIntent == null
+          ? ''
+          : jsonEncode(_lastIntent!.toJson(includeSecrets: false)),
+      lastBrief: _lastBrief,
+      briefJson: _state.briefJson,
+    ).encode();
     if (_listening) {
       unawaited(SpeechService.instance.stopListening());
       _listening = false;
@@ -848,13 +907,447 @@ extension _ChatScreenSend on _ChatScreenState {
       unawaited(SpeechService.instance.stopSpeaking());
       _speakingKey = '';
     }
-    if (text.toLowerCase().replaceAll(RegExp(r'[?.!\s]+$'), '') ==
-        'not what i meant') {
-      final priorUser = _messages.where((m) => m.isUser).lastOrNull;
-      _pendingPhrasingSource = priorUser?.text.trim() ?? '';
-      _input.clear();
-      final userTurn = await _commitUserTurn(_makeUserTurn(text, const []));
-      _state.observe(userTurn);
+    String? originalContinuityWording;
+    RequestCoordinatorOutcome? approvedCompoundAddition;
+    if (editingMessage == null &&
+        _pending.isEmpty &&
+        _pendingPhrasingSource.isEmpty) {
+      final plan = _lastIntent;
+      final hasPlan = plan != null && plan.nodes.isNotEmpty;
+      _revealFinish?.call();
+      final prior = _messages.isNotEmpty && !_messages.last.isUser
+          ? _messages.last.text
+          : '';
+      final previousQuestion =
+          _messages.where((m) => m.isUser).lastOrNull?.text ?? '';
+      final blockedCampus = !ScopeGate.isOffTopic(text)
+          ? CampusScopeClarifier.unsupportedExactCampus(text)
+          : null;
+      final campusRepairBlock = CampusScopeClarifier.genericRepair(text)
+          ? (prior.startsWith(CampusScopeClarifier.exactCampusBlock)
+                ? prior
+                : CampusScopeClarifier.unsupportedExactCampus(previousQuestion))
+          : null;
+      if (blockedCampus != null || campusRepairBlock != null) {
+        await _appendAdditionReviewTurn(
+          text,
+          blockedCampus ?? campusRepairBlock!,
+          conversationId,
+        );
+        return;
+      }
+      final campusReply =
+          prior.startsWith(CampusScopeClarifier.marker) ||
+          prior.startsWith(CampusScopeClarifier.markerAr);
+      if (campusReply) {
+        final revised =
+            CampusScopeClarifier.choose(previousQuestion, text) ??
+            CampusScopeClarifier.chooseVlan(previousQuestion, text);
+        if (revised != null) {
+          final ar = prior.startsWith(CampusScopeClarifier.markerAr);
+          await _appendAdditionReviewTurn(
+            text,
+            ar
+                ? 'حُفظ اختيار النطاق في المسودة. راجعها ثم أرسلها؛ لم يتغيّر المخطط.'
+                : 'Scope kept in the draft. Review and send it when ready; the topology is unchanged.',
+            conversationId,
+          );
+          if (mounted && _conversation == conversationId) {
+            _input.text = revised;
+            _input.selection = TextSelection.collapsed(offset: revised.length);
+          }
+          return;
+        }
+      }
+      final campusCount = CampusScopeClarifier.count(text);
+      if (campusCount != null && !ScopeGate.isOffTopic(text)) {
+        final ar = RegExp(r'[؀-ۿ]').hasMatch(text);
+        final per = ar ? '$campusCount لكل مجموعة' : '$campusCount per group';
+        final total = ar ? '$campusCount بالمجموع' : '$campusCount total';
+        await _appendAdditionReviewTurn(
+          text,
+          ar
+              ? '${CampusScopeClarifier.markerAr} هل عدد الأجهزة لكل مجموعة أم للمجموع؟ لم يتغيّر المخطط.'
+              : '${CampusScopeClarifier.marker} Is the device count per department/site or for the whole network? The topology is unchanged.',
+          conversationId,
+          replies: [per, total],
+        );
+        return;
+      }
+      if (CampusScopeClarifier.vlanAmbiguous(text) &&
+          !ScopeGate.isOffTopic(text)) {
+        final ar = RegExp(r'[؀-ۿ]').hasMatch(text);
+        await _appendAdditionReviewTurn(
+          text,
+          ar
+              ? '${CampusScopeClarifier.markerAr} هل تريد شبكة VLAN منفصلة لكل مجموعة أم شبكة واحدة مشتركة؟'
+              : '${CampusScopeClarifier.marker} Should each department/site have its own VLAN, or should they share one? The topology is unchanged.',
+          conversationId,
+          replies: ar
+              ? ['شبكة VLAN منفصلة لكل مجموعة', 'شبكة VLAN واحدة مشتركة']
+              : ['Separate VLANs per group', 'One shared VLAN'],
+        );
+        return;
+      }
+      final edits = ChatTurnContinuity.wifiRequirementsEdit(text);
+      if (edits != null ||
+          ChatTurnContinuity.showWifiRequirements(text) ||
+          (!hasPlan && ChatTurnContinuity.buildFromAdvice(text))) {
+        final items = <String, int>{};
+        for (final key in const [
+          'wifiUsers',
+          'wifiWired',
+          'wifiClients',
+          'wifiAccessPoints',
+        ]) {
+          final value = int.tryParse(_brief.value(key));
+          if (value != null) items[key] = value;
+        }
+        // An estimate is scoped to its original chat. Read only the recent
+        // saved message pairs; an unrelated intervening topic does not erase it.
+        final start = _messages.length > 30 ? _messages.length - 30 : 1;
+        for (var i = _messages.length - 1; i >= start; i--) {
+          if (_messages[i].isUser || !_messages[i - 1].isUser) continue;
+          final advice = ChatTurnContinuity.accessPointAdvice(
+            _messages[i - 1].text,
+            _messages[i].text,
+          );
+          if (advice == null) continue;
+          items.putIfAbsent('wifiUsers', () => advice.users);
+          if (_brief.value('wifiUsers').isEmpty ||
+              int.tryParse(_brief.value('wifiUsers')) == advice.users) {
+            items.putIfAbsent('wifiAccessPoints', () => advice.aps);
+          }
+          break;
+        }
+        if (edits != null ||
+            ChatTurnContinuity.showWifiRequirements(text) ||
+            items.isNotEmpty) {
+          final updateHint = CountedAddition.usesArabic(text)
+              ? 'لتغيير القيم: تعديل متطلبات الشبكة: مستخدمون=40، أجهزة سلكية=8، أجهزة لاسلكية=12، نقاط وصول=2'
+              : 'To edit: set requirements: users=40, wired PCs=8, wireless clients=12, access points=2';
+          if (edits?.isEmpty == true) {
+            await _appendAdditionReviewTurn(text, updateHint, conversationId);
+            return;
+          }
+          final next = SessionState.decode(_state.encode());
+          var brief = _brief;
+          final changes = <String, int>{...items, ...?edits};
+          if (edits?.containsKey('wifiUsers') == true &&
+              edits!['wifiUsers'] != items['wifiUsers'] &&
+              !edits.containsKey('wifiAccessPoints') &&
+              _brief.fact('wifiAccessPoints')?.origin == BriefSource.plan) {
+            changes.remove('wifiAccessPoints');
+            final retained = Map<String, BriefFact>.from(brief.facts)
+              ..remove('wifiAccessPoints');
+            brief = DesignBrief(facts: retained);
+          }
+          for (final entry in changes.entries) {
+            final isExplicit = edits?.containsKey(entry.key) ?? false;
+            if (!isExplicit && brief.has(entry.key)) continue;
+            brief = brief.withFact(
+              entry.key,
+              BriefFact(
+                value: entry.value.toString(),
+                display: entry.value.toString(),
+                source: isExplicit
+                    ? 'edited lab requirements'
+                    : 'earlier Wi-Fi advice',
+                origin: isExplicit ? BriefSource.user : BriefSource.plan,
+              ),
+            );
+          }
+          final previousState = _state;
+          next.briefJson = jsonEncode(brief.toJson());
+          final memory = _memory;
+          try {
+            if (memory != null && memory.ready) {
+              await memory.setSessionState(conversationId, next.encode());
+            }
+          } catch (_) {
+            if (mounted && _conversation == conversationId) {
+              await _appendAdditionReviewTurn(
+                text,
+                'Could not save the requirements. No network was changed.',
+                conversationId,
+              );
+            }
+            return;
+          }
+          if (!mounted ||
+              _conversation != conversationId ||
+              !identical(_state, previousState))
+            return;
+          _brief = brief;
+          _state.briefJson = next.briefJson;
+          final ar = CountedAddition.usesArabic(text);
+          final labels = ar
+              ? [
+                  'المستخدمون',
+                  'الأجهزة السلكية',
+                  'الأجهزة اللاسلكية',
+                  'نقاط الوصول',
+                ]
+              : [
+                  'Users (planning load)',
+                  'Wired PCs in the lab',
+                  'Wireless clients in the lab',
+                  'Access points',
+                ];
+          final rows = <String>[];
+          var index = 0;
+          for (final key in const [
+            'wifiUsers',
+            'wifiWired',
+            'wifiClients',
+            'wifiAccessPoints',
+          ]) {
+            final fact = brief.fact(key);
+            final value = fact?.display ?? (ar ? 'غير محدد' : 'not set');
+            final estimate =
+                key == 'wifiAccessPoints' && fact?.origin == BriefSource.plan
+                ? (ar ? ' (تقدير)' : ' (estimate)')
+                : '';
+            rows.add('- ' + labels[index++] + ': ' + value + estimate);
+          }
+          await _appendAdditionReviewTurn(
+            text,
+            [
+              if (ar)
+                'متطلبات المختبر (لم يُنشأ مخطط تلقائياً).'
+              else
+                'Lab requirements. No network was generated.',
+              ...rows,
+              '',
+              updateHint,
+            ].join('\n'),
+            conversationId,
+            replies: [
+              if (ar) 'عرض متطلبات الشبكة' else 'Show lab requirements',
+            ],
+          );
+          return;
+        }
+      }
+      final pendingAddition = hasPlan
+          ? CountedAddition.pendingDraft(previousQuestion, prior)
+          : null;
+      final isReview =
+          pendingAddition != null && CountedAddition.reviewRequested(text);
+      final isCancel =
+          pendingAddition != null && CountedAddition.cancelRequested(text);
+      final arabic =
+          CountedAddition.usesArabic(text) ||
+          (pendingAddition != null &&
+              CountedAddition.usesArabic(previousQuestion));
+      final cancelledNotice = arabic
+          ? CountedAddition.canceledArabic
+          : CountedAddition.canceledEnglish;
+      final isCanceledFollowup =
+          hasPlan &&
+          CountedAddition.wasCanceled(prior) &&
+          CountedAddition.isSlotReply(text);
+      final clarification = hasPlan
+          ? CountedAddition.clarification(text)
+          : null;
+      final answer = isCancel || isCanceledFollowup
+          ? cancelledNotice
+          : ChatTurnContinuity.reply(
+              text,
+              previousQuestion: previousQuestion,
+              previousAnswer: prior,
+              routers: plan?.nodes.where((n) => n.type == 'router').length ?? 0,
+              hasPlan: hasPlan,
+            );
+      if (answer != null) {
+        await _appendAdditionReviewTurn(
+          text,
+          answer,
+          conversationId,
+          replies: clarification == null
+              ? const []
+              : [
+                  arabic ? 'راجع الإضافة' : 'Review addition',
+                  arabic ? 'إلغاء الإضافة' : 'Cancel addition',
+                ],
+        );
+        return;
+      }
+      if (hasPlan && ChatTurnContinuity.isGroupedAddition(text)) {
+        final currentPlan = plan;
+        final proposalState = _state;
+        final grouped = ChatTurnContinuity.canonicalGroup(text);
+        final additivePlan = grouped == null
+            ? null
+            : NetworkIntent.followUp(
+                previous: currentPlan,
+                previousBrief: _lastBrief,
+                brief: grouped,
+                parsed: await NetworkIntent.parseSimpleAsync(
+                  currentPlan.projectName,
+                  grouped,
+                ),
+                project: currentPlan.projectName,
+              ).plan;
+        if (!mounted ||
+            _conversation != conversationId ||
+            !identical(_state, proposalState) ||
+            !identical(_lastIntent, currentPlan))
+          return;
+        final outcome = grouped == null
+            ? null
+            : RequestCoordinator.coordinate(
+                text: grouped,
+                turnId:
+                    'review-' +
+                    DateTime.now().microsecondsSinceEpoch.toString(),
+                conversationId: conversationId,
+                projectId: conversationId,
+                target: _target,
+                base: currentPlan,
+                legacyCandidate: additivePlan,
+                legacyBrief: grouped,
+                baseBrief: _lastBrief,
+                existingRequirements: _currentRequirements,
+              );
+        final candidate = outcome?.candidate;
+        final ops = outcome?.interpretation.operations;
+        if (grouped == null ||
+            outcome == null ||
+            outcome.isBlocked ||
+            candidate == null ||
+            outcome.changeSet == null ||
+            outcome.interpretation.unresolvedFragments.isNotEmpty ||
+            ops == null ||
+            ops.length != grouped.split(' and ').length ||
+            ops.any((op) => op.kind != PlanOperationKind.addDevices)) {
+          await _appendAdditionReviewTurn(
+            text,
+            arabic
+                ? 'تعذر تأكيد جميع الإضافات. لم يتغير المخطط.'
+                : 'I could not verify every requested addition. No changes were made. Use explicit counts and types; specify unsupported placement separately.',
+            conversationId,
+          );
+          return;
+        }
+        _additionReviewShowing = true;
+        final bool? accepted;
+        try {
+          final diff = LocalPlanDiff.between(currentPlan, candidate);
+          accepted = await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: Text(
+                arabic ? 'مراجعة إضافات الشبكة' : 'Review network additions',
+              ),
+              content: SingleChildScrollView(
+                child: Text([text, ...diff.lines].join('\n\n')),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: Text(arabic ? 'إلغاء' : 'Cancel'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: Text(arabic ? 'تطبيق الإضافات' : 'Apply additions'),
+                ),
+              ],
+            ),
+          );
+        } finally {
+          _additionReviewShowing = false;
+        }
+        if (!mounted ||
+            _conversation != conversationId ||
+            !identical(_state, proposalState) ||
+            !identical(_lastIntent, currentPlan))
+          return;
+        if (accepted != true) {
+          await _appendAdditionReviewTurn(
+            text,
+            cancelledNotice,
+            conversationId,
+          );
+          return;
+        }
+        approvedCompoundAddition = outcome;
+        originalContinuityWording = text;
+        text = grouped;
+      }
+      final canonical = ChatTurnContinuity.editText(
+        text,
+        hasPlan: hasPlan,
+        previousQuestion: previousQuestion,
+        previousAnswer: prior,
+      );
+      final draft = isReview
+          ? pendingAddition
+          : hasPlan
+          ? CountedAddition.previewDraft(canonical)
+          : null;
+      if (draft != null &&
+          (isReview || (draft.kind != null && draft.count != null))) {
+        final currentPlan = plan!;
+        final inventory = <String, int>{};
+        for (final node in currentPlan.nodes) {
+          inventory.update(node.type, (n) => n + 1, ifAbsent: () => 1);
+        }
+        // Block duplicate sends while the proposal is visible, but never
+        // apply it if a different chat or plan is loaded in the meantime.
+        final proposalState = _state;
+        _additionReviewShowing = true;
+        final String? confirmed;
+        try {
+          confirmed = await showDialog<String>(
+            context: context,
+            builder: (context) => AdditionInterpretationDialog(
+              count: draft.count,
+              kind: draft.kind,
+              arabic: arabic,
+              inventory: inventory,
+            ),
+          );
+        } finally {
+          _additionReviewShowing = false;
+        }
+        if (!mounted ||
+            _conversation != conversationId ||
+            !identical(_state, proposalState))
+          return;
+        if (!identical(_lastIntent, currentPlan)) return;
+        if (confirmed == null) {
+          await _appendAdditionReviewTurn(
+            text,
+            cancelledNotice,
+            conversationId,
+          );
+          return;
+        }
+        originalContinuityWording = text;
+        text = confirmed;
+      } else if (canonical != text) {
+        originalContinuityWording = text;
+        text = canonical;
+      }
+    }
+    if (editingMessage == null &&
+        _pending.isEmpty &&
+        _pendingPhrasingSource.isEmpty &&
+        ChatTurnContinuity.startsCorrection(text)) {
+      final source = _messages.reversed
+          .where(
+            (m) =>
+                m.isUser &&
+                m.text.trim().isNotEmpty &&
+                !ChatTurnContinuity.startsCorrection(m.text) &&
+                !ChatTurnContinuity.cancelsCorrection(m.text),
+          )
+          .firstOrNull
+          ?.text
+          .trim();
+      _pendingPhrasingSource = source ?? '';
+      final arabic = CountedAddition.usesArabic(text);
       final nearSamples = [
         if (_pendingPhrasingSource.isNotEmpty)
           for (final h in KnowledgeIndex.suggest(
@@ -863,48 +1356,133 @@ extension _ChatScreenSend on _ChatScreenState {
           ))
             KnowledgeIndex.sampleQuestion(h),
       ];
-      await _appendOfflineAnswer(
+      await _appendAdditionReviewTurn(
+        text,
         _pendingPhrasingSource.isEmpty
-            ? 'Tell me what you wanted instead (for example `show DHCP pools` or `use OSPF`), and I will remember it.'
-            : 'Got it — tap a suggestion below or just type what you meant directly (for example `show DHCP pools`), and I\'ll remember that `$_pendingPhrasingSource` means that next time.',
+            ? (arabic ? 'أرسل طلبك مباشرة.' : 'Send your request directly.')
+            : (arabic
+                  ? 'اكتب ما قصدته. يمكنك استخدام التصحيح مرة واحدة أو حفظه.'
+                  : 'Tell me what you meant. You can use the correction once or remember it.'),
+        conversationId,
+        replies: _pendingPhrasingSource.isEmpty
+            ? const []
+            : [...nearSamples.take(3), if (arabic) 'إلغاء' else 'Cancel'],
       );
-      if (mounted) {
-        _setState(() => _quickReplies = [...nearSamples.take(3), 'Cancel']);
-      }
       return;
     }
-    if (_pendingPhrasingSource.isNotEmpty) {
-      final trimmed = text.trim();
-      final lowTrim = trimmed.toLowerCase().replaceAll(RegExp(r'[?.!]+$'), '');
+    if (editingMessage == null &&
+        _pending.isEmpty &&
+        _pendingPhrasingSource.isNotEmpty) {
       final source = _pendingPhrasingSource;
-      _pendingPhrasingSource = '';
-      if (lowTrim == 'cancel' || lowTrim == 'never mind') {
-        _input.clear();
-        final userTurn = await _commitUserTurn(_makeUserTurn(text, const []));
-        _state.observe(userTurn);
-        await _appendOfflineAnswer(
-          'No problem — ask again whenever you are ready.',
+      final arabic =
+          CountedAddition.usesArabic(text) ||
+          CountedAddition.usesArabic(source);
+      if (ChatTurnContinuity.cancelsCorrection(text)) {
+        _pendingPhrasingSource = '';
+        await _appendAdditionReviewTurn(
+          text,
+          arabic
+              ? 'تم الإلغاء. لم يُحفظ أي تصحيح.'
+              : 'Canceled. No correction was saved.',
+          conversationId,
         );
         return;
       }
-      final clarify = RegExp(
-        r'^i\s+meant\s*[:=-]?\s+(.+)$',
-        caseSensitive: false,
-      ).firstMatch(trimmed);
-      final target = (clarify != null ? clarify.group(1)! : trimmed).trim();
-      final meaningful =
-          target.split(RegExp(r'\s+')).length >= 2 || target.length >= 6;
-      if (target.isNotEmpty && meaningful) {
+      final target = text
+          .replaceFirst(
+            RegExp(
+              r'^(?:i\s+meant|قصدي|أقصد)\s*[:=-]?\s+',
+              caseSensitive: false,
+            ),
+            '',
+          )
+          .trim();
+      if (target.isEmpty) return;
+      final proposalState = _state;
+      _additionReviewShowing = true;
+      final bool? remember;
+      try {
+        remember = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(arabic ? 'مراجعة التصحيح' : 'Review correction'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(arabic ? 'العبارة الأصلية:' : 'Original wording:'),
+                  Text(source),
+                  const SizedBox(height: 8),
+                  Text(arabic ? 'التصحيح:' : 'Correction:'),
+                  Text(target),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(arabic ? 'إلغاء' : 'Cancel'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(arabic ? 'استخدام مرة واحدة' : 'Use once'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(arabic ? 'حفظ واستخدام' : 'Remember and use'),
+              ),
+            ],
+          ),
+        );
+      } finally {
+        _additionReviewShowing = false;
+      }
+      if (!mounted ||
+          _conversation != conversationId ||
+          !identical(_state, proposalState))
+        return;
+      _pendingPhrasingSource = '';
+      if (remember == null) {
+        await _appendAdditionReviewTurn(
+          text,
+          arabic
+              ? 'تم الإلغاء. لم يُحفظ أي تصحيح.'
+              : 'Canceled. No correction was saved.',
+          conversationId,
+        );
+        return;
+      }
+      if (remember) {
         final mem = _memory;
         final key = PhrasingMemoryService.normalizeKey(source);
-        if (mem != null && mem.ready && key.isNotEmpty) {
-          try {
-            await mem.teachPhrasing(key, target);
-          } catch (_) {}
+        try {
+          if (mem == null || !mem.ready || key.isEmpty) {
+            throw StateError('Phrasing memory is unavailable');
+          }
+          await mem.teachPhrasing(key, target);
+        } catch (_) {
+          if (!mounted ||
+              _conversation != conversationId ||
+              !identical(_state, proposalState))
+            return;
+          await _appendAdditionReviewTurn(
+            text,
+            arabic
+                ? 'تعذر حفظ التصحيح. لم يُنفّذ الطلب.'
+                : 'Could not save the correction. The request was not run.',
+            conversationId,
+          );
+          return;
         }
-        text = target;
-        _input.text = target;
       }
+      if (!mounted ||
+          _conversation != conversationId ||
+          !identical(_state, proposalState))
+        return;
+      _input.text = target;
+      await _send();
+      return;
     }
     // A TYPED TONE PREFERENCE ("less formal", "be casual") is stored the way
     // the message menu stores it, instead of travelling through the
@@ -1196,7 +1774,8 @@ extension _ChatScreenSend on _ChatScreenState {
                 preferences: prefs,
                 instruction: text,
               );
-        final legacyOutcome = campusBrief != null
+        final budgetHeld = parsed.planningSource == 'working-data-budget';
+        final legacyOutcome = campusBrief != null || budgetHeld
             ? (plan: parsed, brief: brief)
             : NetworkIntent.followUp(
                 previous: _previousIntent,
@@ -1226,7 +1805,8 @@ extension _ChatScreenSend on _ChatScreenState {
         final existingRequirements = RequestCoordinator.requirementsFromSession(
           _state.requestOutcomeJson,
         );
-        final designedLegacy = campusBrief == null
+        final designedLegacy =
+            campusBrief == null && approvedCompoundAddition == null
             ? DesignApplier.applyNamed(reconciled, brief)
             : null;
         final routeSelection = RequestRouteSelector.select(
@@ -1237,30 +1817,33 @@ extension _ChatScreenSend on _ChatScreenState {
           currentLayoutStyle: _layoutStyleOf(_artifactPath),
         );
         var requestOutcome =
-            campusBrief == null && !routeSelection.coordinatorOwnsPlan
-            ? null
-            : RequestCoordinator.coordinate(
-                text: campusBrief == null
-                    ? text
-                    : 'Create a new network with 2 switches and 4 PCs, with VLAN 10 and VLAN 20.',
-                turnId: turnId,
-                conversationId: _conversation,
-                projectId: _conversation,
-                target: _target,
-                base: campusBrief == null ? _previousIntent : null,
-                legacyCandidate: reconciled,
-                legacyBrief: legacyOutcome.brief,
-                baseBrief: _previousBrief,
-                existingRequirements: campusBrief == null
-                    ? existingRequirements
-                    : const [],
-                existingPendingQuestions: campusBrief != null
-                    ? const []
-                    : _recordedOutcome?.interpretation.pendingQuestions ??
-                          const [],
-                messageId: turnId,
-              );
+            approvedCompoundAddition ??
+            (campusBrief == null && !budgetHeld && !routeSelection.coordinatorOwnsPlan
+                ? null
+                : RequestCoordinator.coordinate(
+                    text: campusBrief == null
+                        ? text
+                        : 'Create a new network with 2 switches and 4 PCs, with VLAN 10 and VLAN 20.',
+                    turnId: turnId,
+                    conversationId: _conversation,
+                    projectId: _conversation,
+                    target: _target,
+                    base: campusBrief == null ? _previousIntent : null,
+                    legacyCandidate: budgetHeld ? parsed : reconciled,
+                    legacyBrief: legacyOutcome.brief,
+                    baseBrief: _previousBrief,
+                    existingRequirements: campusBrief == null
+                        ? existingRequirements
+                        : const [],
+                    existingPendingQuestions: campusBrief != null
+                        ? const []
+                        : _recordedOutcome?.interpretation.pendingQuestions ??
+                              const [],
+                    messageId: turnId,
+                  ));
         if (requestOutcome != null &&
+            approvedCompoundAddition == null &&
+            !budgetHeld &&
             campusBrief == null &&
             _previousIntent != null &&
             settings != null &&
@@ -1568,7 +2151,10 @@ extension _ChatScreenSend on _ChatScreenState {
       return;
     }
     final editInPlace = fileIntent == FileEditIntent.editExisting;
-    final userTurn = _makeUserTurn(text, attachments);
+    final userTurn = _makeUserTurn(
+      originalContinuityWording ?? text,
+      attachments,
+    );
     // A question ABOUT the lab must not overwrite the turn that built it.
     // `requestOutcomeJson` is the standing plan's identity, revision and
     // requirements - exactly what a later "build it" merges against. Writing

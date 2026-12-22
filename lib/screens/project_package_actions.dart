@@ -67,16 +67,16 @@ class ProjectPackageActions {
     final messenger = ScaffoldMessenger.of(context);
     try {
       final file = await FileDialogs.instance.pickFile(
-        dialogTitle: 'Open project package',
+        dialogTitle: 'Open .nbproject or project ZIP',
         type: FileType.any,
       );
       if (file == null || !context.mounted) {
         return null;
       }
-      if ((await file.length()) case final size?
-          when size > ProjectPackage.maxBytes) {
+      final size = await file.length();
+      if (size == null || size > ProjectPackage.maxBytes) {
         throw const FormatException(
-          'Project packages must be 20 MB or smaller.',
+          'Choose a saved project package of known size, 20 MB or smaller.',
         );
       }
       final bytes = await file.readBytes();
@@ -89,8 +89,52 @@ class ProjectPackageActions {
           content: SizedBox(
             width: 480,
             child: SingleChildScrollView(
-              child: Text(
-                '${preview.plan.nodes.length} devices · ${preview.plan.links.length} cables\n${preview.checks.length} saved checks\nAttachments: ${preview.artifacts.keys.join(', ')}\n\nCreates a separate project. Check results start unverified. Credentials must be supplied again.',
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    preview.zipWrapped
+                        ? 'ZIP project preview'
+                        : 'Project package preview',
+                  ),
+                  Text(
+                    '${preview.plan.nodes.length} devices · ${preview.plan.links.length} cables',
+                  ),
+                  Text(
+                    '${preview.checks.length} saved checks (unverified after import)',
+                  ),
+                  if (preview.duplicateAddresses > 0)
+                    Text(
+                      'Warning: ${preview.duplicateAddresses} duplicate addresses across devices. Review before using this design.',
+                    ),
+                  if (preview.danglingCables > 0)
+                    Text(
+                      'Warning: ${preview.danglingCables} cables have missing endpoints.',
+                    ),
+                  if (preview.detachedAddressRows > 0)
+                    Text(
+                      'Warning: ${preview.detachedAddressRows} address rows refer to devices that are missing.',
+                    ),
+                  const SizedBox(height: 8),
+                  if (preview.artifacts.isEmpty)
+                    const Text('No attachments.')
+                  else ...[
+                    const Text('Attachments (not opened or run):'),
+                    for (final entry in preview.artifacts.entries)
+                      Text('${entry.key} · ${entry.value.length} bytes'),
+                    if (preview.artifacts.keys.any(
+                      (name) => name.endsWith('.pkt'),
+                    ))
+                      const Text(
+                        'A bundled .pkt is a separate, unverified file. Review it before opening.',
+                      ),
+                  ],
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Import creates a separate local project. Credentials must be supplied again. Cancel saves nothing.',
+                  ),
+                ],
               ),
             ),
           ),
@@ -106,7 +150,7 @@ class ProjectPackageActions {
           ],
         ),
       );
-      if (accepted != true) return null;
+      if (accepted != true || !context.mounted) return null;
       return await ProjectPackage.import(bytes, memory);
     } catch (e) {
       messenger.showSnackBar(

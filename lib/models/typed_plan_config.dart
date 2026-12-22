@@ -322,6 +322,9 @@ class RoutingInstanceConfig {
   final int? processId;
   final int? autonomousSystem;
   final List<int> ospfAreas;
+
+  /// Explicit IPv4 OSPF area IDs by interface name.
+  final Map<String, int> ospfInterfaceAreas;
   final List<String> networks;
   final List<StaticRouteConfig> staticRoutes;
   final List<String> neighbors;
@@ -332,6 +335,7 @@ class RoutingInstanceConfig {
     this.processId,
     this.autonomousSystem,
     this.ospfAreas = const [],
+    this.ospfInterfaceAreas = const {},
     this.networks = const [],
     this.staticRoutes = const [],
     this.neighbors = const [],
@@ -343,6 +347,7 @@ class RoutingInstanceConfig {
     int? processId,
     int? autonomousSystem,
     List<int>? ospfAreas,
+    Map<String, int>? ospfInterfaceAreas,
     List<String>? networks,
     List<StaticRouteConfig>? staticRoutes,
     List<String>? neighbors,
@@ -352,6 +357,7 @@ class RoutingInstanceConfig {
     processId: processId ?? this.processId,
     autonomousSystem: autonomousSystem ?? this.autonomousSystem,
     ospfAreas: ospfAreas ?? this.ospfAreas,
+    ospfInterfaceAreas: ospfInterfaceAreas ?? this.ospfInterfaceAreas,
     networks: networks ?? this.networks,
     staticRoutes: staticRoutes ?? this.staticRoutes,
     neighbors: neighbors ?? this.neighbors,
@@ -363,6 +369,7 @@ class RoutingInstanceConfig {
     if (processId != null) 'processId': processId,
     if (autonomousSystem != null) 'autonomousSystem': autonomousSystem,
     if (ospfAreas.isNotEmpty) 'ospfAreas': ospfAreas,
+    if (ospfInterfaceAreas.isNotEmpty) 'ospfInterfaceAreas': ospfInterfaceAreas,
     if (networks.isNotEmpty) 'networks': networks,
     if (staticRoutes.isNotEmpty)
       'staticRoutes': [
@@ -378,6 +385,15 @@ class RoutingInstanceConfig {
         processId: _optionalInt(j['processId']),
         autonomousSystem: _optionalInt(j['autonomousSystem']),
         ospfAreas: _intList(j['ospfAreas']),
+        ospfInterfaceAreas: {
+          if (j['ospfInterfaceAreas'] is Map)
+            for (final entry in (j['ospfInterfaceAreas'] as Map).entries)
+              if (entry.key is String &&
+                  entry.value is int &&
+                  (entry.value as int) >= 0 &&
+                  (entry.value as int) <= 4294967295)
+                entry.key as String: entry.value as int,
+        },
         networks: _stringList(j['networks']),
         staticRoutes: j['staticRoutes'] is List
             ? [
@@ -397,6 +413,10 @@ class RoutingInstanceConfig {
       other.processId == processId &&
       other.autonomousSystem == autonomousSystem &&
       _listEquals(other.ospfAreas, ospfAreas) &&
+      other.ospfInterfaceAreas.length == ospfInterfaceAreas.length &&
+      ospfInterfaceAreas.entries.every(
+        (entry) => other.ospfInterfaceAreas[entry.key] == entry.value,
+      ) &&
       _listEquals(other.networks, networks) &&
       _listEquals(other.staticRoutes, staticRoutes) &&
       _listEquals(other.neighbors, neighbors);
@@ -408,6 +428,9 @@ class RoutingInstanceConfig {
     processId,
     autonomousSystem,
     Object.hashAll(ospfAreas),
+    Object.hashAllUnordered(
+      ospfInterfaceAreas.entries.map((e) => Object.hash(e.key, e.value)),
+    ),
     Object.hashAll(networks),
     Object.hashAll(staticRoutes),
     Object.hashAll(neighbors),

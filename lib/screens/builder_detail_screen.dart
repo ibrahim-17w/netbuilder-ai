@@ -1,3 +1,5 @@
+import '../widgets/gns3_cabling_preview.dart';
+import 'gns3_snapshot_compare_screen.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show File;
@@ -26,6 +28,7 @@ import '../services/request_understanding/artifact_evidence_service.dart';
 import '../services/request_understanding/build_action_identity.dart';
 import '../services/request_understanding/build_readiness.dart';
 import '../widgets/correction_badges.dart';
+import '../widgets/simulator_capability_dialog.dart';
 import '../widgets/verification_report.dart';
 import '../widgets/pkt_verification_status.dart';
 import '../theme/app_kit.dart';
@@ -252,10 +255,24 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
     );
   }
 
-  bool _executionPreflight(String target) {
-    final issues = ValidatorService.validate(widget.intent, target: target);
+  Future<bool> _executionPreflight(String target) async {
+    final issues = ValidatorService.validate(
+      widget.intent,
+      target: target,
+      offlineBuild: false,
+    );
     final errors = issues.where((issue) => issue.severity == 'error').toList();
-    if (errors.isEmpty) return true;
+    if (errors.isEmpty) {
+      if (!mounted) return false;
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (_) => SimulatorCapabilityDialog(
+          intent: widget.intent,
+          isGns3: target == 'gns3',
+        ),
+      );
+      return mounted && proceed == true && !_busy;
+    }
     if (mounted) {
       setState(
         () => _log =
@@ -1459,7 +1476,8 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
   }
 
   Future<void> _pushGns3() async {
-    if (!_executionPreflight('gns3')) return;
+    if (!await _executionPreflight('gns3')) return;
+    if (!await confirmGns3Cabling(context, widget.intent, context.read<SettingsService>().gns3Endpoint) || !mounted) return;
     setState(() {
       _busy = true;
       _log = 'Pushing topology to GNS3 (project + nodes + links)...';
@@ -1851,7 +1869,7 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
   /// Devices already on canvas (like now): skip placement, only cable + CLI.
   /// Uses remembered spots so no duplicates.
   Future<void> _ptCablesOnly() async {
-    if (!_executionPreflight('packet-tracer')) return;
+    if (!await _executionPreflight('packet-tracer')) return;
     setState(() {
       _busy = true;
       _log = 'Cables+CLI only (devices already placed, no duplicates)...';
@@ -1914,7 +1932,7 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
   }
 
   Future<void> _ptAutopilot() async {
-    if (!_executionPreflight('packet-tracer')) return;
+    if (!await _executionPreflight('packet-tracer')) return;
     setState(() {
       _busy = true;
       _log = 'Checking sidecar first...';
@@ -2471,6 +2489,7 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
                     icon: const Icon(Icons.hub_outlined, size: 18),
                     label: const Text('Push to GNS3'),
                   ),
+                  Gns3SnapshotCompareButton(plan: widget.intent),
                   FilledButton.icon(
                     onPressed: _busy ? null : _ptAutopilot,
                     icon: const Icon(Icons.smart_toy_outlined, size: 18),

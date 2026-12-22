@@ -20,6 +20,7 @@ import '../services/engineering_doc_export_service.dart';
 import '../services/human_language.dart';
 import '../services/ipv6_tools.dart';
 import '../services/network_math.dart';
+import '../services/department_address_plan.dart';
 import '../services/network_tools.dart';
 import '../services/validator_service.dart';
 import '../theme/app_kit.dart';
@@ -894,25 +895,37 @@ class _VlsmTool extends StatefulWidget {
 
 class _VlsmToolState extends State<_VlsmTool> {
   final _base = TextEditingController(text: '192.168.0.0/22');
-  final _rows = <({TextEditingController name, TextEditingController hosts})>[
-    (
-      name: TextEditingController(text: 'Head office'),
-      hosts: TextEditingController(text: '200'),
-    ),
-    (
-      name: TextEditingController(text: 'Branch'),
-      hosts: TextEditingController(text: '60'),
-    ),
-    (
-      name: TextEditingController(text: 'Point-to-point'),
-      hosts: TextEditingController(text: '2'),
-    ),
-    (
-      name: TextEditingController(text: 'Wi-Fi guest'),
-      hosts: TextEditingController(text: '100'),
-    ),
-  ];
+  final _rows =
+      <
+        ({
+          TextEditingController name,
+          TextEditingController hosts,
+          TextEditingController growth,
+        })
+      >[
+        (
+          name: TextEditingController(text: 'Head office'),
+          hosts: TextEditingController(text: '200'),
+          growth: TextEditingController(text: '0'),
+        ),
+        (
+          name: TextEditingController(text: 'Branch'),
+          hosts: TextEditingController(text: '60'),
+          growth: TextEditingController(text: '0'),
+        ),
+        (
+          name: TextEditingController(text: 'Point-to-point'),
+          hosts: TextEditingController(text: '2'),
+          growth: TextEditingController(text: '0'),
+        ),
+        (
+          name: TextEditingController(text: 'Wi-Fi guest'),
+          hosts: TextEditingController(text: '100'),
+          growth: TextEditingController(text: '0'),
+        ),
+      ];
   List<VlsmAllocation> _plan = const [];
+  String? _planError;
 
   @override
   void initState() {
@@ -926,23 +939,23 @@ class _VlsmToolState extends State<_VlsmTool> {
     for (final row in _rows) {
       row.name.dispose();
       row.hosts.dispose();
+      row.growth.dispose();
     }
     super.dispose();
   }
 
   void _compute() {
-    final requirements = <({String name, int hosts})>[
+    final result = planDepartments(_base.text.trim(), [
       for (final row in _rows)
-        if (int.tryParse(row.hosts.text.trim()) != null)
-          (
-            name: row.name.text.trim().isEmpty
-                ? 'site ${_rows.indexOf(row) + 1}'
-                : row.name.text.trim(),
-            hosts: int.parse(row.hosts.text.trim()),
-          ),
-    ];
+        (
+          name: row.name.text,
+          hosts: row.hosts.text.trim(),
+          growth: row.growth.text.trim(),
+        ),
+    ]);
     setState(() {
-      _plan = NetworkMath.vlsm(_base.text.trim(), requirements);
+      _plan = result.allocations;
+      _planError = result.error;
     });
   }
 
@@ -978,6 +991,7 @@ class _VlsmToolState extends State<_VlsmTool> {
                   _rows.add((
                     name: TextEditingController(),
                     hosts: TextEditingController(text: '24'),
+                    growth: TextEditingController(text: '0'),
                   ));
                 });
                 _compute();
@@ -998,7 +1012,7 @@ class _VlsmToolState extends State<_VlsmTool> {
                         controller: _rows[i].name,
                         onChanged: (_) => _compute(),
                         decoration: const InputDecoration(
-                          labelText: 'Site',
+                          labelText: 'Department',
                           isDense: true,
                         ),
                       ),
@@ -1011,7 +1025,19 @@ class _VlsmToolState extends State<_VlsmTool> {
                         keyboardType: TextInputType.number,
                         onChanged: (_) => _compute(),
                         decoration: const InputDecoration(
-                          labelText: 'Hosts',
+                          labelText: 'Current hosts',
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: AppTheme.s8),
+                    Expanded(
+                      child: TextField(
+                        controller: _rows[i].growth,
+                        keyboardType: TextInputType.number,
+                        onChanged: (_) => _compute(),
+                        decoration: const InputDecoration(
+                          labelText: 'Growth reserve',
                           isDense: true,
                         ),
                       ),
@@ -1023,6 +1049,7 @@ class _VlsmToolState extends State<_VlsmTool> {
                         final row = _rows.removeAt(i);
                         row.name.dispose();
                         row.hosts.dispose();
+                        row.growth.dispose();
                         _compute();
                       },
                     ),
@@ -1032,11 +1059,8 @@ class _VlsmToolState extends State<_VlsmTool> {
           ],
         ),
         const SizedBox(height: AppTheme.s12),
-        if (_plan.isEmpty)
-          const _Result(
-            title: 'Nothing to allocate yet',
-            body: 'Enter a valid block and at least one host count.',
-          )
+        if (_planError != null)
+          _Result(title: 'No allocation', body: _planError!, error: true)
         else ...[
           _Result(
             title: 'Allocation (largest first)',
@@ -1047,8 +1071,8 @@ class _VlsmToolState extends State<_VlsmTool> {
                     : '${row.name.padRight(22)}  ${row.network.padRight(20)}  '
                           'mask ${row.mask.padRight(16)}  '
                           '${row.firstHost} - ${row.lastHost}  '
-                          '(${row.usableHosts} usable of ${1 << (32 - row.prefix)})'
-                          '${row.note.isEmpty ? '' : '  <-- ${row.note}'}',
+                          '(${row.usableHosts} usable / ${1 << (32 - row.prefix)})'
+                          '${row.note.isEmpty ? ' ·  spare after growth' : '  <-- ${row.note}'}',
             ].join('\n'),
           ),
           const SizedBox(height: AppTheme.s12),

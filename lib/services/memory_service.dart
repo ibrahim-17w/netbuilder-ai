@@ -14,6 +14,7 @@ import '../models/chat_message.dart';
 import '../models/environment_profile.dart';
 import '../models/network_intent.dart';
 import 'concept_knowledge.dart';
+import 'counted_addition.dart';
 import 'learned_answers_service.dart';
 import 'misparse_ledger.dart';
 import 'phrasing_memory_service.dart';
@@ -22,6 +23,8 @@ import 'repair_learning_service.dart';
 import 'semantic/semantic_encoder_service.dart';
 import 'semantic/semantic_vector_index.dart';
 import 'stored_privacy.dart';
+import 'local_plan_diff.dart';
+import 'session_state.dart';
 import 'secret_vault.dart';
 import 'unified_knowledge_store.dart';
 
@@ -186,6 +189,7 @@ class MemoryService extends ChangeNotifier {
       // Let SQLite maintain its own planner statistics when it judges them
       // stale - cheap insurance for the hot sweeps on a grown library.
       onOpen: (db) async {
+        await _createPlanCheckpoints(db);
         try {
           await db.rawQuery('PRAGMA optimize');
         } catch (_) {}
@@ -425,6 +429,7 @@ CREATE TABLE IF NOT EXISTS attempts(
  updatedAt TEXT NOT NULL
 )''');
     await db.execute(_chatTableSql);
+    await _createPlanCheckpoints(db);
     await db.execute(_conversationsTableSql);
     await db.execute(_changesTableSql);
     await db.execute(_changesIndexSql);
@@ -960,6 +965,9 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
   /// Used by unit tests to create schema on an in-memory db.
   static Future<void> createSchema(DatabaseExecutor db) => _create(db);
 
+  @visibleForTesting
+  static Future<Database> openStoreForTest(String path) => _openAt(path);
+
   /// Used by unit tests to take a store from [oldVersion] to the current
   /// schema, so the migration chain is testable against a real file.
   static Future<void> upgradeSchema(
@@ -1265,11 +1273,77 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
     return rows.map(BuildAttempt.fromMap).toList();
   }
 
-  Future<List<BuildRecord>> recentBuilds({int limit = 20}) async {
+  static const _archivePrefix = 'project.archive.v1:';
+
+  // Only identity metadata. No plans, credentials, checks or artifacts
+  // need to be read or rewritten when marking an archive.
+  Future<List<BuildRecord>> projectArchiveHeaders() async {
+    final db = _active;
+    if (db == null) return [];
+    final rows = await db.query(
+      'builds',
+      columns: ['id', 'projectName', 'projectKey', 'parentVersion'],
+      orderBy: 'id DESC',
+    );
+    return [
+      for (final row in rows)
+        BuildRecord(
+          id: row['id'] as int,
+          projectName: row['projectName'] as String,
+          projectKey: row['projectKey'] as String? ?? '',
+          parentVersionId: row['parentVersion'] as int?,
+          instruction: '',
+          intentJson: '{}',
+          target: '',
+          createdAt: DateTime.fromMillisecondsSinceEpoch(0),
+        ),
+    ];
+  }
+
+  Future<Set<String>> projectArchiveScopes() async {
+    final db = _active;
+    if (db == null) return {};
+    final rows = await db.query('prefs', columns: ['k'], where: 'k LIKE ?', whereArgs: ['$_archivePrefix%']);
+    return {for (final row in rows) (row['k'] as String).substring(_archivePrefix.length)};
+  }
+
+  Future<void> setProjectArchiveScope(String scope, bool archived) async {
+    final db = _active;
+    if (db == null) throw StateError('Local history is unavailable.');
+    if (!RegExp(r'^(build-row:[0-9]+|project:[a-zA-Z0-9:-]+)$').hasMatch(scope)) {
+      throw ArgumentError('Invalid project archive scope.');
+    }
+    final key = '$_archivePrefix$scope';
+    if (archived) {
+      await db.insert('prefs', {'k':key,'v':'archived'}, conflictAlgorithm: ConflictAlgorithm.replace);
+    } else {
+      await db.delete('prefs', where:'k=?',whereArgs:[key]);
+    }
+    notifyListeners();
+  }
+
+  Future<List<BuildRecord>> recentBuilds({int limit = 20, Set<int> skipIds = const {}}) async {
     final db = _active;
     if (db == null) return const [];
-    final rows = await db.query('builds', orderBy: 'id DESC', limit: limit);
-    return rows.map(BuildRecord.fromMap).toList();
+    if (skipIds.isEmpty) {
+      final rows = await db.query('builds', orderBy: 'id DESC', limit: limit);
+      return rows.map(BuildRecord.fromMap).toList();
+    }
+    if (limit <= 0) return [];
+    final kept = <BuildRecord>[];
+    int? after;
+    while (kept.length < limit) {
+      final rows = await db.query('builds',
+        where: after == null ? null : 'id < ?',
+        whereArgs: after == null ? null : [after],
+        orderBy: 'id DESC', limit: limit);
+      if (rows.isEmpty) break;
+      for (final row in rows) {
+        if (!skipIds.contains(row['id'])) kept.add(BuildRecord.fromMap(row));
+      }
+      after = rows.last['id'] as int;
+    }
+    return kept.take(limit).toList();
   }
 
   Future<List<BuildRecord>> projectVersions(String key) async {
@@ -3144,8 +3218,17 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
   Future<List<Map<String, dynamic>>> _exportChat() async {
     final db = _active;
     if (db == null) return const [];
-    final rows = await db.query('chat', orderBy: 'id ASC');
-    return [for (final row in rows) _exportChatRow(row)];
+    final rows = await db.rawQuery('''
+SELECT c.*, a.removedCount AS auditRemovedCount FROM chat c
+LEFT JOIN chat_inventory_audit a ON a.messageId = c.id ORDER BY c.id ASC
+''');
+    return [
+      for (final row in rows)
+        _exportChatRow(
+          {...row}
+            ..removeWhere((k, v) => k == 'auditRemovedCount' && v == null),
+        ),
+    ];
   }
 
   /// One chat row for the export: the same fields, with the three JSON
@@ -3203,6 +3286,287 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
     await _pruneChat();
     notifyListeners();
     return id;
+  }
+
+  /// Checkpoints follow their chat row's normal deletion and retention.
+  static Future<void> _createPlanCheckpoints(DatabaseExecutor db) async {
+    // No prompts, interface addresses, names, or checkpoint payloads.
+    await db.execute('''
+CREATE TABLE IF NOT EXISTS chat_inventory_audit (
+ messageId INTEGER PRIMARY KEY, removedCount INTEGER NOT NULL
+)''');
+    await db.execute('''
+CREATE TRIGGER IF NOT EXISTS delete_chat_inventory_audit AFTER DELETE ON chat
+BEGIN
+ DELETE FROM chat_inventory_audit WHERE messageId = OLD.id;
+END''');
+
+    await db.execute('''
+CREATE TABLE IF NOT EXISTS chat_plan_checkpoint(
+ messageId INTEGER PRIMARY KEY,
+ conversation TEXT NOT NULL,
+ stateJson TEXT NOT NULL
+)''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS chat_plan_checkpoint_conversation ON chat_plan_checkpoint(conversation, messageId DESC)',
+    );
+    await db.execute('''
+CREATE TRIGGER IF NOT EXISTS delete_chat_plan_checkpoint AFTER DELETE ON chat
+BEGIN
+ DELETE FROM chat_plan_checkpoint WHERE messageId = OLD.id;
+END''');
+  }
+
+  Future<void> saveChatPlanCheckpoint(
+    String conversation,
+    int id,
+    String json,
+  ) async {
+    final db = _active;
+    if (db == null || json.isEmpty) return;
+    // This feature stores recent local plan checkpoints, not an unlimited
+    // archive or oversized authored attachments.
+    if (utf8.encode(json).length > 256 * 1024) return;
+    final safe = StoredPrivacy.redact(json, 'stateJson');
+    await db.rawInsert(
+      '''
+INSERT OR IGNORE INTO chat_plan_checkpoint(messageId, conversation, stateJson)
+SELECT id, conversation, ? FROM chat WHERE id = ? AND conversation = ? AND role = 'user'
+''',
+      [safe, id, conversation],
+    );
+    await db.rawDelete(
+      '''
+DELETE FROM chat_plan_checkpoint WHERE messageId IN (
+ SELECT messageId FROM chat_plan_checkpoint WHERE conversation = ? ORDER BY messageId DESC LIMIT -1 OFFSET 40
+)
+''',
+      [conversation],
+    );
+    final stored = await db.query(
+      'conversations',
+      columns: ['stateJson'],
+      where: 'id = ?',
+      whereArgs: [conversation],
+      limit: 1,
+    );
+    if (stored.isNotEmpty && stored.first['stateJson'] is String) {
+      await _recordInventoryAudit(
+        db,
+        conversation,
+        stored.first['stateJson'] as String,
+      );
+    }
+  }
+
+  Future<bool> hasChatPlanCheckpoint(String conversation, int id) async {
+    final db = _active;
+    if (db == null) return false;
+    final rows = await db.query(
+      'chat_plan_checkpoint',
+      columns: ['messageId'],
+      where: 'conversation = ? AND messageId = ?',
+      whereArgs: [conversation, id],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
+  }
+
+  /// Fork exactly before an owned user turn. The source and external
+  /// artifacts are left alone. Old action buttons and attachment paths do
+  /// not travel into a project where their authority no longer applies.
+  Future<bool> forkBeforeChatMessage(
+    String conversation,
+    int messageId,
+    String destination,
+  ) async {
+    final db = _active;
+    if (db == null ||
+        conversation.isEmpty ||
+        destination.isEmpty ||
+        destination == conversation) {
+      return false;
+    }
+    final result = await db.transaction((tx) async {
+      final cut = await tx.rawQuery(
+        '''
+SELECT p.stateJson, v.title FROM chat_plan_checkpoint p
+JOIN chat c ON c.id = p.messageId AND c.conversation = p.conversation
+LEFT JOIN conversations v ON v.id = p.conversation
+WHERE c.conversation = ? AND c.id = ? AND c.role = 'user'
+''',
+        [conversation, messageId],
+      );
+      if (cut.isEmpty) return false;
+      String retarget(String value) {
+        final copy = Map<String, dynamic>.from(jsonDecode(value) as Map);
+        copy['project'] = destination;
+        final encoded = copy['intentJson'];
+        if (encoded is String && encoded.isNotEmpty) {
+          final intent = NetworkIntent.fromJson(
+            Map<String, dynamic>.from(jsonDecode(encoded) as Map),
+          );
+          copy['intentJson'] = jsonEncode(
+            intent
+                .copyWith(projectName: destination)
+                .toJson(includeSecrets: false),
+          );
+        }
+        return jsonEncode(copy);
+      }
+
+      final state = retarget(cut.single['stateJson'] as String);
+      final title = (cut.single['title'] ?? '').toString().trim();
+      final now = DateTime.now().toIso8601String();
+      await tx.insert('conversations', {
+        'id': destination,
+        'title': title.isEmpty
+            ? 'Reverted plan'
+            : 'Reverted: ${title.length > 90 ? title.substring(0, 90) : title}',
+        'project': destination,
+        'createdAt': now,
+        'updatedAt': now,
+        'stateJson': state,
+      });
+      final prefix = await tx.rawQuery(
+        '''
+SELECT c.role,c.text,c.createdAt,c.source,p.stateJson AS checkpoint
+FROM chat c LEFT JOIN chat_plan_checkpoint p ON p.messageId = c.id AND p.conversation = c.conversation
+WHERE c.conversation = ? AND c.id < ? ORDER BY c.id ASC
+''',
+        [conversation, messageId],
+      );
+      for (final row in prefix) {
+        final id = await tx.insert('chat', {
+          'conversation': destination,
+          'role': row['role'],
+          'text': row['text'],
+          'createdAt': row['createdAt'],
+          'source': row['source'],
+        });
+        final checkpoint = row['checkpoint'];
+        if (checkpoint is String) {
+          await tx.insert('chat_plan_checkpoint', {
+            'messageId': id,
+            'conversation': destination,
+            'stateJson': retarget(checkpoint),
+          });
+        }
+      }
+      await tx.insert('chat', {
+        'conversation': destination,
+        'role': 'system',
+        'createdAt': now,
+        'text':
+            'Reverted to the local plan before the selected message. The original chat is unchanged in Chats. Simulator changes and external files were not reverted.',
+      });
+      return true;
+    });
+    if (result) notifyListeners();
+    return result;
+  }
+
+  Future<({SessionState before, LocalPlanDiff diff})?> _latestLocalEdit(
+    DatabaseExecutor db,
+    String conversation,
+    int messageId,
+  ) async {
+    final rows = await db.rawQuery(
+      '''
+SELECT p.stateJson AS priorState, c.createdAt AS turnTime, v.stateJson AS currentState
+FROM chat c
+JOIN chat_plan_checkpoint p ON p.messageId = c.id AND p.conversation = c.conversation
+JOIN conversations v ON v.id = c.conversation
+WHERE c.conversation = ? AND c.id = ? AND c.role = 'user'
+AND NOT EXISTS (
+  SELECT 1 FROM chat later WHERE later.conversation = c.conversation
+  AND later.role = 'user' AND later.id > c.id
+)
+''',
+      [conversation, messageId],
+    );
+    if (rows.isEmpty) return null;
+    final row = rows.single;
+    final before = SessionState.decode(row['priorState'] as String);
+    final current = SessionState.decode(row['currentState'] as String);
+    if (current.requestOutcomeTurnCreatedAt != row['turnTime'] ||
+        current.requestOutcomeJson.isEmpty) {
+      return null;
+    }
+    final saved = LocalPlanDiff.decodePlan(current.intentJson);
+    if (saved == null) return null;
+    final outcome = jsonDecode(current.requestOutcomeJson) as Map;
+    if (outcome['candidatePlan'] is! Map ||
+        outcome['disposition'] != 'commit') {
+      return null;
+    }
+    final candidate = NetworkIntent.fromJson(
+      Map<String, dynamic>.from(outcome['candidatePlan'] as Map),
+    );
+    if (candidate.buildRevision != saved.buildRevision) return null;
+    final old = LocalPlanDiff.decodePlan(before.intentJson);
+    final diff = LocalPlanDiff.between(old, saved);
+    return diff.isEmpty ? null : (before: before, diff: diff);
+  }
+
+  Future<LocalPlanDiff?> latestLocalPlanDiff(
+    String conversation,
+    int messageId,
+  ) async {
+    final db = _active;
+    if (db == null) return null;
+    return (await _latestLocalEdit(db, conversation, messageId))?.diff;
+  }
+
+  /// Restore only the latest actual chat mutation if the previewed local
+  /// revisions still match. The receipt and state commit together. This does
+  /// not touch the transcript tail, generated files, credentials or devices.
+  Future<bool> undoLatestLocalChatPlan(
+    String conversation,
+    int messageId,
+    LocalPlanDiff approved,
+  ) async {
+    final db = _active;
+    if (db == null) return false;
+    final restored = await db.transaction((tx) async {
+      final current = await _latestLocalEdit(tx, conversation, messageId);
+      if (current == null ||
+          current.diff.afterPlan.buildRevision !=
+              approved.afterPlan.buildRevision ||
+          current.diff.beforePlan?.buildRevision !=
+              approved.beforePlan?.buildRevision) {
+        return false;
+      }
+      final before = current.before;
+      final state = SessionState(
+        project: conversation,
+        intentJson: before.intentJson,
+        briefJson: before.briefJson,
+        lastBrief: before.lastBrief,
+      );
+      final now = DateTime.now().toIso8601String();
+      await tx.update(
+        'conversations',
+        {
+          'stateJson': StoredPrivacy.redact(state.encode(), 'stateJson'),
+          'summary': '',
+          'summaryUpToId': 0,
+          'updatedAt': now,
+        },
+        where: 'id = ?',
+        whereArgs: [conversation],
+      );
+      await tx.insert('chat', {
+        'conversation': conversation,
+        'role': 'system',
+        'createdAt': now,
+        'text':
+            'Undid the last local plan edit. Earlier messages are kept for reference. Simulator changes, external files, and credentials were not undone.',
+      });
+      return true;
+    });
+    if (restored) notifyListeners();
+    return restored;
   }
 
   Future<void> updateChat(int id, ChatMessage message) async {
@@ -3678,17 +4042,88 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
 
   /// The structured session state (layer 2) for a conversation.
   Future<void> setSessionState(String id, String stateJson) async {
-    if (_active == null) return;
+    final db = _active;
+    if (db == null) return;
     final name = id.trim().isEmpty ? 'default' : id.trim();
     await _protectText(name, stateJson);
     await _protectStructuredSecrets(name, stateJson);
     await ensureConversation(name);
-    await _active!.update(
-      'conversations',
-      {'stateJson': StoredPrivacy.redact(stateJson, 'stateJson')},
-      where: 'id = ?',
-      whereArgs: [name],
-    );
+    final safe = StoredPrivacy.redact(stateJson, 'stateJson');
+    await db.transaction((tx) async {
+      final updated = await tx.update(
+        'conversations',
+        {'stateJson': safe},
+        where: 'id = ?',
+        whereArgs: [name],
+      );
+      if (updated != 1) {
+        throw StateError('The selected conversation state was not saved.');
+      }
+      if (safe is String) await _recordInventoryAudit(tx, name, safe);
+    });
+  }
+
+  /// Bind the two real revisions to the committing user turn. A stale outcome,
+  /// a pending preview or an unlinked old checkpoint is not evidence.
+  static Future<void> _recordInventoryAudit(
+    DatabaseExecutor db,
+    String chatId,
+    String stateJson,
+  ) async {
+    if (!stateJson.contains('requestOutcomeTurnCreatedAt')) return;
+    try {
+      final saved = SessionState.decode(stateJson);
+      final ts = saved.requestOutcomeTurnCreatedAt;
+      if (ts.isEmpty || saved.requestOutcomeJson.isEmpty) return;
+      final outcome = jsonDecode(saved.requestOutcomeJson);
+      if (outcome is! Map ||
+          outcome['disposition'] != 'commit' ||
+          outcome['candidatePlan'] is! Map) {
+        return;
+      }
+      final rows = await db.rawQuery(
+        '''
+SELECT c.id, c.text, p.stateJson AS prior FROM chat c
+JOIN chat_plan_checkpoint p ON p.messageId=c.id AND p.conversation=c.conversation
+LEFT JOIN chat_inventory_audit a ON a.messageId=c.id
+WHERE c.conversation=? AND c.role='user' AND c.createdAt=? AND a.messageId IS NULL
+''',
+        [chatId, ts],
+      );
+      if (rows.length != 1) return;
+      final row = rows.single;
+      final draft = CountedAddition.previewDraft(row['text'] as String);
+      final interpretation = outcome['interpretation'];
+      final ops = interpretation is Map ? interpretation['operations'] : null;
+      final typedAddOnly =
+          ops is List &&
+          ops.isNotEmpty &&
+          ops.every((op) => op is Map && op['kind'] == 'addDevices');
+      if (!typedAddOnly && (draft?.kind == null || draft?.count == null)) {
+        return;
+      }
+      final before = LocalPlanDiff.decodePlan(
+        SessionState.decode(row['prior'] as String).intentJson,
+      );
+      final after = LocalPlanDiff.decodePlan(saved.intentJson);
+      if (before == null || after == null) return;
+      final candidate = NetworkIntent.fromJson(
+        Map<String, dynamic>.from(outcome['candidatePlan'] as Map),
+      );
+      if (candidate.buildRevision != after.buildRevision) return;
+      final next = after.nodes.map((n) => n.name.toLowerCase()).toSet();
+      final removed = before.nodes
+          .where((n) => !next.contains(n.name.toLowerCase()))
+          .length;
+      await db.insert('chat_inventory_audit', {
+        'messageId': row['id'],
+        'removedCount': removed,
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    } on FormatException {
+      // Legacy/malformed sessions are not typed revision evidence.
+    } on TypeError {
+      // Reject invalid imported shapes, never fabricate a finding.
+    }
   }
 
   Future<String> sessionStateJson(String id) async {

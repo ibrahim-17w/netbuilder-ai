@@ -16,6 +16,7 @@ import '../services/packet_tracer/catalog.dart';
 import '../services/packet_tracer/brief_reader.dart' show PtBriefRequest;
 import '../services/packet_tracer/endpoint_reference.dart';
 import '../services/sizing_service.dart';
+import '../services/plan_working_data_budget.dart';
 
 // The intent model is one library split across part files by seam:
 // the building-block types, the device-kind table, the security
@@ -31,7 +32,7 @@ class NetworkIntent {
   static final RegExp _rx1 = RegExp(r'[^a-z0-9]');
   static final RegExp _rx2 = RegExp(r'-(\d{1,3})\s*$');
   static final RegExp _rx3 = RegExp(
-    r'\b\d{1,3}\s*(?:routers?|switches|switch|pcs?|servers?|laptops?|'
+    r'\b\d+\s*(?:routers?|switches|switch|pcs?|servers?|laptops?|'
     r'printers?|firewalls?|phones?|tablets?|clouds?|modems?)\b',
   );
   static final RegExp _rx4 = RegExp(
@@ -1923,12 +1924,26 @@ class NetworkIntent {
               ) ??
               1;
           for (final r in routers) {
+            final assignments = <String, int>{};
+            final pattern = RegExp(
+              r'\b' +
+                  RegExp.escape(r) +
+                  r'\s+(?:interface\s+)?((?:gigabitethernet|fastethernet|ethernet|serial|loopback|vlan|gi|fa|ge|eth|se|lo|g|f|s)\s*\d[\d/\.]*)\s+(?:to\s+|in\s+)?area\s+(\d+)\b',
+              caseSensitive: false,
+            );
+            for (final match in pattern.allMatches(text)) {
+              final area = int.tryParse(match.group(2)!);
+              if (area != null && area <= 4294967295) {
+                assignments[canonicalIface(r, match.group(1)!)] = area;
+              }
+            }
             routingInstances.add(
               RoutingInstanceConfig(
                 device: r,
                 protocol: 'ospf',
                 processId: process,
                 ospfAreas: areas,
+                ospfInterfaceAreas: assignments,
               ),
             );
           }
@@ -4978,6 +4993,10 @@ class NetworkIntent {
     return best;
   }
 
+  static final _explicitInventoryBudgetCount = RegExp(
+    r'(?:\b(\d+)\s+(?:(?:more|extra|additional|end)\s+)?(?:routers?|switch(?:es)?|pcs?|servers?|laptops?|workstations?|computers?|devices?|printers?|firewalls?|hosts|access points?|aps?)\b|\b(?:routers?|switch(?:es)?|pcs?|servers?|laptops?|workstations?|computers?|devices?|printers?|firewalls?|hosts|access points?|aps?)\s*[:=]\s*(\d+)\b)',
+  );
+
   static NetworkIntent _parseBridgedBrief(
     String projectName,
     String text,
@@ -4998,7 +5017,42 @@ class NetworkIntent {
     // readers of the same brief can never drift apart. The facts still
     // needed by hand below - site counts, named servers, per-kind label
     // raises - are recomputed here exactly as before.
+    NetworkIntent heldForBudget(String counts) {
+      final explain =
+          'Requested inventory: $counts. This request exceeds the local working-data budget; no topology was created or reduced. Split the design into independently planned groups.';
+      return NetworkIntent(
+        projectName: projectName,
+        notes: [explain],
+        assumptions: [explain],
+        questions: ['Which group should be planned first?'],
+        planningSource: 'working-data-budget',
+        confidence: 0,
+      );
+    }
+
+    // Guard exact explicit quantities before any site multiplication or
+    // device allocation. Keep the original number rather than truncating it.
+    for (final match in _explicitInventoryBudgetCount.allMatches(lower)) {
+      final number = match.group(1) ?? match.group(2)!;
+      final significant = number.replaceFirst(RegExp(r'^0+'), '');
+      if (significant.length >
+              PlanWorkingDataBudget.maxBytes.toString().length ||
+          !PlanWorkingDataBudget.fits(
+            BigInt.parse(significant.isEmpty ? '0' : significant),
+          )) {
+        return heldForBudget(match.group(0)!);
+      }
+    }
     final slots = BriefSlotPipeline.extractCounts(lower, text);
+    final projected = slots.values.fold<BigInt>(
+      BigInt.zero,
+      (sum, count) => sum + BigInt.from(count),
+    );
+    if (!PlanWorkingDataBudget.fits(projected)) {
+      return heldForBudget(
+        slots.entries.map((e) => '${e.value} ${e.key}').join(', '),
+      );
+    }
     final routerCount = slots['router'] ?? 0;
     final switchCount = slots['switch'] ?? 0;
     final pcCount = slots['pc'] ?? 0;

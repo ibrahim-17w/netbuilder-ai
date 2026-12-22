@@ -8,13 +8,16 @@ import 'adapters/packet_tracer_adapter.dart';
 import 'build_artifact_service.dart';
 import 'memory_service.dart';
 import 'plan_version_service.dart';
+import 'project_zip.dart';
+import 'network_block_service.dart';
 import 'project_checks.dart';
 import 'stored_privacy.dart';
 import 'pkt/pkt_codec.dart';
 import 'pkt/pkt_engine_builder.dart';
 import 'pkt/template_library.dart';
 
-/// A bounded JSON container. Entries are inert data; imports never extract paths
+/// A bounded JSON package, optionally wrapped in a single-member ZIP.
+/// Entries are inert data; imports never extract paths
 /// or execute contents. The only writable destination is the local database.
 class ProjectPackage {
   static const maxBytes = 20 * 1024 * 1024;
@@ -106,7 +109,11 @@ class ProjectPackage {
     if (bytes.length > maxBytes) {
       throw const FormatException('Project packages must be 20 MB or smaller.');
     }
-    final root = jsonDecode(utf8.decode(bytes));
+    final wrapped = ProjectZip.hasZipMagic(bytes);
+    final content = wrapped
+        ? ProjectZip.read(bytes, maxBytes: maxBytes)
+        : bytes;
+    final root = jsonDecode(utf8.decode(content));
     if (root is! Map ||
         root['format'] != 'netbuilder-project' ||
         root['version'] != 1 ||
@@ -139,12 +146,19 @@ class ProjectPackage {
     }
     for (final row in payload['checks']) {
       final c = ProjectCheck.fromJson(Map<String, dynamic>.from(row));
-      final fresh = ProjectChecks.create(
-        plan,
-        c.source,
-        c.destination,
-        allow: c.allow,
-      );
+      final fresh = c.isNamed
+          ? ProjectChecks.createNamed(
+              plan,
+              name: c.name,
+              kind: c.kind,
+              device: c.source,
+              subject: c.destination,
+              allow: c.allow,
+              expectedPort: c.expectedPort,
+            )
+          : c.isPing
+          ? ProjectChecks.create(plan, c.source, c.destination, allow: c.allow)
+          : throw const FormatException('Unsupported project check type.');
       checks.add(fresh);
     }
     final artifacts = <String, Uint8List>{};
@@ -178,7 +192,39 @@ class ProjectPackage {
               utf8.encode(NetworkIntent.redactSecrets(utf8.decode(data))),
             );
     }
-    return ProjectPackagePreview(plan, checks, artifacts);
+    final devices = plan.nodes.map((node) => node.name).toSet();
+    final dangling = plan.links
+        .where((link) => !devices.contains(link.a) || !devices.contains(link.b))
+        .length;
+    final missingAddress = plan.addressing
+        .where((row) => !devices.contains(row.node))
+        .length;
+    final ownerSets = <String, Set<String>>{};
+    void countIp(String? address, String owner) {
+      final key = NetworkBlockService.addressKey(address);
+      if (key.isEmpty) return;
+      (ownerSets[key] ??= {}).add(owner);
+    }
+
+    for (final dev in plan.nodes) {
+      countIp(dev.mgmtIp, dev.name);
+    }
+    for (final row in plan.addressing) {
+      countIp(row.ipCidr, row.node);
+      countIp(row.ip6Cidr, row.node);
+    }
+    final duplicates = ownerSets.values
+        .where((owners) => owners.length > 1)
+        .length;
+    return ProjectPackagePreview(
+      plan,
+      checks,
+      artifacts,
+      zipWrapped: wrapped,
+      duplicateAddresses: duplicates,
+      danglingCables: dangling,
+      detachedAddressRows: missingAddress,
+    );
   }
 
   static Future<BuildRecord> import(
@@ -229,5 +275,18 @@ class ProjectPackagePreview {
   final NetworkIntent plan;
   final List<ProjectCheck> checks;
   final Map<String, Uint8List> artifacts;
-  const ProjectPackagePreview(this.plan, this.checks, this.artifacts);
+  final bool zipWrapped;
+  final int duplicateAddresses;
+  final int danglingCables;
+  final int detachedAddressRows;
+
+  const ProjectPackagePreview(
+    this.plan,
+    this.checks,
+    this.artifacts, {
+    this.zipWrapped = false,
+    this.duplicateAddresses = 0,
+    this.danglingCables = 0,
+    this.detachedAddressRows = 0,
+  });
 }

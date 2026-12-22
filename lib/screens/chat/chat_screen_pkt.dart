@@ -1517,19 +1517,13 @@ extension _ChatScreenPkt on _ChatScreenState {
             .toString(),
       );
       if (!_actionIsCurrent(buildIdentity)) return;
+      await _appendOfflineAnswer(
+        result.text,
+        actions: result.actions,
+        keepBusy: keepBusy,
+      );
+      if (!_actionIsCurrent(buildIdentity)) return;
       _setState(() {
-        if (!keepBusy) _busy = false;
-        _status = keepBusy ? 'Preparing requested outputs...' : '';
-        _messages = [
-          ..._messages,
-          ChatMessage(
-            role: 'model',
-            text: result.text,
-            createdAt: DateTime.now().toIso8601String(),
-            actions: result.actions,
-            source: AiStatus.plannerSource,
-          ),
-        ];
         // A failed build must leave the user holding fix suggestions they can
         // tap - the error alone was a dead end ("Fix the plan" existed as a
         // button only on the blocked-build card, never on an engine failure).
@@ -2497,6 +2491,7 @@ extension _ChatScreenPkt on _ChatScreenState {
   Future<void> _appendOfflineAnswer(
     String body, {
     List<ChatAction> actions = const [],
+    bool keepBusy = false,
   }) async {
     if (!mounted) return;
     final conversationId = _conversation;
@@ -2509,8 +2504,8 @@ extension _ChatScreenPkt on _ChatScreenState {
     );
     _setState(() {
       _messages = [..._messages, turn];
-      _busy = false;
-      _status = '';
+      if (!keepBusy) _busy = false;
+      _status = keepBusy ? 'Preparing requested outputs...' : '';
     });
     _state.observe(turn);
     final savedStateJson = _state.encode();
@@ -2906,16 +2901,39 @@ extension _ChatScreenPkt on _ChatScreenState {
     final previous = _lastIntent;
     final conversation = _conversation;
     final priorState = _state;
-    final bytes = await File(path).readAsBytes();
-    final imported = PktPlanImportService.fromBytes(
-      bytes,
-      projectName: name.replaceAll(RegExp(r'\.pkt$'), ''),
-      sourceName: name,
+    final file = File(path);
+    final bytes = await file.readAsBytes();
+    final loader = widget.pktReviewLoaderOverride;
+    final imported = loader != null
+        ? await loader(bytes, name)
+        : await PktPlanImportService.fromBytesInBackground(
+            bytes,
+            projectName: name.replaceAll(RegExp(r'\.pkt$', caseSensitive: false), ''),
+            sourceName: name,
+          );
+    bool sameSelection() =>
+        mounted && _conversation == conversation &&
+        identical(_lastIntent, previous) && identical(_state, priorState);
+    if (!sameSelection()) {
+      return 'Import stopped because the selected project changed.';
+    }
+    final approved = await showPktConversionReview(
+      context,
+      imported: imported,
+      sourceName: name.split(RegExp(r'[\\/]')).last,
+      replacesStandingPlan: previous != null,
+      saveExactCopy: () => saveExactPktReviewCopy(file, bytes),
     );
-    if (!mounted ||
-        _conversation != conversation ||
-        !identical(_lastIntent, previous) ||
-        !identical(_state, priorState)) {
+    if (approved != true) {
+      return 'Kept the original. The editable plan is unchanged.';
+    }
+    if (!sameSelection()) {
+      return 'Import stopped because the selected project changed.';
+    }
+    if (!await pktReviewBytesStillMatch(file, bytes)) {
+      return 'The source file changed or went missing during review. Open it again before converting; the plan is unchanged.';
+    }
+    if (!sameSelection()) {
       return 'Import stopped because the selected project changed.';
     }
     // An imported file carries a topology, not a drawing this app made: the
@@ -2966,12 +2984,13 @@ extension _ChatScreenPkt on _ChatScreenState {
       ..requestOutcomeTurnCreatedAt = '';
     nextState.setPendingQuestions(const []);
     final mem = _memory;
-    if (mem != null && mem.ready) {
-      try {
-        await mem.setSessionState(conversation, nextState.encode());
-      } catch (_) {
-        return 'The file was read, but the imported project could not be saved. The previous plan is unchanged.';
-      }
+    if (mem == null || !mem.ready) {
+      return 'Local storage is not ready. The previous plan is unchanged.';
+    }
+    try {
+      await mem.setSessionState(conversation, nextState.encode());
+    } catch (_) {
+      return 'The file was read, but the imported project could not be saved. The previous plan is unchanged.';
     }
     if (!mounted ||
         _conversation != conversation ||
@@ -3042,9 +3061,10 @@ extension _ChatScreenPkt on _ChatScreenState {
     ({bool verified, List<String> lines})? check,
   ) {
     body.writeln(
-      check?.verified == true
-          ? '**Configuration validated** · Saved settings checked against the plan. Live connectivity untested.'
-          : '**Generated, awaiting verification** · Review the file checks below before testing connectivity.',
+      NetworkAdviceEvidence.savedResult(
+        check?.verified == true,
+        arabic: Localizations.localeOf(context).languageCode == 'ar',
+      ),
     );
     if (check == null) {
       body.writeln(

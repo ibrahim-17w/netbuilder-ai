@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/network_intent.dart';
 import 'layout_intent.dart' show LayoutRequest;
+import 'topology_draft_store.dart';
 
 /// Remembers how a user arranged a project's drawing.
 ///
@@ -180,6 +181,62 @@ class LayoutPreferenceService {
   /// the build payload. Call [preload] once at startup.
   static Map<String, Offset?> mergeCached(NetworkIntent intent) =>
       _merge(intent, _cache[intent.projectName.trim()] ?? const {});
+
+  static Future<Map<String, Offset?>> mergeScoped(
+    NetworkIntent intent,
+    String scope,
+  ) async {
+    final prefs = await _prefs();
+    final raw = prefs?.getString(
+      'net_builder.layout_scope.v2.' + LocalProjectScope.storageKey(scope),
+    );
+    if (raw == null) return _merge(intent, const {});
+    final decoded = jsonDecode(raw);
+    final positions = <String, Offset>{};
+    if (decoded is Map) {
+      for (final entry in decoded.entries) {
+        final point = entry.value;
+        if (point is! Map || point['x'] is! num || point['y'] is! num) continue;
+        final x = (point['x'] as num).toDouble();
+        final y = (point['y'] as num).toDouble();
+        if (x.isFinite && y.isFinite)
+          positions[entry.key.toString()] = Offset(x, y);
+      }
+    }
+    return _merge(intent, positions);
+  }
+
+  static Future<void> rememberScoped(
+    String scope,
+    Map<String, Offset?> positions,
+  ) async {
+    final prefs = await _prefs();
+    if (prefs == null) return;
+    final data = {
+      for (final e in positions.entries)
+        if (e.value case final Offset p)
+          if (p.dx.isFinite && p.dy.isFinite) e.key: {'x': p.dx, 'y': p.dy},
+    };
+    if (!await prefs.setString(
+      'net_builder.layout_scope.v2.' + LocalProjectScope.storageKey(scope),
+      jsonEncode(data),
+    )) {
+      throw StateError('Could not remember the scoped layout.');
+    }
+  }
+
+  /// The old key has no owner identity. Never load it implicitly.
+  static Future<Map<String, Offset?>> legacyCopyCandidate(
+    NetworkIntent intent,
+  ) async {
+    if (intent.layout.isNotEmpty || intent.nodes.isEmpty) return {};
+    final positions = await load(intent.projectName);
+    final names = intent.nodes.map((e) => e.name).toSet();
+    if (positions.length != names.length ||
+        !positions.keys.every(names.contains))
+      return {};
+    return Map<String, Offset?>.of(positions);
+  }
 
   static Map<String, Offset?> _merge(
     NetworkIntent intent,

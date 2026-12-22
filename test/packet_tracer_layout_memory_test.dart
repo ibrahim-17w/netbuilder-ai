@@ -20,15 +20,29 @@ void main() {
     notes: notes,
   );
 
-  test('a remembered arrangement reaches the build payload', () async {
-    await LayoutPreferenceService.remember('office', {
-      'R1': const Offset(640, 120),
-    });
-    final payload = PacketTracerAdapter.autopilotPlan(plan());
-    final positions = (payload['layout'] as Map)['positions'] as Map;
-    expect(positions['R1'], [640, 120]);
-    expect(positions.keys, containsAll(['R1', 'PC1']));
-  });
+  test(
+    'old name-only positions require an explicit copy before build',
+    () async {
+      await LayoutPreferenceService.remember('office', {
+        'R1': const Offset(640, 120),
+        'PC1': const Offset(870, 120),
+      });
+      final fresh = plan();
+      final direct = PacketTracerAdapter.autopilotPlan(fresh);
+      expect(
+        (direct['layout'] as Map?)?['positions']?['R1'],
+        isNot([640, 120]),
+      );
+
+      final imported = await LayoutPreferenceService.legacyCopyCandidate(fresh);
+      final payload = PacketTracerAdapter.autopilotPlan(
+        fresh.copyWith(layout: imported),
+      );
+      final positions = (payload['layout'] as Map)['positions'] as Map;
+      expect(positions['R1'], [640, 120]);
+      expect(positions['PC1'], [870, 120]);
+    },
+  );
 
   test('a chosen style wins over the remembered arrangement', () async {
     await LayoutPreferenceService.remember('office', {

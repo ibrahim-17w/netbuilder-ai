@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 
 import '../models/network_intent.dart';
+import '../services/anchored_topology_note.dart';
 import '../services/adapters/packet_tracer_adapter.dart';
 import '../services/human_language.dart';
 import '../services/packet_tracer/catalog.dart';
@@ -228,26 +229,26 @@ class PtCableStyle {
 
 /// The dash/width table, keyed by catalog cable id, following the Packet
 /// Tracer connections toolbar: copper straight-through solid, crossover
-/// black dashes, fiber orange dashes (S/M), phone black dots, coaxial
-/// blue zigzag, serial red zigzags (DCE also carries the clock tick),
-/// and console as a thin solid light-blue line.
+/// black dashes, long fiber dashes (multi-mode adds a dot), phone dots,
+/// dash-dot coax, and serial zigzags (DCE also carries the clock tick).
+/// The patterns distinguish families without relying on hue.
 @visibleForTesting
 const Map<
   String,
   ({double width, List<double>? dash, bool zigzag, bool serialClock})
 >
 ptCableStyles = {
-  'copper': (width: 1.4, dash: null, zigzag: false, serialClock: false),
+  'copper': (width: 1.8, dash: null, zigzag: false, serialClock: false),
   'copper-cross': (width: 1.4, dash: [4, 3], zigzag: false, serialClock: false),
-  'console': (width: 1.0, dash: null, zigzag: false, serialClock: false),
-  'fiber': (width: 1.6, dash: [7, 4], zigzag: false, serialClock: false),
-  'fiber-single': (width: 1.6, dash: [7, 4], zigzag: false, serialClock: false),
-  'fiber-multi': (width: 1.6, dash: [7, 4], zigzag: false, serialClock: false),
+  'console': (width: 1.2, dash: [2, 2, 2, 6], zigzag: false, serialClock: false),
+  'fiber': (width: 1.7, dash: [12, 5], zigzag: false, serialClock: false),
+  'fiber-single': (width: 1.7, dash: [12, 5], zigzag: false, serialClock: false),
+  'fiber-multi': (width: 1.7, dash: [12, 4, 2, 4], zigzag: false, serialClock: false),
   'serial': (width: 1.6, dash: null, zigzag: true, serialClock: true),
   'serial-dce': (width: 1.6, dash: null, zigzag: true, serialClock: true),
   'serial-dte': (width: 1.6, dash: null, zigzag: true, serialClock: false),
   'phone': (width: 1.4, dash: [1.6, 3], zigzag: false, serialClock: false),
-  'coaxial': (width: 1.6, dash: null, zigzag: true, serialClock: false),
+  'coaxial': (width: 1.6, dash: [8, 3, 2, 3], zigzag: false, serialClock: false),
   'octal': (width: 1.3, dash: null, zigzag: false, serialClock: false),
   'ioe': (width: 1.3, dash: null, zigzag: false, serialClock: false),
   'usb': (width: 1.2, dash: null, zigzag: false, serialClock: false),
@@ -619,6 +620,18 @@ List<(String ap, String client)> ptWirelessAssociations(
 /// The glyphs are drawn parametrically from the box they are given, so the
 /// same painter serves the full-size canvas, the zoomed view and the
 /// scaled-down thumbnail.
+/// Shared identity accents for the canvas and the placement tray.
+Color ptGlyphSurface(PtGlyphKind kind) => switch (kind) {
+  PtGlyphKind.router => const Color(0xFF94C5EC),
+  PtGlyphKind.switchGlyph || PtGlyphKind.hub => const Color(0xFF93D6C9),
+  PtGlyphKind.wirelessAp || PtGlyphKind.wirelessRouter =>
+    const Color(0xFFC9B9F1),
+  PtGlyphKind.server => const Color(0xFFA4BFE0),
+  PtGlyphKind.firewall => const Color(0xFFEDB695),
+  PtGlyphKind.pc || PtGlyphKind.laptop => const Color(0xFFD5E3EF),
+  _ => kWorkspaceGlyphFill,
+};
+
 class PtGlyphPainter extends CustomPainter {
   final PtGlyphKind kind;
   final Color stroke;
@@ -1478,6 +1491,9 @@ class TopologyCanvas extends StatefulWidget {
   final Map<String, List<String>>? nodeIssues;
   final bool allowNodeDrag;
   final String? selectedNode;
+  final ({String name, int request})? focusRequest;
+  final Set<String>? scopeNodes;
+  final NetLink? focusedCable;
   final Set<String> selectedNodes;
   final List<String> traceNodes;
   final int? activeTraceIndex;
@@ -1547,6 +1563,7 @@ class TopologyCanvas extends StatefulWidget {
 
   /// Secondary (right) click on a device, for a Packet Tracer-style menu.
   final void Function(String name, Offset globalPosition)? onNodeSecondaryTap;
+  final ValueChanged<Map<String, Offset>>? onWorkspacePositions;
 
   const TopologyCanvas({
     super.key,
@@ -1554,6 +1571,10 @@ class TopologyCanvas extends StatefulWidget {
     this.layout,
     this.onLayoutChanged,
     this.onNodeTap,
+    this.focusRequest,
+    this.scopeNodes,
+    this.focusedCable,
+    this.onWorkspacePositions,
     this.onNodesMoved,
     this.onWorkspaceTap,
     this.draggableNodes,
@@ -1692,6 +1713,11 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
   @override
   void didUpdateWidget(covariant TopologyCanvas oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.focusRequest != oldWidget.focusRequest) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _focusRequestedDevice(),
+      );
+    }
     if (oldWidget.intent != widget.intent ||
         oldWidget.layout != widget.layout ||
         oldWidget.workspaceMargin != widget.workspaceMargin) {
@@ -1706,6 +1732,23 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
         _frame = null;
       }
     }
+  }
+
+  void _focusRequestedDevice() {
+    if (!mounted) return;
+    final request = widget.focusRequest;
+    final frame = _frame;
+    if (request == null || frame == null || _lastSize.isEmpty) return;
+    final position = _positions[request.name];
+    if (position == null) return;
+    final point = position - frame.origin;
+    final scale = _view.value.getMaxScaleOnAxis().clamp(0.8, 2.0);
+    _view.value = Matrix4.diagonal3Values(scale, scale, scale)
+      ..setTranslationRaw(
+        _lastSize.width / 2 - point.dx * scale,
+        _lastSize.height / 2 - point.dy * scale,
+        0,
+      );
   }
 
   void _fit(Size viewport) {
@@ -1779,6 +1822,7 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
     Map<String, Offset> Function(Map<String, Offset>) transform,
   ) {
     final next = transform(Map<String, Offset>.of(_positions));
+    if (mapEquals(next, _positions)) return;
     setState(() => _positions = next);
     widget.onLayoutChanged?.call(Map<String, Offset>.of(next));
   }
@@ -1887,7 +1931,32 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
     final issues = widget.nodeIssues ?? const <String, List<String>>{};
     final peers = _cachedPeers;
     final displayed = _displayedFor(frame);
+    widget.onWorkspacePositions?.call(_positions);
+    var anchoredCount = <String, int>{};
     final shiftedNotes = [
+      for (final raw in intent.notes)
+        if (AnchoredTopologyNote.decode(raw) case final note?)
+          if (note.attached(intent) && displayed[note.device] != null)
+            (
+              text: note.caption,
+              pos:
+                  displayed[note.device]! +
+                  Offset(
+                    40,
+                    26 +
+                        24.0 *
+                            (anchoredCount.update(
+                              note.device,
+                              (n) => n + 1,
+                              ifAbsent: () => 0,
+                            )),
+                  ),
+            )
+          else
+            (
+              text: note.orphaned().caption,
+              pos: note.last + const Offset(40, 26) - frame.origin,
+            ),
       for (final n in widget.canvasNotes)
         (text: n.text, pos: n.pos - frame.origin),
     ];
@@ -1912,6 +1981,8 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
           dragging: _dragging,
           selected: widget.selectedNode,
           selectedNodes: widget.selectedNodes,
+          scopeNodes: widget.scopeNodes,
+          focusedCable: widget.focusedCable,
           vlanIds: vlans,
           visibleRect: visibleRect,
           highlightedLinks: widget.highlightedLinks,
@@ -2714,6 +2785,7 @@ class TopologyLegend extends StatelessWidget {
                     painter: _KeyPainter(
                       dash: ptCableStyle(id).dash,
                       color: ptCableColor(id),
+                      zigzag: ptCableStyle(id).zigzag,
                     ),
                   ),
                 ),
@@ -2902,6 +2974,8 @@ class TopologyFrame {
 
 /// The same workspace renderer is used by gallery cards and interactive views.
 class TopologyDiagramPainter extends CustomPainter {
+  final Set<String>? scopeNodes;
+  final NetLink? focusedCable;
   final NetworkIntent intent;
   final Map<String, Offset> positions;
   final Map<String, List<String>> issues;
@@ -2931,6 +3005,18 @@ class TopologyDiagramPainter extends CustomPainter {
   /// Thumbnails/gallery painters leave the default and keep labels.
   final double viewScale;
 
+  /// Dense overviews keep device hit targets, link strokes and fault marks,
+  /// but skip ordinary labels and redundant up/unknown endpoint dots.
+  bool get isDenseOverview => intent.nodes.length > 150 && viewScale < 0.55;
+
+  bool showsDeviceLabel(String name) =>
+      showLabels &&
+      (!isDenseOverview ||
+          name == selected ||
+          name == dragging ||
+          selectedNodes.contains(name) ||
+          (issues[name]?.isNotEmpty ?? false));
+
   const TopologyDiagramPainter({
     required this.intent,
     required this.positions,
@@ -2950,6 +3036,8 @@ class TopologyDiagramPainter extends CustomPainter {
     this.packetProgress,
     this.canvasNotes = const [],
     this.canvasRects = const [],
+    this.scopeNodes,
+    this.focusedCable,
     this.vlanIds,
     this.visibleRect,
     this.showLabels = true,
@@ -3115,8 +3203,19 @@ class TopologyDiagramPainter extends CustomPainter {
         bEdgeOffset: bSlot,
         laneOffset: ((linkIndex % 5) - 2) * 5.0,
       );
+      final dimmedLink = focusedCable != null
+          ? !identical(focusedCable, link)
+          : scopeNodes != null &&
+          !scopeNodes!.contains(link.a) &&
+          !scopeNodes!.contains(link.b);
+      if (dimmedLink)
+        canvas.saveLayer(
+          Rect.fromPoints(a, b).inflate(96),
+          Paint()..color = const Color(0x55FFFFFF),
+        );
       final style = ptCableStyle(_effectiveCableId(link));
-      if (highlightedLinks.contains((link.a, link.b)) ||
+      if (identical(focusedCable, link) ||
+          highlightedLinks.contains((link.a, link.b)) ||
           highlightedLinks.contains((link.b, link.a))) {
         _strokeElbow(
           canvas,
@@ -3172,14 +3271,34 @@ class TopologyDiagramPainter extends CustomPainter {
           style.color,
         );
       }
-      // Link-state lights at the cable ends, Packet Tracer's way: green
-      // dot = up, red triangle = down, and the plain cable-colour triangle
-      // when no claim can be made (unaddressed Layer-2 / host end).
+      // A solid circle means up; triangle means down; diamond means STP
+      // blocked; a hollow circle means the plan did not establish state.
       void drawEndMark(Offset anchor, Offset neighbour, PtLinkEndState state) {
+        if (isDenseOverview &&
+            (state == PtLinkEndState.up || state == PtLinkEndState.unknown)) {
+          return;
+        }
         final into = neighbour - anchor;
         final len = into.distance;
         if (len < 2) return;
         final unit = into / len;
+        if (state == PtLinkEndState.unknown) {
+          final centre = anchor + unit * 8;
+          canvas.drawCircle(
+            centre,
+            3.8,
+            Paint()..color = const Color(0xFFF7FBFF),
+          );
+          canvas.drawCircle(
+            centre,
+            3.8,
+            Paint()
+              ..color = const Color(0xFF324A5B)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.3,
+          );
+          return;
+        }
         if (state == PtLinkEndState.blocked) {
           final centre = anchor + unit * 7;
           final diamond = Path()
@@ -3217,10 +3336,7 @@ class TopologyDiagramPainter extends CustomPainter {
             ..lineTo(base.dx + perp.dx * 3.6, base.dy + perp.dy * 3.6)
             ..lineTo(base.dx - perp.dx * 3.6, base.dy - perp.dy * 3.6)
             ..close(),
-          Paint()
-            ..color = state == PtLinkEndState.down
-                ? const Color(0xFFD32F2F)
-                : style.color,
+          Paint()..color = const Color(0xFFD32F2F),
         );
       }
 
@@ -3256,6 +3372,7 @@ class TopologyDiagramPainter extends CustomPainter {
           );
         }
       }
+      if (dimmedLink) canvas.restore();
     }
     for (final node in intent.nodes) {
       final pos = positions[node.name];
@@ -3268,6 +3385,12 @@ class TopologyDiagramPainter extends CustomPainter {
           ).overlaps(visibleRect!)) {
         continue;
       }
+      final dimmedNode = scopeNodes != null && !scopeNodes!.contains(node.name);
+      if (dimmedNode)
+        canvas.saveLayer(
+          Rect.fromCenter(center: pos, width: 150, height: 140),
+          Paint()..color = const Color(0x55FFFFFF),
+        );
       final kind = ptGlyphKind(node.type);
       final hasIssues = issues[node.name]?.isNotEmpty ?? false;
       final glyph = Rect.fromCenter(center: pos, width: 48, height: 34);
@@ -3281,11 +3404,11 @@ class TopologyDiagramPainter extends CustomPainter {
         plate.shift(const Offset(0, 1.5)),
         Paint()..color = const Color(0x140E2A3A),
       );
-      canvas.drawRRect(plate, Paint()..color = const Color(0xF2FFFDF7));
+      canvas.drawRRect(plate, Paint()..color = const Color(0xFAF6FBFF));
       canvas.drawRRect(
         plate,
         Paint()
-          ..color = const Color(0x2E37474F)
+          ..color = const Color(0x56364C60)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1,
       );
@@ -3297,26 +3420,15 @@ class TopologyDiagramPainter extends CustomPainter {
           Paint()..color = const Color(0x332178B0),
         );
       }
-      final fill = switch (kind) {
-        PtGlyphKind.router ||
-        PtGlyphKind.switchGlyph ||
-        PtGlyphKind.wirelessAp ||
-        PtGlyphKind.wirelessRouter => const Color(0xFF9AC8DF),
-        PtGlyphKind.firewall => const Color(0xFFE4B18E),
-        PtGlyphKind.pc ||
-        PtGlyphKind.server ||
-        PtGlyphKind.laptop => const Color(0xFFD1DCE2),
-        _ => kWorkspaceGlyphFill,
-      };
       PtGlyphPainter.paintGlyph(
         canvas,
         kind,
         glyph,
         stroke: kWorkspaceInk,
-        fill: fill,
-        strokeWidth: 1.25,
+        fill: ptGlyphSurface(kind),
+        strokeWidth: 1.55,
       );
-      if (showLabels) {
+      if (showsDeviceLabel(node.name)) {
         drawHaloText(
           canvas,
           hasIssues ? '${node.name} !' : node.name,
@@ -3326,14 +3438,16 @@ class TopologyDiagramPainter extends CustomPainter {
           maxWidth: kNodeWidth,
           fontWeight: FontWeight.w600,
         );
-        drawHaloText(
-          canvas,
-          node.model ?? node.type,
-          pos + const Offset(0, 40),
-          8,
-          kWorkspaceInk,
-          maxWidth: kNodeWidth,
-        );
+        if (viewScale >= 0.65) {
+          drawHaloText(
+            canvas,
+            node.model ?? node.type,
+            pos + const Offset(0, 40),
+            9,
+            kWorkspaceInk,
+            maxWidth: kNodeWidth,
+          );
+        }
         final vlan = vlans[node.name] ?? 0;
         if (vlan > 0) {
           drawHaloText(
@@ -3377,6 +3491,7 @@ class TopologyDiagramPainter extends CustomPainter {
           fontWeight: FontWeight.w700,
         );
       }
+      if (dimmedNode) canvas.restore();
     }
     // The simulated packet: a white envelope travelling the active hop's
     // elbow, Packet Tracer's PDU in simulation mode. Drawn last so it
@@ -3660,6 +3775,8 @@ class TopologyDiagramPainter extends CustomPainter {
       old.intent != intent ||
       old.dragging != dragging ||
       old.selected != selected ||
+      !setEquals(old.scopeNodes, scopeNodes) ||
+      !identical(old.focusedCable, focusedCable) ||
       (!identical(old.selectedNodes, selectedNodes) &&
           !setEquals(old.selectedNodes, selectedNodes)) ||
       (!identical(old.vlanIds, vlanIds) && !mapEquals(old.vlanIds, vlanIds)) ||
@@ -3804,15 +3921,23 @@ class _LayoutToolsBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget action(String tooltip, IconData icon, VoidCallback onPressed) =>
-        IconButton(
-          tooltip: tooltip,
-          visualDensity: VisualDensity.compact,
-          iconSize: 18,
-          color: kWorkspaceInk,
-          onPressed: onPressed,
-          icon: Icon(icon),
-        );
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    String t(String en, String arabic) => ar ? arabic : en;
+    final actions = <(String, IconData, VoidCallback?)>[
+      (t('Align left', 'محاذاة لليسار'), Icons.align_horizontal_left, () => onAlign(LayoutAlign.left)),
+      (t('Align horizontal centres', 'توسيط أفقي'), Icons.align_horizontal_center, () => onAlign(LayoutAlign.centerX)),
+      (t('Align right', 'محاذاة لليمين'), Icons.align_horizontal_right, () => onAlign(LayoutAlign.right)),
+      (t('Align top', 'محاذاة للأعلى'), Icons.align_vertical_top, () => onAlign(LayoutAlign.top)),
+      (t('Align vertical centres', 'توسيط عمودي'), Icons.align_vertical_center, () => onAlign(LayoutAlign.centerY)),
+      (t('Align bottom', 'محاذاة للأسفل'), Icons.align_vertical_bottom, () => onAlign(LayoutAlign.bottom)),
+      (t('Distribute horizontally', 'توزيع أفقي'), Icons.horizontal_distribute, count < 3 ? null : () => onDistribute(true)),
+      (t('Distribute vertically', 'توزيع عمودي'), Icons.vertical_distribute, count < 3 ? null : () => onDistribute(false)),
+      (t('Snap selection to grid', 'محاذاة التحديد إلى الشبكة'), Icons.grid_on, onSnap),
+    ];
+    final selection = Text(
+      t('$count selected', 'العناصر المحددة: $count'),
+      style: const TextStyle(color: kWorkspaceLabel, fontSize: 12, fontWeight: FontWeight.w600),
+    );
     return Align(
       alignment: Alignment.bottomLeft,
       child: Material(
@@ -3822,63 +3947,52 @@ class _LayoutToolsBar extends StatelessWidget {
           borderRadius: BorderRadius.circular(4),
         ),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-          child: Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                child: Text(
-                  '$count selected',
-                  style: const TextStyle(
-                    color: kWorkspaceLabel,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          child: LayoutBuilder(
+            builder: (context, constraints) => constraints.maxWidth < 460
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(child: selection),
+                      PopupMenuButton<int>(
+                        tooltip: t('Arrange selection', 'رتّب التحديد'),
+                        color: Theme.of(context).colorScheme.surfaceContainer,
+                        iconColor: kWorkspaceInk,
+                        icon: const Icon(Icons.align_horizontal_center),
+                        itemBuilder: (_) => [
+                          for (var i = 0; i < actions.length; i++)
+                            PopupMenuItem(
+                              value: i, enabled: actions[i].$3 != null,
+                              child: ListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                leading: Icon(actions[i].$2),
+                                title: Text(actions[i].$1),
+                              ),
+                            ),
+                        ],
+                        onSelected: (index) => actions[index].$3?.call(),
+                      ),
+                    ],
+                  )
+                : Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: selection,
+                      ),
+                      for (final (title, icon, run) in actions)
+                        IconButton(
+                          tooltip: title,
+                          visualDensity: VisualDensity.compact,
+                          iconSize: 18,
+                          color: kWorkspaceInk,
+                          onPressed: run,
+                          icon: Icon(icon),
+                        ),
+                    ],
                   ),
-                ),
-              ),
-              action(
-                'Align left',
-                Icons.align_horizontal_left,
-                () => onAlign(LayoutAlign.left),
-              ),
-              action(
-                'Align horizontal centres',
-                Icons.align_horizontal_center,
-                () => onAlign(LayoutAlign.centerX),
-              ),
-              action(
-                'Align right',
-                Icons.align_horizontal_right,
-                () => onAlign(LayoutAlign.right),
-              ),
-              action(
-                'Align top',
-                Icons.align_vertical_top,
-                () => onAlign(LayoutAlign.top),
-              ),
-              action(
-                'Align vertical centres',
-                Icons.align_vertical_center,
-                () => onAlign(LayoutAlign.centerY),
-              ),
-              action(
-                'Align bottom',
-                Icons.align_vertical_bottom,
-                () => onAlign(LayoutAlign.bottom),
-              ),
-              action(
-                'Distribute horizontally',
-                Icons.horizontal_distribute,
-                () => onDistribute(true),
-              ),
-              action(
-                'Distribute vertically',
-                Icons.vertical_distribute,
-                () => onDistribute(false),
-              ),
-              action('Snap selection to grid', Icons.grid_on, onSnap),
-            ],
           ),
         ),
       ),

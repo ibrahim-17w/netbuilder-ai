@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show InternetAddress;
 import 'dart:ui' show Offset;
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -111,10 +112,18 @@ class NetworkBlock {
   );
 }
 
+class BlockSelectionPreview {
+  const BlockSelectionPreview(this.block, this.result, this.outsideCables);
+  final NetworkBlock block;
+  final BlockImportResult result;
+  final int outsideCables;
+}
+
 class BlockImportResult {
   final NetworkIntent intent;
   final int clearedAddressCount;
   final Map<String, String> nameMapping;
+  final List<String> addressConflicts;
 
   /// Original addresses removed because they collided with the target project.
   /// They are evidence of a conflict, NOT currently configured addresses.
@@ -126,6 +135,7 @@ class BlockImportResult {
     this.intent,
     this.clearedAddressCount, {
     this.nameMapping = const {},
+    this.addressConflicts = const [],
     this.clearedAddresses = const [],
     this.importedRequirements = const [],
     this.unresolvedDetails = const [],
@@ -136,6 +146,54 @@ class NetworkBlockService {
   const NetworkBlockService._();
 
   static const _key = 'net_builder.network_blocks.v1';
+
+  static String addressKey(String? value) {
+    final raw = (value ?? '').split('/').first.trim().toLowerCase();
+    if (raw.isEmpty) return '';
+    final bytes = InternetAddress.tryParse(raw)?.rawAddress;
+    return bytes == null
+        ? 'literal:$raw'
+        : 'ipv${bytes.length == 4 ? 4 : 6}:${bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join()}';
+  }
+
+  /// Lasso duplication is a structural copy, not a clone of running configs
+  /// or secrets. Calculate the entire change before any local mutation.
+  static BlockSelectionPreview previewSelection(
+    NetworkIntent original,
+    Set<String> names,
+  ) {
+    final selected = NetworkBlock.fromSelection(
+      name: 'Selection',
+      intent: original,
+      selected: names,
+    );
+    if (selected.nodes.isEmpty) {
+      throw const FormatException('Select at least one device.');
+    }
+    final known = selected.nodes.map((node) => node.name).toSet();
+    final block = NetworkBlock(
+      name: selected.name,
+      nodes: [
+        for (final node in selected.nodes)
+          NetNode.fromJson(
+            node.toJson(includeSecrets: false)
+              ..remove('serviceRules')
+              ..remove('services'),
+          ),
+      ],
+      links: selected.links
+          .where((link) => known.contains(link.a) && known.contains(link.b))
+          .toList(),
+      addressing: selected.addressing
+          .where((row) => known.contains(row.node))
+          .toList(),
+      layout: selected.layout,
+    );
+    final outside = original.links
+        .where((link) => known.contains(link.a) != known.contains(link.b))
+        .length;
+    return BlockSelectionPreview(block, addTo(original, block), outside);
+  }
 
   static Future<List<NetworkBlock>> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -234,54 +292,88 @@ class NetworkBlockService {
               100 -
               minY;
 
-    String addressKey(String value) => value.split('/').first.toLowerCase();
-    final usedAddresses = <String>{
+    final usedAddresses = <String, String>{
       for (final address in intent.addressing)
-        if (address.ipCidr.isNotEmpty) addressKey(address.ipCidr),
+        if (addressKey(address.ipCidr).isNotEmpty)
+          addressKey(address.ipCidr): address.node,
       for (final address in intent.addressing)
-        if (address.ip6Cidr?.isNotEmpty == true) addressKey(address.ip6Cidr!),
+        if (addressKey(address.ip6Cidr).isNotEmpty)
+          addressKey(address.ip6Cidr): address.node,
+      for (final row in intent.interfaces)
+        if (addressKey(row.standbyVirtualIp).isNotEmpty)
+          addressKey(row.standbyVirtualIp): row.device,
+      for (final node in intent.nodes)
+        if (addressKey(node.mgmtIp).isNotEmpty)
+          addressKey(node.mgmtIp): node.name,
     };
+    final conflicts = <String>[];
+    bool retain(String? value, String device, String port) {
+      final key = addressKey(value);
+      if (key.isEmpty) return true;
+      final owner = usedAddresses[key];
+      if (owner != null && owner != device) {
+        conflicts.add('$device / $port: $value');
+        return false;
+      }
+      usedAddresses[key] = device;
+      return true;
+    }
+
     var cleared = 0;
     final clearedAddresses = <InterfaceAddr>[];
     final addedAddresses = <InterfaceAddr>[];
     for (final address in block.addressing) {
-      final ip = address.ipCidr.isEmpty ? '' : addressKey(address.ipCidr);
-      final ip6 = address.ip6Cidr?.isNotEmpty == true
-          ? addressKey(address.ip6Cidr!)
-          : '';
-      final conflict =
-          (ip.isNotEmpty && usedAddresses.contains(ip)) ||
-          (ip6.isNotEmpty && usedAddresses.contains(ip6));
-      if (conflict) {
+      final device = names[address.node];
+      if (device == null) continue;
+      final keep4 = retain(address.ipCidr, device, address.iface);
+      final keep6 = retain(address.ip6Cidr, device, address.iface);
+      if (!keep4 || !keep6) {
         cleared++;
         clearedAddresses.add(address);
       }
-      final nextAddress = InterfaceAddr(
-        node: names[address.node] ?? address.node,
-        iface: address.iface,
-        ipCidr: conflict ? '' : address.ipCidr,
-        ip6Cidr: conflict ? null : address.ip6Cidr,
+      addedAddresses.add(
+        InterfaceAddr(
+          node: device,
+          iface: address.iface,
+          ipCidr: keep4 ? address.ipCidr : '',
+          ip6Cidr: keep6 ? address.ip6Cidr : null,
+        ),
       );
-      addedAddresses.add(nextAddress);
-      if (!conflict) {
-        if (ip.isNotEmpty) usedAddresses.add(ip);
-        if (ip6.isNotEmpty) usedAddresses.add(ip6);
-      }
     }
 
-    final addedNodes = [
-      for (final node in block.nodes)
-        NetNode.fromJson({...node.toJson(), 'name': names[node.name]}),
-    ];
+    final addedNodes = <NetNode>[];
+    for (final node in block.nodes) {
+      final management = node.mgmtIp;
+      final device = names[node.name]!;
+      final keepsManagement = retain(management, device, 'management');
+      if (!keepsManagement && management != null) {
+        cleared++;
+        clearedAddresses.add(
+          InterfaceAddr(
+            node: node.name,
+            iface: 'management',
+            ipCidr: management,
+          ),
+        );
+      }
+      addedNodes.add(
+        NetNode.fromJson({
+          ...node.toJson(),
+          'name': device,
+          'mgmtIp': keepsManagement ? management : null,
+        }),
+      );
+    }
     final addedLinks = [
       for (final link in block.links)
-        NetLink.fromJson({
-          ...link.toJson(),
-          'a': names[link.a] ?? link.a,
-          'b': names[link.b] ?? link.b,
-          if (link.dce == link.a) 'dce': names[link.a] ?? link.a,
-          if (link.dce == link.b) 'dce': names[link.b] ?? link.b,
-        }),
+        if (names.containsKey(link.a) && names.containsKey(link.b))
+          NetLink.fromJson({
+            ...link.toJson(),
+            'a': names[link.a] ?? link.a,
+            'b': names[link.b] ?? link.b,
+            if (link.dce == link.a) 'dce': names[link.a] ?? link.a,
+            if (link.dce == link.b) 'dce': names[link.b] ?? link.b,
+          }),
     ];
     final translated = <String, Offset?>{
       for (final entry in block.layout.entries)
@@ -297,6 +389,7 @@ class NetworkBlockService {
       ),
       cleared,
       nameMapping: Map.unmodifiable(names),
+      addressConflicts: List.unmodifiable(conflicts),
       clearedAddresses: List.unmodifiable(clearedAddresses),
       importedRequirements: _remapRequirements(
         block.observedRequirements,

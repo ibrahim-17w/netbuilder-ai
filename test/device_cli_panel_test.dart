@@ -70,6 +70,36 @@ Future<Finder> _openCli(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('CLI guide follows prompt and drafts without executing', (
+    tester,
+  ) async {
+    await _openCli(tester);
+    final guide = find.text('CLI guide');
+    await tester.ensureVisible(guide);
+    await tester.tap(guide);
+    await tester.pumpAndSettle();
+    expect(find.text('CLI guide: R1>'), findsOneWidget);
+    expect(find.text('configure terminal'), findsNothing);
+    await tester.tap(find.text('enable'));
+    await tester.pumpAndSettle();
+    expect(_inputText(tester), 'enable');
+    expect(find.text('R1>'), findsOneWidget);
+    expect(_consoleText(tester), isNot(contains('R1> enable')));
+    await _submitLine(tester);
+    await tester.ensureVisible(guide);
+    await tester.tap(guide);
+    await tester.pumpAndSettle();
+    expect(find.text('CLI guide: R1#'), findsOneWidget);
+    expect(find.text('configure terminal'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('show ip interface brief'),
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('terminal colours the typed line and refuses a wrong one', (
     tester,
   ) async {

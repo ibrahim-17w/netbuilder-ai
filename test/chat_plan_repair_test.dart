@@ -444,7 +444,11 @@ void main() {
     });
 
     test('the harvested printer template is no longer a blocker', () {
-      final findings = _blocking(plan);
+      final findings = ValidatorService.validate(
+        plan,
+        target: 'packet-tracer',
+        offlineBuild: false,
+      );
       expect(
         findings.any((issue) => issue.message.contains('Printer-PT')),
         isFalse,
@@ -453,81 +457,50 @@ void main() {
       expect(
         findings.any((issue) => issue.message.contains('50')),
         isTrue,
-        reason: 'the oversized plan is still stopped by the size limit',
+        reason:
+            'only the separately invoked GUI execution applies its safety budget',
       );
     });
 
-    test('an oversized Packet Tracer plan is not partially rewired', () {
+    test('more than 120 printers are not silently trimmed to fit', () {
       final repair = PlanRepairService.repair(plan, target: 'packet-tracer');
-      expect(repair.changes, isEmpty);
-      expect(repair.plan.revision, plan.revision);
-      expect(repair.remaining, isNotEmpty);
-    });
-
-    test('an oversized plan still applies the promised local AAA repair', () {
-      final oversized = _oversizedPrinterPlan(missingAaa: true);
-      final repair = PlanRepairService.repair(
-        oversized,
-        target: 'packet-tracer',
-      );
-
-      expect(repair.changes, hasLength(1));
-      expect(repair.changes.single, contains('placeholder account admin'));
-      expect(repair.plan.security.aaaUsername, 'admin');
-      expect(repair.plan.security.aaaAccountPassword, 'cisco123');
-      expect(repair.plan.nodes.length, oversized.nodes.length);
-      expect(repair.plan.links, oversized.links);
-      expect(repair.plan.addressing, oversized.addressing);
+      expect(repair.plan.nodes.length, plan.nodes.length);
       expect(
-        repair.remaining.any((issue) => issue.message.contains('more than 50')),
-        isTrue,
-        reason: 'the independent size gate remains in force',
+        repair.remaining.map((i) => i.message).join(' '),
+        isNot(contains('more than 120 devices')),
       );
-
-      final reply = OfflineAssistantService.fixPlan(
-        plan: oversized,
-        target: 'packet-tracer',
-      );
-      expect(reply.text, contains('Fixed 1 issue'));
-      expect(reply.text, contains('placeholder account admin'));
-      expect(reply.text, contains('offline build limit'));
-      expect(reply.repairedPlan?.security.aaaAccountPassword, 'cisco123');
     });
 
-    test('Fix the plan says why it stopped and what choice is needed', () {
-      final reply = OfflineAssistantService.fixPlan(
-        plan: plan,
-        target: 'packet-tracer',
-      );
-      expect(reply.text, contains('left this plan unchanged'));
-      expect(reply.text, contains('120-device offline build limit'));
-      expect(reply.text, contains('130 device'));
-      expect(reply.text, contains('120'));
-      expect(reply.text, isNot(contains('Fixed ')));
-    });
+    test(
+      'a large offline plan still applies its recognized local AAA repair',
+      () {
+        final large = _oversizedPrinterPlan(missingAaa: true);
+        final repair = PlanRepairService.repair(large, target: 'packet-tracer');
+        expect(repair.changes, contains(contains('placeholder account admin')));
+        expect(repair.plan.security.aaaUsername, 'admin');
+        expect(repair.plan.security.aaaAccountPassword, 'cisco123');
+        expect(repair.plan.nodes.length, large.nodes.length);
+        final reply = OfflineAssistantService.fixPlan(
+          plan: large,
+          target: 'packet-tracer',
+        );
+        expect(reply.repairedPlan?.security.aaaAccountPassword, 'cisco123');
+        expect(reply.quickReplies, isNot(contains('Make them 120 devices')));
+      },
+    );
 
-    test('the change-advice answer does not alter the plan', () {
-      final reply = OfflineAssistantService.explainPlanRepair(
-        plan: plan,
-        target: 'packet-tracer',
-      );
-      expect(reply.text, contains('This plan has 130 devices'));
-      expect(reply.text, contains('limited to 120'));
-      expect(reply.text, contains('130 device'));
-      expect(reply.text, contains('120'));
-      expect(reply.repairedPlan, isNull);
-      expect(reply.quickReplies, contains('Make them 120 devices'));
-    });
-
-    test('oversized advice exposes Fix only when a local repair will run', () {
-      final reply = OfflineAssistantService.explainPlanRepair(
-        plan: _oversizedPrinterPlan(missingAaa: true),
-        target: 'packet-tracer',
-      );
-      expect(reply.text, contains('Press "Fix the plan" below'));
-      expect(reply.quickReplies, contains('Fix the plan'));
-      expect(reply.repairedPlan, isNull, reason: 'advice remains read-only');
-    });
+    test(
+      'change advice does not claim a device-count limit or change the plan',
+      () {
+        final reply = OfflineAssistantService.explainPlanRepair(
+          plan: plan,
+          target: 'packet-tracer',
+        );
+        expect(reply.text, isNot(contains('limited to 120')));
+        expect(reply.repairedPlan, isNull);
+        expect(reply.quickReplies, isNot(contains('Make them 120 devices')));
+      },
+    );
 
     test(
       'a conflicting stated total is shown and the inventory stays short',

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../services/labs/custom_assignment.dart';
+import '../services/labs/custom_rubric_preflight.dart';
 import '../services/bidi_text.dart';
 import '../services/labs/graded_lab_catalog.dart';
 import '../services/labs/lab_grading.dart';
@@ -10,6 +11,7 @@ import '../l10n/app_localizations.dart';
 import '../theme/app_kit.dart';
 import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
+import '../widgets/author_accessibility.dart';
 
 /// Draft, review, edit and approve a custom rubric before it grades anything.
 ///
@@ -28,11 +30,14 @@ class LabCustomScreen extends StatefulWidget {
 class _LabCustomScreenState extends State<LabCustomScreen> {
   final _brief = TextEditingController();
   final _title = TextEditingController();
+  final _practiceCheckpoints = TextEditingController();
   CustomLabDraft? _draft;
   List<_EditableObjective> _rows = const [];
   String? _error;
   bool _saving = false;
   bool _inputRtl = false;
+  bool _acknowledgedOmissions = false;
+  int _removed = 0;
 
   bool get _ar => widget.arabic;
 
@@ -42,6 +47,7 @@ class _LabCustomScreenState extends State<LabCustomScreen> {
   void dispose() {
     _brief.dispose();
     _title.dispose();
+    _practiceCheckpoints.dispose();
     for (final row in _rows) {
       row.dispose();
     }
@@ -65,6 +71,8 @@ class _LabCustomScreenState extends State<LabCustomScreen> {
     }
     setState(() {
       _draft = draft;
+      _removed = 0;
+      _acknowledgedOmissions = false;
       _inputRtl = draft.arabic;
       _title.text = draft.title;
       _rows = [
@@ -73,6 +81,19 @@ class _LabCustomScreenState extends State<LabCustomScreen> {
       _error = null;
     });
   }
+
+  bool get _needsAcknowledgment =>
+      _removed > 0 || (_draft?.omissions.isNotEmpty ?? false);
+  List<RubricIssue?> get _issues =>
+      CustomRubricPreflight.inspect([for (final row in _rows) row.unwrap()]);
+
+  List<String>? get _checkpoints => GradedLab.validatedPracticeCheckpoints(
+    _practiceCheckpoints.text
+        .split(RegExp(r'\r?\n'))
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .toList(),
+  );
 
   int get _points => _rows.fold(0, (sum, row) => sum + row.points);
 
@@ -88,16 +109,10 @@ class _LabCustomScreenState extends State<LabCustomScreen> {
       );
       return;
     }
-    for (final row in _rows) {
-      if (row.title.trim().isEmpty) {
-        setState(
-          () => _error = _t(
-            'Every objective needs a title.',
-            'كل هدف يحتاج عنواناً.',
-          ),
-        );
-        return;
-      }
+    if (_checkpoints == null ||
+        _issues.any((issue) => issue != null) ||
+        _needsAcknowledgment && !_acknowledgedOmissions) {
+      return;
     }
     setState(() {
       _saving = true;
@@ -107,6 +122,7 @@ class _LabCustomScreenState extends State<LabCustomScreen> {
       final lab = draft.toLab(
         title: _title.text,
         rubrics: [for (final row in _rows) row.snapshot()],
+        practiceCheckpoints: _checkpoints!,
       );
       await CustomLabStore(context.read<MemoryService>()).save(lab);
       if (!mounted) return;
@@ -127,6 +143,7 @@ class _LabCustomScreenState extends State<LabCustomScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final issues = _issues;
     return Directionality(
       textDirection: _ar ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
@@ -178,7 +195,7 @@ class _LabCustomScreenState extends State<LabCustomScreen> {
                       : TextDirection.ltr,
                   onChanged: (value) {
                     final rtl = BidiText.isRtl(value);
-                    if (rtl != _inputRtl) setState(() => _inputRtl = rtl);
+                    setState(() => _inputRtl = rtl);
                   },
                   decoration: InputDecoration(
                     border: const OutlineInputBorder(),
@@ -188,6 +205,7 @@ class _LabCustomScreenState extends State<LabCustomScreen> {
                     ),
                   ),
                 ),
+                AuthorAccessibility(text: _brief.text, arabic: _ar),
                 const SizedBox(height: AppTheme.s10),
                 Wrap(
                   spacing: AppTheme.s8,
@@ -256,7 +274,63 @@ class _LabCustomScreenState extends State<LabCustomScreen> {
                     ),
                     const SizedBox(height: AppTheme.s10),
                     for (var index = 0; index < _rows.length; index++)
-                      _rowEditor(theme, index),
+                      _rowEditor(theme, index, issues[index]),
+                    const SizedBox(height: AppTheme.s10),
+                    TextField(
+                      key: const Key('author-practice-checkpoints'),
+                      controller: _practiceCheckpoints,
+                      enabled: !_saving,
+                      minLines: 2,
+                      maxLines: 5,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        labelText: _t(
+                          'Optional ungraded checkpoints',
+                          'نقاط مراجعة اختيارية بلا درجات',
+                        ),
+                        helperText: _t(
+                          'One per line. Visible in Study only; never changes a grade.',
+                          'نقطة لكل سطر. تظهر في وضع الدراسة فقط ولا تغيّر الدرجة.',
+                        ),
+                        helperMaxLines: 2,
+                        errorText: _checkpoints == null
+                            ? _t(
+                                'Use at most 8 lines of 160 characters each.',
+                                'استخدم ٨ أسطر كحد أقصى، و١٦٠ حرفًا لكل سطر.',
+                              )
+                            : null,
+                        errorMaxLines: 2,
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
+                    if (_rows.isEmpty)
+                      Text(
+                        _t(
+                          'A rubric needs at least one objective.',
+                          'يحتاج المعيار إلى هدف واحد على الأقل.',
+                        ),
+                      ),
+                    if (_needsAcknowledgment)
+                      CheckboxListTile(
+                        value: _acknowledgedOmissions,
+                        onChanged: (checked) => setState(
+                          () => _acknowledgedOmissions = checked == true,
+                        ),
+                        title: Text(
+                          _t(
+                            'I understand the removed or uncovered requirements will not be graded.',
+                            'أفهم أن المتطلبات المحذوفة أو غير المغطاة لن تُقيّم.',
+                          ),
+                        ),
+                        subtitle: _removed > 0
+                            ? Text(
+                                _t(
+                                  '$_removed removed from the draft.',
+                                  'أُزيل $_removed من المسوّدة.',
+                                ),
+                              )
+                            : null,
+                      ),
                     const SizedBox(height: AppTheme.s8),
                     Text(
                       _t('Total: $_points points', 'المجموع: $_points نقطة'),
@@ -268,7 +342,15 @@ class _LabCustomScreenState extends State<LabCustomScreen> {
                       runSpacing: AppTheme.s8,
                       children: [
                         FilledButton.icon(
-                          onPressed: _saving ? null : _approve,
+                          onPressed:
+                              _saving ||
+                                  _rows.isEmpty ||
+                                  _checkpoints == null ||
+                                  issues.any((issue) => issue != null) ||
+                                  _needsAcknowledgment &&
+                                      !_acknowledgedOmissions
+                              ? null
+                              : _approve,
                           icon: _saving
                               ? const SizedBox(
                                   width: 16,
@@ -301,7 +383,7 @@ class _LabCustomScreenState extends State<LabCustomScreen> {
     );
   }
 
-  Widget _rowEditor(ThemeData theme, int index) {
+  Widget _rowEditor(ThemeData theme, int index, RubricIssue? issue) {
     final row = _rows[index];
     return Container(
       margin: const EdgeInsets.only(bottom: AppTheme.s8),
@@ -319,6 +401,7 @@ class _LabCustomScreenState extends State<LabCustomScreen> {
               Expanded(
                 child: TextField(
                   controller: row.titleController,
+                  onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
                     labelText: _t('Objective', 'الهدف'),
                     border: const OutlineInputBorder(),
@@ -344,7 +427,11 @@ class _LabCustomScreenState extends State<LabCustomScreen> {
                 tooltip: _t('Remove', 'حذف'),
                 onPressed: () {
                   setState(() {
-                    row.dispose();
+                    WidgetsBinding.instance.addPostFrameCallback(
+                      (_) => row.dispose(),
+                    );
+                    _removed++;
+                    _acknowledgedOmissions = false;
                     _rows = [
                       for (var i = 0; i < _rows.length; i++)
                         if (i != index) _rows[i],
@@ -355,6 +442,12 @@ class _LabCustomScreenState extends State<LabCustomScreen> {
               ),
             ],
           ),
+          if (issue != null)
+            Text(
+              issue.label(_ar),
+              key: ValueKey('rubric-issue-${row.objective.id}'),
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
           const SizedBox(height: 4),
           Text(
             _ar ? row.objective.expectedAr : row.objective.expected,
@@ -383,9 +476,7 @@ class _LabCustomScreenState extends State<LabCustomScreen> {
               spacing: AppTheme.s8,
               runSpacing: AppTheme.s6,
               children: [
-                for (final key in _EditableObjective.parameterKeys(
-                  row.objective.type,
-                ))
+                for (final key in row.visibleParameters)
                   SizedBox(
                     width: 150,
                     child: TextField(
@@ -405,6 +496,29 @@ class _LabCustomScreenState extends State<LabCustomScreen> {
               ],
             ),
           ],
+          if (row.objective.type == LabRequirementType.interfaceAddress)
+            TextButton(
+              onPressed: () => setState(() {
+                row.showAlternative = !row.showAlternative;
+                if (!row.showAlternative) {
+                  for (final key in _EditableObjective.alternativeKeys) {
+                    row.paramControllers[key]?.clear();
+                  }
+                }
+                row.restate(arabic: _ar);
+              }),
+              child: Text(
+                row.showAlternative
+                    ? _t(
+                        'Remove accepted alternative',
+                        'أزل الخيار المقبول البديل',
+                      )
+                    : _t(
+                        'Add an accepted alternative',
+                        'أضف خياراً مقبولاً بديلاً',
+                      ),
+              ),
+            ),
         ],
       ),
     );
@@ -428,7 +542,15 @@ class LabCustomLabels {
       'subnet' => l10n.customLabSubnet,
       'gateway' => l10n.customLabGateway,
       'address' => l10n.customLabAddress,
+      'node' => arabic ? 'الجهاز المحدّد (اختياري)' : 'Exact device (optional)',
+      'iface' => arabic ? 'المنفذ المحدّد (اختياري)' : 'Exact port (optional)',
       'type' => l10n.customLabType,
+      'alternateAddress' =>
+        arabic ? 'عنوان IPv4 البديل' : 'Alternative IPv4 address',
+      'alternateNode' =>
+        arabic ? 'الجهاز البديل (اختياري)' : 'Alternative device (optional)',
+      'alternateIface' =>
+        arabic ? 'المنفذ البديل (اختياري)' : 'Alternative port (optional)',
       _ => key,
     };
   }
@@ -439,6 +561,16 @@ class _EditableObjective {
   final TextEditingController titleController;
   final TextEditingController pointsController;
   final Map<String, TextEditingController> paramControllers;
+  bool showAlternative = false;
+  static const alternativeKeys = [
+    'alternateAddress',
+    'alternateNode',
+    'alternateIface',
+  ];
+  List<String> get visibleParameters => [
+    for (final key in parameterKeys(objective.type))
+      if (showAlternative || !alternativeKeys.contains(key)) key,
+  ];
 
   _EditableObjective(this.objective)
     : titleController = TextEditingController(text: objective.title),
@@ -446,7 +578,9 @@ class _EditableObjective {
       paramControllers = {
         for (final key in parameterKeys(objective.type))
           key: TextEditingController(text: _paramText(objective.params[key])),
-      };
+      } {
+    showAlternative = alternativeKeys.any(objective.params.containsKey);
+  }
 
   static const _numericKeys = {'vlan', 'minimum', 'area'};
 
@@ -461,7 +595,12 @@ class _EditableObjective {
     LabRequirementType.trunkCarries => const ['vlans'],
     LabRequirementType.ospfAllInArea => const ['area'],
     LabRequirementType.dhcpPool => const ['subnet', 'gateway'],
-    LabRequirementType.interfaceAddress => const ['address'],
+    LabRequirementType.interfaceAddress => const [
+      'address',
+      'node',
+      'iface',
+      ...alternativeKeys,
+    ],
     LabRequirementType.devicesOfType => const ['type', 'minimum'],
     _ => const [],
   };
@@ -480,18 +619,22 @@ class _EditableObjective {
 
   Map<String, dynamic> get params {
     final out = <String, dynamic>{
-      for (final entry in objective.params.entries) entry.key: entry.value,
+      for (final entry in objective.params.entries)
+        if (showAlternative || !alternativeKeys.contains(entry.key))
+          entry.key: entry.value,
+      if (showAlternative) 'alternateRequested': true,
     };
     for (final entry in paramControllers.entries) {
+      if (!showAlternative && alternativeKeys.contains(entry.key)) continue;
       final text = entry.value.text.trim();
       if (entry.key == 'vlans') {
         out[entry.key] = [
-          for (final token in text.split(RegExp(r'[^0-9]+')))
-            ?int.tryParse(token),
+          for (final token in text.split(RegExp(r'[,،\s]+')))
+            if (token.isNotEmpty) int.tryParse(token) ?? token,
         ];
       } else if (_numericKeys.contains(entry.key)) {
         final parsed = int.tryParse(text);
-        out[entry.key] = parsed ?? objective.params[entry.key];
+        out[entry.key] = parsed ?? text;
       } else {
         out[entry.key] = text;
       }
@@ -508,9 +651,11 @@ class _EditableObjective {
     if (titleController.text != text) titleController.text = text;
   }
 
+  LabObjective unwrap() =>
+      objective.copyWith(title: title, params: params, points: points);
   LabObjective snapshot() => CustomAssignmentBuilder.restate(
-    objective.copyWith(params: params),
-  ).copyWith(title: title, titleAr: title, points: points.clamp(1, 100));
+    unwrap(),
+  ).copyWith(title: title, titleAr: title, points: points);
 
   void dispose() {
     titleController.dispose();

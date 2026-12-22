@@ -428,7 +428,7 @@ class BriefSlotPipeline {
     // inventory total over named kinds never reaches here (pcCount > 0).
     if (pcCount == 0) {
       final generic = RegExp(
-        r'\b(\d{1,3})\s+(?:end\s+)?devices?\b',
+        r'\b(\d+)\s+(?:end\s+)?devices?\b',
       ).firstMatch(lower);
       if (generic != null) {
         pcCount = int.tryParse(generic.group(1) ?? '') ?? 0;
@@ -845,14 +845,14 @@ class BriefSlotPipeline {
   static const _portCount = r'(?:(?:\d{1,4})[\s-]*ports?\s+)?';
 
   static final _routerQty = RegExp(
-    r'\b(\d{1,3}|a|an)\s*(?:x\s+|×\s+)?(?:(?:more|extra|additional|further)\s+)?'
+    r'\b(\d+|a|an)\s*(?:x\s+|×\s+)?(?:(?:more|extra|additional|further)\s+)?'
     '$_qtyGap'
     r'((?:(?:core|edge|distribution|backbone|wan|hq|branch|main|central)\s+)*)'
     r'routers?\b',
   );
 
   static final _switchQty = RegExp(
-    r'\b(\d{1,3}|a|an)\s*(?:x\s+|×\s+)?(?:(?:more|extra|additional|further)\s+)?'
+    r'\b(\d+|a|an)\s*(?:x\s+|×\s+)?(?:(?:more|extra|additional|further)\s+)?'
     '$_qtyGap$_portCount'
     r'((?:(?:core|access|distribution|multilayer|layer\s+3|managed|unmanaged)\s+)*)'
     r'switch(?:es)?\b',
@@ -887,7 +887,7 @@ class BriefSlotPipeline {
     for (final kind in deviceKinds)
       for (final k in kind.keywords)
         k: RegExp(
-          '(\\d{1,3})\\s*(?:x\\s+|×\\s+)?(?:(?:more|extra|additional|further)\\s+)?'
+          '\\b(\\d+)\\s*(?:x\\s+|×\\s+)?(?:(?:more|extra|additional|further)\\s+)?'
           '$_qtyGap'
           '${RegExp.escape(k)}s?\\b',
         ),
@@ -895,14 +895,14 @@ class BriefSlotPipeline {
 
   /// "`<kind> <N>`" ("routers 2, switches 4, pcs 20"): the whiteboard
   /// inventory order, precompiled per keyword like [_keywordQty]. The
-  /// number is capped at three digits and may not be glued to an address
+  /// bare ambiguous form excludes model-like long numbers; punctuation permits explicit counts. A value may not be glued to an address
   /// or a following fraction, so a model after its noun ("switch 2960")
   /// never reads as a count.
   static final Map<String, RegExp> _nounBeforeQty = {
     for (final kind in deviceKinds)
       for (final k in kind.keywords)
         k: RegExp(
-          '\\b${RegExp.escape(k)}(?:es|s)?(?:\\s*[:=]\\s*|\\s+)(\\d{1,3})(?!\\d)(?![./]\\d)',
+          '\\b${RegExp.escape(k)}(?:es|s)?(?:\\s*[:=]\\s*(?=\\d)|\\s+(?=\\d{1,3}(?!\\d)))(\\d+)(?![./]\\d)',
           caseSensitive: false,
         ),
   };
@@ -1254,7 +1254,8 @@ class BriefSlotPipeline {
         final beforeRecords = records
             .where((r) => r.kind == type && r.at < each.start)
             .toList();
-        eachKindRepetitions = _quantityTotal(beforeRecords, type) ??
+        eachKindRepetitions =
+            _quantityTotal(beforeRecords, type) ??
             _quantityTotal(
               records.where((r) => r.kind == type && !r.distribution).toList(),
               type,
@@ -1334,7 +1335,9 @@ class BriefSlotPipeline {
         var candidates = records
             .where(
               (r) =>
-                  r.at >= each.end && r.at < listEnd && r.kind != antecedentKind,
+                  r.at >= each.end &&
+                  r.at < listEnd &&
+                  r.kind != antecedentKind,
             )
             .toList();
         if (candidates.isEmpty) {
@@ -1667,7 +1670,9 @@ class BriefSlotPipeline {
           // it as the device planned six access points and one laptop. The
           // count belongs to the noun it modifies, and the span is extended
           // over that noun so nothing else can claim the same number.
-          final modified = _wifiWord.hasMatch(word) ? _deviceAfter(lower, m.end) : null;
+          final modified = _wifiWord.hasMatch(word)
+              ? _deviceAfter(lower, m.end)
+              : null;
           candidates.add((
             from: at,
             to: modified?.end ?? m.end,
@@ -1675,10 +1680,9 @@ class BriefSlotPipeline {
             value: int.parse(m.group(1)!) + (moreThan ? 1 : 0),
             at: at,
             end: modified?.end ?? m.end,
-            site: RequirementScopeReader(lower).siteAt(
-              at,
-              end: modified?.end ?? m.end,
-            ),
+            site: RequirementScopeReader(
+              lower,
+            ).siteAt(at, end: modified?.end ?? m.end),
             correction: _correctionBefore(clause.text, local),
           ));
         }

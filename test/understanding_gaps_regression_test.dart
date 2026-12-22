@@ -7,7 +7,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/models/network_intent.dart';
 import 'package:net_builder/services/nlu/slots.dart';
-import 'package:net_builder/services/validator_service.dart';
 
 int count(NetworkIntent plan, String type) =>
     plan.nodes.where((node) => node.type == type).length;
@@ -50,7 +49,10 @@ void main() {
     });
 
     test('an article is not the number one', () {
-      expect(NetworkIntent.bridgeBrief('a router and a switch'), isNot(contains('1')));
+      expect(
+        NetworkIntent.bridgeBrief('a router and a switch'),
+        isNot(contains('1')),
+      );
       expect(NetworkIntent.bridgeBrief('a hundred routers'), '100 routers');
     });
 
@@ -58,10 +60,7 @@ void main() {
       expect(NetworkIntent.bridgeBrief('two (2) routers'), '2 routers');
       expect(NetworkIntent.bridgeBrief('2 (2) routers'), '2 routers');
       // The brackets only echo the number when they say the same thing.
-      expect(
-        NetworkIntent.bridgeBrief('option 2 (3)'),
-        'option 2 (3)',
-      );
+      expect(NetworkIntent.bridgeBrief('option 2 (3)'), 'option 2 (3)');
     });
 
     test('a plan built from "a hundred and twenty pcs" has 120 PCs', () {
@@ -69,15 +68,15 @@ void main() {
       expect(count(plan, 'pc'), 120);
     });
 
-    test('an oversized count reaches the limit path instead of shrinking', () {
+    test('a large explicit count is not silently reduced', () {
       // "two hundred and fifty" used to build fifty PCs. The plan must carry
-      // what was asked so the 120-device trim offer can engage.
-      final plan = NetworkIntent.parseSimple('lab', 'two hundred and fifty pcs');
-      expect(count(plan, 'pc'), 250);
-      expect(
-        plan.nodes.length,
-        greaterThan(ValidatorService.packetTracerOfflineMaxDevices),
+      // the requested inventory independently of export support.
+      final plan = NetworkIntent.parseSimple(
+        'lab',
+        'two hundred and fifty pcs',
       );
+      expect(count(plan, 'pc'), 250);
+      expect(plan.nodes.length, greaterThanOrEqualTo(250));
     });
   });
 
@@ -128,25 +127,36 @@ void main() {
   group('planner: a count of VLANs', () {
     test('becomes that many VLANs when no ID is stated', () {
       expect(
-        NetworkIntent.parseSimple('lab', 'six pcs one switch one router one server two vlans').vlans,
+        NetworkIntent.parseSimple(
+          'lab',
+          'six pcs one switch one router one server two vlans',
+        ).vlans,
         [10, 20],
       );
       expect(
-        NetworkIntent.parseSimple('lab', '2 switches and 8 pcs with 3 vlans').vlans,
+        NetworkIntent.parseSimple(
+          'lab',
+          '2 switches and 8 pcs with 3 vlans',
+        ).vlans,
         [10, 20, 30],
       );
-      expect(
-        NetworkIntent.parseSimple('lab', 'divided into 4 vlans').vlans,
-        [10, 20, 30, 40],
-      );
+      expect(NetworkIntent.parseSimple('lab', 'divided into 4 vlans').vlans, [
+        10,
+        20,
+        30,
+        40,
+      ]);
     });
 
     test('stated IDs always win over a count', () {
-      expect(NetworkIntent.parseSimple('lab', '2 switches with vlan 30').vlans, [30]);
       expect(
-        NetworkIntent.parseSimple('lab', 'vlans 10 and 20').vlans,
-        [10, 20],
+        NetworkIntent.parseSimple('lab', '2 switches with vlan 30').vlans,
+        [30],
       );
+      expect(NetworkIntent.parseSimple('lab', 'vlans 10 and 20').vlans, [
+        10,
+        20,
+      ]);
     });
 
     test('an ID after the keyword is never read as a count', () {
@@ -181,10 +191,12 @@ void main() {
     });
 
     test('"routers:2 switches:3 pcs:6" is a whiteboard inventory', () {
-      expect(
-        countsOf('routers:2 switches:3 pcs:6'),
-        {'router': 2, 'switch': 3, 'pc': 6, 'server': 0},
-      );
+      expect(countsOf('routers:2 switches:3 pcs:6'), {
+        'router': 2,
+        'switch': 3,
+        'pc': 6,
+        'server': 0,
+      });
     });
   });
 
@@ -200,7 +212,9 @@ void main() {
 
     test('"4 pcs for each switch, and there are 3 switches" is 12 PCs', () {
       expect(
-        countsOf('i need four pcs for each switch and there are three switches'),
+        countsOf(
+          'i need four pcs for each switch and there are three switches',
+        ),
         {'router': 0, 'switch': 3, 'pc': 12, 'server': 0},
       );
     });
@@ -221,14 +235,17 @@ void main() {
       expect(floors['router'], 1);
     });
 
-    test('"each" without a list opener states a property, not an inventory', () {
-      expect(countsOf('3 routers each running ospf with 2 switches'), {
-        'router': 3,
-        'switch': 2,
-        'pc': 0,
-        'server': 0,
-      });
-    });
+    test(
+      '"each" without a list opener states a property, not an inventory',
+      () {
+        expect(countsOf('3 routers each running ospf with 2 switches'), {
+          'router': 3,
+          'switch': 2,
+          'pc': 0,
+          'server': 0,
+        });
+      },
+    );
   });
 
   group('follow-ups edit the lab that stands', () {

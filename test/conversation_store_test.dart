@@ -1,7 +1,11 @@
 import 'dart:io';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/models/chat_message.dart';
+import 'package:net_builder/models/network_intent.dart';
+import 'package:net_builder/services/session_state.dart';
+import 'package:net_builder/services/chat_export_service.dart';
 import 'package:net_builder/services/conversation_titles.dart';
 import 'package:net_builder/services/memory_service.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -36,6 +40,398 @@ void main() {
     await MemoryService.createSchema(db);
     return MemoryService(injected: db);
   }
+
+  test(
+    'revision audit survives later turns, binds committed edits, and exports no checkpoint',
+    () async {
+      final mem = await fresh();
+      final docs = await Directory.systemTemp.createTemp('nb-audit-output');
+      addTearDown(() async => docs.delete(recursive: true));
+      final old = NetworkIntent.parseSimple(
+        'revision-lab',
+        '3 routers, 2 switches and 4 PCs',
+      );
+      final next = NetworkIntent.parseSimple(
+        'revision-lab',
+        '1 router, 2 switches and 6 PCs',
+      );
+      final got = <String, int>{};
+      Future<void> run(
+        String project,
+        String text,
+        NetworkIntent candidate, {
+        List<String> ops = const [],
+        bool late = false,
+        String disposition = 'commit',
+      }) async {
+        final turn = _turn('user', text);
+        final id = await mem.logChat(turn, conversation: project);
+        final pre = SessionState(
+          project: project,
+          intentJson: jsonEncode(old.toPlannerJson()),
+        ).encode();
+        if (!late) await mem.saveChatPlanCheckpoint(project, id, pre);
+        await mem.setSessionState(
+          project,
+          SessionState(
+            project: project,
+            intentJson: jsonEncode(next.toPlannerJson()),
+            requestOutcomeTurnCreatedAt: turn.createdAt,
+            requestOutcomeJson: jsonEncode({
+              if (ops.isNotEmpty)
+                'interpretation': {
+                  'operations': [
+                    for (final op in ops) {'kind': op},
+                  ],
+                },
+              'disposition': disposition,
+              'candidatePlan': candidate.toPlannerJson(),
+            }),
+          ).encode(),
+        );
+        if (late) await mem.saveChatPlanCheckpoint(project, id, pre);
+        await mem.logChat(_turn('model', 'Done.'), conversation: project);
+        await mem.logChat(
+          _turn('user', 'Another question'),
+          conversation: project,
+        );
+        got[project] = id;
+      }
+
+      await run('ar', '\u0623\u0636\u0641 \u0662 PCs', next, late: true);
+      await run('en', 'ad 2 PCs', next);
+      await run(
+        'grouped',
+        'Confirm these two edits',
+        next,
+        ops: ['addDevices', 'addDevices'],
+      );
+      await run(
+        'mixed',
+        'Confirm mixed edit',
+        next,
+        ops: ['addDevices', 'removeDevices'],
+      );
+      await run('pending', 'add 2 PCs', next, disposition: 'ask');
+      await run('stale', 'add 2 PCs', old);
+      await run('removal', 'remove 2 routers', next);
+      final raw = await mem.exportJson();
+      expect(raw, isNot(contains('chat_plan_checkpoint')));
+      final bundle = ChatExportService.buildBundle(
+        documents: docs,
+        memory: jsonDecode(raw),
+      );
+      final doc = jsonDecode(utf8.decode(bundle.bytes)) as Map;
+      final flags = (doc['findings'] as List)
+          .cast<Map>()
+          .where((m) => m['evidence'] == 'committed-revisions')
+          .toList();
+      expect(
+        flags.map((m) => m['conversation']),
+        unorderedEquals(['ar', 'en', 'grouped']),
+      );
+      expect(
+        flags.every(
+          (m) => m['removedCount'] == 2 && m['userMessageIndex'] == 0,
+        ),
+        isTrue,
+      );
+      expect(
+        flags.every((m) => m.length == 6),
+        isTrue,
+        reason:
+            'Only count, kind, evidence and turn location, never device/configuration names.',
+      );
+      await mem.databaseForTest!.delete(
+        'chat',
+        where: 'id=?',
+        whereArgs: [got['ar']],
+      );
+      final orphans = await mem.databaseForTest!.query(
+        'chat_inventory_audit',
+        where: 'messageId=?',
+        whereArgs: [got['ar']],
+      );
+      expect(orphans, isEmpty);
+    },
+  );
+
+  test(
+    'checkpoint forks atomically, stays in its chat, and survives reopening',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('nb-checkpoint');
+      addTearDown(() async => dir.delete(recursive: true));
+      final path = '${dir.path}/reopen.db';
+      var db = await databaseFactoryFfi.openDatabase(path);
+      await MemoryService.createSchema(db);
+      var mem = MemoryService(injected: db);
+      await mem.ensureConversation('A', title: 'Office');
+      final prior = await mem.logChat(
+        _turn('user', 'a prior turn'),
+        conversation: 'A',
+      );
+      await mem.logChat(_turn('model', 'previous answer'), conversation: 'A');
+      final anchor = await mem.logChat(
+        _turn('user', 'add 12 PC'),
+        conversation: 'A',
+      );
+      await mem.logChat(_turn('model', 'later answer'), conversation: 'A');
+      await mem.logChat(_turn('user', 'another chat'), conversation: 'B');
+      final plan = NetworkIntent.parseSimple('A', '1 router, 1 switch, 4 PCs');
+      await mem.saveChatPlanCheckpoint(
+        'A',
+        anchor,
+        SessionState(
+          project: 'A',
+          intentJson: jsonEncode(plan.toJson(includeSecrets: false)),
+          lastBrief: '1 router, 1 switch, 4 PCs',
+        ).encode(),
+      );
+      expect(
+        await mem.hasChatPlanCheckpoint('A', prior),
+        isFalse,
+        reason: 'No invented checkpoint for a legacy turn',
+      );
+      await db.close();
+      db = await databaseFactoryFfi.openDatabase(path);
+      addTearDown(db.close);
+      mem = MemoryService(injected: db);
+      expect(await mem.hasChatPlanCheckpoint('A', anchor), isTrue);
+      expect(await mem.forkBeforeChatMessage('B', anchor, 'wrong'), isFalse);
+      expect(await mem.conversationMeta('wrong'), isNull);
+      expect(await mem.forkBeforeChatMessage('A', anchor, 'A'), isFalse);
+      expect(await mem.forkBeforeChatMessage('A', anchor, 'branch'), isTrue);
+      expect((await mem.recentChat(conversation: 'A')).map((m) => m.text), [
+        'a prior turn',
+        'previous answer',
+        'add 12 PC',
+        'later answer',
+      ]);
+      expect(
+        (await mem.recentChat(conversation: 'B')).single.text,
+        'another chat',
+      );
+      final fork = await mem.recentChat(conversation: 'branch');
+      expect(fork.take(2).map((m) => m.text), [
+        'a prior turn',
+        'previous answer',
+      ]);
+      expect(fork.last.text, contains('Simulator changes'));
+      final current = SessionState.decode(await mem.sessionStateJson('branch'));
+      final restored = NetworkIntent.fromJson(
+        jsonDecode(current.intentJson) as Map<String, dynamic>,
+      );
+      expect(current.project, 'branch');
+      expect(current.artifactPath, isEmpty);
+      expect(current.requestOutcomeJson, isEmpty);
+      expect(restored.nodes.where((n) => n.type == 'pc'), hasLength(4));
+      expect(restored.projectName, 'branch');
+      await expectLater(
+        mem.forkBeforeChatMessage('A', anchor, 'branch'),
+        throwsA(anything),
+      );
+      expect((await mem.recentChat(conversation: 'branch')), hasLength(3));
+      await mem.clearChat(conversation: 'A');
+      expect(await mem.hasChatPlanCheckpoint('A', anchor), isFalse);
+      expect((await mem.recentChat(conversation: 'branch')), hasLength(3));
+    },
+  );
+
+  test(
+    'existing production schema opens without fabricated checkpoints',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('nb-old-no-checkpoint');
+      addTearDown(() async => dir.delete(recursive: true));
+      final path = '${dir.path}/legacy.db';
+      final old = await MemoryService.openStoreForTest(path);
+      await old.execute('DROP TRIGGER delete_chat_plan_checkpoint');
+      await old.execute('DROP TABLE chat_plan_checkpoint');
+      final id = await MemoryService(
+        injected: old,
+      ).logChat(_turn('user', 'legacy request'), conversation: 'legacy');
+      await old.close();
+
+      final db = await MemoryService.openStoreForTest(path);
+      addTearDown(db.close);
+      final mem = MemoryService(injected: db);
+      expect((await mem.recentChat(conversation: 'legacy')).single.id, id);
+      expect(await mem.hasChatPlanCheckpoint('legacy', id), isFalse);
+      final freshId = await mem.logChat(
+        _turn('user', 'new request'),
+        conversation: 'legacy',
+      );
+      await mem.saveChatPlanCheckpoint(
+        'legacy',
+        freshId,
+        SessionState().encode(),
+      );
+      expect(await mem.hasChatPlanCheckpoint('legacy', freshId), isTrue);
+    },
+  );
+
+  test('checkpoint retention prunes snapshots without pruning chat', () async {
+    final mem = await fresh();
+    final ids = <int>[];
+    for (var i = 0; i < 42; i++) {
+      final id = await mem.logChat(
+        _turn('user', 'request $i'),
+        conversation: 'lots',
+      );
+      ids.add(id);
+      await mem.saveChatPlanCheckpoint('lots', id, SessionState().encode());
+    }
+    expect(await mem.hasChatPlanCheckpoint('lots', ids[1]), isFalse);
+    expect(await mem.hasChatPlanCheckpoint('lots', ids[2]), isTrue);
+    expect(await mem.hasChatPlanCheckpoint('lots', ids.last), isTrue);
+    expect(await mem.recentChat(conversation: 'lots'), hasLength(42));
+  });
+
+  test(
+    'local undo is scoped, rejects stale previews and keeps all messages on reopen',
+    () async {
+      final mem = await fresh();
+      const project = 'edited';
+      final old = NetworkIntent.parseSimple(
+        project,
+        '1 router, 1 switch and 4 PCs',
+      );
+      final next = NetworkIntent.parseSimple(
+        project,
+        '1 router, 1 switch and 6 PCs',
+      );
+      NetworkIntent stale = NetworkIntent.parseSimple(
+        project,
+        '1 router, 1 switch and 8 PCs',
+      );
+      final turn = _turn('user', 'add 2 PCs');
+      final id = await mem.logChat(turn, conversation: project);
+      await mem.logChat(
+        _turn('model', 'Two new endpoints'),
+        conversation: project,
+      );
+      await mem.saveChatPlanCheckpoint(
+        project,
+        id,
+        SessionState(
+          project: project,
+          intentJson: jsonEncode(old.toPlannerJson()),
+          lastBrief: 'before',
+        ).encode(),
+      );
+      Future<void> save(
+        NetworkIntent current,
+        NetworkIntent candidate, {
+        String disposition = 'commit',
+      }) => mem.setSessionState(
+        project,
+        SessionState(
+          project: project,
+          intentJson: jsonEncode(current.toPlannerJson()),
+          requestOutcomeTurnCreatedAt: turn.createdAt,
+          requestOutcomeJson: jsonEncode({
+            'candidatePlan': candidate.toPlannerJson(),
+            'disposition': disposition,
+          }),
+          artifactPath: 'never-touch.pkt',
+        ).encode(),
+      );
+
+      await save(next, next, disposition: 'ask');
+      expect(
+        await mem.latestLocalPlanDiff(project, id),
+        isNull,
+        reason: 'a pending candidate is not an applied edit',
+      );
+      await save(next, next);
+      final diff = (await mem.latestLocalPlanDiff(project, id))!;
+      expect(diff.lines.join('\n'), contains('Devices added (2): PC5, PC6'));
+      expect(diff.lines.join('\n'), contains('Links added (2)'));
+      expect(diff.lines, contains('IP addresses updated'));
+      expect(await mem.latestLocalPlanDiff('elsewhere', id), isNull);
+      expect(await mem.undoLatestLocalChatPlan('elsewhere', id, diff), isFalse);
+      await save(stale, next);
+      expect(
+        await mem.undoLatestLocalChatPlan(project, id, diff),
+        isFalse,
+        reason: 'newer external/manual plan is not the reviewed local edit',
+      );
+      await save(next, next);
+
+      final db = mem.databaseForTest!;
+      await db.execute(
+        "CREATE TRIGGER fail_undo_receipt BEFORE INSERT ON chat WHEN NEW.role = 'system' BEGIN SELECT RAISE(ABORT, 'synthetic receipt failure'); END",
+      );
+      await expectLater(
+        mem.undoLatestLocalChatPlan(project, id, diff),
+        throwsA(anything),
+      );
+      await db.execute('DROP TRIGGER fail_undo_receipt');
+      expect(
+        SessionState.decode(await mem.sessionStateJson(project)).artifactPath,
+        'never-touch.pkt',
+        reason: 'failed receipt rolls back local state too',
+      );
+
+      expect(await mem.undoLatestLocalChatPlan(project, id, diff), isTrue);
+      final reopened = MemoryService(injected: db);
+      final saved = SessionState.decode(
+        await reopened.sessionStateJson(project),
+      );
+      expect(saved.intentJson, jsonEncode(old.toPlannerJson()));
+      expect(
+        saved.artifactPath,
+        isEmpty,
+        reason: 'old runnable file evidence is not restored',
+      );
+      expect(saved.requestOutcomeJson, isEmpty);
+      final log = await reopened.recentChat(conversation: project);
+      expect(log.map((m) => m.role), ['user', 'model', 'system']);
+      expect(log.last.text, contains('external files'));
+      expect(
+        await reopened.undoLatestLocalChatPlan(project, id, diff),
+        isFalse,
+        reason: 'one-level undo cannot apply twice',
+      );
+      expect(
+        await reopened.hasChatPlanCheckpoint(project, id),
+        isTrue,
+        reason: 'fork-revert remains available',
+      );
+    },
+  );
+
+  test('undo refuses a prior edit once a newer user turn arrives', () async {
+    final mem = await fresh();
+    final turn = _turn('user', 'start a network');
+    final id = await mem.logChat(turn, conversation: 'network');
+    final current = NetworkIntent.parseSimple(
+      'network',
+      '1 router, 1 switch and 1 PC',
+    );
+    await mem.saveChatPlanCheckpoint(
+      'network',
+      id,
+      SessionState(project: 'network').encode(),
+    );
+    await mem.setSessionState(
+      'network',
+      SessionState(
+        project: 'network',
+        intentJson: jsonEncode(current.toPlannerJson()),
+        requestOutcomeJson: jsonEncode({
+          'candidatePlan': current.toPlannerJson(),
+          'disposition': 'commit',
+        }),
+        requestOutcomeTurnCreatedAt: turn.createdAt,
+      ).encode(),
+    );
+    final review = (await mem.latestLocalPlanDiff('network', id))!;
+    await mem.logChat(
+      _turn('user', 'what is an IP address?'),
+      conversation: 'network',
+    );
+    expect(await mem.undoLatestLocalChatPlan('network', id, review), isFalse);
+  });
 
   group('conversation records', () {
     test('a conversation keeps its title, project and summary', () async {

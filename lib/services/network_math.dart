@@ -289,7 +289,10 @@ class NetworkMath {
     var cursor = base & _maskOf(basePrefix);
 
     final ordered = [...requirements]
-      ..sort((a, b) => b.hosts.compareTo(a.hosts));
+      ..sort((a, b) {
+        final size = b.hosts.compareTo(a.hosts);
+        return size == 0 ? a.name.compareTo(b.name) : size;
+      });
     final out = <VlsmAllocation>[];
 
     for (final need in ordered) {

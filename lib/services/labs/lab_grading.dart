@@ -142,10 +142,7 @@ class LabObjective {
     ),
     LabRequirementType.transitAddressed => const _TransitAddressedCheck(),
     LabRequirementType.lanAddressed => const _LanAddressedCheck(),
-    LabRequirementType.interfaceAddress => _InterfaceAddressCheck(
-      '${params['address'] ?? ''}',
-      deviceType: '${params['deviceType'] ?? ''}',
-    ),
+    LabRequirementType.interfaceAddress => _buildAddressCriterion(params),
     LabRequirementType.dhcpPool => _DhcpPoolCheck(
       '${params['subnet'] ?? ''}',
       gateway: '${params['gateway'] ?? ''}',
@@ -172,6 +169,73 @@ class LabObjective {
       prefix: params['prefix'] as String?,
     ),
   };
+}
+
+LabCheck _buildAddressCriterion(Map<String, dynamic> params) {
+  String read(String key) => '${params[key] ?? ''}'.trim();
+  final primary = _InterfaceAddressCheck(
+    read('address'),
+    deviceType: read('deviceType'),
+    node: read('node'),
+    iface: read('iface'),
+  );
+  final altAddress = read('alternateAddress'),
+      altNode = read('alternateNode'),
+      altPort = read('alternateIface');
+  if (altAddress.isEmpty && altNode.isEmpty && altPort.isEmpty) return primary;
+  return _EitherAddressCheck(
+    primary,
+    _InterfaceAddressCheck(
+      altAddress,
+      deviceType: read('deviceType'),
+      node: altNode,
+      iface: altPort,
+    ),
+  );
+}
+
+class _EitherAddressCheck extends LabCheck {
+  final _InterfaceAddressCheck first, second;
+  const _EitherAddressCheck(this.first, this.second);
+
+  LabObservation _observe(_InterfaceAddressCheck check, LabEvidence evidence) {
+    final result = check.evaluate(evidence);
+    if (result.status == LabObjectiveStatus.failed &&
+        check.node.isEmpty &&
+        check.iface.isEmpty) {
+      final relevant = evidence.devices.where(
+        (device) =>
+            check.deviceType.isEmpty || device.kind.contains(check.deviceType),
+      );
+      if (!evidence.inventoryComplete ||
+          relevant.any((device) => !device.configurationUsable)) {
+        return const LabObservation.notChecked(
+          'Some possible interfaces were not observed, so this flexible outcome cannot be ruled out.',
+          'لم تُرصد بعض الواجهات المحتملة، لذلك لا يمكن استبعاد تحقق هذا الخيار المرن.',
+        );
+      }
+    }
+    return result;
+  }
+
+  @override
+  LabObservation evaluate(LabEvidence evidence) {
+    final before = _observe(first, evidence);
+    final after = _observe(second, evidence);
+    final status =
+        before.status == LabObjectiveStatus.passed ||
+            after.status == LabObjectiveStatus.passed
+        ? LabObjectiveStatus.passed
+        : before.status == LabObjectiveStatus.failed &&
+              after.status == LabObjectiveStatus.failed
+        ? LabObjectiveStatus.failed
+        : LabObjectiveStatus.notChecked;
+    return LabObservation(
+      status,
+      'Either outcome may satisfy this one criterion. A: ${before.observed}\nB: ${after.observed}',
+      'يكفي تحقق أحد الخيارين لهذا المعيار. أ: ${before.observedAr}\nب: ${after.observedAr}',
+    );
+  }
 }
 
 int _int(Object? value, {int fallback = 0}) =>
@@ -1043,7 +1107,74 @@ class _LanAddressedCheck extends LabCheck {
 class _InterfaceAddressCheck extends LabCheck {
   final String address;
   final String deviceType;
-  const _InterfaceAddressCheck(this.address, {this.deviceType = ''});
+  final String node;
+  final String iface;
+  const _InterfaceAddressCheck(
+    this.address, {
+    this.deviceType = '',
+    this.node = '',
+    this.iface = '',
+  });
+
+  LabObservation _exact(LabEvidence evidence, LabIpv4 wanted) {
+    if (node.isEmpty || iface.isEmpty) {
+      return const LabObservation.notChecked(
+        'Exact interface grading requires both a device name and a port.',
+        'يتطلب التقييم الدقيق اسم الجهاز والمنفذ معاً.',
+      );
+    }
+    final matches = evidence.devices
+        .where((d) => d.name.trim().toLowerCase() == node.toLowerCase())
+        .toList();
+    if (matches.isEmpty && evidence.inventoryComplete) {
+      return LabObservation.failed(
+        'Device $node is missing from the saved inventory.',
+        'الجهاز $node غير موجود في قائمة الأجهزة المحفوظة.',
+      );
+    }
+    if (matches.length != 1) {
+      return LabObservation.notChecked(
+        'The save does not uniquely identify $node.',
+        'لا يحدد الملف الجهاز $node بشكل قاطع.',
+      );
+    }
+    final device = matches.single;
+    if (deviceType.isNotEmpty && !device.kind.contains(deviceType)) {
+      return LabObservation.failed(
+        '$node has a different device type.',
+        'نوع الجهاز $node مختلف عن المطلوب.',
+      );
+    }
+    final configured = device.configurationUsable
+        ? device.parsed.interfaceNamed(iface)
+        : null;
+    final portRows = device.ports.where(
+      (r) =>
+          canonicalInterface('${r['name'] ?? ''}') == canonicalInterface(iface),
+    );
+    final observed = <String>{
+      ?configured?.ipCidr,
+      for (final row in portRows)
+        ?LabIpv4.cidrOf('${row['ip'] ?? ''}', '${row['mask'] ?? ''}'),
+    };
+    if (observed.length > 1 || observed.isEmpty && configured == null) {
+      return LabObservation.notChecked(
+        'The save does not establish a unique IPv4 setting for $node $iface.',
+        'لا يبيّن الملف إعداد IPv4 واضحاً للجهاز $node على المنفذ $iface.',
+      );
+    }
+    final actual = observed.isEmpty ? null : LabIpv4.tryParse(observed.single);
+    if (actual?.address == wanted.address && actual?.prefix == wanted.prefix) {
+      return LabObservation.passed(
+        '$node $iface has the required IPv4 address and prefix.',
+        'المنفذ $iface على $node يحمل عنوان IPv4 والبادئة المطلوبين.',
+      );
+    }
+    return LabObservation.failed(
+      '$node $iface does not have the required IPv4 address and prefix.',
+      'المنفذ $iface على $node لا يحمل عنوان IPv4 والبادئة المطلوبين.',
+    );
+  }
 
   @override
   LabObservation evaluate(LabEvidence evidence) {
@@ -1054,6 +1185,7 @@ class _InterfaceAddressCheck extends LabCheck {
         'عنوان الـ rubric ليس عنوان IPv4/بادئة صالحة.',
       );
     }
+    if (node.isNotEmpty || iface.isNotEmpty) return _exact(evidence, wanted);
     final seen = <String>[];
     var usableEvidence = false;
     for (final device in evidence.devices) {

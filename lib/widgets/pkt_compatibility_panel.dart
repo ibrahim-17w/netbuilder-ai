@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/labs/lab_compatibility.dart';
+import '../screens/local_objective_alternative.dart';
 import '../theme/app_kit.dart';
 import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
@@ -16,6 +17,7 @@ class PktCompatibilityPanel extends StatelessWidget {
   final bool arabic;
   final VoidCallback? onRepair;
   final bool showMatrix;
+  final bool showJudgement;
 
   const PktCompatibilityPanel({
     super.key,
@@ -23,6 +25,7 @@ class PktCompatibilityPanel extends StatelessWidget {
     this.arabic = false,
     this.onRepair,
     this.showMatrix = true,
+    this.showJudgement = true,
   });
 
   bool get _rtl => arabic;
@@ -113,20 +116,21 @@ class PktCompatibilityPanel extends StatelessWidget {
               ? '${report.configRead} / ${report.configCapable} ${_t('router/switch records read', 'سجلات راوتر/سويتش مقروءة')}'
               : _t('Not read', 'لم يُقرأ'),
         ),
-        _Fact(
-          label: _t('Grading', 'التقييم'),
-          value: report.examActive
-              ? _t(
-                  'Not checked · locked until the timed exam finishes',
-                  'لم يُفحص · مخفي حتى ينتهي الاختبار الموقوت',
-                )
-              : report.grade == null
-              ? _t(
-                  'Not checked · no rubric selected',
-                  'لم يُفحص · لم تُحدد معايير',
-                )
-              : report.grade!.summary,
-        ),
+        if (showJudgement)
+          _Fact(
+            label: _t('Grading', 'التقييم'),
+            value: report.examActive
+                ? _t(
+                    'Not checked · locked until the timed exam finishes',
+                    'لم يُفحص · مخفي حتى ينتهي الاختبار الموقوت',
+                  )
+                : report.grade == null
+                ? _t(
+                    'Not checked · no rubric selected',
+                    'لم يُفحص · لم تُحدد معايير',
+                  )
+                : report.grade!.summary,
+          ),
         _Fact(
           label: _t('Runtime evidence', 'دليل التشغيل الحي'),
           value: _t(
@@ -134,24 +138,25 @@ class PktCompatibilityPanel extends StatelessWidget {
             'لم يُفحص · الإعداد المحفوظ فقط؛ التمرير والإيجارات والجيرات تحتاج Packet Tracer',
           ),
         ),
-        _Fact(
-          label: _t('Repair', 'الإصلاح'),
-          value: report.examActive
-              ? _t(
-                  'Not offered · locked until the timed exam finishes',
-                  'غير متاح · مخفي حتى ينتهي الاختبار الموقوت',
-                )
-              : !report.repair.available
-              ? _t(
-                  'Not offered · no specific supported edit was found',
-                  'غير متاح · لم يُعثر على تعديل محدد مدعوم',
-                )
-              : _t(
-                  'Available · ${report.repair.edits.length} verified edits · writes ${report.repair.copyName}',
-                  'متاح · ${report.repair.edits.length} تعديلات متحقق منها · يكتب ${report.repair.copyName}',
-                ),
-        ),
-        if (report.repair.available && !report.examActive) ...[
+        if (showJudgement)
+          _Fact(
+            label: _t('Repair', 'الإصلاح'),
+            value: report.examActive
+                ? _t(
+                    'Not offered · locked until the timed exam finishes',
+                    'غير متاح · مخفي حتى ينتهي الاختبار الموقوت',
+                  )
+                : !report.repair.available
+                ? _t(
+                    'Not offered · no specific supported edit was found',
+                    'غير متاح · لم يُعثر على تعديل محدد مدعوم',
+                  )
+                : _t(
+                    'Available · ${report.repair.edits.length} verified edits · writes ${report.repair.copyName}',
+                    'متاح · ${report.repair.edits.length} تعديلات متحقق منها · يكتب ${report.repair.copyName}',
+                  ),
+          ),
+        if (showJudgement && report.repair.available && !report.examActive) ...[
           const SizedBox(height: AppTheme.s8),
           if (onRepair != null)
             Align(
@@ -195,7 +200,7 @@ class PktCompatibilityPanel extends StatelessWidget {
             ],
           ),
         ],
-        if (report.grade != null && !report.examActive) ...[
+        if (showJudgement && report.grade != null && !report.examActive) ...[
           const SizedBox(height: AppTheme.s8),
           Text(
             _t('Objective results', 'نتائج الأهداف'),
@@ -228,8 +233,32 @@ class PktCompatibilityPanel extends StatelessWidget {
                   ),
                   const SizedBox(width: AppTheme.s6),
                   Expanded(
-                    child: Text(
-                      '${_rtl ? row.titleAr : row.title} · ${_status(row.status)}',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${_rtl ? row.titleAr : row.title} · ${_status(row.status)}',
+                        ),
+                        if (row.status == PktCompatibilityCheck.notChecked)
+                          if (LocalObjectiveAlternative.supportedFor(
+                                row.requirementType,
+                              )
+                              case final alternative?)
+                            TextButton(
+                              onPressed: () => showLocalObjectiveAlternative(
+                                context,
+                                alternative: alternative,
+                                original: _rtl ? row.titleAr : row.title,
+                                arabic: _rtl,
+                              ),
+                              child: Text(
+                                _t(
+                                  'Try simulator-only practice',
+                                  'جرّب التدريب بالمحاكاة فقط',
+                                ),
+                              ),
+                            ),
+                      ],
                     ),
                   ),
                 ],

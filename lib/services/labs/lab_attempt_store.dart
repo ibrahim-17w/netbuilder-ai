@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
+
+import 'package:uuid/uuid.dart';
 
 import '../memory_service.dart';
 import 'graded_lab_catalog.dart';
@@ -77,6 +80,43 @@ class LabAttemptStore {
 
   String _key(String labId) => 'graded-lab-attempts:$labId';
 
+  static final _mutations = Expando<Map<String, Future<void>>>();
+
+  Future<T> _mutate<T>(String labId, Future<T> Function() action) {
+    final pending = _mutations[memory] ??= {};
+    final job = (pending[labId] ?? Future.value()).then((_) => action());
+    final guard = job.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    pending[labId] = guard;
+    unawaited(
+      guard.then((_) {
+        if (identical(pending[labId], guard)) pending.remove(labId);
+      }),
+    );
+    return job;
+  }
+
+  /// Removes only the exact history record; archived .pkt, original .pkt,
+  /// shared case references and other assignments are not touched.
+  Future<bool> remove(String labId, String attemptId) =>
+      _mutate(labId, () async {
+        if (!memory.ready) throw StateError('Local history is unavailable.');
+        if (labId.isEmpty || attemptId.isEmpty) return false;
+        final raw = await memory.readPref(_key(labId));
+        if (raw == null || raw.trim().isEmpty) return false;
+        final rows = jsonDecode(raw);
+        if (rows is! List || rows.any((row) => row is! Map)) {
+          throw const FormatException('Saved attempts could not be read.');
+        }
+        bool matches(dynamic row) =>
+            row['id'] == attemptId && row['labId'] == labId;
+        if (rows.where(matches).length != 1) return false;
+        await memory.setPref(
+          _key(labId),
+          jsonEncode(rows.where((row) => !matches(row)).toList()),
+        );
+        return true;
+      });
+
   Future<List<LabAttempt>> load(String labId) async {
     final raw = await memory.readPref(_key(labId));
     if (raw == null || raw.trim().isEmpty) return const [];
@@ -110,11 +150,11 @@ class LabAttemptStore {
     LabMode mode = LabMode.practice,
     int durationSeconds = 0,
     bool timed = false,
-  }) async {
+  }) => _mutate(lab.id, () async {
     if (!memory.ready) throw StateError('Local history is unavailable.');
     final previous = await load(lab.id);
     final attempt = LabAttempt(
-      id: '${DateTime.now().microsecondsSinceEpoch}',
+      id: const Uuid().v4(),
       labId: lab.id,
       at: grade.gradedAt,
       mode: mode,
@@ -128,7 +168,7 @@ class LabAttemptStore {
       jsonEncode([for (final row in rows) row.toJson()]),
     );
     return attempt;
-  }
+  });
 
   /// The best assessed result, ignoring runs where nothing was assessed.
   LabAttempt? best(List<LabAttempt> attempts, {LabMode? mode}) {

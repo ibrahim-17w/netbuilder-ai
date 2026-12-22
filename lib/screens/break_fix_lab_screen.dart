@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../models/network_intent.dart';
 import '../services/lab_progress_service.dart';
 import '../services/labs/break_fix_scenarios.dart';
 import '../services/memory_service.dart';
@@ -40,6 +41,7 @@ class _BreakFixLabScreenState extends State<BreakFixLabScreen> {
   final TextEditingController _cliFixCtrl = TextEditingController();
   final List<({String device, String cmd, String out})> _consoleLog = [];
 
+  NetworkIntent? _editedSubnet;
   bool _fixed = false;
   bool _showHint = false;
   String? _selectedOptionId;
@@ -60,17 +62,30 @@ class _BreakFixLabScreenState extends State<BreakFixLabScreen> {
     super.dispose();
   }
 
-  ReachabilityVerdict get _trace =>
-      widget.scenario.evaluateTrace(fixed: _fixed);
+  ReachabilityVerdict get _trace {
+    final s = widget.scenario;
+    if (s.usesSubnetModel) {
+      return TopologyReasoner.explain(
+        plan: _editedSubnet ?? s.buildBrokenPlan(),
+        from: s.sourceNode,
+        to: s.targetNode,
+        target: s.targetNode,
+      );
+    }
+    return s.evaluateTrace(fixed: _fixed);
+  }
 
   void _runCmd(String cmd) {
     final trimmed = cmd.trim();
     if (trimmed.isEmpty) return;
-    final out = widget.scenario.runSimulatedCommand(
-      _selectedDevice,
-      trimmed,
-      fixed: _fixed,
-    );
+    final s = widget.scenario;
+    final out = s.usesSubnetModel
+        ? s.subnetDiagnostic(
+            _editedSubnet ?? s.buildBrokenPlan(),
+            _selectedDevice,
+            trimmed,
+          )
+        : s.runSimulatedCommand(_selectedDevice, trimmed, fixed: _fixed);
     setState(() {
       _consoleLog.insert(0, (device: _selectedDevice, cmd: trimmed, out: out));
       _cmdCtrl.clear();
@@ -103,11 +118,25 @@ class _BreakFixLabScreenState extends State<BreakFixLabScreen> {
     final input = _cliFixCtrl.text.trim().isNotEmpty
         ? _cliFixCtrl.text.trim()
         : (_selectedOptionId ?? '');
-    final res = widget.scenario.gradeFix(input);
+    final scenario = widget.scenario;
+    final next = scenario.applySubnetFix(
+      input,
+      device: _selectedDevice,
+      current: _editedSubnet,
+    );
+    final res = scenario.gradeFix(
+      input,
+      device: _selectedDevice,
+      current: _editedSubnet,
+    );
     _traceTimer?.cancel();
     setState(() {
       _traceTimer = null;
       _gradeResult = res;
+      if (next != null) {
+        _editedSubnet = next;
+        _fixed = res.passed;
+      }
       if (res.passed) {
         _fixed = true;
         _traceIndex = 0;
@@ -133,6 +162,7 @@ class _BreakFixLabScreenState extends State<BreakFixLabScreen> {
     setState(() {
       _traceTimer = null;
       _fixed = false;
+      _editedSubnet = null;
       _selectedOptionId = null;
       _cliFixCtrl.clear();
       _gradeResult = null;
@@ -144,7 +174,8 @@ class _BreakFixLabScreenState extends State<BreakFixLabScreen> {
   @override
   Widget build(BuildContext context) {
     final s = widget.scenario;
-    final plan = _fixed ? s.buildFixedPlan() : s.buildBrokenPlan();
+    final plan =
+        _editedSubnet ?? (_fixed ? s.buildFixedPlan() : s.buildBrokenPlan());
     final trace = _trace;
     final hops = trace.hopNodes;
     final activeIdx = hops.isEmpty

@@ -27,6 +27,7 @@ class PktCompatibilityObjective {
   final String title;
   final String titleAr;
   final PktCompatibilityCheck status;
+  final LabRequirementType? requirementType;
   final String observed;
   final String observedAr;
 
@@ -34,6 +35,7 @@ class PktCompatibilityObjective {
     required this.title,
     required this.titleAr,
     required this.status,
+    this.requirementType,
     required this.observed,
     required this.observedAr,
   });
@@ -74,6 +76,7 @@ class PktCompatibilityGrade {
           for (final row in grade.results)
             PktCompatibilityObjective(
               title: row.objective.title,
+              requirementType: row.objective.type,
               titleAr: row.objective.titleAr,
               status: switch (row.status) {
                 LabObjectiveStatus.passed => PktCompatibilityCheck.passed,

@@ -9,9 +9,17 @@ import '../models/build_record.dart';
 import '../models/network_intent.dart';
 import '../services/human_language.dart';
 import '../services/memory_service.dart';
-import '../services/plan_version_diff.dart';
+import '../services/project_archive.dart';
+import '../widgets/saved_plan_fields_panel.dart';
 import '../services/plan_version_service.dart';
+import '../services/project_checks.dart';
+import '../services/offline_project_checks.dart';
+import '../services/revision_restore_impact.dart';
+import 'revision_restore_impact_dialog.dart';
 import 'project_checks_screen.dart';
+import 'site_capacity_screen.dart';
+import '../services/topology_draft_store.dart';
+import 'revision_comparison_screen.dart';
 import 'blueprints_screen.dart';
 import 'project_package_actions.dart';
 import '../theme/app_kit.dart';
@@ -121,7 +129,8 @@ class _HomeScreenState extends State<HomeScreen> {
             'cannot be listed. Planning, the toolkit and .pkt work do not need '
             'it, so the rest of the app still works.';
       } else {
-        _items = await mem.recentBuilds(limit: 200);
+        final hidden = await ProjectArchive(mem).archivedBuildIds();
+        _items = await mem.recentBuilds(limit: 200, skipIds: hidden);
         _loadError = null;
       }
     } catch (e) {
@@ -156,6 +165,8 @@ class _HomeScreenState extends State<HomeScreen> {
     icon: const Icon(Icons.more_vert),
     onSelected: (value) {
       switch (value) {
+        case 'archive':
+          unawaited(_openArchive());
         case 'files':
           widget.onOpenFiles?.call();
         case 'inspect':
@@ -231,6 +242,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ),
       const PopupMenuDivider(),
+      const PopupMenuItem(value: 'archive', child: Text('Archived projects')),
       const PopupMenuItem(enabled: false, child: Text('Sort by')),
       for (final option in _HistorySort.values)
         CheckedPopupMenuItem<String>(
@@ -574,38 +586,54 @@ class _HomeScreenState extends State<HomeScreen> {
                     iconSize: 16,
                     padding: EdgeInsets.zero,
                     onSelected: (value) => _rowAction(value, record),
-                    itemBuilder: (context) => const [
-                      PopupMenuItem(
+                    itemBuilder: (context) => [
+                      const PopupMenuItem(
                         value: 'export-package',
                         child: Text('Export project package'),
                       ),
-                      PopupMenuItem(
+                      const PopupMenuItem(
                         value: 'attachments',
                         child: Text('Imported attachments'),
                       ),
-                      PopupMenuItem(
+                      const PopupMenuItem(
                         value: 'blueprint',
                         child: Text('Save as blueprint'),
                       ),
-                      PopupMenuItem(
+                      const PopupMenuItem(
                         value: 'checks',
                         child: Text('Project checks'),
                       ),
                       PopupMenuItem(
+                        value: 'site-capacity',
+                        child: Text(
+                          Localizations.localeOf(context).languageCode == 'ar'
+                              ? 'سعة المواقع'
+                              : 'Site capacity',
+                        ),
+                      ),
+                      const PopupMenuItem(
                         value: 'checkpoint',
                         child: Text('Save named checkpoint'),
                       ),
-                      PopupMenuItem(
+                      const PopupMenuItem(
                         value: 'copy-brief',
                         child: Text('Copy the brief'),
                       ),
-                      PopupMenuItem(
+                      const PopupMenuItem(
                         value: 'copy-json',
                         child: Text('Copy the plan JSON'),
                       ),
-                      PopupMenuItem(
+                      const PopupMenuItem(
+                        value: 'archive-project',
+                        child: Text('Archive project'),
+                      ),
+                      const PopupMenuItem(
                         value: 'restore-version',
                         child: Text('Restore this version'),
+                      ),
+                      const PopupMenuItem(
+                        value: 'compare-revisions',
+                        child: Text('Compare saved revisions'),
                       ),
                     ],
                   ),
@@ -644,6 +672,32 @@ class _HomeScreenState extends State<HomeScreen> {
             builder: (_) => ProjectChecksScreen(record: record),
           ),
         );
+      case 'site-capacity':
+        final scope = LocalProjectScope.record(record);
+        if (scope == null) {
+          messenger?.showSnackBar(
+            const SnackBar(content: Text('Save the project before planning capacity.')),
+          );
+          return;
+        }
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => SiteCapacityScreen(
+              scope: scope,
+              projectName: record.projectName,
+            ),
+          ),
+        );
+      case 'compare-revisions':
+        final memory = context.read<MemoryService>();
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) =>
+                RevisionComparisonScreen(memory: memory, anchor: record),
+          ),
+        );
+      case 'archive-project':
+        await _archive(record);
       case 'restore-version':
         // RESTORE IS AN EDIT: a new version is written parented to the
         // project's newest row, and it opens for review. History keeps both
@@ -655,6 +709,28 @@ class _HomeScreenState extends State<HomeScreen> {
           projectKey: PlanVersionService.projectKeyOf(record),
         );
         final latest = versions.isEmpty ? null : versions.last;
+        final projectKey = PlanVersionService.projectKeyOf(record);
+        final checkStore = ProjectChecks(mem, projectKey);
+        List<ProjectCheck>? checks;
+        OfflineCheckRun? offline;
+        try {
+          checks = await checkStore.load();
+          offline = await OfflineProjectChecks(checkStore).load();
+        } catch (_) {
+          // A missing/unreadable history is reported, never treated as proof.
+        }
+        final impact = RevisionRestoreImpact.describe(
+          original: record, latest: latest, checks: checks, lastModeledRun: offline,
+        );
+        if (!mounted || !await confirmRevisionRestore(context, record, impact)) return;
+        final current = (await PlanVersionService.timeline(mem, projectKey: projectKey)).lastOrNull;
+        if (!mounted) return;
+        if (current?.id != latest?.id || current?.intentJson != latest?.intentJson) {
+          messenger?.showSnackBar(const SnackBar(
+            content: Text('Project history changed. Review the restore again.'),
+          ));
+          return;
+        }
         final restored = await PlanVersionService.restoreVersion(
           memory: mem,
           original: record,
@@ -736,6 +812,66 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _archive(BuildRecord record) async {
+    final archive = ProjectArchive(context.read<MemoryService>());
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Archive ${record.projectName}?'),
+        content: const Text('Hide this project from the main list. All versions and evidence are kept on this device.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Archive project')),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    try {
+      if (!await archive.archive(record)) return;
+      _selectedForCompare.clear();
+      if (mounted) await _refresh();
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not archive this project.')));
+    }
+  }
+
+  Future<void> _openArchive() async {
+    final archive = ProjectArchive(context.read<MemoryService>());
+    try {
+      final rows = await archive.list();
+      if (!mounted) return;
+      final scope = await showDialog<String>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('Archived projects'),
+          content: SizedBox(
+            width: 460,
+            child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                if (rows.isEmpty) const Text('No archived projects on this device.'),
+                for (final item in rows)
+                  ListTile(
+                    title: Text(item.name),
+                    subtitle: Text('${item.versions} saved versions'),
+                    trailing: TextButton(
+                      onPressed: () => Navigator.pop(c,item.scope),
+                      child: const Text('Restore'),
+                    ),
+                  ),
+              ]),
+            ),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Close'))],
+        ),
+      );
+      if (scope == null || !mounted) return;
+      await archive.restore(scope);
+      if (mounted) await _refresh();
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not update the local archive.')));
+    }
+  }
+
   Future<void> _compareSelected() async {
     if (_selectedForCompare.length != 2) return;
     final records =
@@ -744,8 +880,6 @@ class _HomeScreenState extends State<HomeScreen> {
             .toList()
           ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
     if (records.length != 2) return;
-    PlanVersionDiff? diff;
-    var compareError = '';
     NetworkIntent? beforeIntent;
     NetworkIntent? afterIntent;
     try {
@@ -757,10 +891,9 @@ class _HomeScreenState extends State<HomeScreen> {
       );
       beforeIntent = before;
       afterIntent = after;
-      diff = PlanVersionDiff.compare(before, after);
-    } catch (e) {
-      diff = null;
-      compareError = e.toString();
+    } catch (_) {
+      beforeIntent = null;
+      afterIntent = null;
     }
     if (!mounted) return;
     await showDialog<void>(
@@ -791,7 +924,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       Expanded(
                         child: Column(
                           children: [
-                            const Text('Earlier version'),
+                            const Text('A: Earlier version'),
                             SizedBox(
                               height: 230,
                               child: TopologyCanvas(
@@ -806,7 +939,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       Expanded(
                         child: Column(
                           children: [
-                            const Text('Newer version'),
+                            const Text('B: Newer version'),
                             SizedBox(
                               height: 230,
                               child: TopologyCanvas(
@@ -821,25 +954,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   const SizedBox(height: AppTheme.s12),
                 ],
-                const Text(
-                  'Changes in the saved plan',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: AppTheme.s6),
-                if (compareError.isNotEmpty)
-                  Text(
-                    'These plan versions could not be compared: $compareError',
-                  )
-                else if (diff == null || diff.isEmpty)
-                  const Text(
-                    'No device, cable, address, routing, VLAN, or security changes found.',
-                  )
+                if (beforeIntent != null && afterIntent != null)
+                  SavedPlanFieldsPanel(before: beforeIntent, after: afterIntent)
                 else
-                  for (final change in diff.toMarkdown().split('\n'))
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: AppTheme.s6),
-                      child: Text(change),
-                    ),
+                  const Text('These saved plan versions could not be read.'),
               ],
             ),
           ),

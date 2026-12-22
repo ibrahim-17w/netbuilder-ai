@@ -161,6 +161,9 @@ class AdvisorService {
       return 'the way Packet Tracer/GNS3 behave; the models named are the '
           'ones those tools ship with.';
     }
+    if (c.scale == null && c.venue == _Venue.unknown) {
+      return 'general design guidance; no site-specific measurements or requirements were supplied.';
+    }
     return 'what you told me about your site. The gear is named as examples '
         '- I do not track prices or stock, so check current prices and what '
         'your local suppliers or ISP offer before buying.';
@@ -541,9 +544,8 @@ class AdvisorService {
           ? 'For an office, split the jobs. Let a business router or '
                 'firewall at the edge own the WAN, DHCP/DNS and the firewall '
                 'policy, then let a PoE switch and wired access points own '
-                'the building. All-in-one boxes work up to roughly 20-30 '
-                'devices, then their Wi-Fi and NAT table become the '
-                'bottleneck.'
+                'the building. Headcount alone does not determine capacity: '
+                'check concurrent clients, coverage, peak traffic and WAN speed.'
           : 'It depends on how it is used. For a home or a single flat an '
                 'all-in-one Wi-Fi router is enough; for a business - say '
                 'more than 20 devices, guests, or anything that must stay '
@@ -587,13 +589,12 @@ class AdvisorService {
         'Pick the router from the WAN side first: what the ISP hands you '
             '(Ethernet/DHCP, PPPoE credentials, or a modem) decides which '
             'devices can even terminate the connection.',
-        'Next comes NAT/firewall throughput, then Wi-Fi. Marketing Wi-Fi '
-            'speed is never the bottleneck for a small office - NAT and the '
-            'WAN plan are.',
+        'Compare measured NAT/firewall throughput, the WAN plan and Wi-Fi '
+            'coverage under load; any of these can be the bottleneck.',
         if (c.scale != null)
-          'You mentioned about ${c.scale} users/devices: past ~30 concurrent '
-              'devices, plan an edge router plus a switch and access points '
-              'instead of one all-in-one.',
+          'For the ${c.scale} users/devices you mentioned, size the edge router, '
+              'switch and access points against simultaneous traffic, not a '
+              'fixed headcount.',
         if (c.hasPlan)
           'For the lab on the table (${c.labLine()}) the Packet Tracer '
               'devices that match are the 2911/4331 routers (or a Wireless '
@@ -615,6 +616,8 @@ class AdvisorService {
       nextStep: home
           ? 'Say how many rooms and floors it must cover and I will tell you '
                 'whether one router is enough or you need mesh/access points.'
+          : c.scale != null
+          ? 'For the roughly ${c.scale} people/devices already mentioned, how many floors need coverage and what traffic do you expect at the busiest time?'
           : 'Tell me the number of users and whether Wi-Fi must cover one '
                 'floor or several, and I will size the edge and the access '
                 'points.',

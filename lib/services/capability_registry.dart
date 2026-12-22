@@ -1,3 +1,4 @@
+import '../widgets/gns3_cabling_preview.dart';
 import 'dart:convert';
 import 'dart:io' show File;
 
@@ -29,6 +30,7 @@ import 'engine_status.dart';
 import 'export_support.dart';
 import 'layout_engine.dart';
 import 'layout_intent.dart';
+import 'topology_draft_store.dart';
 import 'memory_service.dart';
 import 'network_math.dart';
 import 'network_tools.dart';
@@ -75,6 +77,7 @@ class ActionContext {
   /// Save an edited topology as a new plan version, retaining the previous
   /// build record so it remains available for comparison and rollback.
   final Future<void> Function(NetworkIntent intent)? savePlanEdit;
+  final Future<void> Function(NetworkIntent intent)? saveBlankPlan;
 
   const ActionContext({
     required this.context,
@@ -88,6 +91,7 @@ class ActionContext {
     this.autopilot,
     this.applyLayout,
     this.savePlanEdit,
+    this.saveBlankPlan,
   });
 
   bool get hasPlan => intent != null;
@@ -589,6 +593,8 @@ class CapabilityRegistry {
         () => context.push(
           TopologyPreviewScreen(
             intent: context.intent!,
+            projectStorageId: LocalProjectScope.record(context.record),
+            artifactTarget: context.record?.target,
             diagnose: true,
             onIntentSaved: context.savePlanEdit,
           ),
@@ -610,6 +616,8 @@ class CapabilityRegistry {
         () => context.push(
           TopologyPreviewScreen(
             intent: context.intent!,
+            projectStorageId: LocalProjectScope.record(context.record),
+            artifactTarget: context.record?.target,
             onIntentSaved: context.savePlanEdit,
           ),
         ),
@@ -628,7 +636,8 @@ class CapabilityRegistry {
         () => context.push(
           TopologyPreviewScreen(
             intent: const NetworkIntent(projectName: 'Untitled network'),
-            onIntentSaved: context.savePlanEdit,
+            projectStorageId: LocalProjectScope.blankCanvas,
+            onIntentSaved: context.saveBlankPlan ?? context.savePlanEdit,
             startInEditMode: true,
           ),
         ),
@@ -1599,15 +1608,10 @@ class CapabilityRegistry {
       run: (context) async {
         final settings = context.settings;
         if (settings == null) return;
-        final confirmed = await confirmAction(
+        final confirmed = await confirmGns3Cabling(
           context.context,
-          title: 'Push this plan to GNS3?',
-          body:
-              'A new project will be created on ${settings.gns3Endpoint} '
-              'with ${context.intent!.nodes.length} nodes and '
-              '${context.intent!.links.length} links.',
-          icon: Icons.hub_outlined,
-          confirmLabel: 'Push it',
+          context.intent!,
+          settings.gns3Endpoint,
         );
         if (!confirmed || !context.context.mounted) return;
         final report = await runWithFeedback<String>(

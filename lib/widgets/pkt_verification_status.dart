@@ -20,6 +20,9 @@ class PktVerificationStatus extends StatelessWidget {
     this.diskVerified,
   });
 
+  static String _t(BuildContext context, String en, String ar) =>
+      Localizations.localeOf(context).languageCode == 'ar' ? ar : en;
+
   @override
   Widget build(BuildContext context) {
     final summary = verification;
@@ -29,33 +32,49 @@ class PktVerificationStatus extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Text(
+            _t(
+              context,
+              'Model reasoning, saved-file inspection and runtime tests are separate. A user-reported check does not count as a recorded NetBuilder run.',
+              'تحليل النموذج وفحص الملف المحفوظ واختبار التشغيل أدلة منفصلة. لا تُحتسب إفادة المستخدم على أنها اختبار سجّله NetBuilder.',
+            ),
+            style: theme.textTheme.bodySmall,
+          ),
+        ),
         if (normalizedExport.isNotEmpty) _exportRow(context, normalizedExport),
         if (diskVerified != null)
           _check(
             context,
             'disk-write',
-            'Disk write check',
+            _t(context, 'Disk write check', 'فحص الكتابة إلى التخزين'),
             diskVerified!
                 ? PktVerificationCheckState.passed
                 : PktVerificationCheckState.failed,
           ),
-        _check(context, 'generated', 'Generated', summary?.generatedState),
+        _check(
+          context,
+          'generated',
+          _t(context, 'Generated', 'تم الإنشاء'),
+          summary?.generatedState,
+        ),
         _check(
           context,
           'read-back',
-          'File read-back checked',
+          _t(context, 'File read-back checked', 'فحص إعادة قراءة الملف'),
           summary?.readBackState,
         ),
         _check(
           context,
           'native-open',
-          'Opened in Packet Tracer',
+          _t(context, 'Opened in Packet Tracer', 'الفتح في Packet Tracer'),
           summary?.nativeOpenState,
         ),
         _check(
           context,
           'connectivity',
-          'Connectivity tested',
+          _t(context, 'Connectivity tested', 'اختبار الاتصال'),
           summary?.connectivityState,
         ),
         if (missingDevices.isNotEmpty)
@@ -87,7 +106,7 @@ class PktVerificationStatus extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Text(
-              'Recorded live probes: ${summary.passed} passed, ${summary.failed} failed, '
+              'Recorded runtime probes: ${summary.passed} passed, ${summary.failed} failed, '
               '${summary.skipped} skipped, ${summary.manual} manual. '
               'Skipped or manual checks are not passes.',
               style: theme.textTheme.bodySmall,
@@ -98,9 +117,18 @@ class PktVerificationStatus extends StatelessWidget {
             padding: const EdgeInsets.only(top: 4),
             child: Text(
               'Native evidence: Packet Tracer ${summary.nativeVersion}. '
-              'No cross-version compatibility guarantee.',
+              'Only the recorded checks apply to this release; no cross-version guarantee.',
               style: theme.textTheme.bodySmall,
             ),
+          ),
+        if (summary == null || summary.nativeVersion.isEmpty)
+          Text(
+            _t(
+              context,
+              'No runtime release recorded. Version-specific support remains unknown.',
+              'لم يُسجّل إصدار للتشغيل؛ يبقى التوافق مع إصدار محدد غير معروف.',
+            ),
+            style: theme.textTheme.bodySmall,
           ),
         if (summary != null && summary.nativeError.isNotEmpty)
           Padding(
@@ -159,11 +187,15 @@ class PktVerificationStatus extends StatelessWidget {
     final state = value ?? PktVerificationCheckState.notChecked;
     final theme = Theme.of(context);
     final text = switch (state) {
-      PktVerificationCheckState.notChecked => 'NOT CHECKED',
-      PktVerificationCheckState.passed => 'PASSED',
-      PktVerificationCheckState.failed => 'FAILED',
-      PktVerificationCheckState.partial => 'PARTIAL',
-      PktVerificationCheckState.stale => 'STALE',
+      PktVerificationCheckState.notChecked => _t(
+        context,
+        'NOT CHECKED',
+        'لم يُفحص',
+      ),
+      PktVerificationCheckState.passed => _t(context, 'PASSED', 'نجح'),
+      PktVerificationCheckState.failed => _t(context, 'FAILED', 'فشل'),
+      PktVerificationCheckState.partial => _t(context, 'PARTIAL', 'جزئي'),
+      PktVerificationCheckState.stale => _t(context, 'STALE', 'قديم'),
     };
     final color = switch (state) {
       PktVerificationCheckState.passed => theme.colorScheme.primary,

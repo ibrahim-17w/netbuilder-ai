@@ -140,6 +140,14 @@ void main() {
       await tester.tap(find.text('PC2').last);
       await tester.pumpAndSettle();
 
+      await tester.tap(find.text('Forward & reply'));
+      await tester.pumpAndSettle();
+      expect(find.text('Forward: PC1 → PC2'), findsOneWidget);
+      expect(find.text('Reply: PC2 → PC1'), findsOneWidget);
+      expect(find.text('Passes model checks'), findsNWidgets(2));
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+
       await tester.tap(find.widgetWithText(FilledButton, 'Trace'));
       await tester.pumpAndSettle();
 

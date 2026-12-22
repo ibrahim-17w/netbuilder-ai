@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:net_builder/models/network_intent.dart';
+import 'package:net_builder/models/typed_plan_config.dart';
 import 'package:net_builder/services/network_tools.dart';
 import 'package:net_builder/services/topology_reasoner.dart';
 
@@ -133,6 +134,48 @@ void main() {
       );
       expect(v.toText(), isNotEmpty);
     });
+
+    test(
+      'OSPF rejects a mismatched area and reports unknown participation',
+      () {
+        final plan = ospfLab();
+        final (a, b) = crossSubnetPair(plan);
+        final routers = plan.nodes.where((n) => n.type == 'router').toList();
+        final link = plan.links.firstWhere(
+          (l) => {l.a, l.b}.containsAll(routers.map((n) => n.name)),
+        );
+        NetworkIntent routed(
+          RoutingInstanceConfig first,
+          RoutingInstanceConfig second,
+        ) => plan.copyWith(routingInstances: [first, second]);
+        final aConfig = RoutingInstanceConfig(
+          device: link.a,
+          protocol: 'ospf',
+          ospfInterfaceAreas: {link.aIf: 1},
+        );
+        final bConfig = RoutingInstanceConfig(
+          device: link.b,
+          protocol: 'ospf',
+          ospfInterfaceAreas: {link.bIf: 2},
+        );
+        final mismatch = TopologyReasoner.explain(
+          plan: routed(aConfig, bConfig),
+          from: a,
+          to: b,
+          target: 'pt',
+        );
+        expect(mismatch.reachable, isFalse);
+        expect(mismatch.toText(), contains('different areas'));
+        final unknown = TopologyReasoner.explain(
+          plan: routed(aConfig, bConfig.copyWith(protocol: 'eigrp')),
+          from: a,
+          to: b,
+          target: 'pt',
+        );
+        expect(unknown.reachable, isNull);
+        expect(unknown.toText(), contains('Redistribution is not modeled'));
+      },
+    );
 
     test('cross-subnet with OSPF passes the routing check', () {
       final plan = ospfLab();

@@ -52,7 +52,13 @@ class PktAnalysisChat {
       // switchport row at all still has a meaning downstream (the Packet
       // Tracer default: access VLAN 1) - but only once its config was read.
       final cfgText = '${d['config'] ?? ''}';
-      final parsedCfg = forPing ? LabConfig.parse(cfgText) : LabConfig.empty;
+      final router = _isRoutingDevice(d);
+      final parsedCfg = forPing || (router && d['configObserved'] == true)
+          ? LabConfig.parse(cfgText)
+          : LabConfig.empty;
+      final routerVlans = router
+          ? _savedRouterVlanInterfaces(d)
+          : const <Map<String, dynamic>>[];
       final aclEvidence = forPing ? _parseAclEvidence(cfgText) : null;
       final mergedSwitchports = forPing
           ? _mergedSwitchports(d, parsedCfg)
@@ -65,6 +71,12 @@ class PktAnalysisChat {
       devices.add({
         'name': device,
         'type': '${d['type'] ?? ''}',
+        if (router && d['configObserved'] == true) 'configObserved': true,
+        if (d.containsKey('routerVlanInterfaces') ||
+            (router &&
+                cfgText.trim().isNotEmpty &&
+                d['configObserved'] == true))
+          'routerVlanInterfaces': routerVlans.take(256).toList(),
         if (forPing) ...{
           'configObserved': d['configObserved'] == true,
           'hasTrafficPolicy': _trafficPolicy.hasMatch(cfgText),
@@ -209,6 +221,22 @@ class PktAnalysisChat {
   /// They exist because of the 2026-12-07 export: a plan that asked for VLANs
   /// 10-50 produced every access port in VLAN 10, and the review said nothing
   /// had tripped the checks. "No fault found" is not "the design is right".
+  static List<Map<String, dynamic>> _savedRouterVlanInterfaces(
+    Map<String, dynamic> device,
+  ) {
+    final cached = device['routerVlanInterfaces'];
+    if (cached is List)
+      return cached.whereType<Map<String, dynamic>>().toList();
+    if (device['configObserved'] != true) return const [];
+    final config = '${device['config'] ?? ''}';
+    return config.isEmpty
+        ? const []
+        : LabConfig.parse(
+            config,
+            mergeInterfaceStanzas: true,
+          ).routerVlanInterfaces;
+  }
+
   static List<String> designChecks(Map<String, dynamic> analysis) {
     final notes = <String>[];
     final configured = <int>{};
@@ -248,29 +276,12 @@ class PktAnalysisChat {
         'assigned to any of them, so no user traffic reaches those VLANs.',
       );
     }
-    // A trunk into a router is only useful when the router terminates it with
-    // dot1Q subinterfaces. Without them, only the native VLAN is routed.
-    final interfaceNames = <String, Set<String>>{};
-    void addInterface(String device, String name) {
-      if (device.isEmpty || name.isEmpty) return;
-      interfaceNames
-          .putIfAbsent(device.toLowerCase(), () => <String>{})
-          .add(name.toLowerCase());
-    }
-
-    for (final raw in (analysis['interfaces'] as List?) ?? const []) {
-      if (raw is! Map) continue;
-      addInterface('${raw['device'] ?? ''}', '${raw['name'] ?? ''}');
-    }
-    // Snapshot rows are top-level, but a caller can hand the review the raw
-    // per-device report; read both shapes so the check cannot silently miss.
-    for (final raw in (analysis['devices'] as List?) ?? const []) {
-      if (raw is! Map) continue;
-      final device = '${raw['name'] ?? ''}';
-      for (final entry in (raw['interfaces'] as List?) ?? const []) {
-        if (entry is Map) addInterface(device, '${entry['name'] ?? ''}');
-      }
-    }
+    // Use only evidence from the router port that actually owns the trunk.
+    final devicesByName = {
+      for (final raw in (analysis['devices'] as List?) ?? const [])
+        if (raw is Map)
+          '${raw['name'] ?? ''}'.toLowerCase(): Map<String, dynamic>.from(raw),
+    };
     final reported = <String>{};
     for (final raw in (analysis['links'] as List?) ?? const []) {
       if (raw is! Map) continue;
@@ -278,7 +289,10 @@ class PktAnalysisChat {
       final b = '${raw['b'] ?? ''}'.trim();
       final aIf = '${raw['aIf'] ?? raw['aPort'] ?? ''}'.trim();
       final bIf = '${raw['bIf'] ?? raw['bPort'] ?? ''}'.trim();
-      for (final (swName, port, peer) in [(a, aIf, b), (b, bIf, a)]) {
+      for (final (swName, port, peer, routerPort) in [
+        (a, aIf, b, bIf),
+        (b, bIf, a, aIf),
+      ]) {
         if (!(roles[swName.toLowerCase()] ?? '').contains('switch')) continue;
         if (!(roles[peer.toLowerCase()] ?? '').contains('router')) continue;
         if (port.isEmpty) continue;
@@ -298,14 +312,76 @@ class PktAnalysisChat {
             )
             .firstOrNull;
         if ('${saved?['mode'] ?? ''}'.toLowerCase() != 'trunk') continue;
-        final hasSubinterface = (interfaceNames[peer.toLowerCase()] ?? const {})
-            .any((name) => name.contains('.'));
-        if (hasSubinterface) continue;
+        final routerDev = devicesByName[peer.toLowerCase()];
         if (!reported.add('$swName/$port')) continue;
+        if (routerPort.isEmpty ||
+            routerDev == null ||
+            routerDev['configObserved'] != true ||
+            (!routerDev.containsKey('routerVlanInterfaces') &&
+                '${routerDev['config'] ?? ''}'.trim().isEmpty)) {
+          notes.add(
+            '$swName $port is a trunk to $peer, but the saved evidence '
+            'does not show the router port and its VLAN configuration. '
+            'Review the router interface before changing it.',
+          );
+          continue;
+        }
+        final logical = _savedRouterVlanInterfaces(routerDev);
+        final parent = canonicalInterface(routerPort);
+        final facing = logical.where((row) => row['parentPort'] == parent);
+        final switched = _effSwitchport(
+          switchDev == null ? null : Map<String, dynamic>.from(switchDev),
+          port,
+        );
+        final attached = facing.where((row) {
+          final vlan = row['dot1qVlan'];
+          if (vlan is! int) return false;
+          return (switched.allowed?.contains(vlan) ?? true) &&
+              (row['dot1qNative'] == (vlan == switched.native));
+        });
+        final terminations = attached.map((row) => row['dot1qVlan']).toSet();
+        final activeAccessVlans = <int>{};
+        for (final other in (analysis['links'] as List?) ?? const []) {
+          if (other is! Map) continue;
+          final attachedPort =
+              '${other['a']}'.toLowerCase() == swName.toLowerCase()
+              ? '${other['aIf'] ?? other['aPort'] ?? ''}'
+              : '${other['b']}'.toLowerCase() == swName.toLowerCase()
+              ? '${other['bIf'] ?? other['bPort'] ?? ''}'
+              : '';
+          if (attachedPort.isEmpty ||
+              canonicalInterface(attachedPort) == wanted)
+            continue;
+          final access = _effSwitchport(
+            switchDev == null ? null : Map<String, dynamic>.from(switchDev),
+            attachedPort,
+          );
+          if (access.hasRow && access.mode == 'access') {
+            activeAccessVlans.add(access.vlan);
+          }
+        }
+        if (terminations.isNotEmpty) {
+          final unmatched =
+              activeAccessVlans
+                  .where(
+                    (vlan) =>
+                        !terminations.contains(vlan) && vlan != switched.native,
+                  )
+                  .toList()
+                ..sort();
+          if (unmatched.isNotEmpty) {
+            notes.add(
+              '$swName $port is a trunk to $peer $routerPort, but locally '
+              'used access VLANs ${unmatched.join(', ')} have no matching '
+              'tagged router termination on this link.',
+            );
+          }
+          continue;
+        }
         notes.add(
-          '$swName $port is a trunk to $peer, but $peer has no dot1Q '
-          'subinterface saved, so only the native VLAN is routed there. The '
-          'other VLANs stay on the switch and cannot reach the router.',
+          '$swName $port is a trunk to $peer $routerPort, but no saved '
+          'dot1Q subinterface on that router port matches the trunk VLANs '
+          'and native tagging. Check the required VLANs on that link.',
         );
       }
     }
@@ -834,6 +910,24 @@ class PktAnalysisChat {
       for (final row in (analysis['interfaces'] as List?) ?? const [])
         if (row is Map) Map<String, dynamic>.from(row),
     ];
+    final physicalInterfaceKeys = {
+      for (final row in interfaces)
+        (
+          '${row['device'] ?? ''}'.toLowerCase(),
+          canonicalInterface('${row['name'] ?? ''}'),
+        ),
+    };
+    final savedLogical = <Map<String, dynamic>>[
+      for (final device in rawDevices)
+        for (final row in _savedRouterVlanInterfaces(device))
+          if (row['ip'] is String &&
+              !physicalInterfaceKeys.contains((
+                '${device['name']}'.toLowerCase(),
+                canonicalInterface('${row['name']}'),
+              )))
+            {...row, 'device': device['name']},
+    ];
+    interfaces.addAll(savedLogical);
     List<Map<String, dynamic>> rowsOf(String device) => interfaces
         .where(
           (r) => '${r['device'] ?? ''}'.toLowerCase() == device.toLowerCase(),
@@ -1635,8 +1729,9 @@ class PktAnalysisChat {
     ];
     return onPath(
       PktAnalysisReply(
-        'Reachable: $from ($fromIp) can ping $to ($toIp) in this saved '
-        'file. Proof: ${proofParts.join('; ')}. An offline scan cannot '
+        'Likely Reachable: the saved evidence supports a path for '
+        '$from ($fromIp) to ping $to ($toIp). '
+        'Evidence: ${proofParts.join('; ')}. An offline scan cannot '
         'prove a live ping by itself - run `ping $toIp` on `$from` in '
         'Packet Tracer as the final runtime ICMP confirmation.',
       ),
@@ -2061,6 +2156,16 @@ class PktAnalysisChat {
                 canonicalInterface(iface),
               );
         }).toList();
+        final pathPorts = deviceIfaces[name.toLowerCase()] ?? const <String>{};
+        if (applied.any((entry) {
+          final child = canonicalInterface('${entry['iface'] ?? ''}');
+          return pathPorts.any((port) => child.startsWith('$port.'));
+        })) {
+          unknown.add(
+            '$name has a policy on a logical interface of a path port; '
+            'the saved evidence does not prove the policy verdict',
+          );
+        }
         if (onPath.isEmpty) continue;
         for (final entry in onPath) {
           relevantIds.add('${entry['acl'] ?? ''}');
@@ -2365,49 +2470,6 @@ class PktAnalysisChat {
         segSub = startSub ?? endSub;
       }
 
-      // A routing device ending this segment must hold an address in the
-      // segment subnet (any of its interfaces - a router-on-a-stick
-      // subinterface counts, the physical trunk port need not).
-      for (final entry in [
-        (idx: segStart, routing: startRouting),
-        (idx: segEnd, routing: endRouting),
-      ]) {
-        if (!entry.routing || segSub == null) continue;
-        final name = path[entry.idx];
-        final segSubnet = segSub;
-        final hasAddress = rowsOf(name).any((row) {
-          final sub = rowSubnet(row);
-          return sub != null &&
-              sub.network == segSubnet.network &&
-              sub.prefix == segSubnet.prefix;
-        });
-        if (hasAddress) continue;
-        final neighbor = entry.idx == segStart
-            ? path[segStart + 1]
-            : path[segEnd - 1];
-        final evidenceComplete =
-            rowsOf(name).isNotEmpty || devOf(name)?['configObserved'] == true;
-        if (evidenceComplete) {
-          return (
-            blocked: PktAnalysisReply(
-              'Blocked: router **$name** has no IPv4 address in '
-              '`${segSubnet.network}/${segSubnet.prefix}` on the path '
-              'toward $neighbor (unaddressed router hop in segment '
-              '$startName-$endName), so packets cannot enter or leave that '
-              'subnet through it. Give $name an `ip address` in that '
-              'subnet on the interface facing $neighbor.',
-            ),
-            incomplete: incomplete,
-            proofs: proofs,
-          );
-        }
-        incomplete.add(
-          '$name: no decoded interface address in '
-          '`${segSubnet.network}/${segSubnet.prefix}` for segment '
-          '$startName-$endName',
-        );
-      }
-
       // The access VLAN at each end of the segment, where the saved
       // switchports prove one. A trunk facing a routing device carries
       // tagged VLANs (or the native one on a physical interface), so it
@@ -2477,6 +2539,84 @@ class PktAnalysisChat {
         );
       }
       final segVlan = startVlan ?? endVlan;
+      for (final entry in [
+        (idx: segStart, routing: startRouting),
+        (idx: segEnd, routing: endRouting),
+      ]) {
+        if (!entry.routing || segSub == null) continue;
+        final name = path[entry.idx];
+        final first = entry.idx == segStart;
+        final facing = canonicalInterface(
+          first ? hops[segStart].aIf : hops[segEnd - 1].bIf,
+        );
+        final neighbor = first ? path[segStart + 1] : path[segEnd - 1];
+        final switchPort = first ? hops[segStart].bIf : hops[segEnd - 1].aIf;
+        final segSubnet = segSub;
+        final facingRows = rowsOf(name).where((row) {
+          final port = canonicalInterface('${row['name'] ?? ''}');
+          return facing.isNotEmpty &&
+              (port == facing || port.startsWith('$facing.'));
+        });
+        final matching = facingRows.where((row) {
+          final sub = rowSubnet(row);
+          return sub != null &&
+              sub.network == segSubnet.network &&
+              sub.prefix == segSubnet.prefix;
+        });
+        final attachment = _isSwitchDevice(devOf(neighbor))
+            ? _effSwitchport(devOf(neighbor), switchPort)
+            : null;
+        if (matching.any((row) {
+          final vlan = row['dot1qVlan'];
+          if (vlan is! int ||
+              attachment == null ||
+              (!attachment.hasRow &&
+                  devOf(neighbor)?['configObserved'] != true)) {
+            return true;
+          }
+          final native = row['dot1qNative'] == true;
+          if (attachment.mode == 'access') {
+            return native && vlan == attachment.vlan;
+          }
+          return (segVlan == null || segVlan == vlan) &&
+              (attachment.allowed?.contains(vlan) ?? true) &&
+              (native == (attachment.native == vlan));
+        }))
+          continue;
+        if (matching.isNotEmpty) {
+          return (
+            blocked: PktAnalysisReply(
+              'Blocked: router $name $facing has the subnet '
+              '${segSubnet.network}/${segSubnet.prefix} configured, but its '
+              'saved dot1Q VLAN or native tagging does not match the path '
+              'through $neighbor $switchPort.',
+            ),
+            incomplete: incomplete,
+            proofs: proofs,
+          );
+        }
+        final evidenceComplete =
+            facing.isNotEmpty &&
+            (facingRows.isNotEmpty || devOf(name)?['configObserved'] == true);
+        if (evidenceComplete) {
+          return (
+            blocked: PktAnalysisReply(
+              'Blocked: router **$name** has no saved IPv4 address in '
+              '`${segSubnet.network}/${segSubnet.prefix}` on **$facing** '
+              'or a subinterface of that port toward $neighbor '
+              '(unaddressed router hop in segment $startName-$endName). '
+              'Check the routed interface and VLAN before changing it.',
+            ),
+            incomplete: incomplete,
+            proofs: proofs,
+          );
+        }
+        incomplete.add(
+          '$name: no decoded interface address in '
+          '${segSubnet.network}/${segSubnet.prefix} for segment '
+          '$startName-$endName',
+        );
+      }
       if (segVlan != null) {
         proofs.add('segment $startName-$endName is in VLAN $segVlan');
       } else if (hasSwitchInterior) {
@@ -2940,6 +3080,10 @@ class PktAnalysisChat {
             final prefix = NetworkMath.prefixFromMask(mask);
             if (ip.isEmpty || prefix == null) continue;
             final ifName = '${row['name'] ?? ''}'.trim();
+            if (row['parentPort'] != null &&
+                row['parentPort'] != canonicalInterface(edge.peerIf)) {
+              continue;
+            }
             if (NetworkTools.sameSubnet(
               '$ip/$prefix',
               '${targetSub.network}/${targetSub.prefix}',

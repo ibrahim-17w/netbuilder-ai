@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../models/design_brief.dart';
 import '../services/design_brief_service.dart';
-import '../services/validator_service.dart';
 import '../theme/app_theme.dart';
 
 /// The "what I know so far / what's still open" card: the conversation's
@@ -129,29 +128,11 @@ class BriefCardWidget extends StatelessWidget {
     );
   }
 
-  /// What the brief can and cannot promise.
-  ///
-  /// "Enough to build" is a statement about the BRIEF, not about the target's
-  /// size limit. A 106-device lab is complete as a brief and still cannot be
-  /// built in one Packet Tracer scenario, and saying only the first made the
-  /// two answers on screen look like they disagreed.
+  /// Brief completeness is distinct from target hardware or storage fit.
   String _statusLine() {
-    final count = deviceCount ?? 0;
-    if (count > ValidatorService.packetTracerOfflineMaxDevices) {
-      return 'Enough detail for the planner, but $count devices is past even '
-          'the ${ValidatorService.packetTracerOfflineMaxDevices}-device '
-          'offline .pkt builder. Split the lab into sites or build the pieces '
-          'separately.';
-    }
-    if (count > ValidatorService.packetTracerMaxDevices) {
-      return 'Enough to build offline - $count devices is within the '
-          '${ValidatorService.packetTracerOfflineMaxDevices}-device offline '
-          '.pkt builder. Live placement in Packet Tracer is recommended '
-          'at ${ValidatorService.packetTracerMaxDevices} or fewer.';
-    }
     return brief.ready
-        ? 'Enough to build - the planner has safe defaults for the rest. Say '
-              'the word and I will compile it.'
+        ? 'Enough detail to validate the plan. Say '
+              'the word to check device, port and export support.'
         : 'I will ask about the highlighted items before planning anything - '
               'nothing is built until you say so.';
   }

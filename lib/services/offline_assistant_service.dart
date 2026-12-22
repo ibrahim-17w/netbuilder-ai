@@ -25,6 +25,8 @@ import 'fault_report.dart';
 import 'human_language.dart';
 import 'knowledge_index.dart';
 import 'learned_answers_service.dart';
+import 'network_study.dart';
+import 'network_advice_evidence.dart';
 import 'networking_catalog.dart';
 import 'networking_fact_book.dart';
 import 'networking_help_reader.dart';
@@ -429,8 +431,8 @@ class OfflineAssistantService {
               : _pickTone(
                   tone,
                   const [
-                    'Hi! I\'m the NetBuilder assistant, running offline - no '
-                        'API key needed, and nothing you type leaves this '
+                    'Hi! I\'m the NetBuilder assistant, running offline on your '
+                        'device. In offline mode your messages stay on this '
                         'device. Tell me what to build (for example "2 routers, '
                         '1 switch and 4 PCs with OSPF"), or ask me a networking '
                         'question and I\'ll answer with advice.',
@@ -526,6 +528,24 @@ class OfflineAssistantService {
       history: history,
     );
     if (guardrail != null) return guardrail;
+    // A fully specified educational title must not be swallowed by broad
+    // keywords such as "ping", "wildcard", or "limit".
+    final unknownCompatibility = NetworkAdviceEvidence.unknownVersionSupport(originalText, arabic: arabic);
+    if (unknownCompatibility != null) {
+      return AssistantReply(
+        unknownCompatibility,
+        quickReplies: _nextStepsFor(plan, help: true),
+        intent: 'howto',
+      );
+    }
+    final explicitStudy = NetworkStudy.exactEntry(originalText);
+    if (explicitStudy != null) {
+      return AssistantReply(
+        _join(opening, NetworkAdviceEvidence.study(explicitStudy, arabic: arabic)),
+        quickReplies: _nextStepsFor(plan, help: true),
+        intent: 'howto',
+      );
+    }
     if (!arabic &&
         EnglishNetworkingHelp.applies(originalText) &&
         (activeFlow == null || activeFlow.isEmpty) &&
@@ -832,9 +852,11 @@ class OfflineAssistantService {
       'after-change',
       'one-host',
     };
-    final namedBoundary = !arabic &&
+    final namedBoundary =
+        !arabic &&
         NetworkingTriage.scopeIds(t).any((id) => !notABoundary.contains(id));
-    final flowId = (arabic ||
+    final flowId =
+        (arabic ||
             cliReport != null ||
             pingNoBrowse ||
             printerWifi ||
@@ -849,7 +871,11 @@ class OfflineAssistantService {
       if (flowId == 'intermittent') {
         final wifi = RegExp(r'\b(?:wifi|wi-?fi|wireless|wlan)\b').hasMatch(t);
         final wired = RegExp(r'\b(?:wired|ethernet|cable)\b').hasMatch(t);
-        final medium = wifi ? 'wifi' : wired ? 'wired' : null;
+        final medium = wifi
+            ? 'wifi'
+            : wired
+            ? 'wired'
+            : null;
         if (medium != null) {
           turn = TroubleshootFlowEngine.advance(turn.state, medium);
         }
@@ -1018,7 +1044,8 @@ class OfflineAssistantService {
     // nearest-topic dump; the honest answer is to ask for the numbers.
     if (!arabic && _vagueDeviceCount(t)) {
       final kinds = _pluralDeviceKinds(t);
-      final question = 'How many ${kinds.isEmpty ? 'devices' : _naturalizeLastComma(kinds.join(', '))} do you want?';
+      final question =
+          'How many ${kinds.isEmpty ? 'devices' : _naturalizeLastComma(kinds.join(', '))} do you want?';
       return AssistantReply(
         _join(
           opening,
@@ -1117,6 +1144,22 @@ class OfflineAssistantService {
           intent: 'howto',
         );
       }
+    }
+    // Narrow, bilingual reference answers. They are not plan mutations and
+    // do not replace specialized diagnosis or exact subnet arithmetic.
+    final study =
+        !_isChange(t) &&
+            !_isFix(t) &&
+            (intellect == null ||
+                !ArabicKnowledgeRenderer.isComputedTopic(intellect.topic))
+        ? NetworkStudy.find(rawText, canonical: t)
+        : null;
+    if (study != null) {
+      return AssistantReply(
+        _join(opening, NetworkAdviceEvidence.study(study, arabic: arabic)),
+        quickReplies: _nextStepsFor(plan, help: true),
+        intent: 'howto',
+      );
     }
     if (intellect != null) {
       final body = !arabic

@@ -181,7 +181,7 @@ kChangelogEntries = [
     version: '1.2.2',
     date: 'December 2026',
     changes: [
-      'Bigger labs build offline: up to 120 devices, with a one-tap trim '
+      'Plan larger labs without a fixed device-count cap. An optional separate sample '
           'when a plan is over the limit instead of a dead end',
       'Layout picker is grouped by family (hierarchical, flat, fabric, '
           'places) and opens instantly - no more freeze',

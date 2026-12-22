@@ -1,6 +1,7 @@
 import '../models/network_intent.dart';
 import 'nlu/lexicon.dart';
 import 'human_language.dart';
+import 'wired_preflight.dart';
 import 'packet_tracer/hardware_check.dart';
 
 /// Pure-Dart pre-deploy validator. No plugins, fully unit-testable.
@@ -20,24 +21,20 @@ class ValidationIssue {
   /// in the plan check and in the card), it just no longer refuses the build.
   final bool? blocking;
 
-  const ValidationIssue(this.severity, this.message, {this.blocking});
+  final Set<String> devices;
+  const ValidationIssue(
+    this.severity,
+    this.message, {
+    this.blocking,
+    this.devices = const {},
+  });
 
   bool get blocks => blocking ?? severity != 'info';
 }
 
 class ValidatorService {
-  /// Live GUI placement is bounded separately from offline file
-  /// generation: driving Packet Tracer by clicks past ~50 devices is
-  /// slow and fragile, so live runs keep the tighter bound. File
-  /// generation (the canonical on-device builder) goes to 120 - a
-  /// 112-device stress lab opens in Packet Tracer itself, so 120 is a
-  /// practical app ceiling, not a format limit. Repair/advice answers
-  /// must gate on the offline bound; only live dispatch uses the 50.
+  /// Bound the desktop GUI click sequence, not local plans or .pkt generation.
   static const int packetTracerMaxDevices = 50;
-  static const int packetTracerOfflineMaxDevices = 120;
-
-  static int packetTracerDeviceLimit({bool offlineBuild = false}) =>
-      offlineBuild ? packetTracerOfflineMaxDevices : packetTracerMaxDevices;
 
   static bool isPacketTracerTarget(String target) =>
       const {'packet-tracer', 'packet_tracer', 'pt'}.contains(target);
@@ -108,7 +105,7 @@ class ValidatorService {
   static List<ValidationIssue> validate(
     NetworkIntent intent, {
     String target = 'gns3',
-    bool offlineBuild = false,
+    bool offlineBuild = true,
   }) {
     final issues = <ValidationIssue>[];
     if (isPacketTracerTarget(target)) {
@@ -126,6 +123,17 @@ class ValidatorService {
     if (intent.nodes.isEmpty) {
       issues.add(const ValidationIssue('error', 'No nodes defined.'));
       return issues;
+    }
+
+    for (final finding in WiredPreflight.inspect(intent)) {
+      issues.add(
+        ValidationIssue(
+          'warning',
+          '${finding.reason} ${finding.fix}',
+          devices: finding.nodes,
+          blocking: false,
+        ),
+      );
     }
 
     // Duplicate names
@@ -158,6 +166,7 @@ class ValidatorService {
     // the same interface. Keep host addresses in the same LAN valid while
     // still validating every target and exact IP.
     final nets = <String, String>{}; // IP -> node:iface
+    final ipOwner = <String, String>{};
     final addressSlots = <String, String>{};
     final known = names.toSet();
     for (final a in intent.addressing) {
@@ -222,9 +231,11 @@ class ValidatorService {
             'Duplicate IP $ip is assigned to both ${nets[ip]} and '
                 '${a.node} ${a.iface}; give one of them the next free host '
                 'address on its own LAN.',
+            devices: {ipOwner[ip]!, a.node},
           ),
         );
       } else {
+        ipOwner[ip] = a.node;
         nets[ip] = '${a.node} ${a.iface}';
       }
     }
@@ -259,31 +270,15 @@ class ValidatorService {
         missingAddressNodes.add(node.name);
       }
     }
-    if (intent.nodes.length > packetTracerOfflineMaxDevices &&
-        missingAddressNodes.isNotEmpty) {
-      final examples = missingAddressNodes.take(4).join(', ');
-      final rest = missingAddressNodes.length > 4
-          ? ', plus ${missingAddressNodes.length - 4} more'
-          : '';
+    for (final name in missingAddressNodes) {
       issues.add(
         ValidationIssue(
           'error',
-          '${missingAddressNodes.length} devices need Desktop > IP '
-              'Configuration but have no addressing entry (for example $examples$rest).',
+          '$name needs Desktop > IP Configuration but has no addressing entry; '
+              'assign $name the next free .10+ host on its switch LAN.',
         ),
       );
-    } else {
-      for (final name in missingAddressNodes) {
-        issues.add(
-          ValidationIssue(
-            'error',
-            '$name needs Desktop > IP Configuration but has no addressing entry; '
-                'assign $name the next free .10+ host on its switch LAN.',
-          ),
-        );
-      }
     }
-
     // Links reference existing nodes
     final linkEndpoints = <String, int>{};
     final linkKeys = <String>{};
@@ -415,6 +410,7 @@ class ValidatorService {
                     '${islands.length == 1 ? 'it' : 'they'} would ship standing '
                     'alone on the canvas; cable '
                     '${islands.length == 1 ? 'it' : 'them'} or say so.',
+          devices: islands.toSet(),
         ),
       );
     }
@@ -851,13 +847,11 @@ class ValidatorService {
           ),
         );
       }
-      final deviceLimit = packetTracerDeviceLimit(offlineBuild: offlineBuild);
-      if (intent.nodes.length > deviceLimit) {
+      if (!offlineBuild && intent.nodes.length > packetTracerMaxDevices) {
         issues.add(
-          ValidationIssue(
+          const ValidationIssue(
             'error',
-            'Packet Tracer ${offlineBuild ? 'offline build' : 'live autopilot'} '
-                'contains more than $deviceLimit devices; refusing an oversized plan.',
+            'Packet Tracer live autopilot contains more than $packetTracerMaxDevices devices; use offline .pkt generation instead.',
           ),
         );
       }
@@ -940,7 +934,7 @@ class ValidatorService {
   static List<ValidationIssue> validateCached(
     NetworkIntent intent, {
     String? target,
-    bool offlineBuild = false,
+    bool offlineBuild = true,
   }) {
     final issues = _cachedIssues;
     if (issues != null &&

@@ -358,6 +358,8 @@ class ChatExportService {
         'project': '${meta['project'] ?? ''}',
         'role': '${row['role'] ?? ''}',
         'text': '${row['text'] ?? ''}',
+        if (row['auditRemovedCount'] is int)
+          'auditRemovedCount': row['auditRemovedCount'],
         'createdAt': '${row['createdAt'] ?? ''}',
         if ('${row['source'] ?? ''}'.trim().isNotEmpty)
           'source': '${row['source']}',
@@ -393,6 +395,8 @@ class ChatExportService {
           {
             'role': '${row['role'] ?? ''}',
             'text': '${row['text'] ?? ''}',
+            if (row['auditRemovedCount'] is int)
+              'auditRemovedCount': row['auditRemovedCount'],
             'createdAt': '${row['createdAt'] ?? ''}',
             if ('${row['source'] ?? ''}'.trim().isNotEmpty)
               'source': '${row['source']}',
@@ -400,6 +404,49 @@ class ChatExportService {
             if (_rows(row['actions']).isNotEmpty) 'actions': row['actions'],
           },
       ];
+      for (var i = 0; i < messages.length; i++) {
+        final turn = messages[i];
+        final removed = turn['auditRemovedCount'];
+        if (turn['role'] == 'user' && removed is int && removed > 0) {
+          findings.add({
+            'kind': 'unexpected-inventory-removal',
+            'priority': 'review',
+            'evidence': 'committed-revisions',
+            'conversation': id,
+            'userMessageIndex': i,
+            'removedCount': removed,
+          });
+        }
+      }
+      // Older app versions could silently replace a topology on a plain
+      // additive turn. The signaled delta is evidence worth review, not
+      // proof of what the user intended. Do not copy any text into findings.
+      for (var i = 1; i < messages.length; i++) {
+        final previous = messages[i - 1];
+        final answer = messages[i];
+        if (previous['role'] != 'user' ||
+            answer['role'] != 'model' ||
+            previous['auditRemovedCount'] is int) {
+          continue;
+        }
+        final additive = RegExp(
+          r'^(?:ad|add)\s+\d+\s+(?:pcs?|computers?|routers?|switch(?:es)?|servers?)\s*[.!?]?$',
+          caseSensitive: false,
+        ).hasMatch('${previous['text']}'.trim());
+        final delta = RegExp(
+          r"(?:here's what changed|since last time):[^\n]*-\d+\s+(?:routers?|switch(?:es)?|pcs?|servers?)\b",
+          caseSensitive: false,
+        ).hasMatch('${answer['text']}');
+        if (additive && delta) {
+          findings.add({
+            'kind': 'unexpected-inventory-removal',
+            'priority': 'review',
+            'conversation': id,
+            'userMessageIndex': i - 1,
+            'replyMessageIndex': i,
+          });
+        }
+      }
       transcripts.add({
         'id': id,
         'title': title,

@@ -145,6 +145,7 @@ final RegExp _guardRx44 = RegExp(
 final RegExp _guardRx45 = RegExp(
   r'-\s*\d+\s+(?:routers?|switches?|pcs?|servers?)\b',
 );
+final RegExp _deviceCountListBullet = RegExp(r'^[ \t]*-[ \t]+', multiLine: true);
 final RegExp _guardRx46 = RegExp(
   r'\b(\d{3,})\s+(?:employees|users|staff|hosts|people)\b',
 );
@@ -986,7 +987,7 @@ AssistantReply? _guardrailReply({
   if (_guardRx44.hasMatch(g)) {
     return _ospfOnHostReply(arabic);
   }
-  if (_guardRx45.hasMatch(g)) {
+  if (_guardRx45.hasMatch(g.replaceAll(_deviceCountListBullet, ''))) {
     return _negativeCountReply(arabic);
   }
   final usersMatch = _guardRx46.firstMatch(g);
@@ -1000,6 +1001,9 @@ AssistantReply? _guardrailReply({
   if (_guardRx48.hasMatch(g)) {
     return _loopRedundancyReply(arabic);
   }
+
+  // Keep exact educational prompts out of the broad advisory symptom rules.
+  if (NetworkStudy.explainExact(raw, arabic: arabic) != null) return null;
 
   // 8. COMPARISONS AND WRONG-DOMAIN "PASSWORD".
   if (_guardRx49.hasMatch(g) &&

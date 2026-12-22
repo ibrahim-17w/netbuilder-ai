@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../services/labs/study_pack.dart';
+import '../services/labs/study_outcome_store.dart';
 import '../theme/app_kit.dart';
 import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
@@ -32,6 +35,7 @@ class _LabStudyScreenState extends State<LabStudyScreen> {
   int _index = 0;
   bool _finished = false;
   final Map<String, int> _answers = {};
+  final Set<String> _recordedFirstAnswers = {};
 
   bool get _ar => widget.arabic;
 
@@ -51,6 +55,9 @@ class _LabStudyScreenState extends State<LabStudyScreen> {
     final question = _current;
     if (question == null) return;
     setState(() => _answers[question.id] = choice);
+    if (!_exam && _recordedFirstAnswers.add(question.id)) {
+      unawaited(StudyOutcomeStore.record(question, choice).catchError((Object _) {}));
+    }
   }
 
   void _next() {
@@ -67,6 +74,7 @@ class _LabStudyScreenState extends State<LabStudyScreen> {
       _index = 0;
       _finished = false;
       _answers.clear();
+      _recordedFirstAnswers.clear();
     });
   }
 
@@ -90,6 +98,7 @@ class _LabStudyScreenState extends State<LabStudyScreen> {
       _index = 0;
       _finished = false;
       _answers.clear();
+      _recordedFirstAnswers.clear();
     });
   }
 

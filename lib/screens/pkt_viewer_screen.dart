@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
+import '../widgets/pkt_logical_drawing_notice.dart';
 import 'package:flutter/services.dart';
 
 import '../models/network_intent.dart';
@@ -16,6 +17,7 @@ import '../services/labs/lab_submission_service.dart';
 import '../services/network_tools.dart';
 import '../services/protocol_state.dart';
 import '../services/packet_tracer_locator.dart';
+import '../services/pkt_handoff_receipt.dart';
 import '../services/pkt/pkt_export_service.dart';
 import '../services/pkt/pkt_layout_editor.dart';
 import '../services/pkt/pkt_workspace_editor.dart';
@@ -1019,6 +1021,16 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
     final revision = _current;
     setState(() => _saving = true);
     try {
+      final opened = await _read;
+      if (!mounted || _current != revision) return;
+      if (!await pktHandoffMatches(opened.file, widget.filePath)) {
+        if (mounted) {
+          _notice('The original file no longer matches the reviewed revision. '
+              'Reopen the file in NetBuilder before sending it to Packet Tracer.');
+        }
+        return;
+      }
+      if (!mounted || _current != revision) return;
       final copy = _moves.isEmpty
           ? file
           : await LabSubmissionService.inspectBytes(
@@ -1035,7 +1047,10 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
         }
         return;
       }
-      if (mounted) _notice('Sent the current lab copy to Packet Tracer.');
+      if (mounted) {
+        _notice('Windows accepted the open request for ${copy.hash.substring(0, 12)}. '
+            'Opening in Packet Tracer is not verified.');
+      }
     } catch (error) {
       if (mounted) _notice('Could not open the lab copy. $error');
     } finally {
@@ -2011,6 +2026,12 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                               ),
                               if (result?.drawing != null &&
                                   intent != null &&
+                                  intent.links.isNotEmpty)
+                                PktLogicalDrawingNotice(
+                                  savedCoordinates: !_hasChanges && intent.layout.isNotEmpty,
+                                ),
+                              if (result?.drawing != null &&
+                                  intent != null &&
                                   intent.nodes.isNotEmpty)
                                 _workspaceTools(result!.file, intent, issues),
                               if (evidence == null)
@@ -2122,7 +2143,7 @@ class _DecodedLinkTile extends StatelessWidget {
     return ListTile(
       dense: true,
       contentPadding: EdgeInsets.zero,
-      title: Text('$left ↔ $right$suffix'),
+      title: Text('$left ↔ $right$suffix', textDirection: TextDirection.ltr),
       trailing: const Icon(Icons.chevron_right),
       onTap: () => onPeer(peer),
     );
@@ -2586,9 +2607,10 @@ class _DecodedInterfaceRow extends StatelessWidget {
         size: 18,
         color: iface.isShutdown ? Theme.of(context).colorScheme.error : null,
       ),
-      title: Text(iface.name),
+      title: Text(iface.name, textDirection: TextDirection.ltr),
       subtitle: Text(
         parts.isEmpty ? 'no address configured' : parts.join(' · '),
+        textDirection: TextDirection.ltr,
       ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -2637,9 +2659,10 @@ class _DecodedPortRow extends StatelessWidget {
       dense: true,
       contentPadding: EdgeInsets.zero,
       leading: const Icon(Icons.lan_outlined, size: 18),
-      title: Text(title),
+      title: Text(title, textDirection: TextDirection.ltr),
       subtitle: Text(
         parts.isEmpty ? 'no address configured' : parts.join(' · '),
+        textDirection: TextDirection.ltr,
       ),
       trailing: status.isEmpty
           ? null

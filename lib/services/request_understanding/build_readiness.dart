@@ -54,7 +54,7 @@ class BuildReadiness {
   static BuildReadinessResult evaluate({
     required NetworkIntent? plan,
     required String target,
-    bool offlineBuild = false,
+    bool offlineBuild = true,
     Iterable<Requirement> requirements = const [],
     CoverageReport? coverage,
     RequestInterpretation? interpretation,

@@ -314,6 +314,12 @@ class PtBriefRequest {
           .replaceAll(RegExp(r'[`"\x27*_]'), '')
           .replaceAll(RegExp(r'\.$'), '');
       if (token.isEmpty) continue;
+      // A model heading followed by a distribution clause (for example
+      // "2911 routers: 1 per department") is not an inventory-name list.
+      if (RegExp(r'^\d+\s+(?:per|for|in|at|each)\b', caseSensitive: false)
+          .hasMatch(token)) {
+        continue;
+      }
       final expanded = _expandInventoryRange(token);
       if (expanded.isNotEmpty) {
         names.addAll(expanded);

@@ -136,7 +136,7 @@ class ChatComposer extends StatelessWidget {
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
-                                      'Editing your message. Sending replaces this turn.',
+                                      'Editing a draft. Sending opens a new chat from before this message.',
                                       style: TextStyle(
                                         color: scheme.onSecondaryContainer,
                                         fontSize: 12,

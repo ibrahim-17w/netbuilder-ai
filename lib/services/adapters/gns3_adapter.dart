@@ -26,6 +26,7 @@ class Gns3Adapter {
           'b': {'node': l.b, 'iface': l.bIf},
         },
     ],
+    'cabling_preview': cablingPreview(intent),
     'configs': CiscoAdapter.render(intent),
   };
 
@@ -80,11 +81,81 @@ class Gns3Adapter {
               '')
           .toString();
 
-  /// 'g0/0' -> (adapter 0, port 0); 'f0/2' -> (0, 2); 's1/0' -> (1, 0).
-  static (int, int) portOf(String iface) {
-    final m = RegExp(r'(\d+)\s*/\s*(\d+)').firstMatch(iface);
-    if (m == null) return (0, 0);
-    return (int.parse(m.group(1)!), int.parse(m.group(2)!));
+  /// Offline profiles describe the built-in, unexpanded teaching templates.
+  /// Never infer slot/port from a substring or silently route to (0, 0).
+  static (int, int)? _endpoint(NetNode node, String label) {
+    final name = label.trim().toLowerCase();
+    final profile = _template(node).toLowerCase();
+    if (profile == 'vpcs' && node.type == 'pc') {
+      return {
+            'e0',
+            'eth0',
+            'ethernet0',
+            'f0',
+            'fa0',
+            'fastethernet0',
+          }.contains(name)
+          ? (0, 0)
+          : null;
+    }
+    if (profile == 'ethernet switch' && node.type == 'switch') {
+      final native = RegExp(r'^(?:e|eth|ethernet)([0-7])$').firstMatch(name);
+      if (native != null) return (0, int.parse(native[1]!));
+      // Map the first 8 one-based PT access ports to the eight built-in ports.
+      final pt = RegExp(r'^(?:f|fa|fastethernet)0/([1-8])$').firstMatch(name);
+      if (pt != null) return (0, int.parse(pt[1]!) - 1);
+    }
+    if (profile == 'c3725' && node.type == 'router') {
+      final match = RegExp(
+        r'^(?:f|fa|fastethernet|g|gi|gigabitethernet)0/([01])$',
+      ).firstMatch(name);
+      if (match != null) return (0, int.parse(match[1]!));
+    }
+    return null;
+  }
+
+  /// Shared preview and execution plan. Errors block the entire push before
+  /// the project (or any part of its topology) is created.
+  static Map<String, dynamic> cablingPreview(NetworkIntent intent) {
+    final errors = <String>[];
+    final wires = <Map<String, dynamic>>[];
+    final byName = <String, NetNode>{};
+    for (final n in intent.nodes) {
+      if (byName.containsKey(n.name)) errors.add('Duplicate node: ${n.name}');
+      byName[n.name] = n;
+    }
+    final used = <(String, int, int)>{};
+    Map<String, dynamic>? end(String name, String label) {
+      final node = byName[name];
+      if (node == null) {
+        errors.add('Unknown device "$name" on link endpoint "$label".');
+        return null;
+      }
+      final port = _endpoint(node, label);
+      if (port == null) {
+        errors.add(
+          'No verified port for $name:$label on "${_template(node)}". '
+          'Use the template\'s exact supported ports; custom slots are not guessed.',
+        );
+        return null;
+      }
+      if (!used.add((name, port.$1, port.$2))) {
+        errors.add('$name:$label reuses adapter ${port.$1}, port ${port.$2}.');
+      }
+      return {
+        'node': name,
+        'iface': label,
+        'template': _template(node),
+        'adapter_number': port.$1,
+        'port_number': port.$2,
+      };
+    }
+
+    for (final link in intent.links) {
+      final a = end(link.a, link.aIf), b = end(link.b, link.bIf);
+      if (a != null && b != null) wires.add({'a': a, 'b': b});
+    }
+    return {'valid': errors.isEmpty, 'errors': errors, 'links': wires};
   }
 
   /// Verify the server answers with these credentials, for the Settings
@@ -125,7 +196,7 @@ class Gns3Adapter {
   ///   1. creates (or reuses by name) the project
   ///   2. instantiates each node from a server TEMPLATE matched by name
   ///      ('c3725' / 'Ethernet switch' / 'VPCS' must exist server-side)
-  ///   3. wires links with adapter/port numbers parsed from the ifaces
+  ///   3. verifies the previewed endpoints against the node inventory before wiring
   /// Returns a human-readable report; throws on fatal errors (401 etc).
   static Future<String> push(
     NetworkIntent intent, {
@@ -134,6 +205,12 @@ class Gns3Adapter {
     String pass = '',
     http.Client? client,
   }) async {
+    final preview = cablingPreview(intent);
+    final issues = preview['errors'] as List<String>;
+    if (issues.isNotEmpty) {
+      return 'FAIL cabling preflight; nothing sent.\n${issues.join("\n")}';
+    }
+    final wires = preview['links'] as List<Map<String, dynamic>>;
     final c = client ?? http.Client();
     final base = endpoint.endsWith('/')
         ? endpoint.substring(0, endpoint.length - 1)
@@ -183,22 +260,25 @@ class Gns3Adapter {
     final templates = await call('GET', '/templates') as List;
     final report = StringBuffer();
     final nodeIds = <String, String>{};
+    final nodePorts = <String, List>{};
     for (final n in intent.nodes) {
       final want = _template(n);
-      dynamic tpl;
-      for (final t in templates) {
-        final name = (t['name'] ?? '').toString().toLowerCase();
-        if (name == want.toLowerCase()) {
-          tpl = t;
-          break;
-        }
+      final candidates = templates
+          .where(
+            (t) =>
+                t is Map &&
+                (t['name'] ?? '').toString().toLowerCase() ==
+                    want.toLowerCase(),
+          )
+          .toList();
+      if (candidates.length > 1 ||
+          (candidates.isNotEmpty && _templateId(candidates.first).isEmpty)) {
+        report.writeln(
+          'FAIL node ${n.name}: ambiguous or unidentified GNS3 template "$want".',
+        );
+        continue;
       }
-      tpl ??= templates.firstWhere(
-        (t) => (t['name'] ?? '').toString().toLowerCase().contains(
-          want.toLowerCase().split(' ').first,
-        ),
-        orElse: () => null,
-      );
+      final tpl = candidates.isEmpty ? null : candidates.first;
       if (tpl == null) {
         report.writeln(
           'SKIP ${n.name}: no GNS3 template matching "$want" on the server',
@@ -222,6 +302,7 @@ class Gns3Adapter {
           },
         );
         nodeIds[n.name] = node['node_id'] as String;
+        if (node['ports'] is List) nodePorts[n.name] = node['ports'] as List;
         report.writeln('OK node ${n.name} from template "${tpl['name']}"');
       } on Gns3ApiException catch (e) {
         if (e.status == 409) {
@@ -232,7 +313,16 @@ class Gns3Adapter {
             orElse: () => null,
           );
           if (existing != null) {
+            if (existing['template_id'] != _templateId(tpl)) {
+              report.writeln(
+                'FAIL node ${n.name}: existing device template is different or unknown; refusing to reuse its ports.',
+              );
+              continue;
+            }
             nodeIds[n.name] = existing['node_id'] as String;
+            if (existing['ports'] is List) {
+              nodePorts[n.name] = existing['ports'] as List;
+            }
             report.writeln('REUSE existing node ${n.name}');
             continue;
           }
@@ -242,19 +332,42 @@ class Gns3Adapter {
     }
 
     // 3) links between created nodes
-    var wired = 0;
-    for (final l in intent.links) {
-      final aId = nodeIds[l.a];
-      final bId = nodeIds[l.b];
-      if (aId == null || bId == null) {
-        report.writeln(
-          'SKIP link ${l.a}:${l.aIf}<->${l.b}:${l.bIf} '
-          '(missing node)',
-        );
-        continue;
+    // All resolved node endpoints must agree before issuing ANY link POST.
+    for (final wire in wires) {
+      for (final side in ['a', 'b']) {
+        final e = wire[side] as Map;
+        if (nodeIds[e['node']] != null && !nodePorts.containsKey(e['node'])) {
+          final detail = await call(
+            'GET',
+            '/projects/$pid/nodes/${nodeIds[e["node"]]}',
+          );
+          nodePorts[e['node']
+              as String] = detail is Map && detail['ports'] is List
+              ? detail['ports'] as List
+              : [];
+        }
+        final inventory = nodePorts[e['node']] ?? const [];
+        if (nodeIds[e['node']] == null ||
+            !inventory.any(
+              (p) =>
+                  p is Map &&
+                  p['adapter_number'] == e['adapter_number'] &&
+                  p['port_number'] == e['port_number'],
+            )) {
+          report.writeln(
+            'FAIL endpoint ${e["node"]}:${e["iface"]} unavailable on the instantiated template; no links sent.',
+          );
+          return report.toString();
+        }
       }
-      final (aa, ap) = portOf(l.aIf);
-      final (ba, bp) = portOf(l.bIf);
+    }
+    var wired = 0;
+    for (var i = 0; i < wires.length; i++) {
+      final l = intent.links[i];
+      final a = wires[i]['a'] as Map, b = wires[i]['b'] as Map;
+      final aId = nodeIds[l.a]!, bId = nodeIds[l.b]!;
+      final aa = a['adapter_number'], ap = a['port_number'];
+      final ba = b['adapter_number'], bp = b['port_number'];
       try {
         await call(
           'POST',
@@ -277,7 +390,9 @@ class Gns3Adapter {
           },
         );
         wired++;
-        report.writeln('OK link ${l.a}:${l.aIf} <-> ${l.b}:${l.bIf}');
+        report.writeln(
+          'OK link ${l.a}:${l.aIf} [$aa:$ap] <-> ${l.b}:${l.bIf} [$ba:$bp]',
+        );
       } on Gns3ApiException catch (e) {
         report.writeln(
           'FAIL link ${l.a}:${l.aIf}<->${l.b}:${l.bIf}: ${e.message}',

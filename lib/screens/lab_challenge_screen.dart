@@ -8,9 +8,20 @@ import 'package:provider/provider.dart';
 
 import '../services/labs/graded_lab_catalog.dart';
 import '../services/labs/lab_attempt_store.dart';
+import '../services/labs/pinned_criterion_review.dart';
+import '../services/labs/lab_teaching_moment.dart';
+import '../widgets/lab_teaching_moments_panel.dart';
 import '../services/labs/lab_grading.dart';
+import '../services/labs/lab_grade_receipt.dart';
+import '../services/labs/lab_evidence_freshness.dart';
+import '../widgets/lab_grade_receipt_button.dart';
+import '../widgets/lab_study_feedback.dart';
+import '../widgets/accessible_readout.dart';
 import '../services/labs/lab_file_tools.dart';
 import '../services/labs/lab_starter_export.dart';
+import 'lab_preparation_screen.dart';
+import 'lab_practice_fork_screen.dart';
+import 'lab_whiteboard_screen.dart';
 import '../services/labs/lab_submission_service.dart';
 import '../services/memory_service.dart';
 import '../theme/app_kit.dart';
@@ -35,12 +46,21 @@ class _LabChallengeScreenState extends State<LabChallengeScreen> {
   late final LabAttemptStore _store;
   List<LabAttempt> _attempts = const [];
   LabGrade? _grade;
+  String? _submittedPath;
+  String? _submittedHash;
   LabAttempt? _opened;
   String? _error;
   String? _notice;
   bool _busy = false;
+  bool _pinningReview = false;
   bool _cancelRequested = false;
   final GlobalKey _resultKey = GlobalKey();
+  final GlobalKey _criterionJumpKey = GlobalKey();
+  final _momentStore = const LabTeachingMomentStore();
+  final _practiceChecks = <int>{};
+  LabAttempt? _activeSavedAttempt;
+  int? _jumpCriterionIndex;
+  List<LabTeachingMoment> _teachingMoments = const [];
   int _run = 0;
   LabSubmitStage? _stage;
   LabMode _mode = LabMode.practice;
@@ -73,6 +93,12 @@ class _LabChallengeScreenState extends State<LabChallengeScreen> {
     } catch (_) {
       // Local history being unavailable must not block a fresh grade; the
       // submission still runs and the screen says what could not be saved.
+    }
+    try {
+      final rows = await _momentStore.load(widget.lab.id);
+      if (mounted) setState(() => _teachingMoments = rows);
+    } catch (_) {
+      // A malformed local note store does not hide saved results.
     }
   }
 
@@ -171,8 +197,9 @@ class _LabChallengeScreenState extends State<LabChallengeScreen> {
         },
       );
       if (!mounted || run != _run) return;
+      LabAttempt? savedAttempt;
       try {
-        await _store.record(
+        savedAttempt = await _store.record(
           lab: widget.lab,
           grade: grade,
           mode: _mode,
@@ -197,6 +224,10 @@ class _LabChallengeScreenState extends State<LabChallengeScreen> {
       if (!mounted || run != _run) return;
       setState(() {
         _grade = grade;
+        _activeSavedAttempt = savedAttempt;
+        _jumpCriterionIndex = null;
+        _submittedPath = path;
+        _submittedHash = grade.fileHash;
         if (_mode == LabMode.practice) _startedAt = null;
       });
       _showResult();
@@ -229,12 +260,20 @@ class _LabChallengeScreenState extends State<LabChallengeScreen> {
     }
   }
 
-  void _openFileWorkspace({LabGrade? grade, bool starterOnly = false}) {
+  void _openFileWorkspace({
+    LabGrade? grade,
+    bool starterOnly = false,
+    bool retest = false,
+  }) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => LabFileWorkspace(
           lab: widget.lab,
           submission: grade,
+          initialPath: grade != null && grade.fileHash == _submittedHash
+              ? _submittedPath
+              : null,
+          retest: retest,
           starterOnly: starterOnly,
           arabic: _ar,
         ),
@@ -255,10 +294,16 @@ class _LabChallengeScreenState extends State<LabChallengeScreen> {
     });
   }
 
-  void _open(LabAttempt attempt) {
+  void _open(LabAttempt attempt, {int? criterionIndex}) {
     setState(() {
       _grade = attempt.grade;
       _opened = attempt;
+      _activeSavedAttempt = attempt;
+      _jumpCriterionIndex = criterionIndex;
+      if (_submittedHash != attempt.grade.fileHash) {
+        _submittedPath = null;
+        _submittedHash = null;
+      }
       _error = null;
       _notice = null;
     });
@@ -269,7 +314,11 @@ class _LabChallengeScreenState extends State<LabChallengeScreen> {
   /// from the history at the bottom would otherwise look like nothing happened.
   void _showResult() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final context = _resultKey.currentContext;
+      final context =
+          (_jumpCriterionIndex != null
+              ? _criterionJumpKey.currentContext
+              : null) ??
+          _resultKey.currentContext;
       if (context == null || !mounted) return;
       Scrollable.ensureVisible(
         context,
@@ -277,6 +326,194 @@ class _LabChallengeScreenState extends State<LabChallengeScreen> {
         alignment: 0.02,
       );
     });
+  }
+
+  LabAttempt? _momentAttempt(LabTeachingMoment moment) =>
+      _attempts.where(moment.matches).firstOrNull;
+
+  Future<void> _removeAttempt(LabAttempt attempt) async {
+    if (_busy) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => Directionality(
+        textDirection: _ar ? TextDirection.rtl : TextDirection.ltr,
+        child: AlertDialog(
+          title: Text(
+            _t(
+              'Remove this saved attempt?',
+              'هل تريد حذف هذه المحاولة المحفوظة؟',
+            ),
+          ),
+          content: Text(
+            '${attempt.mode.label(arabic: _ar)} · ${_shortDate(attempt.at)} · '
+            '${attempt.grade.earned}/${attempt.grade.totalPoints} · '
+            'v${attempt.grade.rubricVersion} · ${attempt.shortHash}\n\n'
+            '${_t('Only this history entry is removed. Original files, archived copies and saved cases stay unchanged.', 'يُحذف سجل هذه المحاولة وحده. تبقى الملفات الأصلية والنسخ المؤرشفة والحالات المحفوظة كما هي.')}',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(_t('Cancel', 'إلغاء')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(_t('Remove attempt', 'احذف المحاولة')),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted || _busy) return;
+    try {
+      final removed = await _store.remove(widget.lab.id, attempt.id);
+      if (!mounted) return;
+      setState(() {
+        if (removed && _activeSavedAttempt?.id == attempt.id) {
+          _activeSavedAttempt = null;
+          if (_opened?.id == attempt.id) {
+            _grade = null;
+            _opened = null;
+          }
+          _jumpCriterionIndex = null;
+        }
+        _notice = removed
+            ? _t('Saved attempt removed.', 'حُذفت المحاولة المحفوظة.')
+            : _t(
+                'That attempt is no longer available.',
+                'هذه المحاولة غير متاحة.',
+              );
+      });
+      await _loadAttempts();
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _notice = _t(
+            'Could not remove that saved attempt.',
+            'تعذّر حذف هذه المحاولة المحفوظة.',
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _pinMissedCriterion(int index) async {
+    final attempt = _activeSavedAttempt;
+    if (_busy || _pinningReview || _mode != LabMode.practice ||
+        attempt == null || attempt.isExam) {
+      return;
+    }
+    final memory = context.read<MemoryService>();
+    setState(() => _pinningReview = true);
+    try {
+      final exact = await _store.byId(widget.lab.id, attempt.id);
+      if (!mounted || _mode != LabMode.practice ||
+          exact == null || exact.grade.fingerprint != attempt.grade.fingerprint) {
+        return;
+      }
+      final pinned = await PinnedCriterionStore(memory).pin(exact, index);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+        pinned
+            ? _t('Missed criterion pinned. Open Labs → Spaced review.',
+                'حُفظ المعيار الذي لم تجتزه. افتح المختبرات ← المراجعة المتباعدة.')
+            : _t('Could not pin this criterion. Remove an old pin or try again.',
+                'تعذّر حفظ هذا المعيار. أزل تثبيتاً قديماً أو حاول مجدداً.'),
+      )));
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(_t('Local review could not be saved.', 'تعذّر حفظ المراجعة محلياً.')),
+        ));
+      }
+    } finally {
+      if (mounted) setState(() => _pinningReview = false);
+    }
+  }
+
+  Future<void> _bookmarkCriterion(int index) async {
+    final attempt = _activeSavedAttempt;
+    if (_busy ||
+        _mode != LabMode.practice ||
+        attempt == null ||
+        attempt.isExam ||
+        index < 0 ||
+        index >= attempt.grade.results.length) {
+      return;
+    }
+    final objective = attempt.grade.results[index].objective;
+    final previous = _teachingMoments
+        .where((item) => item.matches(attempt) && item.index == index)
+        .firstOrNull;
+    final text = await askForTeachingNote(
+      context,
+      title: _ar ? objective.titleAr : objective.title,
+      arabic: _ar,
+      previous: previous?.note ?? '',
+    );
+    if (text == null || !mounted || _mode != LabMode.practice) return;
+    try {
+      final exact = await _store.byId(widget.lab.id, attempt.id);
+      if (!mounted || _mode != LabMode.practice) return;
+      if (exact == null ||
+          exact.grade.fingerprint != attempt.grade.fingerprint) {
+        setState(
+          () => _notice = _t(
+            'That saved attempt is no longer available.',
+            'هذه المحاولة المحفوظة غير متاحة.',
+          ),
+        );
+        return;
+      }
+      await _momentStore.save(exact, index, text);
+      await _loadAttempts();
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _notice = _t(
+            'Could not save this local bookmark. Check device storage or remove an old bookmark.',
+            'تعذّر حفظ العلامة. تحقّق من مساحة الجهاز أو احذف علامة قديمة.',
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _openMoment(LabTeachingMoment moment) async {
+    if (_busy || _mode != LabMode.practice) return;
+    try {
+      final attempt = await _store.byId(widget.lab.id, moment.attemptId);
+      if (!mounted || _mode != LabMode.practice) return;
+      if (attempt == null || !moment.matches(attempt)) {
+        await _loadAttempts();
+        return;
+      }
+      _open(attempt, criterionIndex: moment.index);
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _notice = _t(
+            'Could not open that saved attempt.',
+            'تعذّر فتح هذه المحاولة المحفوظة.',
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _removeMoment(LabTeachingMoment moment) async {
+    try {
+      await _momentStore.remove(widget.lab.id, moment.key);
+      await _loadAttempts();
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _notice = _t(
+            'Could not remove that local bookmark.',
+            'تعذّر حذف هذه العلامة المحلية.',
+          ),
+        );
+      }
+    }
   }
 
   void _retry() {
@@ -366,13 +603,29 @@ class _LabChallengeScreenState extends State<LabChallengeScreen> {
               const SizedBox(height: AppTheme.s12),
             ],
             _brief(theme),
+            if (_mode == LabMode.practice &&
+                widget.lab.custom &&
+                widget.lab.practiceCheckpoints.isNotEmpty) ...[
+              const SizedBox(height: AppTheme.s12),
+              _practiceCheckpointPanel(),
+            ],
             const SizedBox(height: AppTheme.s12),
             if (_grade == null)
-              _hints(theme)
+              _hints()
             else
               KeyedSubtree(key: _resultKey, child: _result(theme)),
             const SizedBox(height: AppTheme.s16),
             _history(theme),
+            if (_mode == LabMode.practice && _teachingMoments.isNotEmpty) ...[
+              const SizedBox(height: AppTheme.s12),
+              LabTeachingMomentsPanel(
+                bookmarks: _teachingMoments,
+                arabic: _ar,
+                isAvailable: (row) => _momentAttempt(row) != null,
+                open: _openMoment,
+                remove: _removeMoment,
+              ),
+            ],
           ],
         ),
       ),
@@ -502,6 +755,67 @@ class _LabChallengeScreenState extends State<LabChallengeScreen> {
           '${widget.lab.estimate}',
       children: [
         Text(_ar ? widget.lab.briefAr : widget.lab.briefEn),
+        if (_mode == LabMode.practice) ...[
+          const SizedBox(height: AppTheme.s8),
+          Wrap(
+            spacing: AppTheme.s8,
+            runSpacing: AppTheme.s6,
+            children: [
+              OutlinedButton.icon(
+                onPressed: _busy
+                    ? null
+                    : () => Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) => LabPreparationScreen(
+                            lab: widget.lab,
+                            arabic: _ar,
+                          ),
+                        ),
+                      ),
+                icon: const Icon(Icons.fact_check_outlined, size: 18),
+                label: Text(_t('Check before starting', 'تحقّق قبل البدء')),
+              ),
+              if (!_busy) PortableLabExportButton(lab: widget.lab, arabic: _ar),
+              if (LabWhiteboardScreen.supports(widget.lab))
+                OutlinedButton.icon(
+                  key: const Key('open-lab-whiteboard'),
+                  onPressed: _busy
+                      ? null
+                      : () => Navigator.of(context).push<void>(
+                          MaterialPageRoute(
+                            builder: (_) => LabWhiteboardScreen(
+                              lab: widget.lab,
+                              arabic: _ar,
+                            ),
+                          ),
+                        ),
+                  icon: const Icon(Icons.draw_outlined, size: 18),
+                  label: Text(_t('Open lab whiteboard', 'افتح لوحة المختبر')),
+                ),
+              OutlinedButton.icon(
+                onPressed: _busy
+                    ? null
+                    : () => Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) => LabPracticeForkScreen(
+                            lab: widget.lab,
+                            arabic: _ar,
+                            memory: context.read<MemoryService>(),
+                          ),
+                        ),
+                      ),
+                icon: const Icon(Icons.copy_outlined, size: 18),
+                label: Text(
+                  _t(
+                    'Open ungraded practice copy',
+                    'افتح نسخة تدريبية بلا تقييم',
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+
         const SizedBox(height: AppTheme.s10),
         Text(
           _t('Required outcomes', 'النتائج المطلوبة'),
@@ -594,7 +908,35 @@ class _LabChallengeScreenState extends State<LabChallengeScreen> {
     );
   }
 
-  Widget _hints(ThemeData theme) {
+  Widget _practiceCheckpointPanel() => AppPanel(
+    title: _t(
+      'Optional ungraded checkpoints',
+      'نقاط مراجعة اختيارية بلا درجات',
+    ),
+    subtitle: _t(
+      'Author notes for ${widget.lab.title} • Rubric v${widget.lab.rubricVersion}. '
+          'Marks are for this visit only, not submitted or graded.',
+      'ملاحظات مؤلف ${widget.lab.titleAr} • إصدار المعايير ${widget.lab.rubricVersion}. '
+          'العلامات لهذه الزيارة فقط ولا تدخل في التسليم أو التقييم.',
+    ),
+    children: [
+      for (var i = 0; i < widget.lab.practiceCheckpoints.length; i++)
+        CheckboxListTile(
+          key: ValueKey('author-checkpoint-$i'),
+          title: Text(widget.lab.practiceCheckpoints[i]),
+          value: _practiceChecks.contains(i),
+          onChanged: (checked) => setState(() {
+            if (checked == true) {
+              _practiceChecks.add(i);
+            } else {
+              _practiceChecks.remove(i);
+            }
+          }),
+        ),
+    ],
+  );
+
+  Widget _hints() {
     if (_mode == LabMode.exam) {
       return AppBanner(
         tone: AppTone.info,
@@ -621,29 +963,7 @@ class _LabChallengeScreenState extends State<LabChallengeScreen> {
       ),
       children: [
         for (final objective in widget.lab.objectives)
-          ExpansionTile(
-            tilePadding: EdgeInsets.zero,
-            childrenPadding: const EdgeInsets.only(bottom: AppTheme.s8),
-            title: Text(_ar ? objective.titleAr : objective.title),
-            subtitle: Text('${objective.points} ${_t('points', 'نقطة')}'),
-            children: [
-              _fact(
-                theme,
-                _t('What is expected', 'المطلوب'),
-                _ar ? objective.expectedAr : objective.expected,
-              ),
-              ExpansionTile(
-                title: Text(_t('Show verification hint', 'اعرض تلميح التحقق')),
-                children: [
-                  _fact(
-                    theme,
-                    _t('Where to look', 'أين تبحث'),
-                    _ar ? objective.lookHereAr : objective.lookHere,
-                  ),
-                ],
-              ),
-            ],
-          ),
+          LabProgressiveHintTile(objective: objective, arabic: _ar),
       ],
     );
   }
@@ -656,105 +976,152 @@ class _LabChallengeScreenState extends State<LabChallengeScreen> {
         ? AppTone.warning
         : AppTone.danger;
     final opened = _opened;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        AppBanner(
-          tone: tone,
-          title: grade.headline(arabic: _ar),
-          message: grade.summary(arabic: _ar),
-        ),
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: OutlinedButton.icon(
-            onPressed: _busy ? null : () => _openFileWorkspace(grade: grade),
-            icon: const Icon(Icons.find_in_page_outlined),
-            label: Text(
-              _t(
-                'Analyze, fix or compare this file',
-                'حلّل هذا الملف أو أصلحه أو قارنه',
-              ),
+    final headline = grade.headline(arabic: _ar);
+    final summary = grade.summary(arabic: _ar);
+    return FocusTraversalGroup(
+      policy: WidgetOrderTraversalPolicy(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AccessibleReadout(
+            key: const ValueKey('file-grade-accessible-result'),
+            label: _t(
+              'Grade result. $headline. $summary',
+              'نتيجة التقييم. $headline. $summary',
             ),
+            heading: true,
+            live: true,
+            child: AppBanner(tone: tone, title: headline, message: summary),
           ),
-        ),
-        const SizedBox(height: AppTheme.s10),
-        Wrap(
-          spacing: AppTheme.s8,
-          runSpacing: AppTheme.s8,
-          children: [
-            _stat(
-              theme,
-              _t('Earned', 'مُكتسبة'),
-              '${grade.earned}',
-              AppPalette.success(theme.colorScheme),
-            ),
-            _stat(
-              theme,
-              _t('Assessed', 'مُقيَّمة'),
-              '${grade.assessed}',
-              theme.colorScheme.primary,
-            ),
-            _stat(
-              theme,
-              _t('Not checked', 'لم تُفحص'),
-              '${grade.pending}',
-              AppPalette.warning(theme.colorScheme),
-            ),
-            _stat(
-              theme,
-              _t('Rubric', 'المعايير'),
-              'v${grade.rubricVersion}',
-              theme.colorScheme.onSurfaceVariant,
-            ),
-          ],
-        ),
-        const SizedBox(height: AppTheme.s8),
-        SelectableText(
-          _t(
-            'Graded from ${grade.fileName} · SHA-256 '
-                '${_hashSnippet(grade.fileHash)}'
-                '${opened == null ? '' : ' · saved ${opened.at}'}',
-            'تم التقييم من ${grade.fileName} · SHA-256 '
-                '${_hashSnippet(grade.fileHash)}'
-                '${opened == null ? '' : ' · محفوظة ${opened.at}'}',
-          ),
-          style: TextStyle(
-            color: theme.colorScheme.onSurfaceVariant,
-            fontSize: 12,
-          ),
-        ),
-        const SizedBox(height: AppTheme.s12),
-        for (final row in grade.results) ...[
-          _objective(theme, row),
-          const SizedBox(height: AppTheme.s8),
-        ],
-        const SizedBox(height: AppTheme.s4),
-        Wrap(
-          spacing: AppTheme.s8,
-          runSpacing: AppTheme.s8,
-          children: [
-            FilledButton.icon(
-              onPressed: _busy ? null : _retry,
-              icon: const Icon(Icons.refresh, size: 18),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: OutlinedButton.icon(
+              onPressed: _busy ? null : () => _openFileWorkspace(grade: grade),
+              icon: const Icon(Icons.find_in_page_outlined),
               label: Text(
-                _t('Retry with another file', 'أعد المحاولة بملف آخر'),
+                _t(
+                  'Analyze, fix or compare this file',
+                  'حلّل هذا الملف أو أصلحه أو قارنه',
+                ),
               ),
             ),
-            OutlinedButton.icon(
-              onPressed: () => setState(() {
-                _grade = null;
-                _opened = null;
-              }),
-              icon: const Icon(Icons.description_outlined, size: 18),
-              label: Text(_t('Back to the brief', 'عودة إلى الموجز')),
+          ),
+          const SizedBox(height: AppTheme.s10),
+          Wrap(
+            spacing: AppTheme.s8,
+            runSpacing: AppTheme.s8,
+            children: [
+              _stat(
+                theme,
+                _t('Earned', 'مُكتسبة'),
+                '${grade.earned}',
+                AppPalette.success(theme.colorScheme),
+              ),
+              _stat(
+                theme,
+                _t('Assessed', 'مُقيَّمة'),
+                '${grade.assessed}',
+                theme.colorScheme.primary,
+              ),
+              _stat(
+                theme,
+                _t('Not checked', 'لم تُفحص'),
+                '${grade.pending}',
+                AppPalette.warning(theme.colorScheme),
+              ),
+              _stat(
+                theme,
+                _t('Rubric', 'المعايير'),
+                'v${grade.rubricVersion}',
+                theme.colorScheme.onSurfaceVariant,
+              ),
+            ],
+          ),
+          const SizedBox(height: AppTheme.s8),
+          SelectableText(
+            _t(
+              'Graded from ${grade.fileName} · SHA-256 '
+                  '${_hashSnippet(grade.fileHash)}'
+                  '${opened == null ? '' : ' · saved ${opened.at}'}',
+              'تم التقييم من ${grade.fileName} · SHA-256 '
+                  '${_hashSnippet(grade.fileHash)}'
+                  '${opened == null ? '' : ' · محفوظة ${opened.at}'}',
+            ),
+            style: TextStyle(
+              color: theme.colorScheme.onSurfaceVariant,
+              fontSize: 12,
+            ),
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: LabGradeReceiptButton(
+              receipt: LabGradeReceipt.forFile(
+                grade,
+                lastExaminedHash: _submittedHash,
+              ),
+              arabic: _ar,
+            ),
+          ),
+          Text(
+            LabEvidenceBinding.forFile(
+              grade.fileHash,
+              _submittedHash,
+            ).label(arabic: _ar),
+            key: const ValueKey('grade-evidence-freshness'),
+          ),
+          if (_mode == LabMode.practice &&
+              (_opened == null || !_opened!.isExam)) ...[
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: OutlinedButton.icon(
+                onPressed: _busy
+                    ? null
+                    : () => _openFileWorkspace(grade: grade, retest: true),
+                icon: const Icon(Icons.file_copy_outlined),
+                label: Text(
+                  _t('Fix and retest a copy', 'أصلح نسخةً وأعد اختبارها'),
+                ),
+              ),
+            ),
+            LabTeachback(
+              key: ValueKey(grade.fingerprint),
+              grade: grade,
+              arabic: _ar,
             ),
           ],
-        ),
-      ],
+          const SizedBox(height: AppTheme.s12),
+          for (final (index, row) in grade.results.indexed) ...[
+            _objective(theme, row, index + 1),
+            const SizedBox(height: AppTheme.s8),
+          ],
+          const SizedBox(height: AppTheme.s4),
+          Wrap(
+            spacing: AppTheme.s8,
+            runSpacing: AppTheme.s8,
+            children: [
+              FilledButton.icon(
+                onPressed: _busy ? null : _retry,
+                icon: const Icon(Icons.refresh, size: 18),
+                label: Text(
+                  _t('Retry with another file', 'أعد المحاولة بملف آخر'),
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => setState(() {
+                  _grade = null;
+                  _opened = null;
+                }),
+                icon: const Icon(Icons.description_outlined, size: 18),
+                label: Text(_t('Back to the brief', 'عودة إلى الموجز')),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
-  Widget _objective(ThemeData theme, LabObjectiveResult row) {
+  Widget _objective(ThemeData theme, LabObjectiveResult row, int number) {
     final status = row.status;
     final color = switch (status) {
       LabObjectiveStatus.passed => AppPalette.success(theme.colorScheme),
@@ -772,7 +1139,10 @@ class _LabChallengeScreenState extends State<LabChallengeScreen> {
       LabObjectiveStatus.notChecked => _t('Not checked', 'لم يُفحص'),
     };
     final objective = row.objective;
+    final title = _ar ? objective.titleAr : objective.title;
+    final active = _activeSavedAttempt;
     return Container(
+      key: _jumpCriterionIndex == number - 1 ? _criterionJumpKey : null,
       decoration: BoxDecoration(
         border: Border.all(color: color.withValues(alpha: 0.45)),
         borderRadius: BorderRadius.circular(AppTheme.rMd),
@@ -781,26 +1151,61 @@ class _LabChallengeScreenState extends State<LabChallengeScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(icon, size: 18, color: color),
-              const SizedBox(width: AppTheme.s8),
-              Expanded(
-                child: Text(
-                  _ar ? objective.titleAr : objective.title,
-                  style: theme.textTheme.titleSmall,
+          AccessibleReadout(
+            heading: true,
+            label: _t(
+              'Objective $number: $title. $label. ${objective.points} points available.',
+              'المعيار $number: $title. $label. النقاط المتاحة: ${objective.points}.',
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(icon, size: 18, color: color),
+                    const SizedBox(width: AppTheme.s8),
+                    Expanded(
+                      child: Text(
+                        _ar ? objective.titleAr : objective.title,
+                        style: theme.textTheme.titleSmall,
+                      ),
+                    ),
+                    const SizedBox(width: AppTheme.s8),
+                    Text(
+                      '${objective.points} ${_t('pts', 'نقطة')}',
+                      style: TextStyle(color: color, fontSize: 12),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(label, style: TextStyle(color: color, fontSize: 12)),
+              ],
+            ),
+          ),
+          if (_mode == LabMode.practice && active != null && !active.isExam)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: OutlinedButton.icon(
+                key: ValueKey('bookmark-criterion-$number'),
+                onPressed: _busy ? null : () => _bookmarkCriterion(number - 1),
+                icon: const Icon(Icons.bookmark_outline, size: 17),
+                label: Text(
+                  _t('Bookmark criterion $number', 'احفظ المعيار $number'),
                 ),
               ),
-              const SizedBox(width: AppTheme.s8),
-              Text(
-                '${objective.points} ${_t('pts', 'نقطة')}',
-                style: TextStyle(color: color, fontSize: 12),
+            ),
+          if (_mode == LabMode.practice && active != null && !active.isExam &&
+              status == LabObjectiveStatus.failed)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                key: ValueKey('pin-missed-criterion-$number'),
+                onPressed: _busy || _pinningReview ? null : () => _pinMissedCriterion(number - 1),
+                icon: const Icon(Icons.event_repeat_outlined, size: 17),
+                label: Text(_t('Pin to spaced review', 'ثبّت للمراجعة المتباعدة')),
               ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(label, style: TextStyle(color: color, fontSize: 12)),
+            ),
           const SizedBox(height: AppTheme.s8),
           _fact(
             theme,
@@ -953,8 +1358,13 @@ class _LabChallengeScreenState extends State<LabChallengeScreen> {
               '${attempt.shortHash}…'
               '${attempt.timed ? ' · ${attempt.durationSeconds}s' : ''}',
             ),
-            trailing: Text(_t('Open', 'فتح')),
-            onTap: () => _open(attempt),
+            trailing: IconButton(
+              key: ValueKey('remove-lab-attempt-${attempt.id}'),
+              onPressed: _busy ? null : () => _removeAttempt(attempt),
+              tooltip: _t('Remove saved attempt', 'احذف المحاولة المحفوظة'),
+              icon: const Icon(Icons.delete_outline),
+            ),
+            onTap: _busy ? null : () => _open(attempt),
           ),
       ],
     );

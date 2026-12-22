@@ -40,6 +40,7 @@ import 'services/engine_configuration_sync.dart';
 import 'services/layout_engine.dart';
 import 'services/layout_intent.dart';
 import 'services/layout_preference_service.dart';
+import 'services/topology_draft_store.dart';
 import 'services/pkt/pkt_export_service.dart';
 import 'services/pkt_build_job_service.dart';
 import 'services/settings_service.dart';
@@ -471,6 +472,7 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
         _openChat(project: project, prefill: prefill),
     applyLayout: _applyLayout,
     savePlanEdit: _savePlanEdit,
+    saveBlankPlan: (intent) => _savePlanEdit(intent, newProject: true),
   );
 
   /// Remember the drawing the user picked for the open plan, as a note, so the
@@ -635,11 +637,14 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
     );
   }
 
-  Future<void> _savePlanEdit(NetworkIntent intent) async {
+  Future<void> _savePlanEdit(
+    NetworkIntent intent, {
+    bool newProject = false,
+  }) async {
     // A blank-canvas save must not parent to whatever plan happens to be
     // open: only lineage-match when the project is the one already open.
     final open = _openRecord;
-    final previous = (open == null || open.projectName == intent.projectName)
+    final previous = !newProject && open?.projectName == intent.projectName
         ? open
         : null;
     final memory = context.read<MemoryService>();
@@ -673,7 +678,8 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
     _push(
       TopologyPreviewScreen(
         intent: const NetworkIntent(projectName: 'Untitled network'),
-        onIntentSaved: _savePlanEdit,
+        projectStorageId: LocalProjectScope.blankCanvas,
+        onIntentSaved: (intent) => _savePlanEdit(intent, newProject: true),
         startInEditMode: true,
       ),
     );

@@ -30,6 +30,7 @@ import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
 import '../widgets/gemini_model_picker.dart';
 import '../widgets/local_model_section.dart';
+import '../widgets/local_bug_recap_dialog.dart';
 import '../widgets/semantic_encoder_section.dart';
 import '../widgets/whats_new.dart';
 
@@ -1554,6 +1555,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SizedBox(height: AppTheme.s8),
               Text(context.watch<EngineConfigurationSync?>()!.error),
             ],
+          ],
+        ),
+        AppPanel(
+          icon: Icons.bug_report_outlined,
+          title: 'Manual bug recap',
+          subtitle:
+              'Save a previewed JSON summary without private logs or identifiers. Nothing is uploaded.',
+          children: [
+            OutlinedButton.icon(
+              icon: const Icon(Icons.save_outlined),
+              onPressed: () => showLocalBugRecap(context),
+              label: Text(
+                Localizations.maybeLocaleOf(context)?.languageCode == 'ar'
+                    ? 'احفظ ملخّص مشكلة محلياً'
+                    : 'Save a local bug recap',
+              ),
+            ),
           ],
         ),
         AppPanel(

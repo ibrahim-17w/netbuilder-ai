@@ -111,6 +111,7 @@ live provider request; a real keyed run is the normal
   local scorecard summarizer.
 - [Dependency notes](docs/dependencies.md) - upgrade status, the staged
   secure-storage migration and the coupled `win32` 6 stack.
+- [Offline topology performance profile](docs/offline-topology-profile.md) - seeded timing diagnostics for 50, 150 and 300 devices.
 - [Contributing](CONTRIBUTING.md) - setup, test commands and PR rules.
 - [Security](SECURITY.md) - reporting and privacy guarantees.
 - [Changelog](CHANGELOG.md) - what changed.

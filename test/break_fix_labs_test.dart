@@ -16,6 +16,69 @@ void main() {
   databaseFactory = databaseFactoryFfi;
 
   test(
+    'subnet repair checks selected host, exact address and modeled path',
+    () {
+      final lab = BreakFixScenarios.all.singleWhere((s) => s.usesSubnetModel);
+      for (final bad in [
+        'use /24',
+        'ip address 192.168.30.14/24',
+        'change to 255.255.255.0',
+        'ip address 192.168.30.200/25',
+      ]) {
+        expect(lab.gradeFix(bad).passed, isFalse, reason: bad);
+      }
+      const good = 'ip address 192.168.30.200/24';
+      expect(lab.gradeFix(good, device: 'R1').passed, isFalse);
+      final broken = lab.buildBrokenPlan();
+      expect(
+        lab.gradeFix(good, current: broken.copyWith(links: [])).passed,
+        isFalse,
+      );
+      final applied = lab.applySubnetFix(good, current: broken)!;
+      expect(lab.subnetRepaired(applied), isTrue);
+      expect(broken.addressing.first.ipCidr, endsWith('/25'));
+      expect(lab.gradeFix('opt-fix-mask').passed, isTrue);
+    },
+  );
+
+  testWidgets('subnet repair screen rejects prose and grades the actual edit', (
+    tester,
+  ) async {
+    int completions = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: BreakFixLabScreen(
+          scenario: BreakFixScenarios.all.singleWhere((s) => s.usesSubnetModel),
+          onCompleted: () => completions++,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final entry = find.byType(TextField).last;
+    final apply = find.widgetWithText(FilledButton, 'Apply & verify fix');
+    Future<void> submit(String text) async {
+      await tester.ensureVisible(entry);
+      await tester.enterText(entry, text);
+      await tester.ensureVisible(apply);
+      await tester.tap(apply);
+      await tester.pumpAndSettle();
+    }
+
+    await submit('My answer is /24');
+    expect(completions, 0);
+    await submit('ip address 192.168.30.200/26');
+    expect(completions, 0);
+    final cmd = find.widgetWithText(ActionChip, 'ipconfig');
+    await tester.ensureVisible(cmd);
+    await tester.tap(cmd);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Subnet Mask: 255.255.255.192'), findsOneWidget);
+    await submit('ip address 192.168.30.200/24');
+    expect(completions, 1);
+    expect(find.text('Passed!'), findsOneWidget);
+  });
+
+  test(
     'All 12 BreakFixScenarios fail before fix and pass after correct option or CLI fix',
     () {
       expect(BreakFixScenarios.all, hasLength(12));

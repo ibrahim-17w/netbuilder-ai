@@ -2,7 +2,6 @@ import 'dart:convert';
 import '../../models/network_intent.dart';
 import '../layout_engine.dart';
 import '../layout_intent.dart';
-import '../layout_preference_service.dart';
 import '../network_tools.dart';
 import '../dhcp_pool_plan.dart';
 import 'cisco_adapter.dart';
@@ -306,11 +305,9 @@ class PacketTracerAdapter {
     final effective = (layout != null && layout.isNotEmpty)
         ? layout
         : intentLayoutFromNotes(intent);
-    // A plan with no drawing of its own inherits the arrangement the user
-    // saved for this project. A chosen style or explicit positions win.
-    final drawn = intent.layout.isEmpty && effective.isEmpty
-        ? intent.copyWith(layout: LayoutPreferenceService.mergeCached(intent))
-        : intent;
+    // Display-name-only legacy positions are unsafe to inherit. A user-
+    // approved copy is written onto the actual plan by the topology editor.
+    final drawn = intent;
     return {
       'project': intent.projectName,
       // A plan converted from a saved .pkt carries the SOURCE machine's port

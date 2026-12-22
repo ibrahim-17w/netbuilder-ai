@@ -47,6 +47,10 @@ class ReasonStep {
   /// (`ping ...`, `show ip route`).
   final String? command;
 
+  /// Exact device for this finding, where the model establishes one.
+  final String? atDevice;
+  final String? atPort;
+
   /// Fix-oriented next actions the user can send straight back.
   final List<String> fixes;
 
@@ -61,6 +65,8 @@ class ReasonStep {
     this.blocked = false,
     this.cannotTell = false,
     this.command,
+    this.atDevice,
+    this.atPort,
     this.fixes = const [],
     this.linkFrom,
     this.linkTo,
@@ -550,6 +556,7 @@ class TopologyReasoner {
         ReasonStep(
           check: 'Link',
           blocked: true,
+          atDevice: nodeA.name,
           detail:
               '${nodeA.name} and ${nodeB.name} are not cabled together in '
               'this plan - nothing connects them, so there is no path to walk.',
@@ -621,6 +628,8 @@ class TopologyReasoner {
             ReasonStep(
               check: 'Interface',
               blocked: true,
+              atDevice: end.$1,
+              atPort: end.$2,
               detail:
                   '${end.$1} ${end.$2} is administratively down '
                   '(shutdown) in the plan - frames cannot cross it.',
@@ -811,11 +820,15 @@ class TopologyReasoner {
       final typedRouting = _typedRoutingStep(
         plan,
         routersOnPath,
+        path.links,
         addrA.cidr!,
         addrB.cidr!,
       );
       if (typedRouting != null) {
         steps.add(typedRouting);
+        if (typedRouting.cannotTell) {
+          return _verdict(null, steps, nodeA, nodeB, target, null);
+        }
         if (typedRouting.blocked) {
           return _verdict(false, steps, nodeA, nodeB, target, null);
         }
@@ -1085,6 +1098,7 @@ class TopologyReasoner {
       return ReasonStep(
         check: 'Gateway',
         blocked: true,
+        atDevice: end.name,
         detail: gw.problem!,
         fixes: gw.fixes,
       );
@@ -1096,6 +1110,7 @@ class TopologyReasoner {
       return ReasonStep(
         check: 'Gateway',
         blocked: true,
+        atDevice: end.name,
         detail:
             "${end.name}'s gateway would be ${gw.ip} (${gw.owner} "
             '${gw.iface}), but ${verdict['reason']} - a gateway must live '
@@ -1440,6 +1455,7 @@ class TopologyReasoner {
   static ReasonStep? _typedRoutingStep(
     NetworkIntent plan,
     List<String> routersOnPath,
+    List<NetLink> pathLinks,
     String srcCidr,
     String destCidr,
   ) {
@@ -1456,6 +1472,79 @@ class TopologyReasoner {
       (i) => i.protocol.trim().toLowerCase() != 'static',
     );
     if (dynamicInst.isNotEmpty) {
+      final byNode = {
+        for (final value in instances) value.device.toLowerCase(): value,
+      };
+      final protocols = {
+        for (final node in routersOnPath)
+          (byNode[node.toLowerCase()]?.protocol ?? plan.routing)
+              .trim()
+              .toLowerCase(),
+      };
+      if (routersOnPath.length > 1 && protocols.length > 1) {
+        return const ReasonStep(
+          check: 'Routing not modeled',
+          cannotTell: true,
+          detail:
+              'Routers do not share a routing protocol on this path. Redistribution is not modeled offline.',
+          command: 'show ip route',
+        );
+      }
+      if (routersOnPath.length > 1 && !protocols.contains('ospf')) {
+        return const ReasonStep(
+          check: 'Routing not modeled',
+          cannotTell: true,
+          detail:
+              'This dynamic protocol is generated as configuration only; learned routes are not verified offline.',
+          command: 'show ip route',
+        );
+      }
+      int? areaFor(String node, String iface) {
+        final config = byNode[node.toLowerCase()];
+        if (config == null) return plan.routing == 'ospf' ? 0 : null;
+        final key = NetworkIntent.ifaceKey(iface);
+        for (final entry in config.ospfInterfaceAreas.entries) {
+          if (NetworkIntent.ifaceKey(entry.key) == key) return entry.value;
+        }
+        final areas = config.ospfAreas.toSet();
+        if (config.ospfInterfaceAreas.isNotEmpty ||
+            config.networks.isNotEmpty ||
+            areas.length > 1)
+          return null;
+        return areas.firstOrNull ?? 0;
+      }
+
+      for (var i = 1; i < routersOnPath.length; i++) {
+        final from = routersOnPath[i - 1].toLowerCase();
+        final to = routersOnPath[i].toLowerCase();
+        final link = pathLinks
+            .where(
+              (l) =>
+                  (l.a.toLowerCase() == from && l.b.toLowerCase() == to) ||
+                  (l.a.toLowerCase() == to && l.b.toLowerCase() == from),
+            )
+            .firstOrNull;
+        final a = link == null ? null : areaFor(link.a, link.aIf);
+        final b = link == null ? null : areaFor(link.b, link.bIf);
+        if (a == null || b == null) {
+          return const ReasonStep(
+            check: 'Routing not modeled',
+            cannotTell: true,
+            detail:
+                'No explicit compatible OSPF interface participation could be verified along this path.',
+            command: 'show ip ospf interface',
+          );
+        }
+        if (a != b) {
+          return ReasonStep(
+            check: 'Routing',
+            detail:
+                '${link!.a} and ${link.b} cannot form an OSPF adjacency with different areas ($a vs $b).',
+            command: 'show ip ospf neighbor',
+            blocked: true,
+          );
+        }
+      }
       final names = <String>{
         for (final i in dynamicInst)
           '${i.device} runs ${i.protocol.toUpperCase()}'
@@ -1466,7 +1555,7 @@ class TopologyReasoner {
         check: 'Routing',
         detail:
             'Typed routing is configured on the path: ${names.join('; ')} '
-            '- the far subnet is learned dynamically (`show ip route` should '
+            '- candidate routing path only (`show ip route` should '
             'list it).',
         command: 'show ip route',
       );
@@ -1513,6 +1602,7 @@ class TopologyReasoner {
         return ReasonStep(
           check: 'Routing',
           blocked: true,
+          atDevice: inst.device,
           detail:
               '${inst.device} has a typed static route table but no route to '
               '$network - the packet would be dropped with destination '

@@ -171,24 +171,8 @@ void main() {
         isNot(contains('1 router, 1 switch')),
         reason: 'the old failure said exactly this',
       );
-      // The build is NOT offered for a plan the validator holds back, and the
-      // reply says which finding is in the way. Offering "Build the .pkt"
-      // here led straight back to "I did not build: N findings", which is the
-      // dead end that was reported.
-      expect(
-        reply.quickReplies,
-        isNot(contains('Build the .pkt')),
-        reason:
-            'a 150-PC plan is refused by the validator (over the '
-            '120-device offline generation bound), so its build must '
-            'not be advertised as ready',
-      );
-      expect(reply.text, contains("can't build this yet"));
-      expect(
-        reply.text,
-        contains('more than 120 devices'),
-        reason: 'the blocker is named, not just counted',
-      );
+      expect(reply.text, isNot(contains('more than 120 devices')));
+      expect(reply.quickReplies, isNot(contains('Make them 120 devices')));
     });
   });
 
@@ -216,18 +200,27 @@ void main() {
       );
     });
 
-    test('the full 50-PC version is flagged, not silently built', () {
+    test('desktop GUI execution budget does not limit an offline plan', () {
       final p = NetworkIntent.parseSimple(
         'chat',
         "two physical sites and like 50 PCs and i don't know how many phones",
       );
-      final issues = ValidatorService.validate(p, target: 'packet-tracer');
+      final issues = ValidatorService.validate(
+        p,
+        target: 'packet-tracer',
+        offlineBuild: false,
+      );
       expect(
         issues.any((i) => i.message.contains('more than 50 devices')),
         isTrue,
         reason:
             'a 50-PC lab exceeds the autopilot device limit; the app '
             'must say so rather than stay silent',
+      );
+      final offline = ValidatorService.validate(p, target: 'packet-tracer');
+      expect(
+        offline.any((i) => i.message.contains('more than 50 devices')),
+        isFalse,
       );
     });
   });

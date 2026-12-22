@@ -157,59 +157,9 @@ extension _ChatScreenUi on _ChatScreenState {
                     Semantics(
                       container: true,
                       label: 'Conversation with the NetBuilder assistant',
-                      child: ListView.builder(
-                        controller: _scroll,
-                        padding: const EdgeInsets.fromLTRB(12, 16, 12, 16),
-                        // Dragging the conversation puts the phone keyboard
-                        // away; on a short screen it otherwise covers half of
-                        // what the person is trying to read.
-                        keyboardDismissBehavior:
-                            ScrollViewKeyboardDismissBehavior.onDrag,
-                        // The typing bubble is for the wait before an answer
-                        // starts. Once the answer is streaming in, its own
-                        // bubble is already there and a second one would be a
-                        // placeholder under a growing message. The activity
-                        // panel rides after the last turn, where the work it
-                        // describes just happened.
-                        itemCount:
-                            _messages.length +
-                            (_waiting ? 1 : 0) +
-                            (showActivity ? 1 : 0) +
-                            (compact ? 1 : 0),
-                        itemBuilder: (context, index) {
-                          if (compact && index == 0) return _reviewedFileBar();
-                          if (compact) index--;
-                          if (index == _messages.length && _waiting) {
-                            return _centred(
-                              TypingBubble(label: _currentActivityLabel),
-                            );
-                          }
-                          if (index == _messages.length + (_waiting ? 1 : 0) &&
-                              showActivity) {
-                            return _centred(
-                              ActivityPanel(
-                                entries: _activity,
-                                expanded: _activityOpen,
-                                onToggle: () => _setState(
-                                  () => _activityOpen = !_activityOpen,
-                                ),
-                                working: _busy,
-                                onDismiss: () =>
-                                    _setState(() => _activityDismissed = true),
-                              ),
-                            );
-                          }
-                          return _centred(
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                if (_startsNewDay(index))
-                                  _daySeparator(_messages[index].createdAt),
-                                _bubble(index),
-                              ],
-                            ),
-                          );
-                        },
+                      child: _transcriptList(
+                        compact: compact,
+                        showActivity: showActivity,
                       ),
                     ),
                     if (!_atBottom && _messages.isNotEmpty)
@@ -323,9 +273,12 @@ extension _ChatScreenUi on _ChatScreenState {
 
   /// Switch to another conversation: its transcript, its summary and its
   /// structured state all come back with it.
-  Future<void> _openConversation(String id) async {
+  Future<void> _openConversation(
+    String id, {
+    bool localPlanFork = false,
+  }) async {
     if (id == _conversation) return;
-    if (_busy) {
+    if (_busy && !localPlanFork) {
       // Switching mid-answer would let the in-flight turn finish into the
       // conversation the user just opened, because the stream writes through
       // the live state. Stop first; the answer is kept.
@@ -349,7 +302,7 @@ extension _ChatScreenUi on _ChatScreenState {
       selection: TextSelection.collapsed(offset: draft.length),
     );
     _settings?.setLastProject(id);
-    await _load();
+    await _load(localPlanFork: localPlanFork);
     if (!mounted) return;
     _setState(() => _conversationQuery = '');
   }
@@ -689,6 +642,7 @@ extension _ChatScreenUi on _ChatScreenState {
       isScrollControlled: true,
       builder: (sheetContext) => ConversationSearch(
         messages: _messages,
+        conversationId: _conversation,
         onOpen: (message) {
           Navigator.of(sheetContext).pop();
           _scrollToMessage(message);
@@ -698,41 +652,95 @@ extension _ChatScreenUi on _ChatScreenState {
     );
   }
 
-  /// Scroll the transcript to a message, the way a search result asks.
-  ///
-  /// The transcript is a lazy list: a bubble far off-screen has no context
-  /// until it is built. So the jump is estimate-then-correct - a proportional
-  /// guess puts the neighbourhood on stage within the builder's cache
-  /// window, and [Scrollable.ensureVisible] then lands exactly on the turn.
-  /// A bubble that never appears (the list changed while the sheet was
-  /// open) just does not scroll: yanking the viewport somewhere else would
-  /// be a wrong answer to a tap that named a specific turn.
-  void _scrollToMessage(ChatMessage message) {
-    final key = GlobalObjectKey(message);
-    var attempts = 0;
-    void reveal() {
-      if (!mounted) return;
-      final target = key.currentContext;
-      if (target != null) {
-        Scrollable.ensureVisible(
-          target,
-          duration: AppTheme.motionMedium,
-          curve: Curves.easeOut,
-          alignment: 0.05,
-        );
-        return;
+  // A centered two-sided viewport starts layout at the selected turn, not
+  // at an estimated pixel offset. Older rows grow upward, newer rows down.
+  // Both lists remain lazy even for long, unevenly sized transcripts.
+  Widget _transcriptList({required bool compact, required bool showActivity}) {
+    const center = ValueKey('chat-transcript-center');
+    final header = compact ? 1 : 0;
+    final anchorIndex = _transcriptAnchor == null
+        ? -1
+        : _messages.indexOf(_transcriptAnchor!);
+    final start = anchorIndex < 0 ? 0 : anchorIndex + header;
+    final waiting = _waiting;
+    final count =
+        _messages.length + (waiting ? 1 : 0) + (showActivity ? 1 : 0) + header;
+    Widget? buildTurn(BuildContext context, int row) {
+      if (compact && row == 0) return _reviewedFileBar();
+      final index = row - header;
+      if (index == _messages.length && waiting) {
+        return _centred(TypingBubble(label: _currentActivityLabel));
       }
-      if (!_scroll.hasClients || ++attempts > 4) return;
-      final index = _messages.indexOf(message);
-      if (index < 0) return;
-      final max = _scroll.position.maxScrollExtent;
-      final estimate = max * ((index + 1) / _messages.length);
-      // clamp answers a num; the controller wants a double.
-      _scroll.jumpTo(estimate.clamp(0.0, max).toDouble());
-      WidgetsBinding.instance.addPostFrameCallback((_) => reveal());
+      if (index >= _messages.length) {
+        return _centred(
+          ActivityPanel(
+            entries: _activity,
+            expanded: _activityOpen,
+            onToggle: () => _setState(() => _activityOpen = !_activityOpen),
+            working: _busy,
+            onDismiss: () => _setState(() => _activityDismissed = true),
+          ),
+        );
+      }
+      return _centred(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_startsNewDay(index)) _daySeparator(_messages[index].createdAt),
+            _bubble(index),
+          ],
+        ),
+      );
     }
 
-    WidgetsBinding.instance.addPostFrameCallback((_) => reveal());
+    return CustomScrollView(
+      key: ValueKey(_transcriptSeek),
+      controller: _scroll,
+      center: center,
+      semanticChildCount: count,
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      slivers: [
+        if (start > 0)
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(12, 16, 12, 0),
+            sliver: SliverList(
+              delegate: SliverChildBuilderDelegate(
+                (context, row) => buildTurn(context, start - 1 - row),
+                childCount: start,
+                semanticIndexCallback: (_, row) => start - 1 - row,
+              ),
+            ),
+          ),
+        SliverPadding(
+          key: center,
+          padding: EdgeInsets.fromLTRB(12, start == 0 ? 16 : 0, 12, 16),
+          sliver: SliverList(
+            delegate: SliverChildBuilderDelegate(
+              (context, row) => buildTurn(context, start + row),
+              childCount: count - start,
+              semanticIndexOffset: start,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _scrollToMessage(ChatMessage message) {
+    if (!_messages.contains(message)) return;
+    final request = ++_transcriptSeek;
+    final conversation = _conversation;
+    _setState(() => _transcriptAnchor = message);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          _conversation != conversation ||
+          _transcriptSeek != request ||
+          !_scroll.hasClients) {
+        return;
+      }
+      // Offset zero is the first row of the centered, forward sliver.
+      _scroll.jumpTo(0);
+    });
   }
 
   /// The four things a first-run tester needs to know, in one place. The
@@ -949,6 +957,33 @@ extension _ChatScreenUi on _ChatScreenState {
             mainAxisSize: MainAxisSize.min,
             children: [
               _sheetHeader(theme, 'Capture'),
+              ListTile(
+                key: const ValueKey('open-design-comparison'),
+                leading: const Icon(Icons.compare_arrows),
+                title: Text(
+                  Localizations.localeOf(context).languageCode == 'ar'
+                      ? 'مقارنة التصاميم'
+                      : 'Compare designs',
+                ),
+                subtitle: Text(
+                  Localizations.localeOf(context).languageCode == 'ar'
+                      ? 'لقطتان محفوظتان محلياً'
+                      : 'Compare two saved local plan snapshots',
+                ),
+                onTap: () {
+                  final current = _lastIntent;
+                  Navigator.of(sheetContext).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => DesignComparisonScreen(
+                        currentPlan: current,
+                        projectScope: 'chat:$_conversation',
+                      ),
+                    ),
+                  );
+                },
+              ),
+
               ListTile(
                 leading: const Icon(Icons.build_circle_outlined),
                 title: const Text('Build a .pkt from the current plan'),
@@ -1528,6 +1563,12 @@ extension _ChatScreenUi on _ChatScreenState {
     List<String> buildWarnings = const [],
   }) async {
     final name = path.split(RegExp(r'[\\/]')).last;
+    if (!await File(path).exists()) {
+      return (
+        handled: false,
+        message: 'The file is no longer at its saved location: $path',
+      );
+    }
     bool installed;
     try {
       installed = await PacketTracerLocator.instance.isInstalled();
@@ -1554,8 +1595,9 @@ extension _ChatScreenUi on _ChatScreenState {
       MaterialPageRoute<void>(
         builder: (_) => PktViewerScreen(
           filePath: path,
-          intent: _lastIntent,
-          positions: _layoutPositions(),
+          // This historical link names bytes on disk, not the conversation's
+          // current editable draft. Do not draw that draft as a fallback.
+          intent: null,
           buildWarnings: buildWarnings,
         ),
       ),
@@ -1566,25 +1608,6 @@ extension _ChatScreenUi on _ChatScreenState {
           'Packet Tracer was not found on this device, so the built-in '
           'viewer is showing $name.',
     );
-  }
-
-  /// The as-built canvas positions the engine echoed back with the build
-  /// (`layout.positions`, `[x, y]` per device name), as Offsets. Null when
-  /// this conversation holds none - the viewer then lets the canvas lay out
-  /// the plan itself.
-  Map<String, Offset>? _layoutPositions() {
-    if (_layout.isEmpty) return null;
-    final raw = _layout['positions'];
-    if (raw is! Map) return null;
-    final out = <String, Offset>{};
-    raw.forEach((name, xy) {
-      if (xy is List && xy.length >= 2) {
-        final x = (xy[0] as num?)?.toDouble();
-        final y = (xy[1] as num?)?.toDouble();
-        if (x != null && y != null) out[name.toString()] = Offset(x, y);
-      }
-    });
-    return out.isEmpty ? null : out;
   }
 
   /// The tap on a `.pkt` path inside an answer. Busy-guarded like every
@@ -1714,14 +1737,20 @@ extension _ChatScreenUi on _ChatScreenState {
               label: const Text('Copy'),
             ),
           ),
-          if (isUser)
+          if (isUser) ...[
             TextButton.icon(
               style: style,
               onPressed: _busy ? null : () => _editAndResend(index, message),
               icon: const Icon(Icons.edit_outlined, size: 14),
               label: const Text('Edit'),
-            )
-          else
+            ),
+            if (_canReviewLocalEdit(message))
+              IconButton(
+                tooltip: 'Review plan changes',
+                onPressed: () => _showLocalEditDiff(message),
+                icon: Icon(Icons.difference_outlined, size: 17, color: muted),
+              ),
+          ] else
             PopupMenuButton<String>(
               tooltip: 'More message actions',
               enabled: !_busy,
@@ -1763,7 +1792,9 @@ extension _ChatScreenUi on _ChatScreenState {
                 // "Answer again" rewinds the LAST turn. Offering it under an
                 // older answer made the menu regenerate a different question
                 // than the one it was opened on.
-                if (!_messages.skip(index + 1).any((m) => m.isUser))
+                if (message.role == 'model' &&
+                    !_messages.skip(index + 1).any((m) => m.isUser) &&
+                    !_messages.skip(index + 1).any((m) => m.role == 'system'))
                   PopupMenuItem(
                     value: 'again',
                     child: ListTile(
@@ -1908,77 +1939,42 @@ extension _ChatScreenUi on _ChatScreenState {
     }
   }
 
-  ChatMessage _makeUserTurn(String text, List<ChatImage> attachments) {
-    final previous = _editingMessage;
-    if (previous == null) {
-      return ChatMessage(
+  ChatMessage _makeUserTurn(String text, List<ChatImage> attachments) =>
+      ChatMessage(
         role: 'user',
         text: text,
         images: attachments,
         createdAt: DateTime.now().toIso8601String(),
       );
-    }
-    return previous.copyWith(
-      text: text,
-      images: attachments.isEmpty
-          ? previous.images
-          : [...previous.images, ...attachments],
-    );
-  }
 
-  /// A normal send appends one user turn. An edit replaces its existing row,
-  /// preserving its place and id so the transcript never gains a duplicate.
+  /// An edited draft reaches here only after its new chat is opened.
   Future<ChatMessage> _commitUserTurn(
     ChatMessage turn, {
     bool openActivity = false,
   }) async {
-    final previous = _editingMessage;
-    final editingIndex = _editingMessageIndex;
-    final replacing =
-        previous != null &&
-        editingIndex != null &&
-        editingIndex >= 0 &&
-        editingIndex < _messages.length &&
-        identical(_messages[editingIndex], previous);
+    final checkpoint = _pendingChatPlanCheckpoint;
+    _pendingChatPlanCheckpoint = '';
+    final conversation = _conversation;
     _setState(() {
-      final next = List<ChatMessage>.of(_messages);
-      if (replacing) {
-        next[editingIndex] = turn;
-      } else {
-        next.add(turn);
-      }
-      _messages = next;
+      _messages = [..._messages, turn];
       _activity = const [];
       if (openActivity) _activityOpen = true;
-      _editingMessage = null;
-      _editingMessageIndex = null;
     });
     _jumpToEnd();
 
     final mem = _memory;
     if (mem == null || !mem.ready) return turn;
     try {
-      final int? id = replacing
-          ? await mem.replaceChatMessage(
-              conversation: _conversation,
-              previous: previous,
-              replacement: turn,
-            )
-          : await mem.logChat(turn, conversation: _conversation);
-      if (id == null) {
-        if (replacing && mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'This edited turn could not be saved in the conversation.',
-              ),
-            ),
-          );
-        }
-        return turn;
-      }
+      final id = await mem.logChat(turn, conversation: conversation);
       final stored = turn.copyWith(id: id);
-      if (mounted) {
+      try {
+        if (checkpoint.isNotEmpty) {
+          await mem.saveChatPlanCheckpoint(conversation, id, checkpoint);
+        }
+      } catch (_) {
+        // Failing to store an optional checkpoint must not lose a sent turn.
+      }
+      if (mounted && conversation == _conversation) {
         _setState(() {
           final index = _messages.indexWhere(
             (message) => identical(message, turn),
@@ -1997,34 +1993,123 @@ extension _ChatScreenUi on _ChatScreenState {
     }
   }
 
-  /// "Edit and resend" supersedes the branch it edits: the turn and
-  /// everything after it are gone, the original words go back into the
-  /// composer, and sending them starts a fresh turn. Leaving the transcript
-  /// truncated when the user changes their mind and never sends is
-  /// deliberate - the old branch was superseded the moment they chose to
-  /// edit it, and growing it back on reload would undo the edit they asked
-  /// for.
   Future<void> _editAndResend(int index, ChatMessage message) async {
-    if (_busy || !message.isUser) return;
-    if (index < 0 || index >= _messages.length) return;
-    final conversation = _conversation;
-    if (index + 1 < _messages.length) {
-      await _truncateFrom(index + 1, _messages[index + 1]);
+    if (_busy || !message.isUser || index < 0 || index >= _messages.length) {
+      return;
     }
-    if (!mounted || _conversation != conversation) return;
+    final source = _conversation;
+    final memory = _memory;
+    final id = message.id;
+    var canRevert = false;
+    try {
+      canRevert =
+          id != null &&
+          memory != null &&
+          memory.ready &&
+          await memory.hasChatPlanCheckpoint(source, id);
+    } catch (_) {}
+    if (!mounted ||
+        source != _conversation ||
+        _busy ||
+        index >= _messages.length ||
+        !identical(_messages[index], message)) {
+      return;
+    }
+    final later = _messages.length - index - 1;
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Edit or revert message'),
+        content: Text(
+          canRevert
+              ? 'Start from the local plan before this message in a new chat. This message and ${later == 1 ? '1 later message' : '$later later messages'} stay in the original under Chats. No simulator changes or files are undone.'
+              : 'No earlier plan checkpoint is available for this message. You can reuse its text as a new draft without changing this chat.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          if (canRevert)
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'revert'),
+              child: const Text('Revert in new chat'),
+            ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.pop(context, canRevert ? 'edit' : 'copy'),
+            child: Text(canRevert ? 'Edit in new chat' : 'Use as new draft'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || source != _conversation || _busy || choice == null) return;
+    if (choice == 'revert') {
+      await _openChatRevertBranch(message);
+      return;
+    }
     _setState(() {
-      _editingMessageIndex = index;
-      _editingMessage = message;
+      _editingMessage = choice == 'edit' ? message : null;
       _input.text = message.text;
       _input.selection = TextSelection.collapsed(offset: _input.text.length);
     });
     _composerFocus.requestFocus();
   }
 
+  Future<bool> _openChatRevertBranch(ChatMessage message) async {
+    final mem = _memory;
+    final id = message.id;
+    if (_busy || mem == null || !mem.ready || id == null) return false;
+    final source = _conversation;
+    final branch = 'reverted-${DateTime.now().microsecondsSinceEpoch}';
+    _setState(() {
+      _busy = true;
+      _status = 'Opening the earlier local plan…';
+      _chatPlanForkPending = true;
+    });
+    var saved = false;
+    try {
+      saved = await mem.forkBeforeChatMessage(source, id, branch);
+    } catch (_) {
+      // The single store transaction leaves both chats untouched on error.
+    }
+    if (!mounted || source != _conversation) return false;
+    if (!saved) {
+      _setState(() {
+        _busy = false;
+        _chatPlanForkPending = false;
+        _status =
+            'Could not open the earlier plan. Your original chat is unchanged.';
+      });
+      return false;
+    }
+    _input.clear();
+    try {
+      // The fork deliberately has no artifact or keychain data to restore.
+      await _openConversation(branch, localPlanFork: true);
+      return mounted && branch == _conversation;
+    } finally {
+      if (mounted) {
+        _setState(() {
+          _busy = false;
+          _chatPlanForkPending = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _sendEditedBranch(ChatMessage message, String text) async {
+    final staged = List<ChatImage>.of(_pending);
+    if (!await _openChatRevertBranch(message)) return;
+    _pending = staged;
+    _input.text = text;
+    await _send();
+  }
+
   void _cancelMessageEdit() {
+    if (_chatPlanForkPending) return;
     _setState(() {
       _editingMessage = null;
-      _editingMessageIndex = null;
       _input.clear();
     });
     _composerFocus.unfocus();
@@ -2560,8 +2645,9 @@ extension _ChatScreenUi on _ChatScreenState {
       busy: _busy,
       standing: _standingLabLine(),
       canCancelWhileBusy:
-          _activeRequestSnapshotPendingToken == null ||
-          _generation.isCurrent(_activeRequestSnapshotPendingToken!),
+          !_chatPlanForkPending &&
+          (_activeRequestSnapshotPendingToken == null ||
+              _generation.isCurrent(_activeRequestSnapshotPendingToken!)),
       editing: _editingMessage != null,
       input: _input,
       focusNode: _composerFocus,
@@ -2569,7 +2655,9 @@ extension _ChatScreenUi on _ChatScreenState {
       planPrompt: _planPrompt == null
           ? null
           : _planPromptCard(_planPrompt!, scheme),
-      quickReplies: _skillMenu.isEmpty ? _quickReplies : const <String>[],
+      quickReplies: _skillMenu.isEmpty && _editingMessage == null
+          ? _quickReplies
+          : const <String>[],
       pending: _pending,
       voiceAvailable: SpeechService.speechSupported,
       listening: _listening,

@@ -54,6 +54,18 @@ void main() {
             201,
           );
         }
+        if (request.method == 'GET' &&
+            path.startsWith('/v2/projects/proj-1/nodes/')) {
+          return http.Response(
+            jsonEncode({
+              'ports': [
+                for (var i = 0; i < (path.endsWith('t-eth') ? 8 : 1); i++)
+                  {'adapter_number': 0, 'port_number': i},
+              ],
+            }),
+            200,
+          );
+        }
         if (request.method == 'POST' && path == '/v2/projects/proj-1/links') {
           return http.Response(jsonEncode({'link_id': 'l1'}), 201);
         }

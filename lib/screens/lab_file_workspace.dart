@@ -1,3 +1,5 @@
+import 'pkt_reopen_checklist.dart';
+import 'local_pkt_search.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -7,17 +9,22 @@ import '../services/file_dialogs.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:path/path.dart' as paths;
 
 import '../services/labs/graded_lab_catalog.dart';
 import '../services/labs/lab_compatibility.dart';
 import '../services/labs/lab_file_tools.dart';
+import '../services/labs/lab_evidence_freshness.dart';
 import '../services/labs/lab_grading.dart';
 import '../services/labs/lab_show_output.dart';
 import '../services/labs/lab_submission_service.dart';
+import '../services/labs/lab_working_copy.dart';
 import '../services/labs/saved_lab_case.dart';
 import '../services/memory_service.dart';
 import '../services/pkt/pkt_export_service.dart';
 import '../services/pkt_analysis_chat.dart';
+import '../services/pkt_handoff_receipt.dart';
+import '../services/pkt_build_job_service.dart';
 import '../theme/app_kit.dart';
 import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
@@ -37,9 +44,11 @@ class LabFileWorkspace extends StatefulWidget {
   final String? initialCaseOriginalHash;
   final String? initialCaseRepairedHash;
   final bool starterOnly;
+  final bool retest;
   final LabTroubleshootingGuide? guide;
   final bool arabic;
   final ValueChanged<String>? onComparison;
+  final Future<ShareResult> Function(ShareParams)? shareFile;
 
   const LabFileWorkspace({
     super.key,
@@ -52,9 +61,11 @@ class LabFileWorkspace extends StatefulWidget {
     this.initialCaseOriginalHash,
     this.initialCaseRepairedHash,
     this.starterOnly = false,
+    this.retest = false,
     this.guide,
     this.arabic = false,
     this.onComparison,
+    this.shareFile,
   });
 
   @override
@@ -75,6 +86,10 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
   PktCompatibilityReport? _rejectedReport;
   String? _answer;
   String? _savedPath;
+  String? _workingPath;
+  String? _originalPath;
+  String? _comparisonPath;
+  PktHandoffReceipt? _handoff;
   List<String> _changes = const [];
   List<String>? _outputReview;
   final Map<String, String> _evidenceByHash = {};
@@ -165,6 +180,88 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
     }
   }
 
+  Future<void> _findLocalPkt() => _run(() async {
+    final entries = <LocalPktHit>[];
+    final jobs = PktBuildJobService.instance;
+    await jobs.loadHistory();
+    for (final row in jobs.history) {
+      if (row.status != PktBuildJobStatus.ready &&
+          row.status != PktBuildJobStatus.saved)
+        continue;
+      if (row.filePath.isEmpty || !await File(row.filePath).exists()) continue;
+      entries.add(
+        LocalPktHit(
+          name: paths.basename(row.filePath),
+          hash: row.artifactHash,
+          revision: row.planRevision,
+          path: row.filePath,
+        ),
+      );
+    }
+    ({String hash, String name})? verified;
+    try {
+      verified = await VerifiedPkt.latest();
+    } on FormatException {
+      // A malformed legacy shelf preference must not hide other local files.
+    }
+    if (verified != null) {
+      entries.add(LocalPktHit(name: verified.name, hash: verified.hash));
+    }
+    for (final record in _cases) {
+      for (final side in [record.original, record.repaired]) {
+        entries.add(LocalPktHit(name: side.name, hash: side.hash));
+      }
+    }
+    if (_active case final active?)
+      entries.add(
+        LocalPktHit(name: active.name, hash: active.hash, path: _activePath),
+      );
+    final distinct = <(String, String, String)>{};
+    final rows = entries
+        .where(
+          (hit) =>
+              hit.exactHash && distinct.add((hit.name, hit.revision, hit.hash)),
+        )
+        .toList();
+    if (!mounted) return;
+    final selected = await searchLocalPkt(context, rows, widget.arabic);
+    if (!mounted || selected == null) return;
+    final path =
+        selected.path ?? (await LabFileArchive.find(selected.hash))?.path;
+    if (!mounted) return;
+    if (path == null) {
+      throw LabSubmitError(
+        _t(
+          'The record was found, but the exact local file is not available.',
+          'عُثر على السجل، لكن النسخة المحلية المطابقة غير متوفرة.',
+        ),
+      );
+    }
+    // Check even an unreadable replacement against the selected identity.
+    // The destination also rechecks the bytes read by its own decoder.
+    if (!await pktPathMatches(path, selected.hash)) {
+      throw LabSubmitError(
+        _t(
+          'The local file no longer matches the selected revision. Choose the exact file.',
+          'لم يعد الملف المحلي يطابق النسخة المحددة. اختر الملف المطابق.',
+        ),
+      );
+    }
+    if (!mounted) return;
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => LabFileWorkspace(
+            initialPath: path,
+            initialHash: selected.hash,
+            initialName: selected.name,
+            arabic: widget.arabic,
+          ),
+        ),
+      ),
+    );
+  });
+
   Future<void> _loadCases() async {
     final store = _caseStore();
     if (store == null) return;
@@ -187,9 +284,9 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
     var path = widget.initialPath;
     if (path?.trim().isEmpty ?? false) path = null;
     final expected = widget.submission?.fileHash ?? widget.initialHash;
-    if (path == null && expected != null) {
+    if ((path == null || widget.retest) && expected != null) {
       try {
-        path = (await LabFileArchive.find(expected))?.path;
+        path = (await LabFileArchive.find(expected))?.path ?? path;
       } on Exception {
         // Older grades or environments without a file archive can repick.
       }
@@ -211,6 +308,7 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
       );
     }
     _setOriginal(inspected);
+    _originalPath = path;
   }
 
   /// Inspect one file and keep the reason when it cannot be read, so the
@@ -243,6 +341,10 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
   }
 
   void _setOriginal(LabFileInspection file) {
+    _workingPath = null;
+    _originalPath = null;
+    _comparisonPath = null;
+    _handoff = null;
     _rejectedReport = null;
     _original = file;
     _comparison = null;
@@ -257,7 +359,19 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
     _changes = const [];
   }
 
-  void _setRepaired(LabFileInspection file, {List<String>? changes}) {
+  void _setRepaired(
+    LabFileInspection file, {
+    List<String>? changes,
+    String? path,
+  }) {
+    if (widget.retest && _original?.hash != widget.submission?.fileHash) {
+      throw LabSubmitError(
+        _t(
+          'Open the exact submitted revision first.',
+          'افتح النسخة المسلّمة نفسها أولاً.',
+        ),
+      );
+    }
     _rejectedReport = null;
     if (file.hash == _original?.hash) {
       throw const LabSubmitError(
@@ -269,6 +383,7 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
       _evidenceByHash.removeWhere((hash, _) => hash != _original?.hash);
     }
     _comparison = file;
+    _comparisonPath = path;
     _view = LabCaseSide.repaired;
     _loadActiveEvidence();
     _changes = changes ?? const [];
@@ -336,15 +451,181 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
         'The document picker did not provide a readable file.',
       );
     }
+    if (widget.retest && comparison) {
+      for (final original in {_originalPath, widget.initialPath}.nonNulls) {
+        if (await File(original).exists() &&
+            await FileSystemEntity.identical(original, path)) {
+          throw LabSubmitError(
+            _t(
+              'Retest the saved working copy, not the original file.',
+              'أعد اختبار نسخة العمل المحفوظة، لا الملف الأصلي.',
+            ),
+          );
+        }
+      }
+    }
     final inspected = await _inspect(path, picked.name);
+    if (widget.retest &&
+        !comparison &&
+        inspected.hash != widget.submission?.fileHash) {
+      throw LabSubmitError(
+        _t(
+          'This is not the submitted revision. Choose the exact original .pkt.',
+          'هذه ليست النسخة المسلّمة. اختر ملف .pkt الأصلي نفسه.',
+        ),
+      );
+    }
     if (comparison) {
-      _setRepaired(inspected);
+      _setRepaired(inspected, path: path);
     } else {
       _setOriginal(inspected);
+      _originalPath = path;
     }
   });
 
-  Future<void> _save(LabFileInspection source) => _run(() async {
+  String? get _activePath =>
+      _view == LabCaseSide.repaired && _comparison != null
+      ? _comparisonPath
+      : _originalPath;
+
+  Future<bool> _requireHandoffRevision(
+    LabFileInspection active,
+    String? path,
+  ) async {
+    if (await pktHandoffMatches(active, path) &&
+        mounted &&
+        identical(active, _active))
+      return true;
+    if (!mounted || !identical(active, _active)) return false;
+    _handoff = null;
+    throw LabSubmitError(
+      _t(
+        'This exact file revision changed or is no longer readable. Open the file again before reopening or sharing. Nothing was handed off.',
+        'تغيّرت هذه النسخة أو تعذّرت قراءتها. اختر الملف من جديد قبل فتحه أو مشاركته. لم يُرسل أي ملف.',
+      ),
+    );
+  }
+
+  Future<void> _reopenLocal(LabFileInspection active) => _run(() async {
+    final path = _activePath;
+    if (path == null || !await _requireHandoffRevision(active, path)) return;
+    // Decode the exact bytes again via the normal local workspace reader.
+    final reopened = await _inspect(path, active.name);
+    if (!mounted || !identical(active, _active)) return;
+    if (reopened.hash != active.hash) {
+      throw LabSubmitError(
+        _t(
+          'The file changed during reopening. No reopen receipt was issued.',
+          'تغيّر الملف أثناء فتحه. لم يُسجّل تأكيد فتح.',
+        ),
+      );
+    }
+    _handoff = (
+      hash: active.hash,
+      platform: Platform.operatingSystem,
+      outcome: PktHandoffOutcome.locallyReopened,
+    );
+  });
+
+  Future<void> _shareReviewed(LabFileInspection active) => _run(() async {
+    if (!await _requireHandoffRevision(active, _activePath)) return;
+    PktHandoffOutcome outcome;
+    try {
+      final params = ShareParams(
+        files: [
+          XFile.fromData(
+            active.bytes,
+            name: active.name,
+            mimeType: 'application/octet-stream',
+          ),
+        ],
+        fileNameOverrides: [active.name],
+      );
+      final response =
+          await (widget.shareFile?.call(params) ??
+              SharePlus.instance.share(params));
+      outcome = pktShareOutcome(response.status);
+    } on Object {
+      outcome = PktHandoffOutcome.platformFailed;
+    }
+    if (!mounted || !identical(active, _active)) return;
+    _handoff = (
+      hash: active.hash,
+      platform: Platform.operatingSystem,
+      outcome: outcome,
+    );
+  });
+
+  String _handoffLabel(PktHandoffOutcome state) => switch (state) {
+    PktHandoffOutcome.locallyReopened => _t(
+      'Reopened in NetBuilder. This does not verify Packet Tracer or live behavior.',
+      'فُتح الملف في NetBuilder. لا يثبت ذلك فتحه في Packet Tracer أو عمل الشبكة.',
+    ),
+    PktHandoffOutcome.platformAccepted => _t(
+      'The platform reported a share handoff. Opening in the target app is not verified.',
+      'أبلغ النظام بتسليم المشاركة. لم يُتحقق من فتح الملف في التطبيق المستهدف.',
+    ),
+    PktHandoffOutcome.platformDismissed => _t(
+      'Share canceled. Retry or save a local copy.',
+      'أُلغيت المشاركة. حاول مجددًا أو احفظ نسخة محلية.',
+    ),
+    PktHandoffOutcome.platformUnconfirmed => _t(
+      'The platform did not confirm the share result. Retry or use Files.',
+      'لم يؤكد النظام نتيجة المشاركة. حاول مجددًا أو استخدم تطبيق الملفات.',
+    ),
+    PktHandoffOutcome.platformFailed => _t(
+      'Could not share. Retry Share file or use Save to keep a local copy.',
+      'تعذّرت المشاركة. حاول مجددًا أو احفظ نسخة محلية.',
+    ),
+  };
+
+  Future<void> _writeWorkingCopy(
+    LabFileInspection source, {
+    bool retested = false,
+  }) => _run(() async {
+    if (_original?.hash != widget.submission?.fileHash) {
+      throw LabSubmitError(
+        _t(
+          'Open the exact submitted revision first.',
+          'افتح النسخة المسلّمة نفسها أولاً.',
+        ),
+      );
+    }
+    final folder = await FileDialogs.instance.pickDirectoryPath(
+      dialogTitle: _t(
+        'Choose a folder for a new lab copy',
+        'اختر مجلداً لنسخة المختبر الجديدة',
+      ),
+    );
+    if (folder == null || folder.trim().isEmpty || !mounted) return;
+    final file = await LabWorkingCopy.write(
+      Directory(folder),
+      source.bytes,
+      retested: retested,
+    );
+    if (!mounted) return;
+    if (retested) {
+      _savedPath = file.path;
+    } else {
+      _workingPath = file.path;
+      _notice = _t(
+        'Open this working copy in Packet Tracer. Save your changes to the copy, then retest it below.',
+        'افتح نسخة العمل في Packet Tracer واحفظ تعديلاتك فيها، ثم أعد اختبارها أدناه.',
+      );
+    }
+  });
+
+  Future<void> _save(LabFileInspection source) {
+    if (widget.retest) {
+      return _writeWorkingCopy(
+        source,
+        retested: source.hash != _original?.hash,
+      );
+    }
+    return _saveRegular(source);
+  }
+
+  Future<void> _saveRegular(LabFileInspection source) => _run(() async {
     final dir = await Directory.systemTemp.createTemp('nb-lab-export-');
     final local = File('${dir.path}/export.pkt');
     try {
@@ -579,11 +860,20 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
       );
     }
     final restored = await store.restore(record);
+    final originalFile = restored.original == null
+        ? null
+        : await LabFileArchive.find(record.originalHash);
+    final repairedFile = restored.repaired == null
+        ? null
+        : await LabFileArchive.find(record.repairedHash);
     if (!mounted) return;
     setState(() {
       _savedCase = record;
       _original = restored.original;
       _comparison = restored.repaired;
+      _originalPath = originalFile?.path;
+      _comparisonPath = repairedFile?.path;
+      _handoff = null;
       _view = restored.repaired != null
           ? LabCaseSide.repaired
           : LabCaseSide.original;
@@ -813,7 +1103,6 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
         ? null
         : comparison.grade(lab);
     final activeGrade = _view == LabCaseSide.repaired ? revisedGrade : grade;
-    final verificationGrade = revisedGrade ?? grade;
     final activeReport = active == null
         ? null
         : PktCompatibilityReport.fromInspection(
@@ -831,6 +1120,46 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
             _t('Packet Tracer file workspace', 'مساحة ملفات Packet Tracer'),
           ),
           actions: [
+            if (!widget.starterOnly && !widget.retest)
+              IconButton(
+                tooltip: _t(
+                  'Find local .pkt files',
+                  'البحث في ملفات .pkt المحلية',
+                ),
+                icon: const Icon(Icons.search),
+                onPressed: _busy ? null : _findLocalPkt,
+              ),
+            if (!widget.starterOnly && !widget.retest)
+              IconButton(
+                tooltip: _t('Last verified file', 'آخر ملف تم التحقق منه'),
+                icon: const Icon(Icons.verified_outlined),
+                onPressed: _busy
+                    ? null
+                    : () => _run(() async {
+                        final last = await VerifiedPkt.latest();
+                        final file = last == null
+                            ? null
+                            : await LabFileArchive.find(last.hash);
+                        if (last == null || file == null) {
+                          _notice = _t(
+                            'No verified copy available.',
+                            'لا توجد نسخة متحقق منها.',
+                          );
+                          return;
+                        }
+                        if (!context.mounted) return;
+                        await Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => LabFileWorkspace(
+                              initialPath: file.path,
+                              initialHash: last.hash,
+                              initialName: last.name,
+                              arabic: widget.arabic,
+                            ),
+                          ),
+                        );
+                      }),
+              ),
             if (!widget.starterOnly)
               IconButton(
                 tooltip: _t('Saved cases', 'الحالات المحفوظة'),
@@ -1116,33 +1445,28 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
                     spacing: 8,
                     runSpacing: 6,
                     children: [
-                      FilledButton(
-                        onPressed: _busy ? null : () => _save(active),
-                        child: Text(
-                          _t(
-                            'Save ${_view == LabCaseSide.repaired ? 'repaired' : 'original'} .pkt',
-                            'احفظ ملف .pkt ${_view == LabCaseSide.repaired ? 'المُصلح' : 'الأصلي'}',
+                      if (!widget.retest || _view == LabCaseSide.repaired)
+                        FilledButton(
+                          onPressed: _busy ? null : () => _save(active),
+                          child: Text(
+                            _t(
+                              'Save ${_view == LabCaseSide.repaired ? 'repaired' : 'original'} .pkt',
+                              'احفظ ملف .pkt ${_view == LabCaseSide.repaired ? 'المُصلح' : 'الأصلي'}',
+                            ),
                           ),
                         ),
-                      ),
+                      if (_activePath != null &&
+                          !widget.starterOnly &&
+                          !widget.retest)
+                        OutlinedButton(
+                          onPressed: _busy ? null : () => _reopenLocal(active),
+                          child: Text(
+                            _t('Reopen locally', 'إعادة الفتح محليًا'),
+                          ),
+                        ),
                       OutlinedButton(
-                        onPressed: _busy
-                            ? null
-                            : () => _run(() async {
-                                await SharePlus.instance.share(
-                                  ShareParams(
-                                    files: [
-                                      XFile.fromData(
-                                        active.bytes,
-                                        name: active.name,
-                                        mimeType: 'application/octet-stream',
-                                      ),
-                                    ],
-                                    fileNameOverrides: [active.name],
-                                  ),
-                                );
-                              }),
-                        child: Text(_t('Share file', 'شارك الملف')),
+                        onPressed: _busy ? null : () => _shareReviewed(active),
+                        child: Text(_t('Share file', 'مشاركة الملف')),
                       ),
                       if (!widget.starterOnly)
                         OutlinedButton.icon(
@@ -1153,6 +1477,28 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
                           label: Text(
                             _t('Ask about this file', 'اسأل عن هذا الملف'),
                           ),
+                        ),
+                      if (!widget.starterOnly && !widget.retest)
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.fact_check_outlined),
+                          label: Text(
+                            _t('Reopen checklist', 'قائمة التحقق بعد الفتح'),
+                          ),
+                          onPressed: _busy
+                              ? null
+                              : () => _run(() async {
+                                  if (await showPktChecklist(
+                                    context,
+                                    active,
+                                    widget.arabic,
+                                  )) {
+                                    await VerifiedPkt.keep(active);
+                                    _notice = _t(
+                                      'User-verified copy retained locally.',
+                                      'حفظت النسخة المتحقق منها محلياً.',
+                                    );
+                                  }
+                                }),
                         ),
                       if (_savedPath case final path?)
                         OutlinedButton(
@@ -1167,6 +1513,13 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
                         ),
                     ],
                   ),
+                  if (_handoff case final receipt?
+                      when receipt.hash == active.hash)
+                    Text(
+                      '${_t('Handoff receipt', 'إيصال التسليم')} · ${receipt.platform} · ${receipt.hash.substring(0, 12)}\n'
+                      '${_handoffLabel(receipt.outcome)}',
+                      key: const Key('pkt-handoff-receipt'),
+                    ),
                   if (activeGrade != null) ...[
                     Text(activeGrade.summary(arabic: widget.arabic)),
                     if (activeGrade.allPassed)
@@ -1215,22 +1568,46 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
                 ),
               if (!widget.starterOnly && source != null) ...[
                 AppPanel(
-                  title: _t('Compare a repaired copy', 'قارن نسخة مُصلحة'),
+                  title: widget.retest
+                      ? _t('Fix and retest a copy', 'أصلح نسخةً وأعد اختبارها')
+                      : _t('Compare a repaired copy', 'قارن نسخة مُصلحة'),
                   children: [
                     Wrap(
                       spacing: 8,
                       runSpacing: 6,
                       children: [
+                        if (widget.retest)
+                          OutlinedButton(
+                            onPressed: _busy
+                                ? null
+                                : () => _writeWorkingCopy(source),
+                            child: Text(
+                              _t('Create working copy', 'أنشئ نسخة عمل'),
+                            ),
+                          ),
                         OutlinedButton(
                           onPressed: _busy
                               ? null
                               : () => _pick(comparison: true),
                           child: Text(
-                            _t('Open repaired .pkt', 'افتح ملف .pkt المُصلح'),
+                            widget.retest
+                                ? _t(
+                                    'Retest saved copy',
+                                    'أعد اختبار النسخة المحفوظة',
+                                  )
+                                : _t(
+                                    'Open repaired .pkt',
+                                    'افتح ملف .pkt المُصلح',
+                                  ),
                           ),
                         ),
                       ],
                     ),
+                    if (widget.retest && _workingPath != null)
+                      SelectableText(
+                        _workingPath!,
+                        textDirection: TextDirection.ltr,
+                      ),
                     if (comparison != null) ...[
                       Text(
                         '${source.name} (${source.hash.substring(0, 12)}) → ${comparison.name} (${comparison.hash.substring(0, 12)})',
@@ -1308,9 +1685,24 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
                   title: _t('Verification status', 'حالة التحقق'),
                   children: [
                     Text(
-                      '${_t('Saved configuration', 'الإعداد المحفوظ')} · '
-                      '${savedConfigLabel(verificationGrade == null ? 'notChecked' : (verificationGrade.allPassed ? 'passed' : 'failed'), arabic: widget.arabic)}',
+                      '${_t('Native saved-file evidence', 'دليل الملف الأصلي المحفوظ')} · '
+                      '${activeGrade == null || activeGrade.results.isEmpty || activeGrade.assessed == 0 ? _t('Not assessed', 'لم يُقيّم') : activeGrade.summary(arabic: widget.arabic)}',
                     ),
+                    if (widget.submission case final submission?)
+                      Text(
+                        LabEvidenceBinding.forFile(
+                          submission.fileHash,
+                          active.hash,
+                        ).label(arabic: widget.arabic),
+                        key: const ValueKey('submission-revision-binding'),
+                      ),
+                    if (_evidenceByHash.isNotEmpty && !_evidenceProvided)
+                      Text(
+                        _t(
+                          'Pasted output is stale for this revision; it belongs to a different file.',
+                          'المخرجات الملصقة قديمة لهذه النسخة؛ فهي تخص ملفاً مختلفاً.',
+                        ),
+                      ),
                     Text(
                       '${_t('Live verification', 'التحقق الحي')} · '
                       '${liveLabel(_evidenceProvided ? 'evidenceProvided' : 'pending', arabic: widget.arabic)}',
@@ -1328,7 +1720,7 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
                     ),
                     Text(
                       '${_t('Next verification step', 'خطوة التحقق التالية')} · '
-                      '${_nextVerificationStep(revisedGrade ?? grade)}',
+                      '${_nextVerificationStep(activeGrade)}',
                     ),
                   ],
                 ),
@@ -1397,6 +1789,8 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
                           _evidenceByHash[active.hash] = StoredPrivacy.redact(
                             _output.text.trim(),
                           ).toString();
+                        } else {
+                          _evidenceByHash.remove(active.hash);
                         }
                       });
                     },

@@ -17,8 +17,7 @@ class AutoWireResult {
 }
 
 /// Applies a device name/address edit without dropping interface-level data.
-/// The first IPv4 row is treated as the primary address shown in the editor;
-/// every other IPv4/IPv6 row remains attached to its interface.
+/// Edits one interface at a time and preserves the other address family.
 class TopologyEditService {
   const TopologyEditService._();
 
@@ -28,13 +27,28 @@ class TopologyEditService {
     required String newName,
     required String primaryIpv4,
     required String fallbackInterface,
+    String? interfaceName,
   }) {
     final node = intent.nodes.where((n) => n.name == oldName).firstOrNull;
     if (node == null) throw ArgumentError.value(oldName, 'oldName');
 
     final selectedAddress = intent.addressing.indexWhere(
-      (address) => address.node == oldName,
+      (address) =>
+          address.node == oldName &&
+          (interfaceName == null ||
+              ptPortName(address.iface) == ptPortName(interfaceName)),
     );
+    final current = selectedAddress < 0
+        ? null
+        : intent.addressing[selectedAddress];
+    final nextIpv4 = resolveIpv4Edit(primaryIpv4, current?.ipCidr);
+    if (nextIpv4 == null) {
+      throw ArgumentError.value(
+        primaryIpv4,
+        'primaryIpv4',
+        'A CIDR prefix is required',
+      );
+    }
     final nodes = intent.nodes
         .map(
           (n) => n.name != oldName
@@ -72,23 +86,25 @@ class TopologyEditService {
       final address = intent.addressing[i];
       if (address.node != oldName) {
         addresses.add(address);
-      } else if (i != selectedAddress || primaryIpv4.isNotEmpty) {
+      } else if (i != selectedAddress ||
+          nextIpv4.isNotEmpty ||
+          address.ip6Cidr?.isNotEmpty == true) {
         addresses.add(
           InterfaceAddr(
             node: newName,
             iface: address.iface,
-            ipCidr: i == selectedAddress ? primaryIpv4 : address.ipCidr,
+            ipCidr: i == selectedAddress ? nextIpv4 : address.ipCidr,
             ip6Cidr: address.ip6Cidr,
           ),
         );
       }
     }
-    if (selectedAddress < 0 && primaryIpv4.isNotEmpty) {
+    if (selectedAddress < 0 && nextIpv4.isNotEmpty) {
       addresses.add(
         InterfaceAddr(
           node: newName,
-          iface: fallbackInterface,
-          ipCidr: primaryIpv4,
+          iface: interfaceName ?? fallbackInterface,
+          ipCidr: nextIpv4,
         ),
       );
     }
@@ -113,7 +129,38 @@ class TopologyEditService {
       addressing: addresses,
       layout: layout,
       security: SecurityIntent.fromJson(securityJson),
+      interfaces: [
+        for (final config in intent.interfaces)
+          config.device == oldName ? config.copyWith(device: newName) : config,
+      ],
+      routingInstances: [
+        for (final config in intent.routingInstances)
+          config.device == oldName ? config.copyWith(device: newName) : config,
+      ],
+      accessLists: [
+        for (final config in intent.accessLists)
+          config.device == oldName ? config.copyWith(device: newName) : config,
+      ],
+      natRules: [
+        for (final config in intent.natRules)
+          config.device == oldName ? config.copyWith(device: newName) : config,
+      ],
+      wirelessProfiles: [
+        for (final config in intent.wirelessProfiles)
+          config.device == oldName ? config.copyWith(device: newName) : config,
+      ],
     );
+  }
+
+  /// A bare address keeps the existing interface prefix. For a previously
+  /// unnumbered interface, require the user to choose a prefix explicitly.
+  static String? resolveIpv4Edit(String text, String? existing) {
+    final value = text.trim();
+    if (value.isEmpty || value.contains('/')) return value;
+    final prefix = int.tryParse((existing ?? '').split('/').last);
+    return prefix != null && prefix >= 0 && prefix <= 32
+        ? '$value/$prefix'
+        : null;
   }
 
   static Map<String, Offset?> moveGroup({
@@ -139,13 +186,31 @@ class TopologyEditService {
       return AutoWireResult(
         intent: intent,
         added: const [],
-        notConnected: names,
+        notConnected: const [],
       );
     }
 
     final byName = {for (final node in intent.nodes) node.name: node};
     final added = <NetLink>[];
-    final connected = <String>{names.first};
+    final adjacency = <String, Set<String>>{for (final name in names) name: {}};
+    for (final link in intent.wiredLinks) {
+      if (adjacency.containsKey(link.a) && adjacency.containsKey(link.b)) {
+        adjacency[link.a]!.add(link.b);
+        adjacency[link.b]!.add(link.a);
+      }
+    }
+    final connected = <String>{};
+    void includeComponent(String first) {
+      final queue = <String>[first];
+      connected.add(first);
+      for (var i = 0; i < queue.length; i++) {
+        for (final next in adjacency[queue[i]]!) {
+          if (connected.add(next)) queue.add(next);
+        }
+      }
+    }
+
+    includeComponent(names.first);
     while (connected.length < names.length) {
       var linked = false;
       for (final a in connected.toList()) {
@@ -183,7 +248,7 @@ class TopologyEditService {
             }
             if (chosen != null) {
               added.add(chosen);
-              connected.add(b);
+              includeComponent(b);
               linked = true;
               break;
             }

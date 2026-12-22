@@ -1,3 +1,8 @@
+import 'predict_network_screen.dart';
+import 'simulator_output_practice_screen.dart';
+import 'offline_practice_lessons_screen.dart';
+import 'local_qa_gap_board_screen.dart';
+import 'packet_journey_screen.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -6,12 +11,15 @@ import 'package:provider/provider.dart';
 import '../models/build_record.dart';
 import '../models/network_intent.dart';
 import '../services/lab_grading_service.dart';
+import '../services/labs/lab_grade_receipt.dart';
+import '../widgets/lab_grade_receipt_button.dart';
 import '../services/lab_catalog.dart';
 import '../services/lab_progress_service.dart';
 import '../services/labs/break_fix_scenarios.dart';
 import '../services/labs/custom_assignment.dart';
 import '../services/labs/dynamic_break_fix_generator.dart';
 import '../services/labs/graded_lab_catalog.dart';
+import '../services/labs/first_routed_lab.dart';
 import '../services/labs/lab_attempt_store.dart';
 import '../services/labs/practice_exam.dart';
 import '../services/memory_service.dart';
@@ -19,12 +27,22 @@ import '../theme/app_kit.dart';
 import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
 import 'break_fix_lab_screen.dart';
+import 'first_routed_lab_screen.dart';
+import 'wired_repair_screen.dart';
 import 'lab_challenge_screen.dart';
 import 'lab_custom_screen.dart';
 import 'lab_file_workspace.dart';
 import '../services/labs/lab_troubleshooting.dart';
 import 'lab_study_screen.dart';
 import 'practice_exam_screen.dart';
+import 'practice_skill_map_screen.dart';
+import 'lab_recovery_center_screen.dart';
+import 'spaced_review_screen.dart';
+import 'vlan_tagging_lesson_screen.dart';
+import 'interface_state_lesson_screen.dart';
+import 'dns_route_practice_screen.dart';
+import 'redundant_link_lesson_screen.dart';
+import 'vlsm_practice_screen.dart';
 
 final _practiceLabs = LabCatalog.all;
 
@@ -53,6 +71,7 @@ enum _LabsView { home, breakFix, guidedTrouble, challenges, guidedPlans }
 class _LabsScreenState extends State<LabsScreen> {
   bool _busy = false;
   bool _arabic = false;
+  int? _routedDraftStage;
   _LabsView _view = _LabsView.home;
   final Map<String, Map<String, dynamic>> _progress = {};
   List<GradedLab> _customLabs = const [];
@@ -63,6 +82,7 @@ class _LabsScreenState extends State<LabsScreen> {
   void initState() {
     super.initState();
     _loadPreferences();
+    _loadRoutedDraft();
     _reloadProgress();
     _reloadChallenges();
     _reloadExams();
@@ -83,6 +103,34 @@ class _LabsScreenState extends State<LabsScreen> {
     final memory = context.read<MemoryService>();
     final language = await memory.readPref('labs-language');
     if (mounted && language == 'ar') setState(() => _arabic = true);
+  }
+
+  Future<void> _loadRoutedDraft() async {
+    final memory = context.read<MemoryService>();
+    try {
+      final draft = FirstRoutedLab.loadDraft(
+        await memory.readPref(FirstRoutedLab.draftKey),
+      );
+      if (mounted) setState(() => _routedDraftStage = draft?.stage);
+    } catch (_) {
+      if (mounted) setState(() => _routedDraftStage = null);
+    }
+  }
+
+  Future<void> _openRoutedLab() async {
+    final memory = context.read<MemoryService>();
+    var pending = Future<void>.value();
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => FirstRoutedLabScreen(
+          arabic: _arabic,
+          memory: memory,
+          onSaveQueued: (write) => pending = write,
+        ),
+      ),
+    );
+    await pending;
+    if (mounted) await _loadRoutedDraft();
   }
 
   Future<void> _setLanguage(bool arabic) async {
@@ -313,6 +361,10 @@ class _LabsScreenState extends State<LabsScreen> {
                 onPressed: () => Navigator.pop(dialogContext),
                 child: const Text('Close'),
               ),
+              LabGradeReceiptButton(
+                receipt: LabGradeReceipt.forPlan(plan.revision, results),
+                arabic: _arabic,
+              ),
               if (passed < results.length)
                 FilledButton(
                   onPressed: () {
@@ -363,6 +415,26 @@ class _LabsScreenState extends State<LabsScreen> {
         ),
         actions: [
           TextButton.icon(
+            key: const Key('open-local-qa-board'),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => LocalQaGapBoardScreen(arabic: _arabic),
+              ),
+            ),
+            icon: const Icon(Icons.fact_check_outlined, size: 18),
+            label: Text(_t('Local test gaps', 'فجوات الاختبار المحلية')),
+          ),
+          TextButton.icon(
+            key: const Key('open-lab-recovery-center'),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => LabRecoveryCenterScreen(arabic: _arabic),
+              ),
+            ),
+            icon: const Icon(Icons.restore_outlined, size: 18),
+            label: Text(_t('Recovery center', 'مركز الاستعادة')),
+          ),
+          TextButton.icon(
             onPressed: () => _setLanguage(!_arabic),
             icon: const Icon(Icons.translate, size: 18),
             label: Text(_arabic ? 'English' : 'العربية'),
@@ -407,6 +479,25 @@ class _LabsScreenState extends State<LabsScreen> {
               ),
             ),
             OutlinedButton.icon(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => PredictNetworkScreen(arabic: _arabic),
+                ),
+              ),
+              icon: const Icon(Icons.psychology_outlined),
+              label: Text(_t('Predict before reveal', 'توقّع قبل الكشف')),
+            ),
+            OutlinedButton.icon(
+              key: const Key('open-output-practice'),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => SimulatorOutputPracticeScreen(arabic: _arabic),
+                ),
+              ),
+              icon: const Icon(Icons.fact_check_outlined),
+              label: Text(_t('Read simulator output', 'اقرأ مخرجات المحاكاة')),
+            ),
+            OutlinedButton.icon(
               onPressed: _openCustom,
               icon: const Icon(Icons.tune, size: 18),
               label: Text(_t('Custom assignment', 'تمرين مخصص')),
@@ -432,6 +523,74 @@ class _LabsScreenState extends State<LabsScreen> {
               'تتبع مسار الحزمة خطوة بخطوة، افحص مخرجات CLI، وأصلح الأعطال التفاعلية دون إنترنت. $_breakFixPassed / ${BreakFixScenarios.all.length} ناجح',
             ),
             children: [
+              ListTile(
+                leading: const Icon(Icons.hub_outlined),
+                title: Text(_t('Repair workbench', 'مختبر الإصلاح')),
+                subtitle: Text(
+                  _t(
+                    'Edit a local practice network and test real model paths.',
+                    'عدّل شبكة تدريب محلية واختبر المسارات في النموذج.',
+                  ),
+                ),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => WiredRepairScreen(arabic: _arabic),
+                  ),
+                ),
+              ),
+              PacketJourneyTile(arabic: _arabic),
+              VlanTaggingTile(arabic: _arabic),
+              InterfaceStateLessonTile(arabic: _arabic),
+              ListTile(
+                leading: const Icon(Icons.history_toggle_off),
+                title: Text(_arabic ? 'تمرين ذاكرة DNS' : 'DNS cache practice'),
+                onTap: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => DnsCachePracticeScreen(arabic: _arabic),
+                  ),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.alt_route),
+                title: Text(
+                  _arabic ? 'تمرين اختيار المسار' : 'Route selection practice',
+                ),
+                onTap: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        RouteSelectionPracticeScreen(arabic: _arabic),
+                  ),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.account_tree_outlined),
+                title: Text(
+                  _arabic
+                      ? 'الروابط الاحتياطية وبروتوكول STP'
+                      : 'Redundant links and STP',
+                ),
+                onTap: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => RedundantLinkLessonScreen(arabic: _arabic),
+                  ),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.calculate_outlined),
+                title: Text(
+                  _arabic
+                      ? 'تمرين تقسيم الشبكات VLSM'
+                      : 'Guided VLSM worksheet',
+                ),
+                onTap: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => VlsmPracticeScreen(arabic: _arabic),
+                  ),
+                ),
+              ),
+              for (final lesson in OfflinePracticeLesson.values)
+                OfflinePracticeLessonTile(lesson: lesson, arabic: _arabic),
               if (widget.activePlan != null &&
                   widget.activePlan!.nodes.length >= 2)
                 Padding(
@@ -712,10 +871,61 @@ class _LabsScreenState extends State<LabsScreen> {
       icon: Icons.school_outlined,
       title: _t('Choose a lab', 'اختر مختبراً'),
       subtitle: _t(
-        'Four kinds of practice, each with its own screen.',
-        'أربعة أنواع من التدريب، لكل منها شاشته الخاصة.',
+        'Choose your starting point. Each lab opens separately.',
+        'اختر نقطة البداية. يُفتح كل مختبر في شاشته الخاصة.',
       ),
       children: [
+        AppRowTile(
+          icon: Icons.event_repeat_outlined,
+          title: _t('Spaced review', 'المراجعة المتباعدة'),
+          subtitle: _t(
+            'Revisit confirmed misses on a local schedule.',
+            'راجع الأخطاء المؤكدة وفق جدول محلي.',
+          ),
+          dense: true,
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => SpacedReviewScreen(arabic: _arabic),
+            ),
+          ),
+        ),
+        AppRowTile(
+          icon: Icons.insights_outlined,
+          title: _t('Practice skill map', 'خريطة المهارات'),
+          subtitle: _t(
+            'See what has actually been assessed and choose the next lesson.',
+            'راجع المهارات التي تم تقييمها واختر الدرس التالي.',
+          ),
+          dense: true,
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => PracticeSkillMapScreen(arabic: _arabic),
+            ),
+          ),
+        ),
+        AppRowTile(
+          icon: Icons.lan_outlined,
+          title: _t('Your first routed network', 'شبكتك الموجّهة الأولى'),
+          subtitle: _routedDraftStage == null
+              ? _t(
+                  'Start with two PCs and make them communicate across two LANs.',
+                  'ابدأ بجهازين واختبر اتصالهما عبر شبكتين محليتين.',
+                )
+              : _routedDraftStage == FirstRoutedLab.stageCount
+              ? _t(
+                  'Completed · Review or start again',
+                  'مكتمل · راجع المختبر أو ابدأ من جديد',
+                )
+              : _t(
+                  'Resume stage ${_routedDraftStage! + 1} of 3',
+                  'تابع المرحلة ${_routedDraftStage! + 1} من 3',
+                ),
+          dense: true,
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _openRoutedLab,
+        ),
         row(
           Icons.healing_outlined,
           _t('Interactive break-fix labs', 'مختبرات الأعطال التفاعلية'),

@@ -27,6 +27,9 @@ class GradedLab {
   final List<String> flexibleAr;
   final List<String> notGradedEn;
   final List<String> notGradedAr;
+
+  /// Local, author-entered teaching prompts. Never passed to the grader.
+  final List<String> practiceCheckpoints;
   final List<LabObjective> objectives;
   final int rubricVersion;
 
@@ -62,6 +65,7 @@ class GradedLab {
     this.notGradedEn = const [],
     this.notGradedAr = const [],
     this.custom = false,
+    this.practiceCheckpoints = const [],
   });
 
   int get points => objectives.fold(0, (sum, row) => sum + row.points);
@@ -91,6 +95,8 @@ class GradedLab {
     'starterName': starterName,
     'examTopics': examTopics,
     'custom': custom,
+    if (custom && practiceCheckpoints.isNotEmpty)
+      'practiceCheckpoints': practiceCheckpoints,
   };
 
   factory GradedLab.fromJson(Map<String, dynamic> json) => GradedLab(
@@ -121,7 +127,32 @@ class GradedLab {
     starterName: json['starterName'] == null ? null : '${json['starterName']}',
     examTopics: '${json['examTopics'] ?? ''}',
     custom: json['custom'] == true,
+    practiceCheckpoints: json['custom'] == true
+        ? validatedPracticeCheckpoints(json['practiceCheckpoints']) ?? const []
+        : const [],
   );
+
+  static const int maxPracticeCheckpoints = 8;
+  static const int maxPracticeCheckpointLength = 160;
+
+  /// Null means reject the complete invalid list rather than quietly dropping
+  /// an author's teaching prompt. Missing legacy values are an empty list.
+  static List<String>? validatedPracticeCheckpoints(Object? input) {
+    if (input == null) return const [];
+    if (input is! List || input.length > maxPracticeCheckpoints) return null;
+    final rows = <String>[];
+    for (final value in input) {
+      if (value is! String ||
+          value.length > maxPracticeCheckpointLength ||
+          value.contains('\n') ||
+          value.contains('\r')) {
+        return null;
+      }
+      final row = value.trim();
+      if (row.isNotEmpty) rows.add(row);
+    }
+    return List<String>.unmodifiable(rows);
+  }
 
   static List<String> _strings(Object? value) => [
     if (value is List)

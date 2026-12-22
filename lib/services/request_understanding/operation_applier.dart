@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:ui' show Offset;
 
 import '../../models/network_intent.dart';
@@ -8,6 +9,7 @@ import '../../models/request_requirement.dart';
 import '../layout_intent.dart';
 import '../nlu/lexicon.dart';
 import '../packet_tracer/catalog.dart';
+import '../plan_working_data_budget.dart';
 import '../topology_edit_service.dart';
 import '../validator_service.dart';
 
@@ -197,7 +199,11 @@ class OperationApplier {
     }
 
     final beforeBlocking = <String, int>{};
-    for (final finding in ValidatorService.validate(base, target: target)) {
+    for (final finding in ValidatorService.validate(
+      base,
+      target: target,
+      offlineBuild: true,
+    )) {
       if (finding.blocks) {
         beforeBlocking.update(
           finding.message,
@@ -207,7 +213,11 @@ class OperationApplier {
       }
     }
     final newBlocking = <String>[];
-    for (final finding in ValidatorService.validate(working, target: target)) {
+    for (final finding in ValidatorService.validate(
+      working,
+      target: target,
+      offlineBuild: true,
+    )) {
       if (!finding.blocks) continue;
       final existingCount = beforeBlocking[finding.message] ?? 0;
       if (existingCount > 0) {
@@ -424,13 +434,21 @@ class OperationApplier {
       return _removeNodeNames(intent, removeNames, incidental);
     }
     if (delta == 0) return intent;
-    if (ValidatorService.isPacketTracerTarget(target) &&
-        intent.nodes.length + delta >
-            ValidatorService.packetTracerOfflineMaxDevices) {
+    // Budget memory for this transaction before reserving its new inventory.
+    // Include existing encoded plan bytes and reserve space for each added
+    // record, associated link and address. This does not cap device counts
+    // for an existing plan or any exporter.
+    final planBytes = utf8
+        .encode(jsonEncode(intent.toJson(includeSecrets: false)))
+        .length;
+    if (!PlanWorkingDataBudget.fits(
+      BigInt.from(delta),
+      existingBytes: planBytes,
+    )) {
       throw const _OperationProblem(
         RequestIssueKind.invalid,
-        'packet_tracer_device_limit',
-        'The requested inventory exceeds the 120-device offline build limit. The plan was left unchanged.',
+        'plan_edit_workspace_budget',
+        'This single edit would exceed the local working-data budget. Add devices in smaller scoped edits; no part of this edit was applied.',
       );
     }
     if (ValidatorService.isPacketTracerTarget(target) &&

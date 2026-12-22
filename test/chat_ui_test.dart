@@ -18,6 +18,7 @@ import 'package:net_builder/services/layout_intent.dart';
 import 'package:net_builder/services/layout_preference_service.dart';
 import 'package:net_builder/services/adapters/packet_tracer_adapter.dart';
 import 'package:net_builder/services/memory_service.dart';
+import 'package:net_builder/services/local_plan_diff.dart';
 import 'package:net_builder/services/pkt/pkt_engine_builder.dart';
 import 'package:net_builder/services/pkt/template_library.dart';
 import 'package:net_builder/services/provider_chat_service.dart';
@@ -167,6 +168,13 @@ class _ImagePlanProvider extends ProviderChatService {
 }
 
 class _FakeStore extends MemoryService {
+  final taughtSafeFollowups = <(String, String)>[];
+
+  @override
+  Future<void> teachPhrasing(String key, String rewrite) async {
+    taughtSafeFollowups.add((key, rewrite));
+  }
+
   final Map<String, List<ChatMessage>> transcripts;
   final Map<String, String> titles;
   final Map<String, String> projects;
@@ -512,6 +520,136 @@ String _baseOutcomeWithExplicitStaticRouting(NetworkIntent plan) {
   );
 }
 
+class _RevertStore extends _FakeStore {
+  _RevertStore()
+    : super(
+        transcripts: {
+          'P1': [
+            const ChatMessage(
+              id: 11,
+              role: 'user',
+              text: 'add 10 PCs',
+              createdAt: '2026-01-10T00:00:00',
+            ),
+            const ChatMessage(
+              id: 12,
+              role: 'model',
+              text: 'The later reply',
+              createdAt: '2026-01-10T00:00:01',
+            ),
+          ],
+        },
+        stateJson: _snapshot('P1', 14),
+      );
+  final branches = <String>[];
+  String? branchState;
+  Completer<bool>? forkGate;
+  static String _snapshot(String project, int pcs) {
+    final brief = '1 router, 1 switch and $pcs PCs';
+    return SessionState(
+      project: project,
+      lastBrief: brief,
+      intentJson: jsonEncode(
+        NetworkIntent.parseSimple(project, brief).toJson(includeSecrets: false),
+      ),
+    ).encode();
+  }
+
+  @override
+  Future<bool> hasChatPlanCheckpoint(String conversation, int id) async =>
+      conversation == 'P1' && id == 11;
+  @override
+  Future<bool> forkBeforeChatMessage(
+    String conversation,
+    int id,
+    String destination,
+  ) async {
+    if (!await hasChatPlanCheckpoint(conversation, id)) return false;
+    final gate = forkGate;
+    if (gate != null && !await gate.future) {
+      throw StateError('synthetic storage failure');
+    }
+    branches.add(destination);
+    branchState = _snapshot(destination, 4);
+    transcripts[destination] = [];
+    return true;
+  }
+
+  @override
+  Future<Map<String, dynamic>?> conversationMeta(String id) async {
+    if (branches.contains(id)) return {'id': id, 'stateJson': branchState};
+    return super.conversationMeta(id);
+  }
+}
+
+class _LocalUndoStore extends _FakeStore {
+  static const turn = ChatMessage(
+    id: 42,
+    role: 'user',
+    text: 'add 2 PCs',
+    createdAt: '2026-01-10T09:00:00',
+  );
+  static final before = NetworkIntent.parseSimple(
+    'P1',
+    '1 router, 1 switch and 4 PCs',
+  );
+  static final after = NetworkIntent.parseSimple(
+    'P1',
+    '1 router, 1 switch and 6 PCs',
+  );
+  static final diff = LocalPlanDiff.between(before, after);
+  _LocalUndoStore()
+    : super(
+        transcripts: {
+          'P1': [turn, _turn('model', 'Saved the local plan.')],
+        },
+        stateJson: SessionState(
+          project: 'P1',
+          intentJson: jsonEncode(after.toPlannerJson()),
+          requestOutcomeTurnCreatedAt: turn.createdAt,
+          requestOutcomeJson: _baseOutcomeWithExplicitStaticRouting(after),
+        ).encode(),
+      );
+  int writes = 0;
+  @override
+  Future<Map<String, dynamic>?> conversationMeta(String id) async {
+    final meta = await super.conversationMeta(id);
+    final saved = savedState;
+    if (saved == null || id != 'P1') return meta;
+    return {...?meta, 'stateJson': saved};
+  }
+
+  @override
+  Future<LocalPlanDiff?> latestLocalPlanDiff(
+    String conversation,
+    int id,
+  ) async => conversation == 'P1' && id == 42 && writes == 0 ? diff : null;
+  @override
+  Future<bool> undoLatestLocalChatPlan(
+    String conversation,
+    int id,
+    LocalPlanDiff approved,
+  ) async {
+    if (conversation != 'P1' ||
+        id != 42 ||
+        approved.afterPlan.buildRevision != after.buildRevision) {
+      return false;
+    }
+    writes++;
+    await setSessionState(
+      conversation,
+      SessionState(
+        project: 'P1',
+        intentJson: jsonEncode(before.toPlannerJson()),
+      ).encode(),
+    );
+    transcripts[conversation]!.add(
+      _turn('system', 'Undid the last local plan edit.'),
+    );
+    return true;
+  }
+}
+
 _FakeStore _seeded() => _FakeStore(
   transcripts: {
     'trunk-lab': [
@@ -583,6 +721,179 @@ Future<void> _openSidebar(WidgetTester tester) async {
 }
 
 void main() {
+  Future<void> sendSafeFollowup(WidgetTester tester, String text) async {
+    await tester.enterText(_composer(), text);
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('offline chat names study sources and does not infer exact release support', (tester) async {
+    _wide(tester);
+    final store = _FakeStore(transcripts: const {'P1': []});
+    await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+    await tester.pumpAndSettle();
+    await sendSafeFollowup(tester, 'Explain qinq second dot1q tag frame overhead mtu?');
+    final source = store.logged.lastWhere((message) => message.role == 'model');
+    expect(source.text, contains('Standards and specification references'));
+    expect(source.text, contains('Documentation references'));
+    expect(source.text, contains('not tests of a simulator release'));
+    await sendSafeFollowup(tester, 'Does Packet Tracer 8.2.2 support HSRP?');
+    final support = store.logged.lastWhere((message) => message.role == 'model');
+    expect(support.text, contains('Packet Tracer 8.2.2'));
+    expect(support.text, contains('has not been verified here'));
+    expect(support.actions.where((a) => a.kind == 'pkt_generate'), isEmpty);
+  });
+
+  testWidgets('campus scope preserves topology and carries both selected assumptions', (tester) async {
+    _wide(tester);
+    const initial = '1 router, 1 switch and 2 PCs';
+    final base = NetworkIntent.parseSimple('P1', initial);
+    final baseJson = jsonEncode(base.toJson(includeSecrets:false));
+    final store = _FakeStore(transcripts: const {'P1': []},
+      stateJson: SessionState(project:'P1',intentJson:baseJson,lastBrief:initial).encode());
+    await tester.pumpWidget(_chat(store,initialProject:'P1'));
+    await tester.pumpAndSettle();
+    await sendSafeFollowup(tester,'Build a university network with 3 departments, 100 devices, VLANs, DHCP, OSPF and a central server.');
+    expect(store.logged.last.text,contains('Is the device count per department/site'));
+    await sendSafeFollowup(tester,'100 per group');
+    final draft = tester.widget<TextField>(_composer()).controller!.text;
+    expect(draft, contains('100 devices per department'));
+    expect(draft, contains('DHCP, OSPF and a central server'));
+    await sendSafeFollowup(tester,draft);
+    expect(store.logged.last.text,contains('should they share one'));
+    await sendSafeFollowup(tester,'Separate VLANs per group');
+    final ready = tester.widget<TextField>(_composer()).controller!.text;
+    expect(ready,contains('100 devices per department'));
+    expect(ready,contains('separate VLANs per group'));
+    final preserved = SessionState.decode(store.savedState!);
+    expect(preserved.intentJson, baseJson);
+    expect(preserved.lastBrief, initial);
+  });
+
+  testWidgets(
+    'compound edit previews, cancels, then commits exact local additions',
+    (tester) async {
+      _wide(tester);
+      const brief = '1 router, 1 switch and 2 PCs';
+      final base = NetworkIntent.parseSimple('P1', brief);
+      final baseJson = jsonEncode(base.toJson(includeSecrets: false));
+      final store = _FakeStore(
+        transcripts: const {'P1': []},
+        stateJson: SessionState(
+          project: 'P1',
+          intentJson: baseJson,
+          lastBrief: brief,
+        ).encode(),
+      );
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(tester, 'add 2 PCs to SW9 and 1 server');
+      expect(store.logged.last.text, contains('No changes were made'));
+      expect(SessionState.decode(store.savedState!).intentJson, baseJson);
+      await sendSafeFollowup(tester, 'add 2 PCs and 1 server');
+      expect(find.text('Review network additions'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel').last);
+      await tester.pumpAndSettle();
+      expect(SessionState.decode(store.savedState!).intentJson, baseJson);
+      await sendSafeFollowup(tester, 'add 2 PCs and 1 server');
+      await tester.tap(find.widgetWithText(FilledButton, 'Apply additions'));
+      await tester.pumpAndSettle();
+      final plan = NetworkIntent.fromJson(
+        jsonDecode(SessionState.decode(store.savedState!).intentJson),
+      );
+      expect(plan.nodes.where((n) => n.type == 'pc'), hasLength(4));
+      expect(plan.nodes.where((n) => n.type == 'server'), hasLength(1));
+      expect(
+        plan.nodes.map((n) => n.name),
+        containsAll(base.nodes.map((n) => n.name)),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('phrasing corrections require explicit permission to remember', (
+    tester,
+  ) async {
+    _wide(tester);
+    final store = _FakeStore(
+      transcripts: {
+        'P1': [_turn('user', 'check that core protocol')],
+      },
+      stateJson: SessionState(project: 'P1').encode(),
+    );
+    await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+    await tester.pumpAndSettle();
+    await sendSafeFollowup(tester, 'not what I meant');
+    await sendSafeFollowup(tester, 'لا، إلغاء');
+    expect(store.logged.last.text, contains('لم يُحفظ'));
+    expect(store.taughtSafeFollowups, isEmpty);
+    await sendSafeFollowup(tester, 'not what I meant');
+    await sendSafeFollowup(tester, 'what is OSPF');
+    expect(find.text('Review correction'), findsOneWidget);
+    expect(store.taughtSafeFollowups, isEmpty);
+    await tester.tap(find.text('Use once'));
+    await tester.pumpAndSettle();
+    expect(store.taughtSafeFollowups, isEmpty);
+    await sendSafeFollowup(tester, 'not what I meant');
+    await sendSafeFollowup(tester, 'what is DHCP');
+    await tester.tap(find.text('Remember and use'));
+    await tester.pumpAndSettle();
+    expect(store.taughtSafeFollowups.single.$2, 'what is DHCP');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'saved requirements retain advice through another topic without a plan',
+    (tester) async {
+      _wide(tester);
+      final start = DateTime(2026, 6, 1);
+      final store = _FakeStore(
+        transcripts: {
+          'P1': [
+            _turn(
+              'user',
+              'How many access points do I need for 40 users?',
+              at: start,
+            ),
+            _turn(
+              'model',
+              'Plan for 2 wired access points, then survey.',
+              at: start.add(const Duration(seconds: 1)),
+            ),
+            _turn(
+              'user',
+              'what is a switch?',
+              at: start.add(const Duration(seconds: 2)),
+            ),
+            _turn(
+              'model',
+              'A switch forwards ethernet frames.',
+              at: start.add(const Duration(seconds: 3)),
+            ),
+          ],
+        },
+        stateJson: SessionState(project: 'P1').encode(),
+      );
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(tester, 'build me the network');
+      expect(store.logged.last.text, contains('Users (planning load): 40'));
+      expect(store.logged.last.text, contains('Access points: 2 (estimate)'));
+      expect(store.logged.last.text, contains('Wired PCs in the lab: not set'));
+      await sendSafeFollowup(
+        tester,
+        'set requirements: wired PCs=8, wireless clients=12',
+      );
+      final state = SessionState.decode(store.savedState!);
+      expect(state.intentJson, isEmpty);
+      final facts = jsonDecode(state.briefJson) as Map;
+      expect(facts['wifiWired']['value'], '8');
+      expect(facts['wifiClients']['value'], '12');
+      expect(facts['wifiUsers']['value'], '40');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'a gallery selection replaces old positions and survives reopening',
     (tester) async {
@@ -683,6 +994,274 @@ void main() {
     expect(store.savedState, isNull);
     expect(store.sessionStateWrites, 0);
   });
+
+  testWidgets(
+    'network additions: clarify in Arabic then preserve original chat wording and topology',
+    (tester) async {
+      _wide(tester);
+      const brief = '2 routers, 2 switches and 2 PCs';
+      final plan = NetworkIntent.parseSimple('P1', brief);
+      final store = _FakeStore(
+        transcripts: const {'P1': []},
+        stateJson: SessionState(
+          project: 'P1',
+          intentJson: jsonEncode(plan.toJson(includeSecrets: false)),
+          lastBrief: brief,
+        ).encode(),
+      );
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      Future<void> submit(String s) async {
+        await tester.enterText(_composer(), s);
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+        await tester.pumpAndSettle();
+      }
+
+      await submit('زيد ٢ كمان');
+      expect(
+        store.logged.lastWhere((m) => m.role == 'model').text,
+        contains('ما نوع الأجهزة'),
+      );
+      final first = SessionState.decode(store.savedState!);
+      expect(
+        NetworkIntent.fromJson(jsonDecode(first.intentJson)).nodes.length,
+        plan.nodes.length,
+      );
+      await submit('كمبيوترات');
+      await tester.tap(find.byKey(const ValueKey('addition-preview-confirm')));
+      await tester.pumpAndSettle();
+      final saved = SessionState.decode(store.savedState!);
+      final after = NetworkIntent.fromJson(jsonDecode(saved.intentJson));
+      expect(
+        after.nodes.where((n) => n.type == 'pc').length,
+        plan.nodes.where((n) => n.type == 'pc').length + 2,
+      );
+      expect(
+        after.nodes.map((n) => n.name),
+        containsAll(plan.nodes.map((n) => n.name)),
+      );
+      expect(
+        store.logged.where((m) => m.role == 'user').map((m) => m.text),
+        containsAllInOrder(['زيد ٢ كمان', 'كمبيوترات']),
+      );
+    },
+  );
+
+  testWidgets(
+    'network additions: number-only reply resolves the pending device',
+    (tester) async {
+      _wide(tester);
+      const brief = '2 routers, 2 switches and 2 PCs';
+      final plan = NetworkIntent.parseSimple('P1', brief);
+      final store = _FakeStore(
+        transcripts: const {'P1': []},
+        stateJson: SessionState(
+          project: 'P1',
+          intentJson: jsonEncode(plan.toJson(includeSecrets: false)),
+          lastBrief: brief,
+        ).encode(),
+      );
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      Future<void> submit(String s) async {
+        await tester.enterText(_composer(), s);
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+        await tester.pumpAndSettle();
+      }
+
+      await submit('add more PCs');
+      expect(
+        store.logged.lastWhere((m) => m.role == 'model').text,
+        contains('How many PCs'),
+      );
+      await submit('٢');
+      await tester.tap(find.byKey(const ValueKey('addition-preview-confirm')));
+      await tester.pumpAndSettle();
+      final saved = SessionState.decode(store.savedState!);
+      final after = NetworkIntent.fromJson(jsonDecode(saved.intentJson));
+      expect(
+        after.nodes.where((n) => n.type == 'pc').length,
+        plan.nodes.where((n) => n.type == 'pc').length + 2,
+      );
+      expect(
+        after.nodes.map((n) => n.name),
+        containsAll(plan.nodes.map((n) => n.name)),
+      );
+      expect(
+        store.logged.where((m) => m.role == 'user').map((m) => m.text),
+        containsAllInOrder(['add more PCs', '٢']),
+      );
+    },
+  );
+
+  testWidgets(
+    'network additions: editable preview holds the plan until confirm',
+    (tester) async {
+      _wide(tester);
+      const brief = '2 routers, 2 switches and 2 PCs';
+      final plan = NetworkIntent.parseSimple('P1', brief);
+      final store = _FakeStore(
+        transcripts: const {'P1': []},
+        stateJson: SessionState(
+          project: 'P1',
+          intentJson: jsonEncode(plan.toJson(includeSecrets: false)),
+          lastBrief: brief,
+        ).encode(),
+      );
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      final writesBefore = store.sessionStateWrites;
+      await tester.enterText(_composer(), 'add 2 PCs');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+      expect(find.text('Review network addition'), findsOneWidget);
+      expect(find.text('Current count: 2. Proposed count: 4.'), findsOneWidget);
+      expect(store.sessionStateWrites, writesBefore);
+      expect(store.logged.where((m) => m.role == 'user'), isEmpty);
+      const quantity = ValueKey('addition-preview-quantity');
+      const device = ValueKey('addition-preview-device');
+      const confirm = ValueKey('addition-preview-confirm');
+      await tester.enterText(find.byKey(quantity), '0');
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<FilledButton>(find.byKey(confirm)).onPressed,
+        isNull,
+      );
+      await tester.enterText(find.byKey(quantity), '3');
+      await tester.tap(find.byKey(device));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Switches').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Current count: 2. Proposed count: 5.'), findsOneWidget);
+      expect(store.sessionStateWrites, writesBefore);
+      await tester.tap(find.byKey(confirm));
+      await tester.pumpAndSettle();
+      final after = NetworkIntent.fromJson(
+        jsonDecode(SessionState.decode(store.savedState!).intentJson),
+      );
+      expect(after.nodes.where((n) => n.type == 'switch'), hasLength(5));
+      expect(after.nodes.where((n) => n.type == 'pc'), hasLength(2));
+      expect(
+        after.nodes.map((n) => n.name),
+        containsAll(plan.nodes.map((n) => n.name)),
+      );
+      expect(store.logged.firstWhere((m) => m.isUser).text, 'add 2 PCs');
+    },
+  );
+
+  testWidgets(
+    'network additions: pending review and cancellation do not revive the plan edit',
+    (tester) async {
+      _wide(tester);
+      const brief = '2 routers, 2 switches and 2 PCs';
+      final intentJson = jsonEncode(
+        NetworkIntent.parseSimple('P1', brief).toJson(includeSecrets: false),
+      );
+      final store = _FakeStore(
+        transcripts: const {'P1': []},
+        stateJson: SessionState(
+          project: 'P1',
+          intentJson: intentJson,
+          lastBrief: brief,
+        ).encode(),
+      );
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      Future<void> submit(String s) async {
+        await tester.enterText(_composer(), s);
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+        await tester.pumpAndSettle();
+      }
+
+      await submit('add two more');
+      expect(find.text('Review addition'), findsOneWidget);
+      expect(find.text('Cancel addition'), findsOneWidget);
+      await tester.tap(find.text('Review addition'));
+      await tester.pumpAndSettle();
+      const confirm = ValueKey('addition-preview-confirm');
+      expect(
+        tester.widget<FilledButton>(find.byKey(confirm)).onPressed,
+        isNull,
+      );
+      await tester.tap(find.byKey(const ValueKey('addition-preview-cancel')));
+      await tester.pumpAndSettle();
+      expect(
+        store.logged.lastWhere((m) => m.role == 'model').text,
+        contains('Addition canceled'),
+      );
+      expect(SessionState.decode(store.savedState!).intentJson, intentJson);
+      await submit('switches');
+      expect(find.byKey(confirm), findsNothing);
+      expect(SessionState.decode(store.savedState!).intentJson, intentJson);
+      await submit('add more PCs');
+      await tester.tap(find.text('Cancel addition'));
+      await tester.pumpAndSettle();
+      expect(
+        store.logged.lastWhere((m) => m.role == 'model').text,
+        contains('Addition canceled'),
+      );
+      expect(SessionState.decode(store.savedState!).intentJson, intentJson);
+    },
+  );
+
+  testWidgets('export replay: asking for Arabic cannot create a topology', (
+    tester,
+  ) async {
+    _wide(tester);
+    final initial = SessionState(project: 'P1');
+    final store = _FakeStore(
+      transcripts: {
+        'P1': [
+          _turn('user', 'what is an IP address'),
+          _turn(
+            'model',
+            'An IP address is the logical address of an interface.',
+          ),
+        ],
+      },
+      stateJson: initial.encode(),
+    );
+    await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+    await tester.pumpAndSettle();
+    await tester.enterText(_composer(), 'repeat in Arabic');
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await tester.pumpAndSettle();
+    final reply = store.logged.lastWhere((m) => m.role == 'model').text;
+    expect(reply, contains('عنوان'));
+    expect(reply, contains('IPv6'));
+    final saved = SessionState.decode(store.savedState ?? '{}');
+    expect(saved.intentJson, isEmpty);
+  });
+
+  testWidgets(
+    'export replay: misspelled addition does not destroy a saved plan',
+    (tester) async {
+      _wide(tester);
+      const brief = '3 routers, 3 switches, 1 PC and 1 server';
+      final plan = NetworkIntent.parseSimple('P1', brief);
+      final store = _FakeStore(
+        transcripts: const {'P1': []},
+        stateJson: SessionState(
+          project: 'P1',
+          intentJson: jsonEncode(plan.toJson(includeSecrets: false)),
+          lastBrief: brief,
+        ).encode(),
+      );
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_composer(), 'ad 12 pc');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('addition-preview-confirm')));
+      await tester.pumpAndSettle();
+      final saved = SessionState.decode(store.savedState ?? '{}');
+      final after = NetworkIntent.fromJson(jsonDecode(saved.intentJson));
+      expect(after.nodes.where((n) => n.type == 'pc'), hasLength(13));
+      expect(after.nodes.where((n) => n.type == 'router'), hasLength(3));
+      expect(after.nodes.where((n) => n.type == 'switch'), hasLength(3));
+      expect(after.nodes.where((n) => n.type == 'server'), hasLength(1));
+    },
+  );
 
   testWidgets('A30 build it with no plan asks what network to build', (
     tester,
@@ -3055,6 +3634,38 @@ void main() {
       ],
     };
 
+    testWidgets('retained audit grounds attached why after reopen without OCR or changes', (tester) async {
+      _wide(tester);
+      final scan = analysis();
+      (scan['findings'] as List).add({'id':'other','text':'Two hosts share an IPv4 address.'});
+      final state = SessionState().withCaptureAnalysis(
+        path:'/labs/serial.pkt',name:'serial.pkt',analysisJson:jsonEncode(scan));
+      final store = _FakeStore(transcripts:{
+        'default': [
+          _turn('user','Analyze this capture offline: serial.pkt'),
+          ChatMessage(role:'model',text:'Offline audit with two findings',
+            createdAt:'2026-12-22T08:00:00Z',
+            actions:[ChatAction(kind:'pkt_import_plan',summary:'Open reviewed file',
+              payload:{'name':'serial.pkt','path':'/labs/serial.pkt'})]),
+        ],
+      }, stateJson:state.encode());
+      await tester.pumpWidget(_chat(store, initialPendingImages: const [
+        ChatImage(path:'/not-readable/screenshot.png',name:'screenshot.png'),
+      ]));
+      await tester.pumpAndSettle();
+      await tester.enterText(_composer(),'why is this happening?');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+      final answer = store.logged.last;
+      expect(answer.text,contains('Which finding do you mean?'));
+      expect(answer.text,contains('Two hosts share an IPv4 address.'));
+      expect(answer.text,contains('did not use the screenshot'));
+      expect(answer.actions,isEmpty);
+      expect(store.logged.first.images,hasLength(1));
+      expect(SessionState.decode(store.savedState!).intentJson,state.intentJson);
+    });
+
+
     _FakeStore seededStore() {
       final scan = analysis();
       final state = SessionState().withCaptureAnalysis(
@@ -4035,66 +4646,216 @@ void main() {
       expect(find.text('why is the trunk down?'), findsOneWidget);
     });
 
-    testWidgets('editing a user message rewinds the answer and replaces the '
-        'same turn on send', (tester) async {
-      _wide(tester);
-      final store = _seeded();
-      await tester.pumpWidget(_chat(store));
-      await tester.pumpAndSettle();
-      await _openSidebar(tester);
-      await tester.tap(find.text('Trunk Problem'));
-      await tester.pumpAndSettle();
+    testWidgets(
+      'legacy Edit offers a draft without deleting or rewinding chat',
+      (tester) async {
+        _wide(tester);
+        final store = _seeded();
+        await tester.pumpWidget(_chat(store));
+        await tester.pumpAndSettle();
+        await _openSidebar(tester);
+        await tester.tap(find.text('Trunk Problem'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Edit'));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('No earlier plan checkpoint'),
+          findsOneWidget,
+        );
+        expect(find.text('Revert in new chat'), findsNothing);
+        await tester.tap(find.text('Use as new draft'));
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<TextField>(_composer()).controller?.text,
+          'why is the trunk down?',
+        );
+        expect(store.truncations, isEmpty);
+        expect(store.transcripts['trunk-lab'], hasLength(2));
+        expect(store.logged.where((m) => m.role == 'user'), isEmpty);
+      },
+    );
 
-      await tester.tap(find.text('Edit'));
-      await tester.pumpAndSettle();
-
-      // The answer branch is removed from the store and screen immediately;
-      // the original user turn stays in place until the edit is sent.
-      expect(store.truncations, hasLength(1));
-      expect(store.truncations.single.conversation, 'trunk-lab');
-      expect(store.truncations.single.fromText, 'SW1 f0/1 is not trunking.');
-      expect(store.transcripts['trunk-lab'], hasLength(1));
-      expect(
-        store.transcripts['trunk-lab']!.single.text,
-        'why is the trunk down?',
-      );
-      expect(find.text('SW1 f0/1 is not trunking.'), findsNothing);
-
-      // The original words are back in the composer for editing, and the
-      // inline status makes clear that sending replaces this turn.
-      final composer = tester.widget<TextField>(_composer());
-      expect(composer.controller?.text, 'why is the trunk down?');
-      expect(
-        find.text('Editing your message. Sending replaces this turn.'),
-        findsOneWidget,
-      );
-      // Nothing was sent by choosing to edit.
-      expect(store.logged.where((m) => m.role == 'user'), isEmpty);
-
-      // Sending the edit goes out as a fresh turn.
-      await tester.enterText(_composer(), 'why is the trunk down on SW1?');
-      await tester.testTextInput.receiveAction(TextInputAction.send);
-      await tester.pumpAndSettle();
-      expect(
-        store.logged.where((m) => m.role == 'user').map((m) => m.text).last,
-        'why is the trunk down on SW1?',
-      );
-      expect(
-        store.transcripts['trunk-lab']!
-            .where((message) => message.isUser)
-            .map((message) => message.text),
-        ['why is the trunk down on SW1?'],
-        reason: 'editing replaces the prior turn instead of adding a copy',
-      );
-      expect(
-        find.text('why is the trunk down on SW1?'),
-        findsOneWidget,
-        reason: 'the edited turn took the old one\'s place',
-      );
-    });
+    testWidgets(
+      'confirmed edit uses the saved plan and keeps the original chat',
+      (tester) async {
+        _wide(tester);
+        final store = _RevertStore();
+        await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Edit').last);
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('stay in the original under Chats'),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(store.branches, isEmpty);
+        expect(store.transcripts['P1'], hasLength(2));
+        await tester.tap(find.text('Edit').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Edit in new chat'));
+        await tester.pumpAndSettle();
+        expect(
+          store.branches,
+          isEmpty,
+          reason: 'just drafting is non-mutating',
+        );
+        await tester.enterText(_composer(), 'add 2 PCs');
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('addition-preview-confirm')),
+        );
+        await tester.pumpAndSettle();
+        expect(store.branches, hasLength(1));
+        expect(store.transcripts['P1'], hasLength(2));
+        expect(
+          store.logged.where((m) => m.isUser).map((m) => m.text),
+          contains('add 2 PCs'),
+        );
+        final intent = NetworkIntent.fromJson(
+          jsonDecode(SessionState.decode(store.savedState!).intentJson),
+        );
+        expect(intent.nodes.where((n) => n.type == 'pc'), hasLength(6));
+      },
+    );
   });
 
+  testWidgets(
+    'explicit Revert is local; failed save keeps the source and is retryable',
+    (tester) async {
+      _wide(tester);
+      final store = _RevertStore()..forkGate = Completer<bool>();
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      Future<void> request() async {
+        await tester.tap(find.text('Edit').last);
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('No simulator changes or files are undone'),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('Revert in new chat'));
+        await tester.pump();
+      }
+
+      await request();
+      expect(store.branches, isEmpty);
+      expect(store.transcripts['P1'], hasLength(2));
+      store.forkGate!.complete(false);
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Your original chat is unchanged'),
+        findsOneWidget,
+      );
+      expect(store.branches, isEmpty);
+      store.forkGate = null;
+      await request();
+      await tester.pumpAndSettle();
+      expect(store.branches, hasLength(1));
+      expect(store.transcripts['P1'], hasLength(2));
+      expect(
+        store.logged,
+        isEmpty,
+        reason: 'Reverting does not send or execute an instruction',
+      );
+    },
+  );
+
+  testWidgets(
+    'Review plan changes shows preview before confirming local one-turn undo',
+    (tester) async {
+      _wide(tester);
+      final store = _LocalUndoStore();
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      final control = find.byTooltip('Review plan changes');
+      expect(control, findsOneWidget);
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+      expect(find.text('Devices added (2): PC5, PC6'), findsOneWidget);
+      expect(find.text('IP addresses updated'), findsOneWidget);
+      expect(
+        find.textContaining('does not undo simulator changes'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Keep changes'));
+      await tester.pumpAndSettle();
+      expect(store.writes, 0);
+      await tester.tap(control);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Undo local edit'));
+      await tester.pumpAndSettle();
+      expect(store.writes, 1);
+      expect(store.transcripts['P1'], hasLength(3));
+      final plan = LocalPlanDiff.decodePlan(
+        SessionState.decode(store.savedState!).intentJson,
+      )!;
+      expect(plan.nodes.where((n) => n.type == 'pc'), hasLength(4));
+      expect(find.textContaining('Local plan restored'), findsOneWidget);
+      expect(control, findsNothing);
+    },
+  );
+
   group('the in-conversation search', () {
+    testWidgets('land on exact faraway turn even with uneven bubble heights', (
+      tester,
+    ) async {
+      _wide(tester);
+      final messages = <ChatMessage>[
+        for (var i = 0; i < 151; i++)
+          ChatMessage(
+            id: 1000 + i,
+            role: 'user',
+            text: switch (i) {
+              12 => 'Exact topology checkpoint alpaca',
+              13 => 'Immediate successor after checkpoint',
+              126 => 'Second exact topology checkpoint giraffe',
+              _ => "Uneven turn $i ${'repeated below\n' * (i % 9 * 3)}",
+            },
+            createdAt: '2026-01-11T00:00:00',
+          ),
+      ];
+      final store = _FakeStore(transcripts: {'P1': messages});
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Exact topology checkpoint alpaca').hitTestable(),
+        findsNothing,
+      );
+      for (final entry in [
+        ('alpaca', 'Exact topology checkpoint alpaca'),
+        ('giraffe', 'Second exact topology checkpoint giraffe'),
+        ('alpaca', 'Exact topology checkpoint alpaca'),
+      ]) {
+        await tester.tap(find.byTooltip('Search in this conversation'));
+        await tester.pumpAndSettle();
+        final field = find.byWidgetPredicate(
+          (w) =>
+              w is TextField &&
+              w.decoration?.hintText == 'Search this conversation',
+        );
+        await tester.enterText(field, entry.$1);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byType(BottomSheet),
+            matching: find.text(entry.$2),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(entry.$2).hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+      // Anchoring preserves the full transcript; it did not open a truncated
+      // or read-only stand-in for the selected history item.
+      expect(
+        find.text('Immediate successor after checkpoint').hitTestable(),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('finds the turn, says where it is, and jumps to it', (
       tester,
     ) async {

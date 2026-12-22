@@ -48,6 +48,17 @@ class MainActivity : FlutterActivity() {
         channel = methodChannel
         methodChannel.setMethodCallHandler { call, result ->
             when (call.method) {
+                "getExportWorkspace" -> result.success(
+                    runCatching {
+                        val writable = cacheDir.isDirectory && filesDir.isDirectory &&
+                            cacheDir.canWrite() && filesDir.canWrite()
+                        val available = minOf(
+                            android.os.StatFs(cacheDir.absolutePath).availableBytes,
+                            android.os.StatFs(filesDir.absolutePath).availableBytes,
+                        )
+                        mapOf("writable" to writable, "available" to available)
+                    }.getOrNull()
+                )
                 "getInitialFile" -> {
                     flutterReady = true
                     val queued = pendingPayload

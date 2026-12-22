@@ -98,10 +98,7 @@ AssistantReply _clarifyReply(
 /// The findings that would be baked into the file, computed with the same
 /// validator call and the same target the build card uses, so this service
 /// and the card can never disagree about whether a plan is buildable.
-/// Validated on the offline path: the canonical builder compiles the plan
-/// to a file (up to the 120-device offline bound), and the tighter live
-/// placement bound is a dispatch-time concern, not a plan defect - gating
-/// advice on it dead-ended every 51-120 device plan behind a refusal.
+/// Applies offline model validation; live placement is a separate operation.
 List<ValidationIssue> _blocking(NetworkIntent plan, String target) {
   try {
     return ValidatorService.validate(
@@ -178,27 +175,8 @@ AssistantReply _oaExplainPlanRepair({
   }
 
   final repair = PlanRepairService.repair(plan, target: target);
-  final overLimit =
-      ValidatorService.isPacketTracerTarget(target) &&
-      plan.nodes.length > ValidatorService.packetTracerOfflineMaxDevices;
   final b = StringBuffer();
-  if (overLimit) {
-    b
-      ..writeln(
-        'This plan has ${plan.nodes.length} devices, but the offline '
-        'Packet Tracer builder is limited to '
-        '${ValidatorService.packetTracerOfflineMaxDevices} devices. It is '
-        '${plan.nodes.length - ValidatorService.packetTracerOfflineMaxDevices} '
-        'over that limit, so cable or IP repairs cannot make it buildable. '
-        '(Live placement in Packet Tracer itself is recommended at '
-        '${ValidatorService.packetTracerMaxDevices} or fewer.)',
-      )
-      ..writeln(
-        'I won\'t remove or replace devices without your choice. Tell me '
-        'the intended total and counts by device type, and which unsupported '
-        'models to replace or remove.',
-      );
-  } else if (repair.changes.isNotEmpty) {
+  if (repair.changes.isNotEmpty) {
     b
       ..writeln(
         'I can safely fix ${HumanLanguage.count(repair.changes.length, 'issue')} '
@@ -227,14 +205,7 @@ AssistantReply _oaExplainPlanRepair({
   }
   return AssistantReply(
     b.toString().trimRight(),
-    // Oversized plans may still have a safe local credential repair. Keep
-    // the action available when the repair pass found one; applying it does
-    // not pretend to clear the independent size/model blockers.
-    quickReplies: [
-      if (overLimit)
-        'Make them ${ValidatorService.packetTracerOfflineMaxDevices} devices',
-      if (repair.changes.isNotEmpty) 'Fix the plan',
-    ],
+    quickReplies: [if (repair.changes.isNotEmpty) 'Fix the plan'],
     intent: 'fix',
   );
 }
@@ -313,44 +284,14 @@ AssistantReply _oaFixPlan({
   final repair = PlanRepairService.repair(plan, target: target);
   final b = StringBuffer();
   final remedy = _remedyFor(repair.remaining, plan: plan);
-  final overLimit =
-      ValidatorService.isPacketTracerTarget(target) &&
-      plan.nodes.length > ValidatorService.packetTracerOfflineMaxDevices;
   if (repair.changes.isEmpty) {
-    if (overLimit) {
-      b
-        ..writeln(
-          andBuild
-              ? 'I didn\'t build or change this plan. It has '
-                    '${plan.nodes.length} devices, above the '
-                    '${ValidatorService.packetTracerOfflineMaxDevices}-device '
-                    'offline build limit (live placement recommends '
-                    '${ValidatorService.packetTracerMaxDevices} or fewer).'
-              : 'I left this plan unchanged: it has ${plan.nodes.length} '
-                    'devices, above the '
-                    '${ValidatorService.packetTracerOfflineMaxDevices}-device '
-                    'offline build limit (live placement recommends '
-                    '${ValidatorService.packetTracerMaxDevices} or fewer). '
-                    'Cable and IP repairs can\'t clear that.',
-        )
-        ..writeln(
-          'I won\'t guess which devices to remove or replace. Tell me the '
-          'intended total and counts by device type, plus what to do with '
-          'models the bundled templates can\'t build.',
-        )
-        ..writeln()
-        ..writeln('What is still blocking it:');
-    } else {
-      b
-        ..writeln(
-          andBuild
-              ? 'I didn\'t build it, and I can\'t repair these from here - '
-                    'each one needs a choice only you can make:'
-              : 'I can\'t repair these from here - each one needs a choice '
-                    'only you can make:',
-        )
-        ..writeln();
-    }
+    b
+      ..writeln(
+        andBuild
+            ? 'I didn\'t build it, and I can\'t repair these from here - each one needs a choice only you can make:'
+            : 'I can\'t repair these from here - each one needs a choice only you can make:',
+      )
+      ..writeln();
     for (final issue in repair.remaining.take(6)) {
       b.writeln('- ${HumanLanguage.finding(issue.severity, issue.message)}');
     }
@@ -397,17 +338,6 @@ AssistantReply _oaFixPlan({
               : 'These still block the build and need your call:',
         )
         ..writeln();
-      if (overLimit) {
-        b.writeln(
-          'The local repair is complete, but the plan still has '
-          '${repair.plan.nodes.length} devices, above the '
-          '${ValidatorService.packetTracerOfflineMaxDevices}-device offline '
-          'build limit. The file remains blocked until you choose the '
-          'intended total and device counts, and what to do with unsupported '
-          'models.',
-        );
-        b.writeln();
-      }
       for (final issue in repair.remaining.take(6)) {
         b.writeln('- ${HumanLanguage.finding(issue.severity, issue.message)}');
       }
@@ -426,9 +356,7 @@ AssistantReply _oaFixPlan({
   }
   return AssistantReply(
     _join(opening, b.toString().trimRight()),
-    quickReplies: overLimit
-        ? ['Make them ${ValidatorService.packetTracerOfflineMaxDevices} devices']
-        : _nextStepsFor(repair.plan, blocked: repair.remaining),
+    quickReplies: _nextStepsFor(repair.plan, blocked: repair.remaining),
     intent: 'fix',
     repairedPlan: repair.plan,
     repairedFixes: repair.fixes,
@@ -960,24 +888,10 @@ String _buildAnswer(
   if (blocking.isNotEmpty) {
     // Saying "press Build" here while the card below refuses to build is
     // the dead end the user reported. Name the blocker and the way out.
-    if (ValidatorService.isPacketTracerTarget(target) &&
-        plan.nodes.length > ValidatorService.packetTracerOfflineMaxDevices) {
-      sb.writeln(
-        'One size limit is in the way: this app can\'t build more than '
-        '${ValidatorService.packetTracerOfflineMaxDevices} devices '
-        '(the offline builder limit; live placement in Packet Tracer '
-        'itself is recommended at '
-        '${ValidatorService.packetTracerMaxDevices} or fewer). Tell '
-        'me which device counts and unsupported models to keep - repeating '
-        '"fix the plan" won\'t clear it.',
-      );
-    } else {
-      sb.writeln(
-        'The build button stays off until those are cleared. Tell me what '
-        'to change, or edit the plan in the network inspector, and it '
-        'unlocks.',
-      );
-    }
+    sb.writeln(
+      'The build button stays off until those are cleared. Tell me what '
+      'to change, or edit the plan in the network inspector, and it unlocks.',
+    );
     return sb.toString();
   }
   sb.writeln(
@@ -1069,10 +983,10 @@ Map<String, int> _statedCounts(String text) {
 }
 
 /// Keep an inventory readable when a malformed or stress-test plan is far
-/// larger than the Packet Tracer builder can accept. Small labs still show
+/// large. Small labs still show
 /// every exact name, so ordinary plans retain their useful detail.
 String _inventoryLine(NetworkIntent plan) {
-  if (plan.nodes.length <= ValidatorService.packetTracerMaxDevices) {
+  if (plan.nodes.length <= 50) {
     return 'Devices: ${plan.nodes.map((n) => n.name).join(', ')}.';
   }
   final byType = <String, List<String>>{};

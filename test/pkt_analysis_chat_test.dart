@@ -542,6 +542,92 @@ void main() {
       forPing: true,
     );
 
+    test('saved dot1Q addresses are bound to the cabled port and tag', () {
+      Map<String, dynamic> scenario({
+        String parent = 'GigabitEthernet0/1',
+        int tag = 30,
+        bool acl = false,
+        bool native = false,
+      }) => analysisFor(
+        [
+          host('PC49', ip: '192.168.13.13', gateway: '192.168.13.1'),
+          host('PC92', ip: '192.168.10.16', gateway: '192.168.10.1'),
+          switchWithPorts(
+            'SW3',
+            ['FastEthernet0/1', 'FastEthernet0/16'],
+            vlans: [30],
+            switchports: [
+              {
+                'interface': 'FastEthernet0/1',
+                'mode': 'trunk',
+                'nativeVlan': 1,
+                'allowedVlans': [30],
+              },
+              {
+                'interface': 'FastEthernet0/16',
+                'mode': 'access',
+                'accessVlan': 30,
+              },
+            ],
+          ),
+          dev(
+            'R3',
+            'Router',
+            interfaces: [
+              iface('GigabitEthernet0/1'),
+              iface(
+                'GigabitEthernet0/2',
+                ip: '192.168.10.1',
+                mask: '255.255.255.0',
+              ),
+            ],
+            config: [
+              'interface $parent.77',
+              ' encapsulation dot1Q $tag${native ? " native" : ""}',
+              ' ip address 192.168.13.1 255.255.255.0',
+              if (acl) ' ip access-group BLOCK in',
+              '!',
+              'interface $parent.77',
+              ' ip helper-address 192.168.20.18',
+              '!',
+              if (acl) ...[
+                'ip access-list extended BLOCK',
+                ' deny icmp any any',
+              ],
+            ].join('\n'),
+          ),
+        ],
+        [
+          link('PC49', 'FastEthernet0', 'SW3', 'FastEthernet0/16'),
+          link('SW3', 'FastEthernet0/1', 'R3', 'GigabitEthernet0/1'),
+          link('R3', 'GigabitEthernet0/2', 'PC92', 'FastEthernet0'),
+        ],
+      );
+
+      PktAnalysisReply run(Map<String, dynamic> analysis) =>
+          PktAnalysisChat.checkPing(
+            analysis,
+            source: 'PC49',
+            destination: 'PC92',
+          );
+
+      final working = scenario();
+      expect(run(working).pingStatus, PktPingStatus.likelyReachable);
+      expect(PktAnalysisChat.designChecks(working), isEmpty);
+
+      final wrongPort = scenario(parent: 'GigabitEthernet0/0');
+      expect(run(wrongPort).pingStatus, PktPingStatus.blocked);
+      expect(run(wrongPort).text, contains('toward SW3'));
+      expect(PktAnalysisChat.designChecks(wrongPort), isNotEmpty);
+
+      for (final mismatch in [scenario(tag: 20), scenario(native: true)]) {
+        expect(run(mismatch).pingStatus, PktPingStatus.blocked);
+        expect(run(mismatch).text, contains('tagging does not match'));
+        expect(PktAnalysisChat.designChecks(mismatch), isNotEmpty);
+      }
+      expect(run(scenario(acl: true)).pingStatus, PktPingStatus.inconclusive);
+    });
+
     String emptySwitchConfig(String name, List<String> ports) => [
       'hostname $name',
       for (final p in ports) ...['!', 'interface $p'],

@@ -7,6 +7,7 @@ class PacketTracerConnectionEditor extends StatefulWidget {
   final NetworkIntent intent;
   final String a, b;
   final NetLink? existing;
+  final ValueChanged<NetLink>? onViewExisting;
 
   /// The cable the user already picked in the palette toolbar, when the
   /// direct connect could not use it. The popup must open on THAT cable,
@@ -18,6 +19,7 @@ class PacketTracerConnectionEditor extends StatefulWidget {
     required this.a,
     required this.b,
     this.existing,
+    this.onViewExisting,
     this.preferredCableId,
   });
   static Future<NetLink?> show(
@@ -26,6 +28,7 @@ class PacketTracerConnectionEditor extends StatefulWidget {
     required String a,
     required String b,
     NetLink? existing,
+    ValueChanged<NetLink>? onViewExisting,
     String? preferredCableId,
   }) => showModalBottomSheet<NetLink>(
     context: context,
@@ -38,6 +41,7 @@ class PacketTracerConnectionEditor extends StatefulWidget {
         a: a,
         b: b,
         existing: existing,
+        onViewExisting: onViewExisting,
         preferredCableId: preferredCableId,
       ),
     ),
@@ -140,13 +144,54 @@ class _PacketTracerConnectionEditorState
         .toList();
   }
 
-  bool occupied(String name, String port) => widget.intent.links
-      .where((l) => l != widget.existing)
-      .any(
-        (l) =>
-            (l.a == name && ptPortName(l.aIf) == ptPortName(port)) ||
-            (l.b == name && ptPortName(l.bIf) == ptPortName(port)),
-      );
+  Iterable<NetLink> consumingLinks(String name, String port) {
+    final key = ptPortName(port);
+    if (key.isEmpty) return const [];
+    return widget.intent.links.where(
+      (l) =>
+          !identical(l, widget.existing) &&
+          ((l.a == name && ptPortName(l.aIf) == key) ||
+              (l.b == name && ptPortName(l.bIf) == key)),
+    );
+  }
+
+  bool occupied(String name, String port) =>
+      consumingLinks(name, port).isNotEmpty;
+
+  Widget _portConflicts(String name, String port) {
+    final holders = consumingLinks(name, port).toList(growable: false);
+    if (holders.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('$name / $port is already in use.'),
+        for (final link in holders)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              '${link.a} / ${link.aIf} → ${link.b} / ${link.bIf}',
+              textDirection: TextDirection.ltr,
+            ),
+            subtitle: Text(
+              _catalog.cable(link.cable)?.label ??
+                  link.cable ??
+                  'Existing cable',
+            ),
+            trailing: widget.onViewExisting == null
+                ? null
+                : const Icon(Icons.arrow_forward),
+            onTap: widget.onViewExisting == null
+                ? null
+                : () {
+                    final view = widget.onViewExisting!;
+                    Navigator.pop(context);
+                    Future<void>.microtask(() => view(link));
+                  },
+          ),
+      ],
+    );
+  }
+
   void _defaults() {
     for (final pair in [(widget.a, _a), (widget.b, _b)]) {
       final values = ports(pair.$1);
@@ -218,22 +263,28 @@ class _PacketTracerConnectionEditorState
     );
   }
 
-  Widget _portField(String name, TextEditingController controller) => TextField(
-    controller: controller,
-    decoration: InputDecoration(
-      labelText: '$name port',
-      hintText: 'Select a compatible port',
-      suffixIcon: PopupMenuButton<String>(
-        tooltip: 'Free compatible ports',
-        onSelected: (v) => setState(() => controller.text = v),
-        itemBuilder: (_) => [
-          for (final port in ports(name))
-            PopupMenuItem(value: port.name, child: Text(port.name)),
-        ],
-        icon: const Icon(Icons.arrow_drop_down),
+  Widget _portField(String name, TextEditingController controller) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      TextField(
+        controller: controller,
+        decoration: InputDecoration(
+          labelText: '$name port',
+          hintText: 'Select a compatible port',
+          suffixIcon: PopupMenuButton<String>(
+            tooltip: 'Free compatible ports',
+            onSelected: (v) => setState(() => controller.text = v),
+            itemBuilder: (_) => [
+              for (final port in ports(name))
+                PopupMenuItem(value: port.name, child: Text(port.name)),
+            ],
+            icon: const Icon(Icons.arrow_drop_down),
+          ),
+        ),
+        onChanged: (_) => setState(() => _error = null),
       ),
-    ),
-    onChanged: (_) => setState(() => _error = null),
+      _portConflicts(name, controller.text),
+    ],
   );
   @override
   Widget build(BuildContext context) {

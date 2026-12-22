@@ -17,6 +17,7 @@ import '../services/settings_service.dart';
 import '../theme/app_kit.dart';
 import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
+import '../widgets/pkt_conversion_review.dart';
 
 /// Reverse mode: open existing .pkt files and learn what is inside.
 ///
@@ -233,14 +234,11 @@ class _ImportScreenState extends State<ImportScreen> {
 
   Future<void> _openEditablePlan() async {
     final path = _lastPath;
-    final bytes =
-        _lastBytes ??
-        (path == null || path.trim().isEmpty
-            ? null
-            : await File(path).readAsBytes());
-    if (bytes == null) return;
     setState(() => _busy = true);
     try {
+      final originalFile = path == null || path.trim().isEmpty ? null : File(path);
+      final bytes = _lastBytes ?? await originalFile?.readAsBytes();
+      if (bytes == null) return;
       final selectedName = path ?? _pickedFile?.name ?? 'Imported network.pkt';
       final project = p.basenameWithoutExtension(selectedName).trim().isEmpty
           ? 'Imported network'
@@ -262,59 +260,21 @@ class _ImportScreenState extends State<ImportScreen> {
             },
           );
       if (!mounted) return;
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('Open an editable plan?'),
-          content: SizedBox(
-            width: 520,
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'The plan will contain ${imported.intent.nodes.length} '
-                    'devices and ${imported.intent.links.length} connections. '
-                    'The selected .pkt will stay untouched. A new file built '
-                    'from this plan may not retain details the editor cannot represent:',
-                  ),
-                  const SizedBox(height: 12),
-                  if (imported.preservedDetails.isNotEmpty) ...[
-                    const Text('Retained in the plan'),
-                    const SizedBox(height: 6),
-                    for (final detail in imported.preservedDetails)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 4),
-                        child: Text('• $detail'),
-                      ),
-                    const SizedBox(height: 8),
-                  ],
-                  const Text('Review before building a new file'),
-                  const SizedBox(height: 6),
-                  for (final limitation in imported.limitations)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: Text('• $limitation'),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Keep inspecting'),
-            ),
-            FilledButton.icon(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              icon: const Icon(Icons.edit_outlined, size: 18),
-              label: const Text('Open editable plan'),
-            ),
-          ],
-        ),
+      final confirmed = await showPktConversionReview(
+        context,
+        imported: imported,
+        sourceName: p.basename(selectedName),
+        replacesStandingPlan: false,
+        saveExactCopy: originalFile == null
+            ? null
+            : () => saveExactPktReviewCopy(originalFile, bytes),
       );
       if (confirmed != true || !mounted) return;
+      if (originalFile != null && !await pktReviewBytesStillMatch(originalFile, bytes)) {
+        if (mounted) _error(StateError('The source changed during review. Open it again before converting.'));
+        return;
+      }
+      if (!mounted) return;
       final intent = imported.intent;
       final record = BuildRecord(
         projectName: intent.projectName,

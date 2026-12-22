@@ -1,8 +1,12 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/main.dart';
 import 'package:net_builder/services/layout_preference_service.dart';
 import 'package:net_builder/services/memory_service.dart';
+import 'package:net_builder/services/file_dialogs.dart';
+import 'package:net_builder/services/local_bug_recap.dart';
 import 'package:net_builder/services/settings_service.dart';
 import 'package:net_builder/screens/settings_screen.dart';
 import 'package:provider/provider.dart';
@@ -16,7 +20,78 @@ Widget _settingsApp(SettingsService settings) => MultiProvider(
   child: const MaterialApp(home: SettingsScreen()),
 );
 
+class _ManualRecapPicker implements FileDialogs {
+  String? bytes;
+  String? name;
+  @override
+  Future<Uri?> saveFile({
+    required String fileName,
+    required List<int> bytes,
+    String? dialogTitle,
+    String? mimeType,
+  }) async {
+    expect(mimeType, 'application/json');
+    name = fileName;
+    this.bytes = utf8.decode(bytes);
+    return Uri.parse('file:///local-recap.json');
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation call) => super.noSuchMethod(call);
+}
+
 void main() {
+  testWidgets(
+    'Privacy settings saves only the previewed allowlisted recap, on explicit Save',
+    (tester) async {
+      tester.view.physicalSize = const Size(900, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final settings = SettingsService();
+      addTearDown(settings.dispose);
+      final picker = _ManualRecapPicker();
+      final prior = FileDialogs.instance;
+      FileDialogs.instance = picker;
+      addTearDown(() => FileDialogs.instance = prior);
+      await tester.pumpWidget(_settingsApp(settings));
+      await tester.pumpAndSettle();
+      Future<void> click(String text) async {
+        final f = find.text(text).last;
+        await tester.ensureVisible(f);
+        await tester.tap(f);
+        await tester.pumpAndSettle();
+      }
+
+      await click('Privacy and automation');
+      await click('Save a local bug recap');
+      expect(picker.bytes, isNull);
+      await tester.tap(find.byType(DropdownButton<BugRecapFeature>));
+      await tester.pumpAndSettle();
+      await click('File comparison');
+      await tester.tap(find.byType(DropdownButton<BugRecapOutcome>));
+      await tester.pumpAndSettle();
+      await click('Unexpected result');
+      await click('Include a fictional example');
+      expect(picker.bytes, isNull);
+      final preview = tester
+          .widget<SelectableText>(find.byType(SelectableText).last)
+          .data;
+      await click('Save recap JSON');
+      expect(picker.name, 'netbuilder-bug-recap.json');
+      expect(picker.bytes, preview);
+      expect(jsonDecode(picker.bytes!), {
+        'schema': 1,
+        'feature': 'fileComparison',
+        'outcome': 'unexpectedResult',
+        'syntheticExample': {
+          'fixture': 'example-two-switches',
+          'action': 'compare-saved-copy',
+        },
+      });
+      expect(find.text('Recap saved. Nothing was sent.'), findsOneWidget);
+    },
+  );
+
   setUp(() async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     await LayoutPreferenceService.rememberStyle('');

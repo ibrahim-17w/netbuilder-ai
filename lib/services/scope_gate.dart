@@ -814,6 +814,7 @@ class ScopeGate {
     'helo': 'hello',
     'hii': 'hi',
     'hiii': 'hi',
+    'hiy': 'hi',
     'helloo': 'hello',
     'hellooo': 'hello',
     'heyy': 'hey',

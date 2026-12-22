@@ -138,34 +138,6 @@ class PlanRepairService {
     // When [only] names fix kinds, every other pass stands down: the per-
     // finding cards each promise ONE change, and a repair that ran everything
     // behind a single-kind button would be a lie about what the tap did.
-    // An oversized plan still has safe, local repairs. In particular, the
-    // assistant may tell the user that "Fix the plan" will add a documented
-    // placeholder AAA account. Do not make that promise a no-op just because
-    // the independent device-count blocker remains. At the same time, never
-    // auto-cable or re-address hundreds of nodes in a plan that cannot build:
-    // that can inflate the topology, consume memory, and still leave the size
-    // blocker. Restrict oversized plans to local credential completion.
-    final overLimit =
-        ValidatorService.isPacketTracerTarget(target) &&
-        intent.nodes.length > ValidatorService.packetTracerOfflineMaxDevices;
-    if (overLimit) {
-      final changes = <String>[];
-      final fixes = <RepairFix>[];
-      final repaired = intent.copyWith(
-        nodes: _repairAccountRows(intent, changes, fixes),
-        security: _repairSecurity(intent, changes, fixes),
-      );
-      return PlanRepair(
-        plan: repaired,
-        changes: changes,
-        fixes: fixes,
-        remaining: ValidatorService.validate(
-          repaired,
-          target: target,
-        ).where((issue) => issue.blocks).toList(),
-      );
-    }
-
     var nodes = [...intent.nodes];
     var links = [...intent.links];
     var addressing = [...intent.addressing];
@@ -453,6 +425,7 @@ class PlanRepairService {
     final remaining = ValidatorService.validate(
       repaired,
       target: target,
+      offlineBuild: true,
     ).where((i) => i.blocks).toList();
     return PlanRepair(
       plan: repaired,

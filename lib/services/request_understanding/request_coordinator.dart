@@ -185,6 +185,39 @@ class RequestCoordinator {
         base: base,
       );
     }
+    if (legacyCandidate?.planningSource == 'working-data-budget') {
+      final merge = RequirementMergeResult(
+        requirements: existingRequirements.toList(),
+        conflicts: const [],
+      );
+      final explanation =
+          legacyCandidate!.assumptions.firstOrNull ??
+          'The request exceeds the local working-data budget. Nothing was applied.';
+      return RequestCoordinatorOutcome(
+        interpretation: interpretation.copyWith(
+          requirements: merge.requirements,
+          operations: const [],
+          issues: [
+            RequestIssue(
+              id: 'request-$turnId-working-data-budget',
+              kind: RequestIssueKind.invalid,
+              code: 'plan_working_data_budget',
+              message: explanation,
+            ),
+          ],
+          pendingQuestions: existingPendingQuestions.toList(),
+          mutationPolicy: MutationPolicy.none,
+        ),
+        merge: merge,
+        candidate: null,
+        changeSet: null,
+        disposition: RequestDisposition.ask,
+        route: CoordinatedRequestRoute.blocked,
+        brief: baseBrief ?? legacyBrief,
+        target: target,
+        base: base,
+      );
+    }
     final confirmationTargets = existingPendingQuestions
         .where(
           (question) =>

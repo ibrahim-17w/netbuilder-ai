@@ -5,6 +5,7 @@ extension _ChatScreenActions on _ChatScreenState {
 
   Future<void> _runAction(int messageIndex, int actionIndex) async {
     if (!mounted || _busy) return;
+    final actionConversation = _conversation;
     final message = _messages[messageIndex];
     final action = message.actions[actionIndex];
     final mem = _memory;
@@ -125,6 +126,7 @@ extension _ChatScreenActions on _ChatScreenState {
               builder: (_) => TopologyPreviewScreen(
                 intent: tracePlan,
                 initialTrace: verdict,
+                artifactTarget: _target,
                 chatProjectKey: _conversation,
               ),
             ),
@@ -234,9 +236,13 @@ extension _ChatScreenActions on _ChatScreenState {
     }
 
     if (!mounted) return;
+    if (action.kind == 'pkt_import_plan' &&
+        (actionConversation != _conversation || messageIndex >= _messages.length ||
+            !identical(_messages[messageIndex], message))) return;
     // A failed action is NOT done. Marking it executed left a green "Done" on a
     // card whose work never happened, and removed the only way to try again.
     final failed =
+        (action.kind == 'pkt_import_plan' && !outcome.startsWith('**')) ||
         outcome.isEmpty ||
         outcome.toLowerCase().startsWith('failed') ||
         outcome.toLowerCase().startsWith('unsupported') ||
@@ -474,18 +480,14 @@ extension _ChatScreenActions on _ChatScreenState {
     // plan. Read before the Q&A engine: the phrase is about the file's
     // ROLE, not a question about its contents.
     if (PktImportRequest.matches(text)) {
-      final user = ChatMessage(
-        role: 'user',
-        text: text,
-        createdAt: DateTime.now().toIso8601String(),
-      );
+      final conversationId = _conversation;
       if (!mounted) return true;
+      await _commitUserTurn(_makeUserTurn(text, const []), openActivity: true);
+      if (!mounted || _conversation != conversationId) return true;
       _setState(() {
-        _messages = [..._messages, user];
         _busy = true;
-        _status = 'Importing ${analysis['name'] ?? 'the file'}...';
+        _status = 'Reviewing ${analysis['name'] ?? 'the file'}...';
       });
-      _jumpToEnd();
       String outcome;
       try {
         outcome = await _importScannedPlan(
@@ -502,27 +504,8 @@ extension _ChatScreenActions on _ChatScreenState {
             'Could not import that file: '
             '${e.toString().replaceFirst('Exception: ', '')}';
       }
-      if (!mounted) return true;
-      final turn = ChatMessage(
-        role: 'model',
-        text: outcome,
-        createdAt: DateTime.now().toIso8601String(),
-        source: AiStatus.plannerSource,
-      );
-      _setState(() {
-        _messages = [..._messages, turn];
-        _busy = false;
-        _status = '';
-      });
-      _state.observe(turn);
-      _jumpToEnd();
-      final mem = _memory;
-      if (mem != null && mem.ready) {
-        try {
-          await mem.logChat(turn, conversation: _conversation);
-          await mem.setSessionState(_conversation, _state.encode());
-        } catch (_) {}
-      }
+      if (!mounted || _conversation != conversationId) return true;
+      await _appendOfflineAnswer(outcome);
       return true;
     }
     final standingPlan = _lastIntent;

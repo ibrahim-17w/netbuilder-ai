@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:uuid/uuid.dart';
 
 import '../models/build_record.dart';
 import '../models/network_intent.dart';
@@ -169,7 +170,9 @@ class PlanVersionService {
       success: false,
       status: 'planned',
       createdAt: createdAt,
-      projectKey: projectKeyOf(previous, intent.projectName),
+      projectKey: previous == null
+          ? 'nb-project:' + const Uuid().v4()
+          : projectKeyOf(previous, intent.projectName),
       parentVersionId: previous?.id,
     );
     final id = await memory.logBuild(row);

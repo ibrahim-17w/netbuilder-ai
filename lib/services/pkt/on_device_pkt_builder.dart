@@ -18,6 +18,7 @@ import 'package:crypto/crypto.dart';
 
 import '../../models/network_intent.dart';
 import '../network_math.dart';
+import '../labs/lab_evidence.dart';
 import '../packet_tracer/catalog.dart';
 import 'pkt_builder.dart';
 import 'pkt_codec.dart';
@@ -810,6 +811,11 @@ class OnDevicePktBuilder {
             interfaces.every((row) => '${row['name'] ?? ''}'.isNotEmpty),
         'config_lines': configLines,
         'configObserved': configObserved,
+        if (configObserved && device.type.toLowerCase().contains('router'))
+          'routerVlanInterfaces': LabConfig.parse(
+            configText,
+            mergeInterfaceStanzas: true,
+          ).routerVlanInterfaces,
         if (includeConfigs) 'config': configText,
         'vlans': _vlanIdsOf(block),
         'dhcpPools': _dhcpPoolsOf(block, configText),
