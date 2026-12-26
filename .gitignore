@@ -120,3 +120,9 @@ sidecar/journal_aggregate.json
 # a throwaway directory for every test, so nothing reads the tracked copy.
 sidecar/pc_tiles.json
 sidecar/strategy_memory.json.v1.bak
+
+# Local coding-assistant files (not part of NetBuilder)
+/.agents/
+/.opencode/
+/IDENTITY.md
+/USER.md
