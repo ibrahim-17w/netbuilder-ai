@@ -37,8 +37,9 @@ abstract final class OfflineCheckRepair {
               i.accessVlan != null ||
               i.mode == 'trunk',
         ) ||
-        plan.vlans.isNotEmpty)
+        plan.vlans.isNotEmpty) {
       return null;
+    }
 
     final intended = NetworkTools.parseCidr(intendedCidr.trim());
     if (intended == null) return null;
@@ -51,8 +52,9 @@ abstract final class OfflineCheckRepair {
         .where((n) => n.name == check.source || n.name == check.destination)
         .toList();
     if (endpoints.length != 2 ||
-        endpoints.any((n) => !{'pc', 'laptop', 'server'}.contains(n.type)))
+        endpoints.any((n) => !{'pc', 'laptop', 'server'}.contains(n.type))) {
       return null;
+    }
     final touched = plan.links
         .where(
           (l) =>
@@ -64,8 +66,9 @@ abstract final class OfflineCheckRepair {
     final cable = touched.single;
     if (!cable.exactPorts ||
         cable.isSerial ||
-        !{cable.a, cable.b}.containsAll([check.source, check.destination]))
+        !{cable.a, cable.b}.containsAll([check.source, check.destination])) {
       return null;
+    }
     final addresses = plan.addressing
         .where((a) => a.node == check.source || a.node == check.destination)
         .toList();
@@ -99,8 +102,9 @@ abstract final class OfflineCheckRepair {
         [
           from.$1,
           to.$1,
-        ].any((ip) => ip == base || ip == (base | (0xffffffff ^ mask))))
+        ].any((ip) => ip == base || ip == (base | (0xffffffff ^ mask)))) {
       return null;
+    }
     final after = '${NetworkTools.intToIp(from.$1)}/$prefix';
     final candidate = plan.copyWith(
       addressing: [
@@ -117,14 +121,16 @@ abstract final class OfflineCheckRepair {
       ],
     );
     if (OfflineProjectChecks.evaluate(check, candidate) !=
-        ModeledCheckOutcome.matches)
+        ModeledCheckOutcome.matches) {
       return null;
+    }
     for (final row in checks) {
       final before = OfflineProjectChecks.evaluate(row, plan);
       final after = OfflineProjectChecks.evaluate(row, candidate);
       if ((before == ModeledCheckOutcome.matches && before != after) ||
-          (!row.allow && before != after))
+          (!row.allow && before != after)) {
         return null;
+      }
     }
     return (
       plan: candidate,

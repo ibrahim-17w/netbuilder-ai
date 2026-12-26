@@ -118,18 +118,47 @@ class NetworkingLanguage {
   static final List<(RegExp, String)> _acronymFolds = [
     for (final acronym in _acronyms)
       (
-        RegExp(
-          '(?<![a-z0-9])${acronym.split('').join('[ .]+')}(?![a-z0-9])',
-        ),
+        RegExp('(?<![a-z0-9])${acronym.split('').join('[ .]+')}(?![a-z0-9])'),
         acronym,
       ),
   ];
 
   static const Set<String> _acronyms = {
-    'aaa', 'acl', 'arp', 'bgp', 'dhcp', 'dns', 'eigrp', 'glbp', 'gre', 'hsrp',
-    'http', 'https', 'icmp', 'lacp', 'mpls', 'nat', 'ntp', 'ospf', 'pat',
-    'ppp', 'pvst', 'qos', 'rstp', 'snmp', 'ssh', 'stp', 'tcp', 'tls', 'udp',
-    'vlan', 'vpn', 'vrrp', 'wan', 'wlan', 'wpa',
+    'aaa',
+    'acl',
+    'arp',
+    'bgp',
+    'dhcp',
+    'dns',
+    'eigrp',
+    'glbp',
+    'gre',
+    'hsrp',
+    'http',
+    'https',
+    'icmp',
+    'lacp',
+    'mpls',
+    'nat',
+    'ntp',
+    'ospf',
+    'pat',
+    'ppp',
+    'pvst',
+    'qos',
+    'rstp',
+    'snmp',
+    'ssh',
+    'stp',
+    'tcp',
+    'tls',
+    'udp',
+    'vlan',
+    'vpn',
+    'vrrp',
+    'wan',
+    'wlan',
+    'wpa',
   };
 
   static String _spacedAcronyms(String t) {

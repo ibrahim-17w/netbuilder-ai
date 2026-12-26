@@ -322,8 +322,9 @@ class LabConfig {
         if (lower == 'shutdown') shutdown = true;
         if (lower == 'no shutdown') shutdown = false;
         if (lower.startsWith('no encapsulation dot1q')) vlan = null;
-        if (lower == 'no ip address' || lower == 'ip address dhcp')
+        if (lower == 'no ip address' || lower == 'ip address dhcp') {
           ipLine = null;
+        }
         vlan = encapsulation.firstMatch(line) ?? vlan;
         ipLine = address.firstMatch(line) ?? ipLine;
       }

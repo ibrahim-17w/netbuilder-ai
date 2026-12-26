@@ -2906,7 +2906,7 @@ class NetworkIntent {
       // "add wifi", "also add wireless": the network word on its own is one
       // access point. It carries no article or number, so no count pattern
       // above sees it, and the request used to change nothing at all.
-      for (final match in _bareWifiAdd.allMatches(lower)) {
+      for (final _ in _bareWifiAdd.allMatches(lower)) {
         additions['wireless'] = (additions['wireless'] ?? 0) + 1;
       }
     }

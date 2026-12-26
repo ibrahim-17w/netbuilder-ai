@@ -145,7 +145,10 @@ final RegExp _guardRx44 = RegExp(
 final RegExp _guardRx45 = RegExp(
   r'-\s*\d+\s+(?:routers?|switches?|pcs?|servers?)\b',
 );
-final RegExp _deviceCountListBullet = RegExp(r'^[ \t]*-[ \t]+', multiLine: true);
+final RegExp _deviceCountListBullet = RegExp(
+  r'^[ \t]*-[ \t]+',
+  multiLine: true,
+);
 final RegExp _guardRx46 = RegExp(
   r'\b(\d{3,})\s+(?:employees|users|staff|hosts|people)\b',
 );

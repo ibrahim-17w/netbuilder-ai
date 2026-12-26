@@ -375,8 +375,9 @@ class NetworkingTriage {
 
   /// The ids of the boundaries a report names, in priority order. Empty when
   /// the report names none.
-  static List<String> scopeIds(String text) =>
-      [for (final scope in _scopes(text)) scope.id];
+  static List<String> scopeIds(String text) => [
+    for (final scope in _scopes(text)) scope.id,
+  ];
 
   /// True when the report describes an explicit boundary, used by tests and
   /// by callers that want to know whether triage will add anything.

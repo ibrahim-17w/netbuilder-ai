@@ -97,7 +97,10 @@ void main() {
       expect((await StudyOutcomeStore.load()).single.passed, isTrue);
       await tester.pageBack();
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(find.text('No recorded misses yet.'), 350);
+      await tester.scrollUntilVisible(
+        find.text('No recorded misses yet.'),
+        350,
+      );
       expect(
         find.byKey(const ValueKey('retry-missed-addressing')),
         findsNothing,

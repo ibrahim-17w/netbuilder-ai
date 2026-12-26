@@ -10,7 +10,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Same tenant, different local VLAN numbers",
       "المستأجر نفسه بأرقام VLAN محلية مختلفة",
-      "VXLAN underlay same tenant, different local vlan numbers"
+      "VXLAN underlay same tenant, different local vlan numbers",
     ],
     english:
         "The two leaves use local VLANs 101 and 230 but bind them to the same tenant EVI and VNI. Compare bindings on both ends; identical local VLAN numbers are not required for overlay membership.",
@@ -25,7 +25,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Uplinks up but a VTEP loopback is missing",
       "الوصلات صاعدة لكن عنوان VTEP غير موجود في التوجيه",
-      "VXLAN underlay uplinks up but a vtep loopback is missing"
+      "VXLAN underlay uplinks up but a vtep loopback is missing",
     ],
     english:
         "In the supplied underlay export, inspect the route and next hop to the peer's tunnel source loopback, not merely the spine-to-leaf adjacency. An up uplink can coexist with no route to that loopback.",
@@ -40,7 +40,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Using the wrong local VXLAN source interface",
       "اختيار واجهة مصدر VXLAN المحلية الخاطئة",
-      "VXLAN underlay using the wrong local vxlan source interface"
+      "VXLAN underlay using the wrong local vxlan source interface",
     ],
     english:
         "A saved EVPN next hop describes leaf A's loopback, but A's overlay snapshot names a different active source. Compare identities in the same revision before attributing the failure to the remote leaf.",
@@ -55,7 +55,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Spine underlay forwarding without tenant MAC learning",
       "توجيه العمود الفقري دون تعلم عناوين المستأجر",
-      "VXLAN underlay spine underlay forwarding without tenant mac learning"
+      "VXLAN underlay spine underlay forwarding without tenant mac learning",
     ],
     english:
         "In a leaf-terminated fabric, a transit spine forwards on the outer IP header. Missing tenant MACs on that spine is not a fault by itself; select the destination VTEP's forwarding evidence.",
@@ -70,7 +70,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Distinguishing inner destination from outer destination",
       "تمييز الوجهة الداخلية من الوجهة الخارجية",
-      "VXLAN underlay distinguishing inner destination from outer destination"
+      "VXLAN underlay distinguishing inner destination from outer destination",
     ],
     english:
         "In the same decoded frame, the outer destination identifies the far VTEP, while the inner destination identifies the tenant receiver for this leg. Verify the VNI before matching the inner destination to tenant inventory.",
@@ -85,7 +85,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Large tenant frames fail while small frames pass",
       "تعبر الإطارات الصغيرة وتفشل إطارات المستأجر الكبيرة",
-      "VXLAN underlay large tenant frames fail while small frames pass"
+      "VXLAN underlay large tenant frames fail while small frames pass",
     ],
     english:
         "Compare path MTU with the inner frame plus encapsulation for the actual header family and tagging. A small successful sample proves neither adequate MTU on all fabric members nor a numeric overhead for every deployment.",
@@ -100,7 +100,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "One VNI erroneously shared across unrelated services",
       "اشتراك خدمتين مستقلتين في VNI واحد عن طريق الخطأ",
-      "VXLAN underlay one vni erroneously shared across unrelated services"
+      "VXLAN underlay one vni erroneously shared across unrelated services",
     ],
     english:
         "Compare service ownership, VNI scope and import policy on the affected leaves. Treat the reuse as suspect only inside the same overlay domain; the number alone is not a global tenant identifier.",
@@ -115,7 +115,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Underlay trace and tenant trace disagree",
       "اختلاف مسار التتبع الأساسي عن مسار المستأجر",
-      "VXLAN underlay underlay trace and tenant trace disagree"
+      "VXLAN underlay underlay trace and tenant trace disagree",
     ],
     english:
         "An underlay trace follows the outer tunnel endpoints and their IP hops. A tenant trace concerns the inner routed flow; bridging and encapsulation hide different portions. Label which endpoints and plane each saved observation covers.",
@@ -131,7 +131,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "MAC-only Type 2 versus MAC and IP",
       "مسار Type 2 بعنوان MAC فقط أو مع عنوان IP",
-      "EVPN route evidence mac-only type 2 versus mac and ip"
+      "EVPN route evidence mac-only type 2 versus mac and ip",
     ],
     english:
         "Read whether the route includes an IP binding. A MAC-only advertisement is not evidence that a remote device learned the host IP for neighbor proxying.",
@@ -146,7 +146,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Type 3 present without a known host route",
       "وجود مسار Type 3 دون مسار لمضيف معروف",
-      "EVPN route evidence type 3 present without a known host route"
+      "EVPN route evidence type 3 present without a known host route",
     ],
     english:
         "The IMET route signals participation for inclusive multicast handling, not ownership of an individual station. Check a Type 2 entry separately when the question is where a specific host is known.",
@@ -161,7 +161,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Type 5 aggregates without host MAC entries",
       "إعلان شبكة مجمّعة بـ Type 5 دون عناوين MAC للمضيفين",
-      "EVPN route evidence type 5 aggregates without host mac entries"
+      "EVPN route evidence type 5 aggregates without host mac entries",
     ],
     english:
         "An IP prefix route may describe many tenant hosts. Compare prefix, route target and next-hop resolution in the tenant context rather than requiring a MAC row for each address inside the aggregate.",
@@ -176,7 +176,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Different route distinguishers with a common import target",
       "مميّزات مسارات مختلفة ووسم استيراد مشترك",
-      "EVPN route evidence different route distinguishers with a common import target"
+      "EVPN route evidence different route distinguishers with a common import target",
     ],
     english:
         "RD distinguishes otherwise overlapping routes; RT governs membership in import/export policy. Two distinct RDs can coexist with the same intended RT. Identify which field differs before assuming an import fault.",
@@ -191,7 +191,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "A prefix is visible globally but absent in its tenant",
       "ظهور بادئة في العرض العام وغيابها لدى المستأجر",
-      "EVPN route evidence a prefix is visible globally but absent in its tenant"
+      "EVPN route evidence a prefix is visible globally but absent in its tenant",
     ],
     english:
         "Compare the received EVPN route targets with the intended VRF import list and selected route state. Seeing the route in the global EVPN table does not show it was imported or installed into the tenant table.",
@@ -206,7 +206,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Reading a MAC mobility sequence after a guest moves",
       "قراءة تسلسل تنقل MAC بعد نقل جهاز افتراضي",
-      "EVPN route evidence reading a mac mobility sequence after a guest moves"
+      "EVPN route evidence reading a mac mobility sequence after a guest moves",
     ],
     english:
         "Compare the same tenant/MAC and current advertisements from old and new leaves. A greater mobility sequence indicates the newer mobility advertisement, not a wall-clock timestamp or proof that forwarding already converged.",
@@ -221,7 +221,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Overlapping addresses in separate tenants",
       "عناوين متداخلة بين مستأجرين منفصلين",
-      "EVPN route evidence overlapping addresses in separate tenants"
+      "EVPN route evidence overlapping addresses in separate tenants",
     ],
     english:
         "The same bare IPv4 prefix in two intentionally isolated VRFs is not automatically a collision. Compare VRF, RT and route provenance; the collision concern arises when routes are mistakenly imported into the same forwarding context.",
@@ -236,7 +236,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Type 5 is present but its overlay index is unresolved",
       "مسار Type 5 موجود لكن فهرسه في الشبكة الافتراضية غير محلول",
-      "EVPN route evidence type 5 is present but its overlay index is unresolved"
+      "EVPN route evidence type 5 is present but its overlay index is unresolved",
     ],
     english:
         "Where the advertisement uses an overlay index, verify the dependent entry used to resolve it. Merely seeing the prefix and a reachable advertising peer is not proof that the index resolves to a forwarding endpoint.",
@@ -252,7 +252,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Same-subnet forwarding does not prove tenant routing",
       "التواصل داخل الشبكة الفرعية لا يثبت توجيه المستأجر",
-      "EVPN IRB same-subnet forwarding does not prove tenant routing"
+      "EVPN IRB same-subnet forwarding does not prove tenant routing",
     ],
     english:
         "A same-subnet sample can succeed through the L2 service even if the IP-VRF or its L3 VNI is absent. Examine an explicitly cross-subnet observation if the acceptance criterion is routing.",
@@ -267,7 +267,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "One L3 VNI can serve multiple tenant subnets",
       "يمكن لـ L3 VNI واحد خدمة عدة شبكات فرعية للمستأجر",
-      "EVPN IRB one l3 vni can serve multiple tenant subnets"
+      "EVPN IRB one l3 vni can serve multiple tenant subnets",
     ],
     english:
         "In a symmetric IRB example, the L3 VNI represents the tenant routing context, not a count of access VLANs. Track each L2 service separately and tie it to the correct IP-VRF.",
@@ -282,7 +282,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Comparing subnet presence in asymmetric and symmetric IRB",
       "مقارنة حضور الشبكات الفرعية في IRB المتماثل وغير المتماثل",
-      "EVPN IRB comparing subnet presence in asymmetric and symmetric irb"
+      "EVPN IRB comparing subnet presence in asymmetric and symmetric irb",
     ],
     english:
         "In the asymmetric case the ingress gateway routes into the destination L2 service, so its leaf needs that L2 service. In the symmetric case ingress and egress both route using the tenant L3 context; do not infer identical leaf membership needs.",
@@ -297,7 +297,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Same anycast gateway across tenant attachment leaves",
       "بوابة Anycast نفسها عبر أوراق اتصال المستأجر",
-      "EVPN IRB same anycast gateway across tenant attachment leaves"
+      "EVPN IRB same anycast gateway across tenant attachment leaves",
     ],
     english:
         "The design deliberately presents one default-gateway identity to hosts in the same subnet from multiple attachment leaves. Compare its IP and virtual MAC per tenant/subnet; do not confuse it with a shared tunnel endpoint.",
@@ -312,7 +312,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Gateway IP matches but its MAC differs right after a move",
       "تطابق عنوان البوابة واختلاف MAC مباشرة بعد النقل",
-      "EVPN IRB gateway ip matches but its mac differs right after a move"
+      "EVPN IRB gateway ip matches but its mac differs right after a move",
     ],
     english:
         "Check both leaves against the intended anycast-gateway identity and the saved host neighbor entry. An unchanged gateway IP does not rule out stale or inconsistent layer-two resolution.",
@@ -327,7 +327,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Tenant routing evidence in only one direction",
       "دليل توجيه المستأجر في اتجاه واحد فقط",
-      "EVPN IRB tenant routing evidence in only one direction"
+      "EVPN IRB tenant routing evidence in only one direction",
     ],
     english:
         "Map source-to-destination and destination-to-source independently in their tenant routing contexts. A selected prefix and egress in one direction is not proof of a usable reverse path.",
@@ -342,7 +342,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Known unicast works while BUM delivery fails",
       "نجاح الإرسال الأحادي المعروف وفشل حركة BUM",
-      "EVPN IRB known unicast works while bum delivery fails"
+      "EVPN IRB known unicast works while bum delivery fails",
     ],
     english:
         "A known unicast destination can use its tunnel route while broadcast, unknown unicast and multicast depend on separate replication or delivery state. Compare the recipient set for the service with the expected VTEPs.",
@@ -357,7 +357,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Neighbor proxy success without remote delivery",
       "نجاح رد الجار بالوكالة دون إيصال إلى الطرف البعيد",
-      "EVPN IRB neighbor proxy success without remote delivery"
+      "EVPN IRB neighbor proxy success without remote delivery",
     ],
     english:
         "A local proxy can reply based on a learned binding. Treat that as address-resolution evidence only; require separate tunnel and remote host reachability evidence before calling the tenant path healthy.",
@@ -373,7 +373,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Ethernet segment identity versus ordinary switch port labels",
       "هوية Ethernet Segment تختلف عن اسم منفذ المحوّل",
-      "EVPN multihoming ethernet segment identity versus ordinary switch port labels"
+      "EVPN multihoming ethernet segment identity versus ordinary switch port labels",
     ],
     english:
         "On a multihomed segment, compare the saved nonzero ESI and service scope at both PEs. Port names can differ, and matching port labels do not establish that two attachments represent the same segment.",
@@ -388,7 +388,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Designated forwarder is not the whole active path",
       "الموجّه المعين لا يمثل وحده كامل التوجيه النشط",
-      "EVPN multihoming designated forwarder is not the whole active path"
+      "EVPN multihoming designated forwarder is not the whole active path",
     ],
     english:
         "In an all-active case, DF selection controls which PE forwards designated multi-destination traffic toward the segment for the service. It does not mean only that PE can carry all known unicast.",
@@ -403,7 +403,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Different designated forwarders for two services on one pair",
       "اختلاف الموجّه المعيّن بين خدمتين على الزوج نفسه",
-      "EVPN multihoming different designated forwarders for two services on one pair"
+      "EVPN multihoming different designated forwarders for two services on one pair",
     ],
     english:
         "Read the service and segment keys along with each DF result. The same pair can select different DFs per service; opposite elections are not an inconsistency unless the same scope disagrees.",
@@ -418,7 +418,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "One Ethernet A-D withdrawal affecting many host paths",
       "سحب إعلان Ethernet A-D واحد يؤثر على مسارات مضيفين عدة",
-      "EVPN multihoming one ethernet a-d withdrawal affecting many host paths"
+      "EVPN multihoming one ethernet a-d withdrawal affecting many host paths",
     ],
     english:
         "A withdrawn per-ES A-D route can invalidate reachability via that attachment for many previously advertised hosts. Compare remaining segment paths before interpreting it as simultaneous movement of every host.",
@@ -428,12 +428,13 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
   ),
   NetworkStudyEntry(
     id: "datacenter-aliasing",
-    title: "Remote leaf uses an alternate multihoming path without a second MAC advertisement",
+    title:
+        "Remote leaf uses an alternate multihoming path without a second MAC advertisement",
     titleAr: "طرف بعيد يستخدم مسار اتصال بديلًا دون إعلان MAC ثانٍ",
     aliases: [
       "Remote leaf uses an alternate multihoming path without a second MAC advertisement",
       "طرف بعيد يستخدم مسار اتصال بديلًا دون إعلان MAC ثانٍ",
-      "EVPN multihoming remote leaf uses an alternate multihoming path without a second mac advertisement"
+      "EVPN multihoming remote leaf uses an alternate multihoming path without a second mac advertisement",
     ],
     english:
         "EVPN aliasing can make a multihomed segment reachable over multiple PEs using segment/service information in addition to a MAC route. Look for matching A-D evidence and the applicable redundancy mode.",
@@ -448,7 +449,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "One BUM copy should not return to its own segment",
       "نسخة حركة BUM لا يفترض أن تعود إلى مقطعها الأصلي",
-      "EVPN multihoming one bum copy should not return to its own segment"
+      "EVPN multihoming one bum copy should not return to its own segment",
     ],
     english:
         "Check origin segment and egress attachment on the saved observation. Multihoming split horizon prevents sending eligible flooded traffic back where it entered; shared service membership does not override that rule.",
@@ -458,12 +459,13 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
   ),
   NetworkStudyEntry(
     id: "datacenter-mode",
-    title: "Expectations differ for single-active and all-active Ethernet segments",
+    title:
+        "Expectations differ for single-active and all-active Ethernet segments",
     titleAr: "اختلاف المتوقع بين النشاط الفردي والمتزامن لمقطع Ethernet",
     aliases: [
       "Expectations differ for single-active and all-active Ethernet segments",
       "اختلاف المتوقع بين النشاط الفردي والمتزامن لمقطع Ethernet",
-      "EVPN multihoming expectations differ for single-active and all-active ethernet segments"
+      "EVPN multihoming expectations differ for single-active and all-active ethernet segments",
     ],
     english:
         "Label the redundancy mode before interpreting a standby attachment's counters. No traffic on a standby path does not by itself prove that single-active redundancy failed.",
@@ -478,7 +480,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "DF disagreement observed in noncontemporaneous exports",
       "اختلاف DF بين تقريرين ملتقطين في توقيتين مختلفين",
-      "EVPN multihoming df disagreement observed in noncontemporaneous exports"
+      "EVPN multihoming df disagreement observed in noncontemporaneous exports",
     ],
     english:
         "Align timestamps and segment/service keys; a changed election during recovery can explain different observations. Preserve an unknown outcome if snapshots cannot establish what peers believed at the same time.",
@@ -494,7 +496,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Equal-cost route candidates versus installed next hops",
       "مسارات متساوية التكلفة مقابل قفزات مثبتة فعليًا",
-      "Fabric ECMP equal-cost route candidates versus installed next hops"
+      "Fabric ECMP equal-cost route candidates versus installed next hops",
     ],
     english:
         "The saved control-plane export lists four equal paths but forwarding state lists two next hops. Count the installed set for forwarding claims and keep the control-plane set as a separate observation.",
@@ -509,7 +511,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "One flow stays on one fabric uplink",
       "تدفّق واحد يستمر عبر وصلة واحدة في النسيج",
-      "Fabric ECMP one flow stays on one fabric uplink"
+      "Fabric ECMP one flow stays on one fabric uplink",
     ],
     english:
         "A stable single flow can map to one member of an ECMP set. A single direction from a single capture cannot establish distribution across flows or prove that the other uplinks are broken.",
@@ -524,7 +526,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "An uplink loss changes the captured path",
       "تغيّر المسار المرصود بعد فقدان وصلة صاعدة",
-      "Fabric ECMP an uplink loss changes the captured path"
+      "Fabric ECMP an uplink loss changes the captured path",
     ],
     english:
         "Compare the installed next-hop groups before and afterward and record where the same synthetic flow landed. Remapping depends on the platform and algorithm; never infer which percentage moved from one observation.",
@@ -539,7 +541,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Four logical next hops share one physical failure domain",
       "أربع قفزات منطقية تشترك في نطاق عطل مادي واحد",
-      "Fabric ECMP four logical next hops share one physical failure domain"
+      "Fabric ECMP four logical next hops share one physical failure domain",
     ],
     english:
         "Trace each logical next hop to its physical fiber path, rack and power domain in the supplied topology. Multipath counts do not certify independent failure coverage.",
@@ -554,7 +556,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Equal path count does not imply equal byte counts",
       "تساوي عدد المسارات لا يستلزم تساوي حجم البيانات",
-      "Fabric ECMP equal path count does not imply equal byte counts"
+      "Fabric ECMP equal path count does not imply equal byte counts",
     ],
     english:
         "A few large flows can dominate byte totals even when more distinct flows are spread across the paths. Pair flow-count and byte-count evidence over the same interval before diagnosing an imbalance.",
@@ -569,7 +571,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Overlay flow variety and outer entropy are different evidence",
       "تنوع التدفقات الداخلية يختلف عن تنوع حقول الغلاف الخارجي",
-      "Fabric ECMP overlay flow variety and outer entropy are different evidence"
+      "Fabric ECMP overlay flow variety and outer entropy are different evidence",
     ],
     english:
         "A VXLAN source UDP port may encode entropy for underlay ECMP. If many inner flows share one outer tuple in the sample, inspect the observed entropy and platform hashing support rather than assuming inner diversity reaches the spines.",
@@ -584,7 +586,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "The return flow selects a different spine",
       "تدفق العودة يختار عمودًا فقريًا مختلفًا",
-      "Fabric ECMP the return flow selects a different spine"
+      "Fabric ECMP the return flow selects a different spine",
     ],
     english:
         "Different forward and reverse paths can both be valid in a fabric. If a requirement needs path symmetry, record it separately and measure both directions in the same time window.",
@@ -599,7 +601,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Control-plane convergence is not immediate flow recovery",
       "تقارب التحكم لا يثبت تعافي التدفق فورًا",
-      "Fabric ECMP control-plane convergence is not immediate flow recovery"
+      "Fabric ECMP control-plane convergence is not immediate flow recovery",
     ],
     english:
         "Order the evidence: path withdrawn, next-hop group changed in forwarding state, then observed recovery in the lab's recorded flow. Report unknown delay when samples lack comparable timestamps.",
@@ -615,7 +617,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "One host bond terminates on two MLAG peers",
       "تجميعة مضيف واحدة تنتهي على طرفي MLAG",
-      "MLAG fabric one host bond terminates on two mlag peers"
+      "MLAG fabric one host bond terminates on two mlag peers",
     ],
     english:
         "In supplied diagrams, verify both member links belong to the same intended logical bond and to a consistent MLAG ID on the pair. Two physical links alone do not show that aggregation is usable.",
@@ -630,7 +632,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Peer link differs from the MLAG backup session path",
       "وصلة الأقران تختلف عن مسار جلسة احتياط MLAG",
-      "MLAG fabric peer link differs from the mlag backup session path"
+      "MLAG fabric peer link differs from the mlag backup session path",
     ],
     english:
         "Distinguish the peer-link's synchronization and traffic role from the backup reachability used for peer discrimination, where implemented. One healthy observation is not proof of the other path.",
@@ -645,7 +647,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Single-attached host during an MLAG peer fault",
       "مضيف أحادي الاتصال أثناء عطل أحد طرفي MLAG",
-      "MLAG fabric single-attached host during an mlag peer fault"
+      "MLAG fabric single-attached host during an mlag peer fault",
     ],
     english:
         "Inventory orphan ports separately. A host with one cable lacks the dual-attached host's alternate physical path; assess its specific peer and any documented orphan-port behavior.",
@@ -660,7 +662,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Logical bond appears up despite asymmetric VLAN membership",
       "التجميعة المنطقية تبدو عاملة رغم اختلاف عضوية VLAN",
-      "MLAG fabric logical bond appears up despite asymmetric vlan membership"
+      "MLAG fabric logical bond appears up despite asymmetric vlan membership",
     ],
     english:
         "Compare allowed and native/access VLAN intent for the matching member group on both peers. The bond's reported up state does not prove each required VLAN works through either peer.",
@@ -675,7 +677,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Anycast VTEP IP is not the host's gateway",
       "عنوان VTEP المشترك ليس بوابة المضيف",
-      "MLAG fabric anycast vtep ip is not the host's gateway"
+      "MLAG fabric anycast vtep ip is not the host's gateway",
     ],
     english:
         "The shared tunnel termination address belongs to the overlay transport design. The tenant gateway is an IP/MAC presented to clients inside a given subnet. Verify both independently instead of comparing them as if they were equal.",
@@ -690,7 +692,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Shared and primary tunnel identities can coexist",
       "تعايش الهوية المشتركة والأساسية للنفق",
-      "MLAG fabric shared and primary tunnel identities can coexist"
+      "MLAG fabric shared and primary tunnel identities can coexist",
     ],
     english:
         "Some documented active-active symmetric deployments use a device-specific primary identity for certain prefix advertisements and a shared address for other traffic. Match the route type and platform behavior rather than flagging two addresses by count.",
@@ -705,7 +707,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Peer comes back before dual attachment is ready",
       "عودة القرين قبل جاهزية الاتصال المزدوج",
-      "MLAG fabric peer comes back before dual attachment is ready"
+      "MLAG fabric peer comes back before dual attachment is ready",
     ],
     english:
         "Treat boot, peer synchronization and restored forwarding as different milestones in a recorded restart test. Check the platform's documented recovery behavior and mark any missing milestone unobserved.",
@@ -720,7 +722,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "EVPN multihoming and MLAG solve overlapping but different scopes",
       "التعدد في EVPN وMLAG يغطيان نطاقين متداخلين لا متطابقين",
-      "MLAG fabric evpn multihoming and mlag solve overlapping but different scopes"
+      "MLAG fabric evpn multihoming and mlag solve overlapping but different scopes",
     ],
     english:
         "MLAG commonly pairs systems for access aggregation; EVPN multihoming advertises segment reachability to the fabric. Compare ownership of each access port and the documented coexistence model before expecting both mechanisms on it.",
@@ -736,7 +738,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "A commit receipt is not service-level evidence",
       "إيصال اعتماد التهيئة ليس دليلًا على عمل الخدمة",
-      "Fabric orchestration a commit receipt is not service-level evidence"
+      "Fabric orchestration a commit receipt is not service-level evidence",
     ],
     english:
         "A successful configuration transaction proves acceptance within its stated scope. Keep the later tenant routes and forwarding observations separate from this receipt.",
@@ -751,7 +753,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Rendered, intended and operational state mean different things",
       "التهيئة المولدة والمقصودة والتشغيلية مفاهيم مختلفة",
-      "Fabric orchestration rendered, intended and operational state mean different things"
+      "Fabric orchestration rendered, intended and operational state mean different things",
     ],
     english:
         "A plan can compile to a candidate while the device's intended state is different from both the candidate and the operational snapshot. Identify datastore, origin and captured time before equating any two values.",
@@ -766,7 +768,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "An absent model leaf does not mean the value is false",
       "غياب حقل من النموذج لا يعني أن قيمته خطأ",
-      "Fabric orchestration an absent model leaf does not mean the value is false"
+      "Fabric orchestration an absent model leaf does not mean the value is false",
     ],
     english:
         "If an export does not support a particular path or model version, classify that field as unknown. Only convert a default when the schema and datastore origin show which default applies.",
@@ -781,7 +783,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Hand-maintained fabric row is missing from the plan diff",
       "إدخال مُدار يدويًا في النسيج لا يظهر في فرق المخطط",
-      "Fabric orchestration hand-maintained fabric row is missing from the plan diff"
+      "Fabric orchestration hand-maintained fabric row is missing from the plan diff",
     ],
     english:
         "Before treating unmodeled state as an unwanted addition, confirm that intended ownership includes that service and field. Keep unmanaged rows explicitly outside a plan's reconciliation claim.",
@@ -796,7 +798,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "A mixed revision across leaves invalidates an end-state claim",
       "اختلاط نسخ التهيئة بين الأوراق يبطل ادعاء اكتمال النشر",
-      "Fabric orchestration a mixed revision across leaves invalidates an end-state claim"
+      "Fabric orchestration a mixed revision across leaves invalidates an end-state claim",
     ],
     english:
         "Record per-device revision and timestamp, then label old and new service bindings. A controller saying the overall plan is ready does not establish that all leaves have adopted the same state.",
@@ -811,7 +813,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Evidence from a matching hostname but wrong fabric role",
       "دليل من اسم مضيف مطابق لكن بدور مختلف داخل النسيج",
-      "Fabric orchestration evidence from a matching hostname but wrong fabric role"
+      "Fabric orchestration evidence from a matching hostname but wrong fabric role",
     ],
     english:
         "Compare device identity, role, target path and tenant against the lab's intended scope. Identical filenames or hostnames are not sufficient to attach a result to the right revision or fabric.",
@@ -826,7 +828,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "A reverted fabric plan still needs recovery evidence",
       "إرجاع خطة النسيج يتطلب دليلًا على التعافي",
-      "Fabric orchestration a reverted fabric plan still needs recovery evidence"
+      "Fabric orchestration a reverted fabric plan still needs recovery evidence",
     ],
     english:
         "Record reset configuration separately from forwarding recovery. Neighbor or forwarding state can converge later, so preserve old, failed and restored observations instead of replacing them with one green state.",
@@ -841,7 +843,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Semantically identical snapshots can disagree on timing",
       "قد تختلف اللقطات المتماثلة في معناها بسبب التوقيت",
-      "Fabric orchestration semantically identical snapshots can disagree on timing"
+      "Fabric orchestration semantically identical snapshots can disagree on timing",
     ],
     english:
         "When comparing a route event to forwarding telemetry, identify when each was sampled and whether its paths were collected together. Do not claim an order or outage length below the sampling resolution.",
@@ -857,7 +859,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "A valid MAC/IP route is present but forwarding is unconfirmed",
       "وجود مسار MAC وIP صالح دون إثبات تثبيته للتوجيه",
-      "Fabric acceptance a valid mac/ip route is present but forwarding is unconfirmed"
+      "Fabric acceptance a valid mac/ip route is present but forwarding is unconfirmed",
     ],
     english:
         "Separate advertisement, local route selection and forwarding programming. Compare the tenant table and forwarding evidence for the same host and VNI; the control plane alone is not a dataplane result.",
@@ -872,7 +874,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "A tunnel peer looks up but one VNI is absent",
       "طرف النفق يبدو متصلًا لكن أحد معرّفات VNI غائب",
-      "Fabric acceptance a tunnel peer looks up but one vni is absent"
+      "Fabric acceptance a tunnel peer looks up but one vni is absent",
     ],
     english:
         "Treat peer state and the set of active services separately. Verify the missing VNI's local binding, remote membership and imported announcements with matching timestamps.",
@@ -887,7 +889,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "A border summary shows intent but not the original contributor",
       "ملخص التوجيه الحدودي يثبت وجود الإعلان لا مصدره الأصلي",
-      "Fabric acceptance a border summary shows intent but not the original contributor"
+      "Fabric acceptance a border summary shows intent but not the original contributor",
     ],
     english:
         "An aggregate exported from the border may remain even though some underlying destinations changed. Compare the aggregate's stated scope and the required contributing details instead of treating it as per-host evidence.",
@@ -902,7 +904,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "A remote router MAC is not an endpoint MAC",
       "عنوان MAC للموجّه البعيد ليس عنوان MAC لمضيف الوجهة",
-      "Fabric acceptance a remote router mac is not an endpoint mac"
+      "Fabric acceptance a remote router mac is not an endpoint mac",
     ],
     english:
         "For a routed overlay leg, distinguish the remote router MAC used as the inner Ethernet destination on that leg from the host MAC learned at final delivery. Match the correct evidence to each hop.",
@@ -917,7 +919,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Successful mobility case keeps identity while attachment changes",
       "حالة نقل ناجحة تبقي الهوية وتغيّر موضع الاتصال",
-      "Fabric acceptance successful mobility case keeps identity while attachment changes"
+      "Fabric acceptance successful mobility case keeps identity while attachment changes",
     ],
     english:
         "Compare old and new advertisements for the same scoped MAC/IP and inspect time-aligned forwarding evidence. A changed VTEP is expected for a move; identical tenant address is not proof the move failed.",
@@ -932,7 +934,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "A replication list includes peers outside the expected service",
       "قائمة النسخ تضم أطرافًا خارج الخدمة المتوقعة",
-      "Fabric acceptance a replication list includes peers outside the expected service"
+      "Fabric acceptance a replication list includes peers outside the expected service",
     ],
     english:
         "Compare the service's intended receiving VTEPs with the observed inclusive distribution or ingress replication membership for exactly that VNI. A healthy peer list for another VNI cannot explain the discrepancy.",
@@ -947,7 +949,7 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
     aliases: [
       "Growth plan cannot inherit old forwarding capacity evidence",
       "خطة التوسع لا ترث دليل سعة التوجيه القديم",
-      "Fabric acceptance growth plan cannot inherit old forwarding capacity evidence"
+      "Fabric acceptance growth plan cannot inherit old forwarding capacity evidence",
     ],
     english:
         "Inventory expected VRFs, VNIs, host routes and prefix routes separately. Compare the new set with platform and software limits and mark forwarding capacity unverified when scope exceeds the prior measurement.",
@@ -957,12 +959,13 @@ const List<NetworkStudyEntry> networkStudyDatacenter = [
   ),
   NetworkStudyEntry(
     id: "datacenter-acceptance",
-    title: "Two acceptance rows for cross-tenant isolation and same-tenant service",
+    title:
+        "Two acceptance rows for cross-tenant isolation and same-tenant service",
     titleAr: "معياران منفصلان للعزل بين المستأجرين وخدمة المستأجر نفسه",
     aliases: [
       "Two acceptance rows for cross-tenant isolation and same-tenant service",
       "معياران منفصلان للعزل بين المستأجرين وخدمة المستأجر نفسه",
-      "Fabric acceptance two acceptance rows for cross-tenant isolation and same-tenant service"
+      "Fabric acceptance two acceptance rows for cross-tenant isolation and same-tenant service",
     ],
     english:
         "For the supplied sample, record expected membership and forwarding evidence for the allowed tenant flow separately from excluded tenant import. A failed probe alone cannot prove why a route was unavailable.",

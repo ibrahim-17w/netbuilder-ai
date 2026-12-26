@@ -72,8 +72,9 @@ class AddressImportPreview {
                     !other.inferred &&
                     ptPortName(other.name) == ptPortName(p.name),
               ),
-            ))
+            )) {
           candidates.add(p.name);
+        }
       }
       final port = candidates
           .where((p) => p.isNotEmpty && ptPortName(p) == requested)
@@ -140,10 +141,12 @@ class AddressImportPreview {
     for (final row in rows) {
       final v4 = _ipv4(row.ipCidr.split('/').first);
       final v6 = _ipv6Key((row.ip6Cidr ?? '').split('/').first);
-      if (v4 != null)
+      if (v4 != null) {
         ipCounts.update((false, v4), (n) => n + 1, ifAbsent: () => 1);
-      if (v6 != null)
+      }
+      if (v6 != null) {
         ipCounts.update((true, v6), (n) => n + 1, ifAbsent: () => 1);
+      }
     }
     for (final (v6, display) in changed) {
       if ((ipCounts[(v6, v6 ? _ipv6Key(display)! : display)] ?? 0) > 1) {
@@ -170,8 +173,9 @@ class AddressImportPreview {
   static String? _ipv4(String raw) {
     final parts = raw.split('.');
     if (parts.length != 4 ||
-        parts.any((s) => !RegExp(r'^\d{1,3}$').hasMatch(s)))
+        parts.any((s) => !RegExp(r'^\d{1,3}$').hasMatch(s))) {
       return null;
+    }
     final octets = parts.map(int.parse).toList();
     return octets.any((n) => n > 255) ? null : octets.join('.');
   }

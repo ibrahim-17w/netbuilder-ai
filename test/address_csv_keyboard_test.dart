@@ -44,7 +44,7 @@ void main() {
   test('CSV verifies final duplicates, allows atomic swaps, and keeps IPv6', () {
     final result = AddressImportPreview.parse(
       plan,
-      '${header}"R1",GigabitEthernet0/0,192.168.1.2,26\nR2,Gi0/0,192.168.1.1,26',
+      '$header"R1",GigabitEthernet0/0,192.168.1.2,26\nR2,Gi0/0,192.168.1.1,26',
     );
     expect(result.errors, isEmpty);
     expect(result.plan!.addressing.first.ipCidr, '192.168.1.2/26');

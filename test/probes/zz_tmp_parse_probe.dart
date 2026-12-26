@@ -161,16 +161,28 @@ void main() {
       print('REPLY "${a.intent}"  $r\n      => $clip');
     }
     // ignore: avoid_print
-    print('CANON slash: ${TextNormalizationPipeline.run('how many hosts are in like a slash twenty six').canonical}');
+    print(
+      'CANON slash: ${TextNormalizationPipeline.run('how many hosts are in like a slash twenty six').canonical}',
+    );
     // ignore: avoid_print
-    print('CANON addr: ${TextNormalizationPipeline.run("what's the broadcast address of 192 dot 168 dot 10 dot 64 slash 26").canonical}');
+    print(
+      'CANON addr: ${TextNormalizationPipeline.run("what's the broadcast address of 192 dot 168 dot 10 dot 64 slash 26").canonical}',
+    );
     // ignore: avoid_print
-    print('NORM addr: ${CasualEnglish.normalize("what's the broadcast address of 192 dot 168 dot 10 dot 64 slash 26")}');
+    print(
+      'NORM addr: ${CasualEnglish.normalize("what's the broadcast address of 192 dot 168 dot 10 dot 64 slash 26")}',
+    );
     // ignore: avoid_print
-    print('BRIDGE addr: ${NetworkIntent.bridgeBrief('2 routers 2 switches 4 pcs on ten dot ten dot ten dot zero slash twenty four')}');
+    print(
+      'BRIDGE addr: ${NetworkIntent.bridgeBrief('2 routers 2 switches 4 pcs on ten dot ten dot ten dot zero slash twenty four')}',
+    );
     // ignore: avoid_print
-    print('BRIDGE ospf: ${NetworkIntent.bridgeBrief('three routers running O S P F')}');
+    print(
+      'BRIDGE ospf: ${NetworkIntent.bridgeBrief('three routers running O S P F')}',
+    );
     // ignore: avoid_print
-    print('BRIDGE hundred: ${NetworkIntent.bridgeBrief('a hundred and twenty pcs and six switches')}');
+    print(
+      'BRIDGE hundred: ${NetworkIntent.bridgeBrief('a hundred and twenty pcs and six switches')}',
+    );
   });
 }

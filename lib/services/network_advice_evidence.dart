@@ -50,8 +50,9 @@ abstract final class NetworkAdviceEvidence {
         text.length > 320 ||
         text.contains('\n') ||
         !_compatibility.hasMatch(text) ||
-        _operation.hasMatch(text))
+        _operation.hasMatch(text)) {
       return null;
+    }
     final match = _platform.firstMatch(text);
     if (match == null) return null;
     final platform = match.group(1)!;

@@ -86,8 +86,9 @@ class _DesignComparisonScreenState extends State<DesignComparisonScreen> {
     if (!await _confirm(
       _t('Copy matching older snapshot?', 'نسخ اللقطة القديمة المطابقة؟'),
       _t('Copy', 'نسخ'),
-    ))
+    )) {
       return;
+    }
     if (!mounted || _busy || _slots.containsKey(slot)) return;
     setState(() => _busy = true);
     try {
@@ -110,10 +111,11 @@ class _DesignComparisonScreenState extends State<DesignComparisonScreen> {
     final label = _slot(slot);
     if ((_slots.containsKey(slot) || _broken.contains(slot)) &&
         !await _confirm(
-          _t('Replace design ' + label + '?', 'استبدال التصميم ' + label + '؟'),
+          _t('Replace design $label?', 'استبدال التصميم $label؟'),
           _t('Replace', 'استبدال'),
-        ))
+        )) {
       return;
+    }
     if (!mounted || _busy) return;
     setState(() => _busy = true);
     try {
@@ -136,10 +138,11 @@ class _DesignComparisonScreenState extends State<DesignComparisonScreen> {
     if (_busy) return;
     final label = _slot(slot);
     if (!await _confirm(
-      _t('Clear design ' + label + '?', 'مسح التصميم ' + label + '؟'),
+      _t('Clear design $label?', 'مسح التصميم $label؟'),
       _t('Clear', 'مسح'),
-    ))
+    )) {
       return;
+    }
     if (!mounted || _busy) return;
     setState(() => _busy = true);
     try {
@@ -189,7 +192,7 @@ class _DesignComparisonScreenState extends State<DesignComparisonScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              _t('Design ' + label, 'التصميم ' + label),
+              _t('Design $label', 'التصميم $label'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 4),
@@ -200,13 +203,7 @@ class _DesignComparisonScreenState extends State<DesignComparisonScreen> {
                 overflow: TextOverflow.ellipsis,
               ),
               Text(
-                MaterialLocalizations.of(
-                      context,
-                    ).formatShortDate(value.capturedAt.toLocal()) +
-                    ' · ' +
-                    MaterialLocalizations.of(context).formatTimeOfDay(
-                      TimeOfDay.fromDateTime(value.capturedAt.toLocal()),
-                    ),
+                '${MaterialLocalizations.of(context).formatShortDate(value.capturedAt.toLocal())} · ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(value.capturedAt.toLocal()))}',
               ),
             ] else
               Text(
@@ -221,29 +218,26 @@ class _DesignComparisonScreenState extends State<DesignComparisonScreen> {
               spacing: 4,
               children: [
                 TextButton(
-                  key: ValueKey('compare-save-' + slot.name),
+                  key: ValueKey('compare-save-${slot.name}'),
                   onPressed:
                       _busy || widget.currentPlan?.nodes.isNotEmpty != true
                       ? null
                       : () => _save(slot),
                   child: Text(
-                    _t(
-                      'Save current as ' + label,
-                      'حفظ الحالي كتصميم ' + label,
-                    ),
+                    _t('Save current as $label', 'حفظ الحالي كتصميم $label'),
                   ),
                 ),
                 if (value == null && _legacy.containsKey(slot))
                   TextButton(
                     onPressed: _busy ? null : () => _copyLegacy(slot),
-                    key: ValueKey('compare-migrate-' + slot.name),
+                    key: ValueKey('compare-migrate-${slot.name}'),
                     child: Text(
                       _t('Copy older snapshot', 'نسخ اللقطة القديمة'),
                     ),
                   ),
                 if (value != null || _broken.contains(slot))
                   TextButton(
-                    key: ValueKey('compare-clear-' + slot.name),
+                    key: ValueKey('compare-clear-${slot.name}'),
                     onPressed: _busy ? null : () => _clear(slot),
                     child: Text(_t('Clear', 'مسح')),
                   ),
@@ -407,7 +401,7 @@ class _DesignComparisonScreenState extends State<DesignComparisonScreen> {
     };
     return ListTile(
       dense: true,
-      title: Text(label + ': ' + status),
+      title: Text('$label: $status'),
       subtitle: Text(path.detail),
     );
   }

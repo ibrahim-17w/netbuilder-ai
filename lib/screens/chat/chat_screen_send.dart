@@ -843,8 +843,9 @@ extension _ChatScreenSend on _ChatScreenState {
         conversationId != _conversation ||
         replies.isEmpty ||
         _busy ||
-        _messages.lastOrNull?.text != answer)
+        _messages.lastOrNull?.text != answer) {
       return;
+    }
     _setState(() => _quickReplies = replies);
   }
 
@@ -1076,8 +1077,9 @@ extension _ChatScreenSend on _ChatScreenState {
           }
           if (!mounted ||
               _conversation != conversationId ||
-              !identical(_state, previousState))
+              !identical(_state, previousState)) {
             return;
+          }
           _brief = brief;
           _state.briefJson = next.briefJson;
           final ar = CountedAddition.usesArabic(text);
@@ -1108,7 +1110,7 @@ extension _ChatScreenSend on _ChatScreenState {
                 key == 'wifiAccessPoints' && fact?.origin == BriefSource.plan
                 ? (ar ? ' (تقدير)' : ' (estimate)')
                 : '';
-            rows.add('- ' + labels[index++] + ': ' + value + estimate);
+            rows.add('- ${labels[index++]}: $value$estimate');
           }
           await _appendAdditionReviewTurn(
             text,
@@ -1192,15 +1194,14 @@ extension _ChatScreenSend on _ChatScreenState {
         if (!mounted ||
             _conversation != conversationId ||
             !identical(_state, proposalState) ||
-            !identical(_lastIntent, currentPlan))
+            !identical(_lastIntent, currentPlan)) {
           return;
+        }
         final outcome = grouped == null
             ? null
             : RequestCoordinator.coordinate(
                 text: grouped,
-                turnId:
-                    'review-' +
-                    DateTime.now().microsecondsSinceEpoch.toString(),
+                turnId: 'review-${DateTime.now().microsecondsSinceEpoch}',
                 conversationId: conversationId,
                 projectId: conversationId,
                 target: _target,
@@ -1261,8 +1262,9 @@ extension _ChatScreenSend on _ChatScreenState {
         if (!mounted ||
             _conversation != conversationId ||
             !identical(_state, proposalState) ||
-            !identical(_lastIntent, currentPlan))
+            !identical(_lastIntent, currentPlan)) {
           return;
+        }
         if (accepted != true) {
           await _appendAdditionReviewTurn(
             text,
@@ -1313,8 +1315,9 @@ extension _ChatScreenSend on _ChatScreenState {
         }
         if (!mounted ||
             _conversation != conversationId ||
-            !identical(_state, proposalState))
+            !identical(_state, proposalState)) {
           return;
+        }
         if (!identical(_lastIntent, currentPlan)) return;
         if (confirmed == null) {
           await _appendAdditionReviewTurn(
@@ -1440,8 +1443,9 @@ extension _ChatScreenSend on _ChatScreenState {
       }
       if (!mounted ||
           _conversation != conversationId ||
-          !identical(_state, proposalState))
+          !identical(_state, proposalState)) {
         return;
+      }
       _pendingPhrasingSource = '';
       if (remember == null) {
         await _appendAdditionReviewTurn(
@@ -1464,8 +1468,9 @@ extension _ChatScreenSend on _ChatScreenState {
         } catch (_) {
           if (!mounted ||
               _conversation != conversationId ||
-              !identical(_state, proposalState))
+              !identical(_state, proposalState)) {
             return;
+          }
           await _appendAdditionReviewTurn(
             text,
             arabic
@@ -1478,8 +1483,9 @@ extension _ChatScreenSend on _ChatScreenState {
       }
       if (!mounted ||
           _conversation != conversationId ||
-          !identical(_state, proposalState))
+          !identical(_state, proposalState)) {
         return;
+      }
       _input.text = target;
       await _send();
       return;
@@ -1818,7 +1824,9 @@ extension _ChatScreenSend on _ChatScreenState {
         );
         var requestOutcome =
             approvedCompoundAddition ??
-            (campusBrief == null && !budgetHeld && !routeSelection.coordinatorOwnsPlan
+            (campusBrief == null &&
+                    !budgetHeld &&
+                    !routeSelection.coordinatorOwnsPlan
                 ? null
                 : RequestCoordinator.coordinate(
                     text: campusBrief == null

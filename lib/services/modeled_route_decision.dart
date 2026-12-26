@@ -28,8 +28,9 @@ abstract final class ModeledRouteDecision {
         'Saved IPv4 design only; learned routes, recursive next hops, link state and actual forwarding are not verified.';
     RouteDecision result(String text, [String? port]) =>
         (egress: port, explanation: '$text\n$limit');
-    if (target == null)
+    if (target == null) {
       return result('Enter one IPv4 address (not a CIDR or hostname).');
+    }
     final nodes = plan.nodes.where((n) => n.name == device).toList();
     if (nodes.length != 1 ||
         !{'router', 'firewall'}.contains(nodes.single.type)) {
@@ -92,14 +93,16 @@ abstract final class ModeledRouteDecision {
         ));
       }
     }
-    if (bad != 0)
+    if (bad != 0) {
       return result(
         '$bad invalid, conflicting, or unclassifiable IPv4 entries; no reliable winner.',
       );
-    if (candidates.isEmpty)
+    }
+    if (candidates.isEmpty) {
       return result(
         'No saved connected or static prefix covers $input. Other routes are unknown.',
       );
+    }
     final lengths = candidates.map((c) => c.length).toList()..sort();
     final longest = lengths.last;
     final tied = candidates.where((c) => c.length == longest).toList();
@@ -107,8 +110,9 @@ abstract final class ModeledRouteDecision {
     var why = 'Longest matching prefix /$longest';
     final shorter = candidates.where((c) => c.length < longest).toList()
       ..sort((a, b) => b.length.compareTo(a.length));
-    if (shorter.isNotEmpty)
+    if (shorter.isNotEmpty) {
       why += ' outranks ${shorter.length} shorter matching entries';
+    }
     if (tied.length == 1) {
       winner = tied.single;
     } else if (tied.every((c) => c.port == null && c.distance != null)) {

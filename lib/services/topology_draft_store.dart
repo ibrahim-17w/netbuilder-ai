@@ -11,7 +11,7 @@ import '../models/network_intent.dart';
 /// an old layout.
 abstract final class LocalProjectScope {
   static const blankCanvas = 'scratch:primary';
-  static String conversation(String id) => 'chat:' + id;
+  static String conversation(String id) => 'chat:$id';
 
   static String? record(BuildRecord? record) {
     if (record == null) return null;
@@ -21,10 +21,10 @@ abstract final class LocalProjectScope {
           r'^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$',
           caseSensitive: false,
         ).hasMatch(key)) {
-      return 'project:' + key;
+      return 'project:$key';
     }
     final id = record.id;
-    return id == null ? null : 'build-row:' + id.toString();
+    return id == null ? null : 'build-row:$id';
   }
 
   static String storageKey(String scope) =>
@@ -64,9 +64,7 @@ class TopologyDraftStore {
   static const _copyPrefix = 'recovery:';
   static const recoveryListLimit = 30;
   static String _key(String scope, bool committed) =>
-      'net_builder.topology.v1.' +
-      (committed ? 'saved.' : 'draft.') +
-      LocalProjectScope.storageKey(scope);
+      'net_builder.topology.v1.${committed ? 'saved.' : 'draft.'}${LocalProjectScope.storageKey(scope)}';
 
   Future<NetworkIntent?> read(
     String scope,
@@ -105,8 +103,9 @@ class TopologyDraftStore {
     if (!committed && existing != null && existing['base'] != base) {
       return DraftWrite.differentBase;
     }
-    if (!await prefs.setString(key, raw))
+    if (!await prefs.setString(key, raw)) {
       throw StateError('Local topology storage unavailable.');
+    }
     return DraftWrite.saved;
   }
 
@@ -114,8 +113,9 @@ class TopologyDraftStore {
     final prefs = await SharedPreferences.getInstance();
     final key = _key(scope, false);
     if (_decode(prefs.getString(key))?['base'] != base) return;
-    if (!await prefs.remove(key))
+    if (!await prefs.remove(key)) {
       throw StateError('Could not discard the local draft.');
+    }
   }
 
   /// Lists real draft slots plus committed recovery copies, never transcripts,

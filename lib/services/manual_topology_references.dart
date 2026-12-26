@@ -114,9 +114,7 @@ class PhysicalCableChecklist {
   String printable(String name, Set<String> marked) {
     const esc = HtmlEscape();
     String end(CableEndpoint e) =>
-        esc.convert(e.device) +
-        ' / ' +
-        esc.convert(e.port.isEmpty ? 'port unknown' : e.port);
+        '${esc.convert(e.device)} / ${esc.convert(e.port.isEmpty ? 'port unknown' : e.port)}';
     final out =
         StringBuffer(
             '''<!doctype html>
@@ -148,7 +146,7 @@ td,th{border:1px solid #666;padding:.5rem;text-align:left}tr{break-inside:avoid}
         ..write('</td><td>')
         ..write(esc.convert(r.cable))
         ..write(
-          r.clockDevice == null ? '' : ' / DCE: ' + esc.convert(r.clockDevice!),
+          r.clockDevice == null ? '' : ' / DCE: ${esc.convert(r.clockDevice!)}',
         )
         ..write('</td></tr>');
     }

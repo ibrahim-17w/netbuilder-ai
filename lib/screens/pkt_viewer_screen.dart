@@ -1025,8 +1025,10 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
       if (!mounted || _current != revision) return;
       if (!await pktHandoffMatches(opened.file, widget.filePath)) {
         if (mounted) {
-          _notice('The original file no longer matches the reviewed revision. '
-              'Reopen the file in NetBuilder before sending it to Packet Tracer.');
+          _notice(
+            'The original file no longer matches the reviewed revision. '
+            'Reopen the file in NetBuilder before sending it to Packet Tracer.',
+          );
         }
         return;
       }
@@ -1048,8 +1050,10 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
         return;
       }
       if (mounted) {
-        _notice('Windows accepted the open request for ${copy.hash.substring(0, 12)}. '
-            'Opening in Packet Tracer is not verified.');
+        _notice(
+          'Windows accepted the open request for ${copy.hash.substring(0, 12)}. '
+          'Opening in Packet Tracer is not verified.',
+        );
       }
     } catch (error) {
       if (mounted) _notice('Could not open the lab copy. $error');
@@ -2028,7 +2032,8 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                                   intent != null &&
                                   intent.links.isNotEmpty)
                                 PktLogicalDrawingNotice(
-                                  savedCoordinates: !_hasChanges && intent.layout.isNotEmpty,
+                                  savedCoordinates:
+                                      !_hasChanges && intent.layout.isNotEmpty,
                                 ),
                               if (result?.drawing != null &&
                                   intent != null &&

@@ -225,8 +225,9 @@ class PktAnalysisChat {
     Map<String, dynamic> device,
   ) {
     final cached = device['routerVlanInterfaces'];
-    if (cached is List)
+    if (cached is List) {
       return cached.whereType<Map<String, dynamic>>().toList();
+    }
     if (device['configObserved'] != true) return const [];
     final config = '${device['config'] ?? ''}';
     return config.isEmpty
@@ -350,8 +351,9 @@ class PktAnalysisChat {
               ? '${other['bIf'] ?? other['bPort'] ?? ''}'
               : '';
           if (attachedPort.isEmpty ||
-              canonicalInterface(attachedPort) == wanted)
+              canonicalInterface(attachedPort) == wanted) {
             continue;
+          }
           final access = _effSwitchport(
             switchDev == null ? null : Map<String, dynamic>.from(switchDev),
             attachedPort,
@@ -2581,8 +2583,9 @@ class PktAnalysisChat {
           return (segVlan == null || segVlan == vlan) &&
               (attachment.allowed?.contains(vlan) ?? true) &&
               (native == (attachment.native == vlan));
-        }))
+        })) {
           continue;
+        }
         if (matching.isNotEmpty) {
           return (
             blocked: PktAnalysisReply(

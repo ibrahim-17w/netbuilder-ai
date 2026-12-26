@@ -35,7 +35,7 @@ abstract final class ChatTurnContinuity {
       final raw = parts[i].trim();
       final line =
           CountedAddition.canonical(raw, '', '') ??
-          (i == 0 ? null : CountedAddition.canonical('add ' + raw, '', ''));
+          (i == 0 ? null : CountedAddition.canonical('add $raw', '', ''));
       if (line == null || !seen.add(line.split(' ').last)) return null;
       canonical.add(line);
     }
@@ -102,8 +102,9 @@ abstract final class ChatTurnContinuity {
     if (!RegExp(
       r'\b(?:access points?|aps?|wi-?fi|wireless)\b',
       caseSensitive: false,
-    ).hasMatch(question))
+    ).hasMatch(question)) {
       return null;
+    }
     final users = RegExp(
       r'\b(\d+)\s+(?:users?|employees?|people)\b',
       caseSensitive: false,
@@ -185,9 +186,7 @@ abstract final class ChatTurnContinuity {
             caseSensitive: false,
           ).hasMatch(original)) {
         faithful =
-            'خطّط لاستخدام ' +
-            estimate.aps.toString() +
-            ' نقطة وصول سلكية كتقدير أولي. تحقّق من التغطية والازدحام وقت الذروة في الموقع؛ عدد المستخدمين وحده لا يكفي.';
+            'خطّط لاستخدام ${estimate.aps} نقطة وصول سلكية كتقدير أولي. تحقّق من التغطية والازدحام وقت الذروة في الموقع؛ عدد المستخدمين وحده لا يكفي.';
       }
       if (faithful != null) return faithful;
       // Do not regenerate or silently drop addresses, model names, CLI, or
@@ -202,7 +201,7 @@ abstract final class ChatTurnContinuity {
           ? null
           : ArabicKnowledgeRenderer.renderFor(rawText: previousQuestion);
       return [
-        if (local != null) 'شرح عربي إضافي، وليس ترجمة حرفية:\n' + local,
+        if (local != null) 'شرح عربي إضافي، وليس ترجمة حرفية:\n$local',
         'لا تتوفر ترجمة محلية كاملة لهذا الرد. لم أغيّر مخطط الشبكة.',
         '**الرد السابق كما هو:**',
         original,

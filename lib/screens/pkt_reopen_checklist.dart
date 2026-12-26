@@ -10,8 +10,9 @@ class VerifiedPkt {
     final value = (await SharedPreferences.getInstance()).getString(key);
     if (value == null) return null;
     final map = jsonDecode(value);
-    if (map is! Map || map['hash'] is! String || map['name'] is! String)
+    if (map is! Map || map['hash'] is! String || map['name'] is! String) {
       return null;
+    }
     return (hash: map['hash'] as String, name: map['name'] as String);
   }
 
@@ -57,22 +58,10 @@ Future<bool> showPktChecklist(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    t('Saved file:', 'الملف المحفوظ:') +
-                        ' ' +
-                        file.name +
-                        ' · ' +
-                        file.hash.substring(0, 12),
+                    '${t('Saved file:', 'الملف المحفوظ:')} ${file.name} · ${file.hash.substring(0, 12)}',
                   ),
                   Text(
-                    t('Expected from saved file', 'المتوقع من الملف المحفوظ') +
-                        ': ' +
-                        file.evidence.devices.length.toString() +
-                        ' ' +
-                        t('devices', 'أجهزة') +
-                        ', ' +
-                        file.evidence.links.length.toString() +
-                        ' ' +
-                        t('links', 'وصلات'),
+                    '${t('Expected from saved file', 'المتوقع من الملف المحفوظ')}: ${file.evidence.devices.length} ${t('devices', 'أجهزة')}, ${file.evidence.links.length} ${t('links', 'وصلات')}',
                   ),
                   Text(
                     t(

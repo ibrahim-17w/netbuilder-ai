@@ -97,22 +97,22 @@ class TroubleshootFlows {
     if (pingFault ||
         portDown ||
         _any(t, const [
-          'cannot ping',
-          "can't ping",
-          'cant ping',
-          'no connectivity',
-          'cannot reach',
-          "can't reach",
-          'cannot connect',
-          'not connecting',
-          'troubleshoot my connection',
-          'troubleshoot my network',
-          'troubleshoot connectivity',
-          'debug my network',
-          'help me debug my network',
-        'diagnose my network',
-      ]) &&
-      !_wifiMedium.hasMatch(t)) {
+              'cannot ping',
+              "can't ping",
+              'cant ping',
+              'no connectivity',
+              'cannot reach',
+              "can't reach",
+              'cannot connect',
+              'not connecting',
+              'troubleshoot my connection',
+              'troubleshoot my network',
+              'troubleshoot connectivity',
+              'debug my network',
+              'help me debug my network',
+              'diagnose my network',
+            ]) &&
+            !_wifiMedium.hasMatch(t)) {
       return 'pc-unreachable';
     }
     if (_any(t, const [

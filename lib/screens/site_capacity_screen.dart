@@ -200,9 +200,12 @@ class _SiteCapacityScreenState extends State<SiteCapacityScreen> {
             IconButton(
               tooltip: _t('Site growth forecast', 'توقّع التوسّع للمواقع'),
               icon: const Icon(Icons.trending_up),
-              onPressed: () => Navigator.of(context).push<void>(MaterialPageRoute(
-                builder: (_) => SiteGrowthForecastScreen(rows: List.unmodifiable(rows)),
-              )),
+              onPressed: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) =>
+                      SiteGrowthForecastScreen(rows: List.unmodifiable(rows)),
+                ),
+              ),
             ),
         ],
       ),

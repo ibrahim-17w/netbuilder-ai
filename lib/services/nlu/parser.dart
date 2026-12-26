@@ -1400,8 +1400,11 @@ NormalizedMessage bridgeBriefWithMapping(String raw) {
     return value == null ? match.group(0)! : '$value';
   });
   // "two (2) routers" and "2 (2) routers" are one number, said twice.
-  tracked.replaceAll(_digitsThenDigits, (match) =>
-      match.group(1) == match.group(2) ? match.group(1)! : match.group(0)!);
+  tracked.replaceAll(
+    _digitsThenDigits,
+    (match) =>
+        match.group(1) == match.group(2) ? match.group(1)! : match.group(0)!,
+  );
   tracked.replaceAll(_spelledThenDigits, (match) {
     final value = numberWords[match.group(1)!.toLowerCase()];
     return value != null && '$value' == match.group(2)

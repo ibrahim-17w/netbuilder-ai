@@ -42,11 +42,12 @@ class _CampusExtensionState extends State<LocalCampusExtensionScreen> {
         proposal = null;
       });
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(
           () => message =
               'Unable to save the separate project. The original was not changed.',
         );
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }

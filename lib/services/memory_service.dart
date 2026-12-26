@@ -1303,26 +1303,42 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
   Future<Set<String>> projectArchiveScopes() async {
     final db = _active;
     if (db == null) return {};
-    final rows = await db.query('prefs', columns: ['k'], where: 'k LIKE ?', whereArgs: ['$_archivePrefix%']);
-    return {for (final row in rows) (row['k'] as String).substring(_archivePrefix.length)};
+    final rows = await db.query(
+      'prefs',
+      columns: ['k'],
+      where: 'k LIKE ?',
+      whereArgs: ['$_archivePrefix%'],
+    );
+    return {
+      for (final row in rows)
+        (row['k'] as String).substring(_archivePrefix.length),
+    };
   }
 
   Future<void> setProjectArchiveScope(String scope, bool archived) async {
     final db = _active;
     if (db == null) throw StateError('Local history is unavailable.');
-    if (!RegExp(r'^(build-row:[0-9]+|project:[a-zA-Z0-9:-]+)$').hasMatch(scope)) {
+    if (!RegExp(
+      r'^(build-row:[0-9]+|project:[a-zA-Z0-9:-]+)$',
+    ).hasMatch(scope)) {
       throw ArgumentError('Invalid project archive scope.');
     }
     final key = '$_archivePrefix$scope';
     if (archived) {
-      await db.insert('prefs', {'k':key,'v':'archived'}, conflictAlgorithm: ConflictAlgorithm.replace);
+      await db.insert('prefs', {
+        'k': key,
+        'v': 'archived',
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
     } else {
-      await db.delete('prefs', where:'k=?',whereArgs:[key]);
+      await db.delete('prefs', where: 'k=?', whereArgs: [key]);
     }
     notifyListeners();
   }
 
-  Future<List<BuildRecord>> recentBuilds({int limit = 20, Set<int> skipIds = const {}}) async {
+  Future<List<BuildRecord>> recentBuilds({
+    int limit = 20,
+    Set<int> skipIds = const {},
+  }) async {
     final db = _active;
     if (db == null) return const [];
     if (skipIds.isEmpty) {
@@ -1333,10 +1349,13 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
     final kept = <BuildRecord>[];
     int? after;
     while (kept.length < limit) {
-      final rows = await db.query('builds',
+      final rows = await db.query(
+        'builds',
         where: after == null ? null : 'id < ?',
         whereArgs: after == null ? null : [after],
-        orderBy: 'id DESC', limit: limit);
+        orderBy: 'id DESC',
+        limit: limit,
+      );
       if (rows.isEmpty) break;
       for (final row in rows) {
         if (!skipIds.contains(row['id'])) kept.add(BuildRecord.fromMap(row));

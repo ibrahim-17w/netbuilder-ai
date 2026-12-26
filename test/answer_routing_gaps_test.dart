@@ -9,7 +9,6 @@ import 'package:net_builder/services/offline_assistant_service.dart';
 import 'package:net_builder/services/scope_gate.dart';
 import 'package:net_builder/services/speech_service.dart';
 import 'package:net_builder/services/text_normalization_pipeline.dart';
-import 'package:net_builder/services/troubleshoot_flows.dart';
 
 /// Replies that used to go to the wrong place. Each test is a sentence
 /// someone typed that came back as an answer to a different question: a
@@ -148,9 +147,10 @@ void main() {
 
   group('a report that names its boundary gets that scope', () {
     test('"wifi works downstairs but not upstairs" is a location fault', () {
-      expect(NetworkingTriage.scopeIds('wifi works downstairs but not upstairs'), [
-        'one-area',
-      ]);
+      expect(
+        NetworkingTriage.scopeIds('wifi works downstairs but not upstairs'),
+        ['one-area'],
+      );
       final reply = ask('wifi works downstairs but not upstairs');
       expect(reply.text, contains('follows location'));
       expect(reply.text, isNot(contains('Only wireless clients fail')));
@@ -222,7 +222,10 @@ void main() {
     });
 
     test('"wifi does not connect" is the wireless join ladder', () {
-      for (final raw in const ['wifi does not connect', 'laptop wont connect to wifi']) {
+      for (final raw in const [
+        'wifi does not connect',
+        'laptop wont connect to wifi',
+      ]) {
         final reply = ask(raw);
         expect(reply.text, contains('wireless join'), reason: raw);
       }
@@ -302,7 +305,10 @@ void main() {
         expect(reply.intent, 'vague', reason: raw);
         expect(reply.text, contains('How many'), reason: raw);
       }
-      expect(ask('a few routers and a couple of switches').text, contains('routers and switches'));
+      expect(
+        ask('a few routers and a couple of switches').text,
+        contains('routers and switches'),
+      );
     });
 
     test('a counted brief is not asked for counts', () {
@@ -311,21 +317,33 @@ void main() {
     });
 
     test('a question or a change is not asked for counts', () {
-      expect(ask('what are some good switches for a small business').text, isNot(contains('How many')));
+      expect(
+        ask('what are some good switches for a small business').text,
+        isNot(contains('How many')),
+      );
       expect(ask('add some routers').intent, isNot('vague'));
     });
   });
 
   group('a request for a program is off-topic even about a network', () {
     test('a script that would ping is still code', () {
-      expect(ScopeGate.isOffTopic('write me a python script to ping a host'), isTrue);
-      expect(ScopeGate.isOffTopic('can you code a subnet calculator in javascript'), isTrue);
+      expect(
+        ScopeGate.isOffTopic('write me a python script to ping a host'),
+        isTrue,
+      );
+      expect(
+        ScopeGate.isOffTopic('can you code a subnet calculator in javascript'),
+        isTrue,
+      );
       final reply = ask('write me a python script to ping a host');
       expect(reply.intent, 'offtopic');
     });
 
     test('a script for the Cisco side is networking', () {
-      expect(ScopeGate.isProgramAsk('write a config script for my routers'), isFalse);
+      expect(
+        ScopeGate.isProgramAsk('write a config script for my routers'),
+        isFalse,
+      );
       expect(ScopeGate.isProgramAsk('give me the script for ospf'), isFalse);
     });
 

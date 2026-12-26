@@ -18,8 +18,9 @@ abstract final class PktCaptureContinuation {
   }) {
     if (!_why.hasMatch(text.trim()) ||
         history.length < 2 ||
-        attachments.any((a) => !a.mimeType.startsWith('image/')))
+        attachments.any((a) => !a.mimeType.startsWith('image/'))) {
       return null;
+    }
     final previous = history.last;
     final request = history[history.length - 2];
     if (previous.role != 'model' || !request.isUser) return null;
@@ -37,8 +38,9 @@ abstract final class PktCaptureContinuation {
               a.kind == 'pkt_import_plan' &&
               a.payload['name'] == name &&
               a.payload['path'] == path,
-        ))
+        )) {
       return null;
+    }
 
     final ar = _arabic.hasMatch(text);
     String note(Object? value) {
@@ -73,14 +75,16 @@ abstract final class PktCaptureContinuation {
         : (ar
               ? '\nلم أستخدم لقطة الشاشة كدليل، ولم أغيّر المخطط.'
               : '\nI did not use the screenshot as evidence or change the plan.');
-    if (findings.isEmpty)
+    if (findings.isEmpty) {
       return ar
           ? '$lead لم يحتفظ التحليل بنتيجة محددة تفسّر السبب. اذكر الجهاز أو العرض الذي تقصده.$image'
           : '$lead The audit did not retain a specific finding that explains this. Which device or symptom do you mean?$image';
-    if (findings.length == 1)
+    }
+    if (findings.length == 1) {
       return ar
           ? '$lead\nالمشكلة المسجلة: ${findings.single}\nيوضح هذا ما رُصد في الملف فقط، ولا يكفي لتأكيد السبب أثناء التشغيل.$image'
           : '$lead\nThe recorded finding was: ${findings.single}\nThat is what the saved configuration showed; it does not by itself prove the live cause.$image';
+    }
     final list = findings
         .take(5)
         .indexed

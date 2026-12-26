@@ -186,8 +186,9 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
     await jobs.loadHistory();
     for (final row in jobs.history) {
       if (row.status != PktBuildJobStatus.ready &&
-          row.status != PktBuildJobStatus.saved)
+          row.status != PktBuildJobStatus.saved) {
         continue;
+      }
       if (row.filePath.isEmpty || !await File(row.filePath).exists()) continue;
       entries.add(
         LocalPktHit(
@@ -212,10 +213,11 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
         entries.add(LocalPktHit(name: side.name, hash: side.hash));
       }
     }
-    if (_active case final active?)
+    if (_active case final active?) {
       entries.add(
         LocalPktHit(name: active.name, hash: active.hash, path: _activePath),
       );
+    }
     final distinct = <(String, String, String)>{};
     final rows = entries
         .where(
@@ -494,8 +496,9 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
   ) async {
     if (await pktHandoffMatches(active, path) &&
         mounted &&
-        identical(active, _active))
+        identical(active, _active)) {
       return true;
+    }
     if (!mounted || !identical(active, _active)) return false;
     _handoff = null;
     throw LabSubmitError(

@@ -15,8 +15,9 @@ AndroidSample makeAndroidSample(
   required int targetCount,
 }) {
   AndroidSample no(String why) => (plan: null, omitted: [], blocker: why);
-  if (targetCount <= 0 || targetCount >= original.nodes.length)
+  if (targetCount <= 0 || targetCount >= original.nodes.length) {
     return no('not-smaller');
+  }
   final names = original.nodes.map((n) => n.name).toSet();
   if (names.length != original.nodes.length ||
       names.any((name) => name.isEmpty) ||

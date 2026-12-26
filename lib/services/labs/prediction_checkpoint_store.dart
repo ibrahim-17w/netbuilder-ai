@@ -32,8 +32,9 @@ class PredictionCheckpointStore {
           variant is! bool ||
           (prediction != null && prediction is! bool) ||
           revealed is! bool ||
-          (revealed && prediction == null))
+          (revealed && prediction == null)) {
         return null;
+      }
       return (
         lesson: lesson,
         variant: variant,

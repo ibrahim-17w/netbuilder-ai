@@ -36,8 +36,9 @@ Future<void> _loaded(WidgetTester tester, String name) async {
     await tester.pump(const Duration(milliseconds: 20));
     if (find.text(name).evaluate().isNotEmpty &&
         find.byType(TopologyCanvas).evaluate().isNotEmpty &&
-        finderReady(tester))
+        finderReady(tester)) {
       break;
+    }
   }
   for (var i = 0; i < 15; i++) {
     await tester.runAsync(

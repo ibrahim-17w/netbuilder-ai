@@ -41,7 +41,7 @@ class _ConversationSearchState extends State<ConversationSearch> {
   bool _bookmarksOnly = false;
   bool _savingBookmark = false;
 
-  String get _key => 'netbuilder.chat.bookmarks.v1.' + widget.conversationId;
+  String get _key => 'netbuilder.chat.bookmarks.v1.${widget.conversationId}';
 
   @override
   void initState() {
@@ -53,11 +53,12 @@ class _ConversationSearchState extends State<ConversationSearch> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final saved = (prefs.getStringList(_key) ?? []).toSet();
-      if (mounted)
+      if (mounted) {
         setState(() {
           _prefs = prefs;
           _bookmarks = saved;
         });
+      }
     } catch (_) {
       // Search remains usable when local preferences are unavailable.
     }
@@ -79,12 +80,13 @@ class _ConversationSearchState extends State<ConversationSearch> {
       }
       if (mounted) setState(() => _bookmarks = next);
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
           const SnackBar(
             content: Text('Could not save the bookmark on this device.'),
           ),
         );
+      }
     } finally {
       if (mounted) setState(() => _savingBookmark = false);
     }

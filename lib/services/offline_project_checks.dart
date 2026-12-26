@@ -94,8 +94,9 @@ class OfflineProjectChecks {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! Map<String, dynamic>) return const [];
-      if (decoded.containsKey('outcomes'))
+      if (decoded.containsKey('outcomes')) {
         return [OfflineCheckRun.fromJson(decoded)];
+      }
       final runs = decoded['runs'];
       if (decoded['schema'] != 2 || runs is! List || runs.length > maxRuns) {
         return const [];
@@ -182,8 +183,9 @@ class OfflineProjectChecks {
       records.removeLast();
       encoded = encode();
     }
-    if (encoded.length > _maxBytes)
+    if (encoded.length > _maxBytes) {
       throw StateError('Check history is too large');
+    }
     await store.memory.setPref(_key, encoded);
     return result;
   }

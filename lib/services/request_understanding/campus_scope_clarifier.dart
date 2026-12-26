@@ -87,8 +87,9 @@ class CampusScopeClarifier {
     final text = normalize(original);
     if (!_build.hasMatch(text) ||
         !_groups.hasMatch(text) ||
-        _explicit.hasMatch(text))
+        _explicit.hasMatch(text)) {
       return null;
+    }
     final matches = _devices.allMatches(text).toList();
     return matches.length == 1 ? matches.single.group(1) : null;
   }
@@ -131,10 +132,11 @@ class CampusScopeClarifier {
     final m = _devices.firstMatch(value)!;
     final group = _groups.firstMatch(value)!.group(0)!;
     var singular = group.toLowerCase();
-    if (singular == 'branches')
+    if (singular == 'branches') {
       singular = 'branch';
-    else if (singular.endsWith('s'))
+    } else if (singular.endsWith('s')) {
       singular = singular.substring(0, singular.length - 1);
+    }
     final arabic = RegExp(r'[\u0600-\u06ff]').hasMatch(original);
     final addition = arabic
         ? (per

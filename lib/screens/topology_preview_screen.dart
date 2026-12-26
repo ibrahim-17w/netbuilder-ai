@@ -285,8 +285,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     super.initState();
     _draftLifecycle = AppLifecycleListener(
       onStateChange: (state) {
-        if (state != AppLifecycleState.resumed && _draftTimer?.isActive == true)
+        if (state != AppLifecycleState.resumed &&
+            _draftTimer?.isActive == true) {
           _flushDraft();
+        }
       },
     );
     _intent = widget.intent;
@@ -627,8 +629,9 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       _allowExit = true;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && ModalRoute.of(context)?.isCurrent == true)
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
         Navigator.of(context).pop();
+      }
     });
   }
 
@@ -1411,8 +1414,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   Future<void> _saveRecoveryCopy(NetworkIntent failedDraft) async {
     final title = failedDraft.projectName.trim();
     final name =
-        title.substring(0, title.length > 56 ? 56 : title.length) +
-        ' recovery copy';
+        '${title.substring(0, title.length > 56 ? 56 : title.length)} recovery copy';
     try {
       final entry = await _draftStore.saveRecoveryCopy(failedDraft, name);
       if (!mounted) return;
@@ -2806,8 +2808,9 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     }
     final name = hit.node;
     if (name == null ||
-        base.nodes.where((node) => node.name == name).length != 1)
+        base.nodes.where((node) => node.name == name).length != 1) {
       return;
+    }
     setState(() {
       if (TopologyScopeIndex(base).matching(_topologyScope)?.contains(name) ==
           false) {
@@ -3415,8 +3418,9 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   }
 
   Future<void> _inspectOccupiedCable(NetLink link) async {
-    if (!mounted || !_intent.links.any((known) => identical(known, link)))
+    if (!mounted || !_intent.links.any((known) => identical(known, link))) {
       return;
+    }
     final arabic = Localizations.localeOf(context).languageCode == 'ar';
     final cable = PacketTracerCatalog.instance.cable(link.cable);
     final action = await showModalBottomSheet<String>(

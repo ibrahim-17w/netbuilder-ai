@@ -398,32 +398,52 @@ class _LabChallengeScreenState extends State<LabChallengeScreen> {
 
   Future<void> _pinMissedCriterion(int index) async {
     final attempt = _activeSavedAttempt;
-    if (_busy || _pinningReview || _mode != LabMode.practice ||
-        attempt == null || attempt.isExam) {
+    if (_busy ||
+        _pinningReview ||
+        _mode != LabMode.practice ||
+        attempt == null ||
+        attempt.isExam) {
       return;
     }
     final memory = context.read<MemoryService>();
     setState(() => _pinningReview = true);
     try {
       final exact = await _store.byId(widget.lab.id, attempt.id);
-      if (!mounted || _mode != LabMode.practice ||
-          exact == null || exact.grade.fingerprint != attempt.grade.fingerprint) {
+      if (!mounted ||
+          _mode != LabMode.practice ||
+          exact == null ||
+          exact.grade.fingerprint != attempt.grade.fingerprint) {
         return;
       }
       final pinned = await PinnedCriterionStore(memory).pin(exact, index);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
-        pinned
-            ? _t('Missed criterion pinned. Open Labs → Spaced review.',
-                'حُفظ المعيار الذي لم تجتزه. افتح المختبرات ← المراجعة المتباعدة.')
-            : _t('Could not pin this criterion. Remove an old pin or try again.',
-                'تعذّر حفظ هذا المعيار. أزل تثبيتاً قديماً أو حاول مجدداً.'),
-      )));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            pinned
+                ? _t(
+                    'Missed criterion pinned. Open Labs → Spaced review.',
+                    'حُفظ المعيار الذي لم تجتزه. افتح المختبرات ← المراجعة المتباعدة.',
+                  )
+                : _t(
+                    'Could not pin this criterion. Remove an old pin or try again.',
+                    'تعذّر حفظ هذا المعيار. أزل تثبيتاً قديماً أو حاول مجدداً.',
+                  ),
+          ),
+        ),
+      );
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(_t('Local review could not be saved.', 'تعذّر حفظ المراجعة محلياً.')),
-        ));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              _t(
+                'Local review could not be saved.',
+                'تعذّر حفظ المراجعة محلياً.',
+              ),
+            ),
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _pinningReview = false);
@@ -1195,15 +1215,21 @@ class _LabChallengeScreenState extends State<LabChallengeScreen> {
                 ),
               ),
             ),
-          if (_mode == LabMode.practice && active != null && !active.isExam &&
+          if (_mode == LabMode.practice &&
+              active != null &&
+              !active.isExam &&
               status == LabObjectiveStatus.failed)
             Align(
               alignment: AlignmentDirectional.centerStart,
               child: TextButton.icon(
                 key: ValueKey('pin-missed-criterion-$number'),
-                onPressed: _busy || _pinningReview ? null : () => _pinMissedCriterion(number - 1),
+                onPressed: _busy || _pinningReview
+                    ? null
+                    : () => _pinMissedCriterion(number - 1),
                 icon: const Icon(Icons.event_repeat_outlined, size: 17),
-                label: Text(_t('Pin to spaced review', 'ثبّت للمراجعة المتباعدة')),
+                label: Text(
+                  _t('Pin to spaced review', 'ثبّت للمراجعة المتباعدة'),
+                ),
               ),
             ),
           const SizedBox(height: AppTheme.s8),

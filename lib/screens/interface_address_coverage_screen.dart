@@ -73,12 +73,7 @@ class _InterfaceAddressCoverageScreenState
                 for (final f in InterfaceFamilies.values)
                   DropdownMenuItem(
                     value: f,
-                    child: Text(
-                      label(context, f) +
-                          ' (' +
-                          (counts[f] ?? 0).toString() +
-                          ')',
-                    ),
+                    child: Text('${label(context, f)} (${counts[f] ?? 0})'),
                   ),
               ],
               onChanged: (value) => setState(() => _filter = value),
@@ -101,7 +96,7 @@ class _InterfaceAddressCoverageScreenState
                       final row = visible[i];
                       return ListTile(
                         title: Text(
-                          row.device + ' / ' + row.iface,
+                          '${row.device} / ${row.iface}',
                           textDirection: TextDirection.ltr,
                         ),
                         subtitle: Column(

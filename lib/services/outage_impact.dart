@@ -60,8 +60,9 @@ class OutageImpact {
   List<OutageRow> evaluate(OutageCase outage, String reference) {
     if (!supported ||
         !cases.contains(outage) ||
-        !references(outage).contains(reference))
+        !references(outage).contains(reference)) {
       return const [];
+    }
     // Mask only the switch's path links so no address/routing facts get
     // rewritten by a topology edit or "auto repair".
     final after = outage.device == null

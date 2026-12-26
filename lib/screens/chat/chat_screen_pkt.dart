@@ -2908,13 +2908,18 @@ extension _ChatScreenPkt on _ChatScreenState {
         ? await loader(bytes, name)
         : await PktPlanImportService.fromBytesInBackground(
             bytes,
-            projectName: name.replaceAll(RegExp(r'\.pkt$', caseSensitive: false), ''),
+            projectName: name.replaceAll(
+              RegExp(r'\.pkt$', caseSensitive: false),
+              '',
+            ),
             sourceName: name,
           );
     bool sameSelection() =>
-        mounted && _conversation == conversation &&
-        identical(_lastIntent, previous) && identical(_state, priorState);
-    if (!sameSelection()) {
+        mounted &&
+        _conversation == conversation &&
+        identical(_lastIntent, previous) &&
+        identical(_state, priorState);
+    if (!mounted || !sameSelection()) {
       return 'Import stopped because the selected project changed.';
     }
     final approved = await showPktConversionReview(

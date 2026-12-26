@@ -98,7 +98,9 @@ void main() {
       find.descendant(of: dialog, matching: find.text('SW1')),
       findsNothing,
     );
-    await tester.tap(find.descendant(of: dialog, matching: find.text('192.168.4.1/24')));
+    await tester.tap(
+      find.descendant(of: dialog, matching: find.text('192.168.4.1/24')),
+    );
     await tester.pumpAndSettle();
     expect(find.text('Port rack'), findsOneWidget);
   });

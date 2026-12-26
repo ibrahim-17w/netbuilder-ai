@@ -178,7 +178,7 @@ void main() {
         ChangeNotifierProvider<MemoryService>.value(
           value: memory,
           child: MaterialApp(
-            home: Scaffold(body: LabsScreen(onUseBrief: (_, __) {})),
+            home: Scaffold(body: LabsScreen(onUseBrief: (_, _) {})),
           ),
         ),
       );

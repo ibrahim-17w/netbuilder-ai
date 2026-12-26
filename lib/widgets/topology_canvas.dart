@@ -240,15 +240,35 @@ const Map<
 ptCableStyles = {
   'copper': (width: 1.8, dash: null, zigzag: false, serialClock: false),
   'copper-cross': (width: 1.4, dash: [4, 3], zigzag: false, serialClock: false),
-  'console': (width: 1.2, dash: [2, 2, 2, 6], zigzag: false, serialClock: false),
+  'console': (
+    width: 1.2,
+    dash: [2, 2, 2, 6],
+    zigzag: false,
+    serialClock: false,
+  ),
   'fiber': (width: 1.7, dash: [12, 5], zigzag: false, serialClock: false),
-  'fiber-single': (width: 1.7, dash: [12, 5], zigzag: false, serialClock: false),
-  'fiber-multi': (width: 1.7, dash: [12, 4, 2, 4], zigzag: false, serialClock: false),
+  'fiber-single': (
+    width: 1.7,
+    dash: [12, 5],
+    zigzag: false,
+    serialClock: false,
+  ),
+  'fiber-multi': (
+    width: 1.7,
+    dash: [12, 4, 2, 4],
+    zigzag: false,
+    serialClock: false,
+  ),
   'serial': (width: 1.6, dash: null, zigzag: true, serialClock: true),
   'serial-dce': (width: 1.6, dash: null, zigzag: true, serialClock: true),
   'serial-dte': (width: 1.6, dash: null, zigzag: true, serialClock: false),
   'phone': (width: 1.4, dash: [1.6, 3], zigzag: false, serialClock: false),
-  'coaxial': (width: 1.6, dash: [8, 3, 2, 3], zigzag: false, serialClock: false),
+  'coaxial': (
+    width: 1.6,
+    dash: [8, 3, 2, 3],
+    zigzag: false,
+    serialClock: false,
+  ),
   'octal': (width: 1.3, dash: null, zigzag: false, serialClock: false),
   'ioe': (width: 1.3, dash: null, zigzag: false, serialClock: false),
   'usb': (width: 1.2, dash: null, zigzag: false, serialClock: false),
@@ -624,8 +644,8 @@ List<(String ap, String client)> ptWirelessAssociations(
 Color ptGlyphSurface(PtGlyphKind kind) => switch (kind) {
   PtGlyphKind.router => const Color(0xFF94C5EC),
   PtGlyphKind.switchGlyph || PtGlyphKind.hub => const Color(0xFF93D6C9),
-  PtGlyphKind.wirelessAp || PtGlyphKind.wirelessRouter =>
-    const Color(0xFFC9B9F1),
+  PtGlyphKind.wirelessAp ||
+  PtGlyphKind.wirelessRouter => const Color(0xFFC9B9F1),
   PtGlyphKind.server => const Color(0xFFA4BFE0),
   PtGlyphKind.firewall => const Color(0xFFEDB695),
   PtGlyphKind.pc || PtGlyphKind.laptop => const Color(0xFFD5E3EF),
@@ -3206,13 +3226,14 @@ class TopologyDiagramPainter extends CustomPainter {
       final dimmedLink = focusedCable != null
           ? !identical(focusedCable, link)
           : scopeNodes != null &&
-          !scopeNodes!.contains(link.a) &&
-          !scopeNodes!.contains(link.b);
-      if (dimmedLink)
+                !scopeNodes!.contains(link.a) &&
+                !scopeNodes!.contains(link.b);
+      if (dimmedLink) {
         canvas.saveLayer(
           Rect.fromPoints(a, b).inflate(96),
           Paint()..color = const Color(0x55FFFFFF),
         );
+      }
       final style = ptCableStyle(_effectiveCableId(link));
       if (identical(focusedCable, link) ||
           highlightedLinks.contains((link.a, link.b)) ||
@@ -3386,11 +3407,12 @@ class TopologyDiagramPainter extends CustomPainter {
         continue;
       }
       final dimmedNode = scopeNodes != null && !scopeNodes!.contains(node.name);
-      if (dimmedNode)
+      if (dimmedNode) {
         canvas.saveLayer(
           Rect.fromCenter(center: pos, width: 150, height: 140),
           Paint()..color = const Color(0x55FFFFFF),
         );
+      }
       final kind = ptGlyphKind(node.type);
       final hasIssues = issues[node.name]?.isNotEmpty ?? false;
       final glyph = Rect.fromCenter(center: pos, width: 48, height: 34);
@@ -3924,19 +3946,59 @@ class _LayoutToolsBar extends StatelessWidget {
     final ar = Localizations.localeOf(context).languageCode == 'ar';
     String t(String en, String arabic) => ar ? arabic : en;
     final actions = <(String, IconData, VoidCallback?)>[
-      (t('Align left', 'محاذاة لليسار'), Icons.align_horizontal_left, () => onAlign(LayoutAlign.left)),
-      (t('Align horizontal centres', 'توسيط أفقي'), Icons.align_horizontal_center, () => onAlign(LayoutAlign.centerX)),
-      (t('Align right', 'محاذاة لليمين'), Icons.align_horizontal_right, () => onAlign(LayoutAlign.right)),
-      (t('Align top', 'محاذاة للأعلى'), Icons.align_vertical_top, () => onAlign(LayoutAlign.top)),
-      (t('Align vertical centres', 'توسيط عمودي'), Icons.align_vertical_center, () => onAlign(LayoutAlign.centerY)),
-      (t('Align bottom', 'محاذاة للأسفل'), Icons.align_vertical_bottom, () => onAlign(LayoutAlign.bottom)),
-      (t('Distribute horizontally', 'توزيع أفقي'), Icons.horizontal_distribute, count < 3 ? null : () => onDistribute(true)),
-      (t('Distribute vertically', 'توزيع عمودي'), Icons.vertical_distribute, count < 3 ? null : () => onDistribute(false)),
-      (t('Snap selection to grid', 'محاذاة التحديد إلى الشبكة'), Icons.grid_on, onSnap),
+      (
+        t('Align left', 'محاذاة لليسار'),
+        Icons.align_horizontal_left,
+        () => onAlign(LayoutAlign.left),
+      ),
+      (
+        t('Align horizontal centres', 'توسيط أفقي'),
+        Icons.align_horizontal_center,
+        () => onAlign(LayoutAlign.centerX),
+      ),
+      (
+        t('Align right', 'محاذاة لليمين'),
+        Icons.align_horizontal_right,
+        () => onAlign(LayoutAlign.right),
+      ),
+      (
+        t('Align top', 'محاذاة للأعلى'),
+        Icons.align_vertical_top,
+        () => onAlign(LayoutAlign.top),
+      ),
+      (
+        t('Align vertical centres', 'توسيط عمودي'),
+        Icons.align_vertical_center,
+        () => onAlign(LayoutAlign.centerY),
+      ),
+      (
+        t('Align bottom', 'محاذاة للأسفل'),
+        Icons.align_vertical_bottom,
+        () => onAlign(LayoutAlign.bottom),
+      ),
+      (
+        t('Distribute horizontally', 'توزيع أفقي'),
+        Icons.horizontal_distribute,
+        count < 3 ? null : () => onDistribute(true),
+      ),
+      (
+        t('Distribute vertically', 'توزيع عمودي'),
+        Icons.vertical_distribute,
+        count < 3 ? null : () => onDistribute(false),
+      ),
+      (
+        t('Snap selection to grid', 'محاذاة التحديد إلى الشبكة'),
+        Icons.grid_on,
+        onSnap,
+      ),
     ];
     final selection = Text(
       t('$count selected', 'العناصر المحددة: $count'),
-      style: const TextStyle(color: kWorkspaceLabel, fontSize: 12, fontWeight: FontWeight.w600),
+      style: const TextStyle(
+        color: kWorkspaceLabel,
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+      ),
     );
     return Align(
       alignment: Alignment.bottomLeft,
@@ -3962,7 +4024,8 @@ class _LayoutToolsBar extends StatelessWidget {
                         itemBuilder: (_) => [
                           for (var i = 0; i < actions.length; i++)
                             PopupMenuItem(
-                              value: i, enabled: actions[i].$3 != null,
+                              value: i,
+                              enabled: actions[i].$3 != null,
                               child: ListTile(
                                 dense: true,
                                 contentPadding: EdgeInsets.zero,

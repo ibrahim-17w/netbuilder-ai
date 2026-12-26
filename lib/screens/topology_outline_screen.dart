@@ -136,7 +136,9 @@ class _TopologyOutlineScreenState extends State<TopologyOutlineScreen> {
             itemBuilder: (_) => [
               PopupMenuItem(
                 value: 'brief-evidence',
-                child: Text(_t(context, 'Requirement coverage', 'تغطية المتطلبات')),
+                child: Text(
+                  _t(context, 'Requirement coverage', 'تغطية المتطلبات'),
+                ),
               ),
               PopupMenuItem(
                 value: 'coverage',

@@ -727,48 +727,73 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('offline chat names study sources and does not infer exact release support', (tester) async {
-    _wide(tester);
-    final store = _FakeStore(transcripts: const {'P1': []});
-    await tester.pumpWidget(_chat(store, initialProject: 'P1'));
-    await tester.pumpAndSettle();
-    await sendSafeFollowup(tester, 'Explain qinq second dot1q tag frame overhead mtu?');
-    final source = store.logged.lastWhere((message) => message.role == 'model');
-    expect(source.text, contains('Standards and specification references'));
-    expect(source.text, contains('Documentation references'));
-    expect(source.text, contains('not tests of a simulator release'));
-    await sendSafeFollowup(tester, 'Does Packet Tracer 8.2.2 support HSRP?');
-    final support = store.logged.lastWhere((message) => message.role == 'model');
-    expect(support.text, contains('Packet Tracer 8.2.2'));
-    expect(support.text, contains('has not been verified here'));
-    expect(support.actions.where((a) => a.kind == 'pkt_generate'), isEmpty);
-  });
+  testWidgets(
+    'offline chat names study sources and does not infer exact release support',
+    (tester) async {
+      _wide(tester);
+      final store = _FakeStore(transcripts: const {'P1': []});
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(
+        tester,
+        'Explain qinq second dot1q tag frame overhead mtu?',
+      );
+      final source = store.logged.lastWhere(
+        (message) => message.role == 'model',
+      );
+      expect(source.text, contains('Standards and specification references'));
+      expect(source.text, contains('Documentation references'));
+      expect(source.text, contains('not tests of a simulator release'));
+      await sendSafeFollowup(tester, 'Does Packet Tracer 8.2.2 support HSRP?');
+      final support = store.logged.lastWhere(
+        (message) => message.role == 'model',
+      );
+      expect(support.text, contains('Packet Tracer 8.2.2'));
+      expect(support.text, contains('has not been verified here'));
+      expect(support.actions.where((a) => a.kind == 'pkt_generate'), isEmpty);
+    },
+  );
 
-  testWidgets('campus scope preserves topology and carries both selected assumptions', (tester) async {
-    _wide(tester);
-    const initial = '1 router, 1 switch and 2 PCs';
-    final base = NetworkIntent.parseSimple('P1', initial);
-    final baseJson = jsonEncode(base.toJson(includeSecrets:false));
-    final store = _FakeStore(transcripts: const {'P1': []},
-      stateJson: SessionState(project:'P1',intentJson:baseJson,lastBrief:initial).encode());
-    await tester.pumpWidget(_chat(store,initialProject:'P1'));
-    await tester.pumpAndSettle();
-    await sendSafeFollowup(tester,'Build a university network with 3 departments, 100 devices, VLANs, DHCP, OSPF and a central server.');
-    expect(store.logged.last.text,contains('Is the device count per department/site'));
-    await sendSafeFollowup(tester,'100 per group');
-    final draft = tester.widget<TextField>(_composer()).controller!.text;
-    expect(draft, contains('100 devices per department'));
-    expect(draft, contains('DHCP, OSPF and a central server'));
-    await sendSafeFollowup(tester,draft);
-    expect(store.logged.last.text,contains('should they share one'));
-    await sendSafeFollowup(tester,'Separate VLANs per group');
-    final ready = tester.widget<TextField>(_composer()).controller!.text;
-    expect(ready,contains('100 devices per department'));
-    expect(ready,contains('separate VLANs per group'));
-    final preserved = SessionState.decode(store.savedState!);
-    expect(preserved.intentJson, baseJson);
-    expect(preserved.lastBrief, initial);
-  });
+  testWidgets(
+    'campus scope preserves topology and carries both selected assumptions',
+    (tester) async {
+      _wide(tester);
+      const initial = '1 router, 1 switch and 2 PCs';
+      final base = NetworkIntent.parseSimple('P1', initial);
+      final baseJson = jsonEncode(base.toJson(includeSecrets: false));
+      final store = _FakeStore(
+        transcripts: const {'P1': []},
+        stateJson: SessionState(
+          project: 'P1',
+          intentJson: baseJson,
+          lastBrief: initial,
+        ).encode(),
+      );
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(
+        tester,
+        'Build a university network with 3 departments, 100 devices, VLANs, DHCP, OSPF and a central server.',
+      );
+      expect(
+        store.logged.last.text,
+        contains('Is the device count per department/site'),
+      );
+      await sendSafeFollowup(tester, '100 per group');
+      final draft = tester.widget<TextField>(_composer()).controller!.text;
+      expect(draft, contains('100 devices per department'));
+      expect(draft, contains('DHCP, OSPF and a central server'));
+      await sendSafeFollowup(tester, draft);
+      expect(store.logged.last.text, contains('should they share one'));
+      await sendSafeFollowup(tester, 'Separate VLANs per group');
+      final ready = tester.widget<TextField>(_composer()).controller!.text;
+      expect(ready, contains('100 devices per department'));
+      expect(ready, contains('separate VLANs per group'));
+      final preserved = SessionState.decode(store.savedState!);
+      expect(preserved.intentJson, baseJson);
+      expect(preserved.lastBrief, initial);
+    },
+  );
 
   testWidgets(
     'compound edit previews, cancels, then commits exact local additions',
@@ -3634,37 +3659,67 @@ void main() {
       ],
     };
 
-    testWidgets('retained audit grounds attached why after reopen without OCR or changes', (tester) async {
-      _wide(tester);
-      final scan = analysis();
-      (scan['findings'] as List).add({'id':'other','text':'Two hosts share an IPv4 address.'});
-      final state = SessionState().withCaptureAnalysis(
-        path:'/labs/serial.pkt',name:'serial.pkt',analysisJson:jsonEncode(scan));
-      final store = _FakeStore(transcripts:{
-        'default': [
-          _turn('user','Analyze this capture offline: serial.pkt'),
-          ChatMessage(role:'model',text:'Offline audit with two findings',
-            createdAt:'2026-12-22T08:00:00Z',
-            actions:[ChatAction(kind:'pkt_import_plan',summary:'Open reviewed file',
-              payload:{'name':'serial.pkt','path':'/labs/serial.pkt'})]),
-        ],
-      }, stateJson:state.encode());
-      await tester.pumpWidget(_chat(store, initialPendingImages: const [
-        ChatImage(path:'/not-readable/screenshot.png',name:'screenshot.png'),
-      ]));
-      await tester.pumpAndSettle();
-      await tester.enterText(_composer(),'why is this happening?');
-      await tester.testTextInput.receiveAction(TextInputAction.send);
-      await tester.pumpAndSettle();
-      final answer = store.logged.last;
-      expect(answer.text,contains('Which finding do you mean?'));
-      expect(answer.text,contains('Two hosts share an IPv4 address.'));
-      expect(answer.text,contains('did not use the screenshot'));
-      expect(answer.actions,isEmpty);
-      expect(store.logged.first.images,hasLength(1));
-      expect(SessionState.decode(store.savedState!).intentJson,state.intentJson);
-    });
-
+    testWidgets(
+      'retained audit grounds attached why after reopen without OCR or changes',
+      (tester) async {
+        _wide(tester);
+        final scan = analysis();
+        (scan['findings'] as List).add({
+          'id': 'other',
+          'text': 'Two hosts share an IPv4 address.',
+        });
+        final state = SessionState().withCaptureAnalysis(
+          path: '/labs/serial.pkt',
+          name: 'serial.pkt',
+          analysisJson: jsonEncode(scan),
+        );
+        final store = _FakeStore(
+          transcripts: {
+            'default': [
+              _turn('user', 'Analyze this capture offline: serial.pkt'),
+              ChatMessage(
+                role: 'model',
+                text: 'Offline audit with two findings',
+                createdAt: '2026-12-22T08:00:00Z',
+                actions: [
+                  ChatAction(
+                    kind: 'pkt_import_plan',
+                    summary: 'Open reviewed file',
+                    payload: {'name': 'serial.pkt', 'path': '/labs/serial.pkt'},
+                  ),
+                ],
+              ),
+            ],
+          },
+          stateJson: state.encode(),
+        );
+        await tester.pumpWidget(
+          _chat(
+            store,
+            initialPendingImages: const [
+              ChatImage(
+                path: '/not-readable/screenshot.png',
+                name: 'screenshot.png',
+              ),
+            ],
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(_composer(), 'why is this happening?');
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+        await tester.pumpAndSettle();
+        final answer = store.logged.last;
+        expect(answer.text, contains('Which finding do you mean?'));
+        expect(answer.text, contains('Two hosts share an IPv4 address.'));
+        expect(answer.text, contains('did not use the screenshot'));
+        expect(answer.actions, isEmpty);
+        expect(store.logged.first.images, hasLength(1));
+        expect(
+          SessionState.decode(store.savedState!).intentJson,
+          state.intentJson,
+        );
+      },
+    );
 
     _FakeStore seededStore() {
       final scan = analysis();

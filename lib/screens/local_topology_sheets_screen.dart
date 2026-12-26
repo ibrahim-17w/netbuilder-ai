@@ -142,10 +142,12 @@ Future<void> saveMonochromeTopology(
       mimeType: 'text/html',
       bytes: Uint8List.fromList(utf8.encode(PrintableTopologyMap.html(plan))),
     );
-    if (context.mounted && uri != null)
+    if (context.mounted && uri != null) {
       messenger.showSnackBar(SnackBar(content: Text(success)));
+    }
   } catch (_) {
-    if (context.mounted)
+    if (context.mounted) {
       messenger.showSnackBar(SnackBar(content: Text(failure)));
+    }
   }
 }

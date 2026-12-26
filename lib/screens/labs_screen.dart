@@ -491,7 +491,8 @@ class _LabsScreenState extends State<LabsScreen> {
               key: const Key('open-output-practice'),
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
-                  builder: (_) => SimulatorOutputPracticeScreen(arabic: _arabic),
+                  builder: (_) =>
+                      SimulatorOutputPracticeScreen(arabic: _arabic),
                 ),
               ),
               icon: const Icon(Icons.fact_check_outlined),

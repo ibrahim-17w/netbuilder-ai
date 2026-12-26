@@ -1477,7 +1477,15 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
 
   Future<void> _pushGns3() async {
     if (!await _executionPreflight('gns3')) return;
-    if (!await confirmGns3Cabling(context, widget.intent, context.read<SettingsService>().gns3Endpoint) || !mounted) return;
+    if (!mounted) return;
+    if (!await confirmGns3Cabling(
+          context,
+          widget.intent,
+          context.read<SettingsService>().gns3Endpoint,
+        ) ||
+        !mounted) {
+      return;
+    }
     setState(() {
       _busy = true;
       _log = 'Pushing topology to GNS3 (project + nodes + links)...';
@@ -1870,6 +1878,7 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
   /// Uses remembered spots so no duplicates.
   Future<void> _ptCablesOnly() async {
     if (!await _executionPreflight('packet-tracer')) return;
+    if (!mounted) return;
     setState(() {
       _busy = true;
       _log = 'Cables+CLI only (devices already placed, no duplicates)...';
@@ -1933,6 +1942,7 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
 
   Future<void> _ptAutopilot() async {
     if (!await _executionPreflight('packet-tracer')) return;
+    if (!mounted) return;
     setState(() {
       _busy = true;
       _log = 'Checking sidecar first...';

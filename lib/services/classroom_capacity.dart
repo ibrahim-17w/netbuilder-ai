@@ -65,8 +65,9 @@ class ClassroomPool {
         growth < 0 ||
         headroom < 0 ||
         growth > SiteCapacityBudget.maxUnits ||
-        headroom > SiteCapacityBudget.maxUnits)
+        headroom > SiteCapacityBudget.maxUnits) {
       return null;
+    }
     final projected = current.afterGrowth - growth;
     return (
       now: current.afterGrowth,
@@ -91,8 +92,9 @@ abstract final class ClassroomCapacity {
 
   static IpRange? _hosts(String ip, int? prefix) {
     final n = NetworkTools.ipToInt(ip);
-    if (n == null || n == 0 || prefix == null || prefix <= 0 || prefix >= 31)
+    if (n == null || n == 0 || prefix == null || prefix <= 0 || prefix >= 31) {
       return null;
+    }
     final mask = (0xffffffff << (32 - prefix)) & 0xffffffff;
     final network = n & mask;
     return (first: network + 1, last: network + (1 << (32 - prefix)) - 2);

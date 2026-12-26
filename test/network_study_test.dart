@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import '../lib/services/network_study.dart';
+import 'package:net_builder/services/network_study.dart';
 
 void main() {
   bool isArabic(String value) => RegExp(r'[\u0621-\u064a]').hasMatch(value);

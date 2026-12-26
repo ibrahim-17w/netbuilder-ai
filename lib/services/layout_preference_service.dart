@@ -188,7 +188,7 @@ class LayoutPreferenceService {
   ) async {
     final prefs = await _prefs();
     final raw = prefs?.getString(
-      'net_builder.layout_scope.v2.' + LocalProjectScope.storageKey(scope),
+      'net_builder.layout_scope.v2.${LocalProjectScope.storageKey(scope)}',
     );
     if (raw == null) return _merge(intent, const {});
     final decoded = jsonDecode(raw);
@@ -199,8 +199,9 @@ class LayoutPreferenceService {
         if (point is! Map || point['x'] is! num || point['y'] is! num) continue;
         final x = (point['x'] as num).toDouble();
         final y = (point['y'] as num).toDouble();
-        if (x.isFinite && y.isFinite)
+        if (x.isFinite && y.isFinite) {
           positions[entry.key.toString()] = Offset(x, y);
+        }
       }
     }
     return _merge(intent, positions);
@@ -218,7 +219,7 @@ class LayoutPreferenceService {
           if (p.dx.isFinite && p.dy.isFinite) e.key: {'x': p.dx, 'y': p.dy},
     };
     if (!await prefs.setString(
-      'net_builder.layout_scope.v2.' + LocalProjectScope.storageKey(scope),
+      'net_builder.layout_scope.v2.${LocalProjectScope.storageKey(scope)}',
       jsonEncode(data),
     )) {
       throw StateError('Could not remember the scoped layout.');
@@ -233,8 +234,9 @@ class LayoutPreferenceService {
     final positions = await load(intent.projectName);
     final names = intent.nodes.map((e) => e.name).toSet();
     if (positions.length != names.length ||
-        !positions.keys.every(names.contains))
+        !positions.keys.every(names.contains)) {
       return {};
+    }
     return Map<String, Offset?>.of(positions);
   }
 

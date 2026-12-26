@@ -61,15 +61,19 @@ class _PlanMemory extends MemoryService {
   }
 
   @override
-  Future<List<BuildRecord>> recentBuilds({int limit = 20}) async => [
-    BuildRecord(
-      id: 1,
-      projectName: plan.projectName,
-      instruction: 'private plan brief',
-      intentJson: jsonEncode(plan.toJson()),
-      target: 'packet-tracer',
-      createdAt: DateTime.utc(2026, 1, 1),
-    ),
+  Future<List<BuildRecord>> recentBuilds({
+    int limit = 20,
+    Set<int> skipIds = const {},
+  }) async => [
+    if (limit > 0 && !skipIds.contains(1))
+      BuildRecord(
+        id: 1,
+        projectName: plan.projectName,
+        instruction: 'private plan brief',
+        intentJson: jsonEncode(plan.toJson()),
+        target: 'packet-tracer',
+        createdAt: DateTime.utc(2026, 1, 1),
+      ),
   ];
 }
 

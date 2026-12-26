@@ -236,7 +236,9 @@ class _ImportScreenState extends State<ImportScreen> {
     final path = _lastPath;
     setState(() => _busy = true);
     try {
-      final originalFile = path == null || path.trim().isEmpty ? null : File(path);
+      final originalFile = path == null || path.trim().isEmpty
+          ? null
+          : File(path);
       final bytes = _lastBytes ?? await originalFile?.readAsBytes();
       if (bytes == null) return;
       final selectedName = path ?? _pickedFile?.name ?? 'Imported network.pkt';
@@ -270,8 +272,15 @@ class _ImportScreenState extends State<ImportScreen> {
             : () => saveExactPktReviewCopy(originalFile, bytes),
       );
       if (confirmed != true || !mounted) return;
-      if (originalFile != null && !await pktReviewBytesStillMatch(originalFile, bytes)) {
-        if (mounted) _error(StateError('The source changed during review. Open it again before converting.'));
+      if (originalFile != null &&
+          !await pktReviewBytesStillMatch(originalFile, bytes)) {
+        if (mounted) {
+          _error(
+            StateError(
+              'The source changed during review. Open it again before converting.',
+            ),
+          );
+        }
         return;
       }
       if (!mounted) return;

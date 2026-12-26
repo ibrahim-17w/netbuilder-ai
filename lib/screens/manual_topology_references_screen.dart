@@ -105,7 +105,7 @@ class _DeviceCommandReferenceScreenState
           for (final row in filtered)
             ListTile(
               title: Text(row.syntax, textDirection: TextDirection.ltr),
-              subtitle: Text(row.mode + ' | ' + row.purpose),
+              subtitle: Text('${row.mode} | ${row.purpose}'),
             ),
         ],
       ),
@@ -132,8 +132,7 @@ class _PhysicalCableChecklistScreenState
   late final _checklist = PhysicalCableChecklist.fromPlan(widget.plan);
   String? get _storageKey => widget.projectScope == null
       ? null
-      : 'physical_cables_v1.' +
-            LocalProjectScope.storageKey(widget.projectScope!);
+      : 'physical_cables_v1.${LocalProjectScope.storageKey(widget.projectScope!)}';
   SharedPreferences? _prefs;
   final _marked = <String>{};
   bool _changed = false;
@@ -228,8 +227,9 @@ class _PhysicalCableChecklistScreenState
           utf8.encode(_checklist.printable(widget.plan.projectName, _marked)),
         ),
       );
-      if (mounted && uri != null)
+      if (mounted && uri != null) {
         _message('Checklist saved. Open it and use Print.');
+      }
     } catch (_) {
       if (mounted) _message('Could not save the printable checklist.');
     } finally {
@@ -238,7 +238,7 @@ class _PhysicalCableChecklistScreenState
   }
 
   String _endpoint(CableEndpoint e) =>
-      e.device + ' / ' + (e.port.isEmpty ? 'port unknown' : e.port);
+      '${e.device} / ${e.port.isEmpty ? 'port unknown' : e.port}';
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -255,7 +255,7 @@ class _PhysicalCableChecklistScreenState
     body: ListView(
       padding: const EdgeInsets.all(12),
       children: [
-        Text('Physical revision ' + _checklist.revision.substring(0, 12)),
+        Text('Physical revision ${_checklist.revision.substring(0, 12)}'),
         const Text(
           'Manual check-off only. Nothing in the simulator is read or changed. Verify the endpoint names and cable first.',
         ),
@@ -277,16 +277,12 @@ class _PhysicalCableChecklistScreenState
                 ? (checked) => _mark(r.id, checked == true)
                 : null,
             title: Text(
-              (i + 1).toString() +
-                  '. ' +
-                  _endpoint(r.first) +
-                  ' → ' +
-                  _endpoint(r.second),
+              '${i + 1}. ${_endpoint(r.first)} → ${_endpoint(r.second)}',
               textDirection: TextDirection.ltr,
             ),
             subtitle: Text(
               r.cable +
-                  (r.clockDevice == null ? '' : ' | DCE: ' + r.clockDevice!) +
+                  (r.clockDevice == null ? '' : ' | DCE: ${r.clockDevice!}') +
                   (r.markable ? '' : ' | Confirm mapping first'),
             ),
           ),

@@ -530,7 +530,10 @@ class OfflineAssistantService {
     if (guardrail != null) return guardrail;
     // A fully specified educational title must not be swallowed by broad
     // keywords such as "ping", "wildcard", or "limit".
-    final unknownCompatibility = NetworkAdviceEvidence.unknownVersionSupport(originalText, arabic: arabic);
+    final unknownCompatibility = NetworkAdviceEvidence.unknownVersionSupport(
+      originalText,
+      arabic: arabic,
+    );
     if (unknownCompatibility != null) {
       return AssistantReply(
         unknownCompatibility,
@@ -541,7 +544,10 @@ class OfflineAssistantService {
     final explicitStudy = NetworkStudy.exactEntry(originalText);
     if (explicitStudy != null) {
       return AssistantReply(
-        _join(opening, NetworkAdviceEvidence.study(explicitStudy, arabic: arabic)),
+        _join(
+          opening,
+          NetworkAdviceEvidence.study(explicitStudy, arabic: arabic),
+        ),
         quickReplies: _nextStepsFor(plan, help: true),
         intent: 'howto',
       );

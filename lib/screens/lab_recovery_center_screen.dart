@@ -107,10 +107,11 @@ class _LabRecoveryCenterScreenState extends State<LabRecoveryCenterScreen> {
       );
       _refresh();
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         _notice(
           _t('Local storage is not available.', 'التخزين المحلي غير متاح.'),
         );
+      }
     } finally {
       if (mounted) setState(() => _restoring = false);
     }

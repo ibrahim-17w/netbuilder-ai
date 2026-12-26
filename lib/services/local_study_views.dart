@@ -49,8 +49,9 @@ abstract final class LocalStudyViews {
       for (final r in instance.staticRoutes) {
         if (NetworkTools.ipToInt(r.prefix) == null ||
             r.prefixLength < 0 ||
-            r.prefixLength > 32)
+            r.prefixLength > 32) {
           continue;
+        }
         results.add((
           prefix: '${r.prefix}/${r.prefixLength}',
           via: r.nextHop,

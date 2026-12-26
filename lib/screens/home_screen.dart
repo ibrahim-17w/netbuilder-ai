@@ -676,7 +676,9 @@ class _HomeScreenState extends State<HomeScreen> {
         final scope = LocalProjectScope.record(record);
         if (scope == null) {
           messenger?.showSnackBar(
-            const SnackBar(content: Text('Save the project before planning capacity.')),
+            const SnackBar(
+              content: Text('Save the project before planning capacity.'),
+            ),
           );
           return;
         }
@@ -720,15 +722,29 @@ class _HomeScreenState extends State<HomeScreen> {
           // A missing/unreadable history is reported, never treated as proof.
         }
         final impact = RevisionRestoreImpact.describe(
-          original: record, latest: latest, checks: checks, lastModeledRun: offline,
+          original: record,
+          latest: latest,
+          checks: checks,
+          lastModeledRun: offline,
         );
-        if (!mounted || !await confirmRevisionRestore(context, record, impact)) return;
-        final current = (await PlanVersionService.timeline(mem, projectKey: projectKey)).lastOrNull;
+        if (!mounted ||
+            !await confirmRevisionRestore(context, record, impact)) {
+          return;
+        }
+        final current = (await PlanVersionService.timeline(
+          mem,
+          projectKey: projectKey,
+        )).lastOrNull;
         if (!mounted) return;
-        if (current?.id != latest?.id || current?.intentJson != latest?.intentJson) {
-          messenger?.showSnackBar(const SnackBar(
-            content: Text('Project history changed. Review the restore again.'),
-          ));
+        if (current?.id != latest?.id ||
+            current?.intentJson != latest?.intentJson) {
+          messenger?.showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Project history changed. Review the restore again.',
+              ),
+            ),
+          );
           return;
         }
         final restored = await PlanVersionService.restoreVersion(
@@ -818,10 +834,18 @@ class _HomeScreenState extends State<HomeScreen> {
       context: context,
       builder: (c) => AlertDialog(
         title: Text('Archive ${record.projectName}?'),
-        content: const Text('Hide this project from the main list. All versions and evidence are kept on this device.'),
+        content: const Text(
+          'Hide this project from the main list. All versions and evidence are kept on this device.',
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Archive project')),
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Archive project'),
+          ),
         ],
       ),
     );
@@ -831,7 +855,11 @@ class _HomeScreenState extends State<HomeScreen> {
       _selectedForCompare.clear();
       if (mounted) await _refresh();
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not archive this project.')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not archive this project.')),
+        );
+      }
     }
   }
 
@@ -847,28 +875,41 @@ class _HomeScreenState extends State<HomeScreen> {
           content: SizedBox(
             width: 460,
             child: SingleChildScrollView(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                if (rows.isEmpty) const Text('No archived projects on this device.'),
-                for (final item in rows)
-                  ListTile(
-                    title: Text(item.name),
-                    subtitle: Text('${item.versions} saved versions'),
-                    trailing: TextButton(
-                      onPressed: () => Navigator.pop(c,item.scope),
-                      child: const Text('Restore'),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (rows.isEmpty)
+                    const Text('No archived projects on this device.'),
+                  for (final item in rows)
+                    ListTile(
+                      title: Text(item.name),
+                      subtitle: Text('${item.versions} saved versions'),
+                      trailing: TextButton(
+                        onPressed: () => Navigator.pop(c, item.scope),
+                        child: const Text('Restore'),
+                      ),
                     ),
-                  ),
-              ]),
+                ],
+              ),
             ),
           ),
-          actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Close'))],
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('Close'),
+            ),
+          ],
         ),
       );
       if (scope == null || !mounted) return;
       await archive.restore(scope);
       if (mounted) await _refresh();
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not update the local archive.')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not update the local archive.')),
+        );
+      }
     }
   }
 

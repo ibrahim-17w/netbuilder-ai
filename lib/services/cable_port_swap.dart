@@ -17,8 +17,9 @@ List<CablePortSwap> cablePortSwaps(
   NetLink first,
   String? Function(NetLink) cableKind,
 ) {
-  if (!first.exactPorts || !plan.links.contains(first) || first.a == first.b)
+  if (!first.exactPorts || !plan.links.contains(first) || first.a == first.b) {
     return const [];
+  }
   String port(NetLink l, String name) => l.a == name ? l.aIf : l.bIf;
   NetLink move(NetLink l, String node, String target) => NetLink(
     a: l.a,
@@ -79,14 +80,18 @@ List<CablePortSwap> cablePortSwaps(
   }
   final results = <CablePortSwap>[];
   for (final second in plan.links) {
-    if (!second.exactPorts || identical(first, second) || second.a == second.b)
+    if (!second.exactPorts ||
+        identical(first, second) ||
+        second.a == second.b) {
       continue;
+    }
     for (final node in {first.a, first.b}.intersection({second.a, second.b})) {
       final a = port(first, node), b = port(second, node);
       if (a.isEmpty || b.isEmpty || ptPortName(a) == ptPortName(b)) continue;
       if (counts[(node, ptPortName(a))] != 1 ||
-          counts[(node, ptPortName(b))] != 1)
+          counts[(node, ptPortName(b))] != 1) {
         continue;
+      }
       final firstMoved = move(first, node, b),
           secondMoved = move(second, node, a);
       if (!legal(firstMoved) || !legal(secondMoved)) continue;

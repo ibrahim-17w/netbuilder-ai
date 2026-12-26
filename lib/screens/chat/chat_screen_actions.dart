@@ -237,8 +237,11 @@ extension _ChatScreenActions on _ChatScreenState {
 
     if (!mounted) return;
     if (action.kind == 'pkt_import_plan' &&
-        (actionConversation != _conversation || messageIndex >= _messages.length ||
-            !identical(_messages[messageIndex], message))) return;
+        (actionConversation != _conversation ||
+            messageIndex >= _messages.length ||
+            !identical(_messages[messageIndex], message))) {
+      return;
+    }
     // A failed action is NOT done. Marking it executed left a green "Done" on a
     // card whose work never happened, and removed the only way to try again.
     final failed =

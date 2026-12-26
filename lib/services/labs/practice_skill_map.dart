@@ -55,7 +55,8 @@ class PracticeSkillScore {
 class PracticeSkillReport {
   final List<PracticeSkillScore> scores;
   final Map<PracticeSkill, List<StudyQuestion>> missedQuestions;
-  PracticeSkillReport(Iterable<PracticeSkillScore> scores, {
+  PracticeSkillReport(
+    Iterable<PracticeSkillScore> scores, {
     Map<PracticeSkill, List<StudyQuestion>> missedQuestions = const {},
   }) : scores = List.unmodifiable(scores),
        missedQuestions = Map.unmodifiable({
@@ -63,13 +64,14 @@ class PracticeSkillReport {
            item.key: List<StudyQuestion>.unmodifiable(item.value),
        });
 
-  List<PracticeSkillScore> get missedConcepts => [
-    for (final score in scores)
-      if (score.assessed > score.passed) score,
-  ]..sort((a, b) {
-    final misses = (b.assessed - b.passed).compareTo(a.assessed - a.passed);
-    return misses == 0 ? a.skill.index.compareTo(b.skill.index) : misses;
-  });
+  List<PracticeSkillScore> get missedConcepts =>
+      [
+        for (final score in scores)
+          if (score.assessed > score.passed) score,
+      ]..sort((a, b) {
+        final misses = (b.assessed - b.passed).compareTo(a.assessed - a.passed);
+        return misses == 0 ? a.skill.index.compareTo(b.skill.index) : misses;
+      });
 
   PracticeSkillScore? get recommended {
     final choices = scores
@@ -89,8 +91,9 @@ class PracticeSkillReport {
 /// Local evidence only. Never reads chat transcripts, files or a simulator.
 abstract final class PracticeSkillMap {
   static Future<PracticeSkillReport> load(MemoryService memory) async {
-    if (!memory.ready)
+    if (!memory.ready) {
       throw StateError('Local learning history is unavailable.');
+    }
     final exams = await PracticeExamStore(memory).history();
     final catalog = await CustomLabStore(memory).load();
     final ids = {
@@ -102,7 +105,7 @@ abstract final class PracticeSkillMap {
     final labAttempts = rows.expand((a) => a);
     final repairs = await Future.wait(
       _repairSkills.keys.map((id) async {
-        final row = await LabProgressService(memory).load('breakfix:' + id);
+        final row = await LabProgressService(memory).load('breakfix:$id');
         return (id, row);
       }),
     );
@@ -110,10 +113,7 @@ abstract final class PracticeSkillMap {
       exams: exams,
       labs: labAttempts,
       study: await StudyOutcomeStore.load(),
-      repairs: {
-        for (final (id, row) in repairs)
-          if (row != null) id: row,
-      },
+      repairs: {for (final (id, row) in repairs) id: ?row},
     );
   }
 
@@ -137,8 +137,9 @@ abstract final class PracticeSkillMap {
       if (old != null &&
           ((old.passed != null && passed == null) ||
               ((old.passed == null) == (passed == null) &&
-                  !at.isAfter(old.at))))
+                  !at.isAfter(old.at)))) {
         return;
+      }
       recorded[key] = (skill: skill, source: source, passed: passed, at: at);
     }
 
@@ -147,10 +148,13 @@ abstract final class PracticeSkillMap {
       if (at == null || grade.labId.trim().isEmpty) return;
       for (final row in grade.results) {
         final skill = forObjective(row.objective.type);
-        if (skill == null || row.objective.id.trim().isEmpty || row.points <= 0)
+        if (skill == null ||
+            row.objective.id.trim().isEmpty ||
+            row.points <= 0) {
           continue;
+        }
         add(
-          'file:' + grade.labId + ':' + row.objective.id,
+          'file:${grade.labId}:${row.objective.id}',
           skill,
           SkillSource.gradedFile,
           switch (row.status) {
@@ -184,13 +188,20 @@ abstract final class PracticeSkillMap {
         addGrade(grade, finishedAt);
       }
     }
-    final questionsById = {for (final question in StudyPack.all) question.id: question};
+    final questionsById = {
+      for (final question in StudyPack.all) question.id: question,
+    };
     for (final outcome in study) {
       final question = questionsById[outcome.questionId];
       final skill = question == null ? null : forQuestion(question);
       if (skill != null) {
-        add('question:${outcome.questionId}', skill, SkillSource.studyAnswer,
-          outcome.passed, outcome.at);
+        add(
+          'question:${outcome.questionId}',
+          skill,
+          SkillSource.studyAnswer,
+          outcome.passed,
+          outcome.at,
+        );
       }
     }
     for (final attempt in labs) {
@@ -206,12 +217,13 @@ abstract final class PracticeSkillMap {
       for (final item in attempts) {
         if (item is! Map ||
             item['total'] != 1 ||
-            (item['passed'] != 0 && item['passed'] != 1))
+            (item['passed'] != 0 && item['passed'] != 1)) {
           continue;
+        }
         final at = DateTime.tryParse(item['at']?.toString() ?? '');
         if (at != null) {
           add(
-            'repair:' + entry.key,
+            'repair:${entry.key}',
             skill,
             SkillSource.interactiveRepair,
             item['passed'] == 1,
@@ -222,7 +234,9 @@ abstract final class PracticeSkillMap {
     }
     final missed = <PracticeSkill, List<StudyQuestion>>{};
     for (final item in recorded.entries) {
-      if (!item.key.startsWith('question:') || item.value.passed != false) continue;
+      if (!item.key.startsWith('question:') || item.value.passed != false) {
+        continue;
+      }
       final question = questionsById[item.key.substring('question:'.length)];
       if (question != null) {
         missed.putIfAbsent(item.value.skill, () => []).add(question);

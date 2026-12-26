@@ -84,7 +84,9 @@ void main() {
         await memory.logBuild(
           BuildRecord(
             projectName: project,
-            projectKey: i == 2 ? 'nb-project:unrelated' : 'nb-project:classroom',
+            projectKey: i == 2
+                ? 'nb-project:unrelated'
+                : 'nb-project:classroom',
             instruction: 'An offline classroom brief',
             intentJson: jsonEncode(plan.toJson()),
             target: 'packet-tracer',
@@ -133,7 +135,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Endpoint absent'), findsOneWidget);
     expect(find.text('Passes model checks'), findsOneWidget);
-    expect(find.text('Cannot compare hops without both endpoints'), findsOneWidget);
+    expect(
+      find.text('Cannot compare hops without both endpoints'),
+      findsOneWidget,
+    );
     final list = find.byType(ListView);
     await tester.drag(list, const Offset(0, -390));
     await tester.pumpAndSettle();

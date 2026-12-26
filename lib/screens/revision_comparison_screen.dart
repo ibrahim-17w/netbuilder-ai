@@ -297,12 +297,19 @@ class _RevisionComparisonState extends State<RevisionComparisonScreen> {
               ],
             ),
             if (_from != null && _to != null && _from != _to)
-              ModeledFlowResult(result: ModeledFlowComparison.run(
-                versions[a].plan, versions[b].plan, _from!, _to!,
-              )),
+              ModeledFlowResult(
+                result: ModeledFlowComparison.run(
+                  versions[a].plan,
+                  versions[b].plan,
+                  _from!,
+                  _to!,
+                ),
+              ),
             const SizedBox(height: 16),
             SavedPlanFieldsPanel(
-              key: ValueKey('field-diff-${versions[a].record.id}-${versions[b].record.id}'),
+              key: ValueKey(
+                'field-diff-${versions[a].record.id}-${versions[b].record.id}',
+              ),
               before: versions[a].plan,
               after: versions[b].plan,
             ),

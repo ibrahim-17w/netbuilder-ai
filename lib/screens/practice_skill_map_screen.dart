@@ -115,9 +115,12 @@ class _PracticeSkillMapScreenState extends State<PracticeSkillMapScreen> {
   }
 
   Future<void> _retryMissed(List<StudyQuestion> questions) async {
-    await Navigator.of(context).push<void>(MaterialPageRoute<void>(
-      builder: (_) => LabStudyScreen(arabic: _ar, assignedQuestions: questions),
-    ));
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            LabStudyScreen(arabic: _ar, assignedQuestions: questions),
+      ),
+    );
     _reload();
   }
 
@@ -130,12 +133,16 @@ class _PracticeSkillMapScreenState extends State<PracticeSkillMapScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(_t('Missed concepts', 'المفاهيم التي تحتاج إلى مراجعة'),
-              style: Theme.of(context).textTheme.titleMedium),
-            Text(_t(
-              'Only known local results. Study uses the first answer each round; unanswered or unchecked work does not count.',
-              'تعتمد على النتائج المحلية المعروفة فقط. تُحتسب أول إجابة في كل جولة دراسة دون الأسئلة المتروكة أو الأعمال غير المفحوصة.',
-            )),
+            Text(
+              _t('Missed concepts', 'المفاهيم التي تحتاج إلى مراجعة'),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            Text(
+              _t(
+                'Only known local results. Study uses the first answer each round; unanswered or unchecked work does not count.',
+                'تعتمد على النتائج المحلية المعروفة فقط. تُحتسب أول إجابة في كل جولة دراسة دون الأسئلة المتروكة أو الأعمال غير المفحوصة.',
+              ),
+            ),
             if (misses.isEmpty)
               Text(_t('No recorded misses yet.', 'لا توجد أخطاء مسجّلة بعد.')),
             for (final score in misses)
@@ -146,20 +153,30 @@ class _PracticeSkillMapScreenState extends State<PracticeSkillMapScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(PracticeSkillMap.label(score.skill, _ar)),
-                    Text(_t(
-                      '${score.assessed - score.passed} missed of ${score.assessed} assessed checks',
-                      '${score.assessed - score.passed} أخطاء من ${score.assessed} نتائج مقيّمة',
-                    )),
-                    if (report.missedQuestions[score.skill] case final questions?)
+                    Text(
+                      _t(
+                        '${score.assessed - score.passed} missed of ${score.assessed} assessed checks',
+                        '${score.assessed - score.passed} أخطاء من ${score.assessed} نتائج مقيّمة',
+                      ),
+                    ),
+                    if (report.missedQuestions[score.skill]
+                        case final questions?)
                       TextButton(
                         key: ValueKey('retry-missed-${score.skill.name}'),
                         onPressed: () => _retryMissed(questions),
-                        child: Text(_t('Retry missed questions', 'أعد الأسئلة التي أخطأت فيها')),
+                        child: Text(
+                          _t(
+                            'Retry missed questions',
+                            'أعد الأسئلة التي أخطأت فيها',
+                          ),
+                        ),
                       )
                     else if (PracticeSkillMap.canPractise(score.skill))
                       TextButton(
                         onPressed: () => _openLesson(score.skill),
-                        child: Text(_t('Review this concept', 'راجع هذا المفهوم')),
+                        child: Text(
+                          _t('Review this concept', 'راجع هذا المفهوم'),
+                        ),
                       ),
                   ],
                 ),
@@ -217,22 +234,20 @@ class _PracticeSkillMapScreenState extends State<PracticeSkillMapScreen> {
                 runSpacing: 4,
                 children: [
                   if (score.from(SkillSource.studyAnswer) > 0)
-                    Text(_t('Study first answers', 'إجابات الدراسة الأولى') +
-                         ': ${score.from(SkillSource.studyAnswer)}'),
+                    Text(
+                      '${_t('Study first answers', 'إجابات الدراسة الأولى')}: ${score.from(SkillSource.studyAnswer)}',
+                    ),
                   if (score.from(SkillSource.examAnswer) > 0)
                     Text(
-                      _t('Exam answers', 'إجابات الاختبار') +
-                          ': ${score.from(SkillSource.examAnswer)}',
+                      '${_t('Exam answers', 'إجابات الاختبار')}: ${score.from(SkillSource.examAnswer)}',
                     ),
                   if (score.from(SkillSource.gradedFile) > 0)
                     Text(
-                      _t('.pkt objectives', 'أهداف ملفات .pkt') +
-                          ': ${score.from(SkillSource.gradedFile)}',
+                      '${_t('.pkt objectives', 'أهداف ملفات .pkt')}: ${score.from(SkillSource.gradedFile)}',
                     ),
                   if (score.from(SkillSource.interactiveRepair) > 0)
                     Text(
-                      _t('Interactive repairs', 'الإصلاحات التفاعلية') +
-                          ': ${score.from(SkillSource.interactiveRepair)}',
+                      '${_t('Interactive repairs', 'الإصلاحات التفاعلية')}: ${score.from(SkillSource.interactiveRepair)}',
                     ),
                 ],
               ),

@@ -64,7 +64,7 @@ abstract final class LocalTopologyInventory {
       if (!byVlan) {
         (buckets[node.site == null
                     ? 'Unassigned site'
-                    : 'Site: ' + node.site!] ??=
+                    : 'Site: ${node.site!}'] ??=
                 [])
             .add(node);
       } else if (node.vlans.isEmpty) {
@@ -110,7 +110,7 @@ abstract final class PrintableTopologyMap {
       port.trim().isEmpty ? 'unknown port' : port;
   static String _clip(String text, int limit) => text.runes.length <= limit
       ? text
-      : String.fromCharCodes(text.runes.take(limit)) + '…';
+      : '${String.fromCharCodes(text.runes.take(limit))}…';
 
   /// Printable lab drawing using numbered endpoints, deconflicted node slots
   /// and a full port table so dense/overlapping paths remain intelligible.

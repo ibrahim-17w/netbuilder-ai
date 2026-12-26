@@ -89,10 +89,13 @@ void main() {
       });
       Future<void> drainIo() async {
         for (var i = 0; i < 20; i++) {
-          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 18)));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 18)),
+          );
           await tester.pump(const Duration(milliseconds: 40));
         }
       }
+
       Future<SessionState> state() async {
         await drainIo();
         return (await tester.runAsync(() async {
@@ -100,6 +103,7 @@ void main() {
           return SessionState.decode(row!['stateJson'] as String);
         }))!;
       }
+
       Future<void> until(Finder f) async {
         for (var i = 0; i < 50 && f.evaluate().isEmpty; i++) {
           await tester.runAsync(

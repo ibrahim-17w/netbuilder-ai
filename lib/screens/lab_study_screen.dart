@@ -56,7 +56,9 @@ class _LabStudyScreenState extends State<LabStudyScreen> {
     if (question == null) return;
     setState(() => _answers[question.id] = choice);
     if (!_exam && _recordedFirstAnswers.add(question.id)) {
-      unawaited(StudyOutcomeStore.record(question, choice).catchError((Object _) {}));
+      unawaited(
+        StudyOutcomeStore.record(question, choice).catchError((Object _) {}),
+      );
     }
   }
 

@@ -93,14 +93,15 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
                     child: const Text('Preview proposal'),
                   ),
                   if (proposal case final change?) ...[
-                      Text(
-                        '${change.device} ${change.port}: ${change.before} → ${change.after}. Reviewed against saved expectations.',
+                    Text(
+                      '${change.device} ${change.port}: ${change.before} → ${change.after}. Reviewed against saved expectations.',
+                    ),
+                    PktPlanSaveMismatchNotice(
+                      reasons: pktPlanSaveMismatches(
+                        change.plan,
+                        oldVersion.target,
                       ),
-                      PktPlanSaveMismatchNotice(
-                        reasons: pktPlanSaveMismatches(
-                          change.plan, oldVersion.target,
-                        ),
-                      ),
+                    ),
                   ],
                   if (proposal == null)
                     const Text(
@@ -130,8 +131,9 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
         busy ||
         _offlineBusy ||
         !identical(plan, original) ||
-        !identical(_activeRecord, oldVersion))
+        !identical(_activeRecord, oldVersion)) {
       return;
+    }
     final currentStore = store;
     setState(() {
       busy = true;
@@ -663,10 +665,18 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
       title: const Text('Project checks'),
       actions: [
         IconButton(
-          onPressed: busy || _offlineBusy ? null : () => Navigator.push<void>(
-            context, MaterialPageRoute(builder: (_) => LocalStudyViewsScreen(plan: plan))),
+          onPressed: busy || _offlineBusy
+              ? null
+              : () => Navigator.push<void>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => LocalStudyViewsScreen(plan: plan),
+                  ),
+                ),
           icon: const Icon(Icons.school_outlined),
-          tooltip: Localizations.maybeLocaleOf(context)?.languageCode == 'ar' ? 'عروض الدراسة' : 'Study views',
+          tooltip: Localizations.maybeLocaleOf(context)?.languageCode == 'ar'
+              ? 'عروض الدراسة'
+              : 'Study views',
         ),
       ],
     ),
@@ -722,21 +732,48 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
               label: const Text('Add named offline check'),
             ),
             OutlinedButton(
-              onPressed: busy || _offlineBusy ? null : () => Navigator.push<void>(
-                context, MaterialPageRoute(builder: (_) => DepartmentServiceMatrixScreen(plan: plan))),
+              onPressed: busy || _offlineBusy
+                  ? null
+                  : () => Navigator.push<void>(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            DepartmentServiceMatrixScreen(plan: plan),
+                      ),
+                    ),
               child: const Text('Department service matrix'),
             ),
             OutlinedButton(
-              onPressed: busy || _offlineBusy ? null : () => Navigator.push<void>(
-                context, MaterialPageRoute(builder: (_) => LocalTeacherRubricScreen(plan: plan, checks: List<ProjectCheck>.of(checks)))),
+              onPressed: busy || _offlineBusy
+                  ? null
+                  : () => Navigator.push<void>(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => LocalTeacherRubricScreen(
+                          plan: plan,
+                          checks: List<ProjectCheck>.of(checks),
+                        ),
+                      ),
+                    ),
               child: const Text('Teacher rubric'),
             ),
             for (final expansion in [true, false])
               OutlinedButton(
-                onPressed: busy || _offlineBusy ? null : () => Navigator.push<void>(
-                  context, MaterialPageRoute(builder: (_) => LocalCampusExtensionScreen(
-                    plan: plan, memory: store.memory, expansion: expansion))),
-                child: Text(expansion ? 'Expansion branch' : 'Room-move checklist'),
+                onPressed: busy || _offlineBusy
+                    ? null
+                    : () => Navigator.push<void>(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => LocalCampusExtensionScreen(
+                            plan: plan,
+                            memory: store.memory,
+                            expansion: expansion,
+                          ),
+                        ),
+                      ),
+                child: Text(
+                  expansion ? 'Expansion branch' : 'Room-move checklist',
+                ),
               ),
 
             OutlinedButton(

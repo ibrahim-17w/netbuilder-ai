@@ -35,8 +35,9 @@ class _BulkPortDescriptionsDialogState
     void add(String device, String iface) {
       if (!live.contains(device) ||
           (widget.devices.isNotEmpty && !widget.devices.contains(device)) ||
-          iface.trim().isEmpty)
+          iface.trim().isEmpty) {
         return;
+      }
       _ports.putIfAbsent((
         device,
         ptPortName(iface),

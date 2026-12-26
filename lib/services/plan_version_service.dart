@@ -171,7 +171,7 @@ class PlanVersionService {
       status: 'planned',
       createdAt: createdAt,
       projectKey: previous == null
-          ? 'nb-project:' + const Uuid().v4()
+          ? 'nb-project:${const Uuid().v4()}'
           : projectKeyOf(previous, intent.projectName),
       parentVersionId: previous?.id,
     );

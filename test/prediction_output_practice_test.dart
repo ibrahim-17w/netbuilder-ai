@@ -79,10 +79,12 @@ void main() {
       final check = find.byKey(const Key('output-explain'));
       final clue = find.byKey(const Key('output-evidence'));
       final limit = find.byKey(const Key('output-limit'));
-      final scroller = find.descendant(
-        of: find.byKey(const Key('output-practice-scroll')),
-        matching: find.byType(Scrollable),
-      ).first;
+      final scroller = find
+          .descendant(
+            of: find.byKey(const Key('output-practice-scroll')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
       expect(tester.widget<FilledButton>(check).onPressed, isNull);
       await tap(tester, find.byKey(const Key('output-choice-0')));
       await tap(tester, check);
@@ -90,11 +92,7 @@ void main() {
       expect(tester.widget<Text>(limit).data, contains('return route'));
       final next = find.text('Next example');
       if (next.evaluate().isEmpty) {
-        await tester.scrollUntilVisible(
-          next,
-          120,
-          scrollable: scroller,
-        );
+        await tester.scrollUntilVisible(next, 120, scrollable: scroller);
       }
       await tap(tester, next);
       expect(clue, findsNothing);

@@ -3024,8 +3024,9 @@ class DeviceCliSession {
     final areas = cfg.ospfAreas.toSet();
     if (cfg.ospfInterfaceAreas.isNotEmpty ||
         cfg.networks.isNotEmpty ||
-        areas.length > 1)
+        areas.length > 1) {
       return null;
+    }
     return areas.firstOrNull ?? 0;
   }
 
@@ -3098,8 +3099,9 @@ class DeviceCliSession {
       }
       final localArea = _ospfAreaFor(device, localIface, localAddr);
       if (localArea == null ||
-          localArea != _ospfAreaFor(remote, remoteIface, remoteAddr))
+          localArea != _ospfAreaFor(remote, remoteIface, remoteAddr)) {
         continue;
+      }
       final routerId = _ospfRouterIdOf(remote);
       if (routerId == null) continue;
       rows.add((
@@ -5570,9 +5572,13 @@ class DeviceCliSession {
   /// DHCP leases are local simulation state, shared by consoles viewing
   /// the same plan object. They never send packets or mutate the plan.
   static ({String ip, String server, String pool})? offlineLeaseEvidence(
-      NetworkIntent plan, String source) {
+    NetworkIntent plan,
+    String source,
+  ) {
     final lease = _leasesByPlan[plan]?[source.toLowerCase()];
-    return lease == null ? null : (ip: lease.ip, server: lease.server, pool: lease.pool);
+    return lease == null
+        ? null
+        : (ip: lease.ip, server: lease.server, pool: lease.pool);
   }
 
   static final _leasesByPlan =
@@ -5661,8 +5667,9 @@ class DeviceCliSession {
         final mask = raw['mask']?.toString() ?? '';
         if (count < 1 ||
             NetworkTools.ipToInt(start) == null ||
-            _prefixFromMask(mask) == null)
+            _prefixFromMask(mask) == null) {
           continue;
+        }
         result.add((
           server: node.name,
           name: '${raw['poolName'] ?? raw['name'] ?? 'LAN'}',

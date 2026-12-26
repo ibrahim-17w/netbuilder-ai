@@ -81,8 +81,9 @@ LocalQaReview reviewLocalQaMachineLog(String raw) {
     if (++count > 10000) throw const FormatException('Too many QA events.');
     if (line.length > 65536) throw const FormatException('QA event too long.');
     final row = jsonDecode(line);
-    if (row is! Map)
+    if (row is! Map) {
       throw const FormatException('Expected Flutter machine JSON lines.');
+    }
     switch (row['type']) {
       case 'testStart':
         final test = row['test'];
@@ -95,8 +96,9 @@ LocalQaReview reviewLocalQaMachineLog(String raw) {
       case 'testDone':
         final id = row['testID'];
         final name = names[id];
-        if (name == null || row['hidden'] == true || row['skipped'] == true)
+        if (name == null || row['hidden'] == true || row['skipped'] == true) {
           continue;
+        }
         final result = row['result'];
         if (result == 'error' || result == 'failure') {
           finished[name] = LocalQaSignal.failed;

@@ -1509,8 +1509,9 @@ class TopologyReasoner {
         final areas = config.ospfAreas.toSet();
         if (config.ospfInterfaceAreas.isNotEmpty ||
             config.networks.isNotEmpty ||
-            areas.length > 1)
+            areas.length > 1) {
           return null;
+        }
         return areas.firstOrNull ?? 0;
       }
 

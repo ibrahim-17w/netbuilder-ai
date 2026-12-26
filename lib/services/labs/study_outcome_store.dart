@@ -63,8 +63,9 @@ abstract final class StudyOutcomeStore {
       if (parsed is! List ||
           parsed.length != 2 ||
           parsed[0] is! String ||
-          parsed[1] is! bool)
+          parsed[1] is! bool) {
         return null;
+      }
       final at = DateTime.tryParse(parsed[0] as String);
       return at == null
           ? null

@@ -316,8 +316,10 @@ class PtBriefRequest {
       if (token.isEmpty) continue;
       // A model heading followed by a distribution clause (for example
       // "2911 routers: 1 per department") is not an inventory-name list.
-      if (RegExp(r'^\d+\s+(?:per|for|in|at|each)\b', caseSensitive: false)
-          .hasMatch(token)) {
+      if (RegExp(
+        r'^\d+\s+(?:per|for|in|at|each)\b',
+        caseSensitive: false,
+      ).hasMatch(token)) {
         continue;
       }
       final expanded = _expandInventoryRange(token);

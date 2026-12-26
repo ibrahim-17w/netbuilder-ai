@@ -19,8 +19,9 @@ abstract final class DepartmentServiceMatrix {
       (n) => n.name == target && n.type == 'server',
     );
     if (server.length != 1 ||
-        plan.nodes.where((n) => n.name == target).length != 1)
+        plan.nodes.where((n) => n.name == target).length != 1) {
       return const [];
+    }
     final clients = <String?, List<String>>{};
     final counts = <String, int>{};
     for (final node in plan.nodes) {

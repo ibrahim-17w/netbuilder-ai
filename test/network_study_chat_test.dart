@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/services/casual_english.dart';
 import 'package:net_builder/services/network_study.dart';
@@ -52,7 +53,7 @@ void main() {
             for (final q in candidates.take(3)) {
               final r = ask(q);
               final first = r.text.split('\n').first;
-              print('${entry.id} | $q | ${r.intent} | $first');
+              debugPrint('${entry.id} | $q | ${r.intent} | $first');
             }
           }
           if (!reachable) missing.add('${entry.id} (${arabic ? 'ar' : 'en'})');

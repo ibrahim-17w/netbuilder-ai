@@ -337,8 +337,9 @@ Do not reduce the device count or silently change the requirements.''';
                   target: 'packet-tracer',
                 ).reachable !=
                 true &&
-            !_explicitOneArm(plan, from, to, exactCandidate))
+            !_explicitOneArm(plan, from, to, exactCandidate)) {
           blocked.add('No modeled proof for $from to $to.');
+        }
       }
     }
     return blocked;

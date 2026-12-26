@@ -71,8 +71,9 @@ class DepartmentHandout {
       for (final row in addresses[router] ?? const <InterfaceAddr>[]) {
         if (ptPortName(row.iface) != port) continue;
         final gateway = NetworkTools.parseCidr(row.ipCidr);
-        if (host == null || gateway == null || gateway.$2 != host.prefix)
+        if (host == null || gateway == null || gateway.$2 != host.prefix) {
           continue;
+        }
         final ip = NetworkTools.intToIp(gateway.$1);
         if (NetworkTools.checkGateway(hostCidr: cidr, gateway: ip)['ok'] ==
             true) {
@@ -119,8 +120,9 @@ class DepartmentHandout {
           if (next.at == edge.port ||
               !simplePort(edge.other, next.at) ||
               !simplePort(next.other, next.port) ||
-              vlan(edge.other, edge.port) != vlan(edge.other, next.at))
+              vlan(edge.other, edge.port) != vlan(edge.other, next.at)) {
             continue;
+          }
           gatewayOn(next.other, next.port, cidr, candidates);
         }
       }
@@ -131,8 +133,9 @@ class DepartmentHandout {
     for (final node in plan.nodes) {
       if (!members.contains(node.name) ||
           !unique(node.name) ||
-          networkNode(node.name))
+          networkNode(node.name)) {
         continue;
+      }
       final addressing = node.serviceRules['addressing'];
       final dhcp = addressing is Map && addressing['mode'] == 'dhcp';
       final ips = {
@@ -157,8 +160,9 @@ class DepartmentHandout {
       if (!networkNode(cable.a) ||
           !networkNode(cable.b) ||
           !unique(cable.a) ||
-          !unique(cable.b))
+          !unique(cable.b)) {
         continue;
+      }
       final left = members.contains(cable.a);
       final right = members.contains(cable.b);
       if (!left && !right) continue;

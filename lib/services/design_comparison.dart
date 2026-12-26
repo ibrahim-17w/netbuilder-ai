@@ -62,8 +62,9 @@ class DesignSnapshot {
       throw const FormatException('Design exceeds the local snapshot limit.');
     }
     final json = jsonDecode(encoded) as Map<String, dynamic>;
-    if (json['version'] != 1)
+    if (json['version'] != 1) {
       throw const FormatException('Unknown design version.');
+    }
     return DesignSnapshot._(
       NetworkIntent.fromJson(json['plan'] as Map<String, dynamic>),
       DateTime.parse(json['capturedAt'] as String),
@@ -79,13 +80,10 @@ class DesignComparisonStore {
 
   String _storageKey(DesignSlot slot) => scope == null
       ? key(slot)
-      : 'local_design_comparison_v2.' +
-            LocalProjectScope.storageKey(scope!) +
-            '.' +
-            slot.name;
+      : 'local_design_comparison_v2.${LocalProjectScope.storageKey(scope!)}.${slot.name}';
 
   static String key(DesignSlot slot) =>
-      'local_design_comparison_v1_' + slot.name;
+      'local_design_comparison_v1_${slot.name}';
 
   /// Old comparison slots were device-wide. Do not show them as part of a
   /// project without an exact revision match and an explicit copy action.
@@ -97,8 +95,9 @@ class DesignComparisonStore {
     final old = await DesignComparisonStore().read(slot);
     if (old == null ||
         old.plan.projectName != current.projectName ||
-        old.sourceRevision != current.revision)
+        old.sourceRevision != current.revision) {
       return null;
+    }
     return old;
   }
 

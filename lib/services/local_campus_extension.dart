@@ -20,8 +20,9 @@ class ExpansionProposal {
         ).hasMatch(label) ||
         n == null ||
         n < 1 ||
-        n > 500)
+        n > 500) {
       return null;
+    }
     final key = label.toLowerCase();
     if (plan.nodes.any(
           (d) =>
@@ -30,8 +31,9 @@ class ExpansionProposal {
         ) ||
         plan.notes.any(
           (line) => line.toLowerCase().startsWith('department demand: $key ('),
-        ))
+        )) {
       return null;
+    }
     return ExpansionProposal(plan, label, n);
   }
 

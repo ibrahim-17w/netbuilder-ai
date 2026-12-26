@@ -51,8 +51,9 @@ OfflineServiceResult checkOfflineService({
   }
   if (service == OfflineService.dns) {
     final q = record.trim().toLowerCase().replaceFirst(RegExp(r'\.$'), '');
-    if (q.isEmpty)
+    if (q.isEmpty) {
       return result(OfflineEvidence.unknown, 'Enter a hostname to check.');
+    }
     final rules = server.serviceRules['dns'];
     final records = rules is Map ? rules['records'] : null;
     if (records is! List) {

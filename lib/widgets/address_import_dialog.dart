@@ -45,8 +45,9 @@ class _AddressImportDialogState extends State<AddressImportDialog> {
         _error = null;
       });
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() => _error = 'Choose a UTF-8 .csv file under 64 KiB.');
+      }
     }
   }
 

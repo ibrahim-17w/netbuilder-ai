@@ -26,8 +26,9 @@ Future<bool> pktHandoffMatches(
   LabFileInspection inspected,
   String? path,
 ) async {
-  if (sha256.convert(inspected.bytes).toString() != inspected.hash)
+  if (sha256.convert(inspected.bytes).toString() != inspected.hash) {
     return false;
+  }
   if (path == null) return true;
   return pktPathMatches(
     path,
@@ -42,8 +43,9 @@ Future<bool> pktPathMatches(String path, String hash, {int? byteCount}) async {
     final length = await file.length();
     if (length <= 0 ||
         length > PktCaptureAnalysis.maxBytes ||
-        (byteCount != null && length != byteCount))
+        (byteCount != null && length != byteCount)) {
       return false;
+    }
     return (await sha256.bind(file.openRead()).single).toString() == hash;
   } on FileSystemException {
     return false;
