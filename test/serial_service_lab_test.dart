@@ -77,6 +77,19 @@ Map<String, dynamic> _rule(NetworkIntent intent, String node, String service) {
 }
 
 void main() {
+  test('does not backtrack into an address to invent servers', () {
+    final intent = _parse(
+      '1 router, 1 switch, 2 PCs and 2 servers. '
+      'Use DNS server 192.168.10.102 as the resolver.',
+    );
+    expect(intent.nodes.where((node) => node.type == 'server'), hasLength(2));
+    final reverseOrder = _parse('routers: 1, switches: 1, servers: 3');
+    expect(
+      reverseOrder.nodes.where((node) => node.type == 'server'),
+      hasLength(3),
+    );
+  });
+
   group('the serial/service lab brief', () {
     late NetworkIntent intent;
 

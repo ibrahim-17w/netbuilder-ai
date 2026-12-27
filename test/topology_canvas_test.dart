@@ -303,7 +303,7 @@ void main() {
 
   group('ptCableStyle dash table', () {
     test('copper straight and the solid kinds have no dash', () {
-      for (final kind in ['copper', 'console', 'octal', 'ioe', 'usb']) {
+      for (final kind in ['copper', 'octal', 'ioe', 'usb']) {
         expect(ptCableStyle(kind).dash, isNull, reason: kind);
         expect(ptCableStyle(kind).zigzag, isFalse, reason: kind);
         expect(ptCableStyle(kind).serialClock, isFalse, reason: kind);
@@ -313,14 +313,16 @@ void main() {
     test('crossover, fiber, phone, coaxial and serial patterns differ', () {
       expect(ptCableStyle('copper-cross').dash, [4.0, 3.0]);
       expect(ptCableStyle('phone').dash, [1.6, 3.0]);
-      for (final kind in ['fiber', 'fiber-single', 'fiber-multi']) {
-        expect(ptCableStyle(kind).dash, [7.0, 4.0], reason: kind);
+      expect(ptCableStyle('console').dash, [2.0, 2.0, 2.0, 6.0]);
+      expect(ptCableStyle('fiber').dash, ptCableStyle('fiber-single').dash);
+      expect(ptCableStyle('fiber-single').dash, [12.0, 5.0]);
+      expect(ptCableStyle('fiber-multi').dash, [12.0, 4.0, 2.0, 4.0]);
+      for (final kind in ['console', 'fiber', 'fiber-single', 'fiber-multi']) {
         expect(ptCableStyle(kind).zigzag, isFalse, reason: kind);
       }
-      // Coaxial is the blue zigzag; serial kinds are red zigzags. The DCE
-      // variant (and generic serial, which always has a DCE end) carries
-      // the clock tick.
-      expect(ptCableStyle('coaxial').zigzag, isTrue);
+      // The canvas uses dash-dot coax and reserves zigzags for serial.
+      expect(ptCableStyle('coaxial').dash, [8.0, 3.0, 2.0, 3.0]);
+      expect(ptCableStyle('coaxial').zigzag, isFalse);
       expect(ptCableStyle('coaxial').serialClock, isFalse);
       for (final kind in ['serial', 'serial-dce', 'serial-dte']) {
         expect(ptCableStyle(kind).dash, isNull, reason: kind);

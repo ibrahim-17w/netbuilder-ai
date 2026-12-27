@@ -26,6 +26,12 @@ import 'human_language.dart';
 import 'knowledge_index.dart';
 import 'learned_answers_service.dart';
 import 'network_study.dart';
+import 'explicit_design_questions.dart';
+import 'explicit_equipment_capacity.dart';
+import 'explicit_forwarding_questions.dart';
+import 'explicit_network_observations.dart';
+import 'explicit_service_questions.dart';
+import 'explicit_transfer_measurements.dart';
 import 'network_advice_evidence.dart';
 import 'networking_catalog.dart';
 import 'networking_fact_book.dart';
@@ -551,6 +557,21 @@ class OfflineAssistantService {
         quickReplies: _nextStepsFor(plan, help: true),
         intent: 'howto',
       );
+    }
+    if ((activeFlow == null || activeFlow.isEmpty) &&
+        learnedAnswer == null &&
+        clarifyingQuestions.isEmpty &&
+        !responsePreferences.configurationOnly) {
+      final explicitCalculation =
+          ExplicitTransferMeasurements.answer(originalText, arabic: arabic) ??
+          ExplicitEquipmentCapacity.answer(originalText, arabic: arabic) ??
+          ExplicitNetworkObservations.answer(originalText, arabic: arabic) ??
+          ExplicitForwardingQuestions.answer(originalText, arabic: arabic) ??
+          ExplicitServiceQuestions.answer(originalText, arabic: arabic) ??
+          ExplicitDesignQuestions.answer(originalText, arabic: arabic);
+      if (explicitCalculation != null) {
+        return AssistantReply(explicitCalculation, intent: 'howto');
+      }
     }
     if (!arabic &&
         EnglishNetworkingHelp.applies(originalText) &&

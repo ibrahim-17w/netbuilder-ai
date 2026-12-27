@@ -902,7 +902,7 @@ class BriefSlotPipeline {
     for (final kind in deviceKinds)
       for (final k in kind.keywords)
         k: RegExp(
-          '\\b${RegExp.escape(k)}(?:es|s)?(?:\\s*[:=]\\s*(?=\\d)|\\s+(?=\\d{1,3}(?!\\d)))(\\d+)(?![./]\\d)',
+          '\\b${RegExp.escape(k)}(?:es|s)?(?:\\s*[:=]\\s*(?=\\d)|\\s+(?=\\d{1,3}(?!\\d)))(\\d+)(?!\\d|[./:]\\d)',
           caseSensitive: false,
         ),
   };
