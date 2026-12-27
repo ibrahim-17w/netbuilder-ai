@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.8
+
+- The universal Android download uses build 5015 so it can update older architecture-specific releases (previous build codes up to 4013) without uninstalling or losing app data.
+- Offline chat now calculates answers from the quantities in networking questions, including address capacity, transfer time, and power budgets.
+
 ## 1.3.7
 
 - The local design editor and on-device Packet Tracer file workflow no longer use fixed device-count ceilings. Hardware compatibility, available ports and addresses, working data, and writable staging storage still gate what can be planned and saved. The separately invoked desktop GUI placement workflow retains its execution safeguard.

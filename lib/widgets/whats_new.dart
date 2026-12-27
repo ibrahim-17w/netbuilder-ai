@@ -8,6 +8,22 @@ import '../services/settings_service.dart';
 const List<({String version, String date, List<String> changes})>
 kChangelogEntries = [
   (
+    version: '1.3.8',
+    date: 'December 2026',
+    changes: [
+      'Offline chat now uses the numbers in your questions to calculate '
+          'address capacity, transfer time, and power budgets.',
+    ],
+  ),
+  (
+    version: '1.3.7',
+    date: 'December 2026',
+    changes: [
+      'Reopen generated network files from chat, review imported files, '
+          'and inspect topology changes before applying them.',
+    ],
+  ),
+  (
     version: '1.3.6',
     date: 'December 2026',
     changes: [
