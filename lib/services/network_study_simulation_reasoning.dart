@@ -26,9 +26,9 @@ const List<NetworkStudyEntry> networkStudySimulationReasoning = [
       "خطوات الالتقاط والتقدم في المحاكي",
     ],
     english:
-        "The same modeled PDU can appear at several devices as separate events. Follow the event sequence and device position instead of counting rows as distinct packets created by the sender.",
+        "A normal ping summary reports the replies received, loss and round-trip time. Simulation mode shows the modeled events step by step: select an Event List row to see which device handled the packet and inspect its PDU details. The same packet can appear at several devices, so the number of rows is not the number of packets the sender created.",
     arabic:
-        "قد تظهر وحدة البيانات المحاكاة نفسها عند عدة أجهزة كأحداث منفصلة. تتبّع ترتيب الأحداث وموضع الجهاز بدل عد الصفوف كحزم أنشأها المرسل.",
+        "يعرض ملخص Ping الردود المستلمة والفقد وزمن الرحلة ذهاباً وإياباً. يعرض وضع Simulation الأحداث المُحاكاة خطوة بخطوة: اختر صفاً من Event List لمعرفة الجهاز الذي عالج الحزمة وفحص تفاصيل PDU. قد تظهر الحزمة نفسها لدى عدة أجهزة، لذلك لا يساوي عدد الصفوف عدد الحزم التي أنشأها المرسل.",
     sourceLabel:
         "Cisco Networking Academy — Packet Tracer: Investigate the TCP/IP and OSI Models in Action",
   ),
