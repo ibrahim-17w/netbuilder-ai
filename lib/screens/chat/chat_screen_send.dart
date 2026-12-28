@@ -1869,6 +1869,7 @@ extension _ChatScreenSend on _ChatScreenState {
             base: _previousIntent!,
             target: _target,
             providerIdentity: service.interpretationIdentity,
+            hasAttachments: attachments.isNotEmpty,
             preferencesIdentity: BuildActionIdentity.digestJson(prefs),
           );
           if (proposalInput.eligible) {
@@ -2649,7 +2650,11 @@ extension _ChatScreenSend on _ChatScreenState {
           _status = 'Answering from the rules on this device...';
         });
       }
-      final parts = await _buildContext(mem, text);
+      final parts = await _buildContext(
+        mem,
+        text,
+        allowDeviceFocus: attachments.isEmpty,
+      );
       _memories = parts.memories;
       final service = _chat ?? _buildChat(settings);
       // STREAM the answer in, the way a chat model does: the bubble grows

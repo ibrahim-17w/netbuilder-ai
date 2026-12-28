@@ -747,7 +747,11 @@ class SessionState {
   /// problem: a question about VLANs does not need the change log, and a
   /// "thanks" does not need the topology. Always included: the project, the
   /// problem, and the LAST change (because "undo that" has no other clue).
-  String promptBlock({required String userText}) {
+  String promptBlock({
+    required String userText,
+    String? captureDevice,
+    Map<String, dynamic>? decodedCapture,
+  }) {
     if (isEmpty) return '';
     final want = userText.toLowerCase();
     final words = want
@@ -807,7 +811,7 @@ class SessionState {
 
     if (captureAnalysisJson.trim().isNotEmpty) {
       try {
-        final decoded = jsonDecode(captureAnalysisJson);
+        final decoded = decodedCapture ?? jsonDecode(captureAnalysisJson);
         if (decoded is Map) {
           final analysis = Map<String, dynamic>.from(decoded);
           final findings = (analysis['findings'] as List?) ?? const [];
@@ -822,7 +826,16 @@ class SessionState {
               'changes unless the user explicitly asks for a specific repair; '
               'an approved repair writes a separate copy.',
             );
-          for (final raw in findings.take(30)) {
+          final localFindings = captureDevice == null
+              ? findings
+              : findings.where(
+                  (row) =>
+                      row is Map &&
+                      row['device'] is String &&
+                      (row['device'] as String).toLowerCase() ==
+                          captureDevice.toLowerCase(),
+                );
+          for (final raw in localFindings.take(30)) {
             if (raw is! Map) continue;
             final finding = Map<String, dynamic>.from(raw);
             b.writeln(

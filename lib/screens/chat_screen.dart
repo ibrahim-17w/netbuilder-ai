@@ -71,6 +71,7 @@ import '../services/pkt/ai_intent_translator.dart';
 import '../services/assistant_pipeline.dart';
 import '../services/knowledge_index.dart';
 import '../services/local_rag_service.dart';
+import '../services/device_prompt_scope.dart';
 import '../services/semantic/semantic_encoder_service.dart';
 import '../services/semantic/semantic_vector_index.dart';
 import '../services/unified_knowledge_store.dart';
