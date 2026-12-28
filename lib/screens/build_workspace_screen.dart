@@ -216,7 +216,13 @@ class _BuildWorkspaceScreenState extends State<BuildWorkspaceScreen> {
       builder: (context, _) {
         final readiness = _workspaceReadiness(_intent, widget.record);
         final entry = PktBuildJobService.instance.history
-            .where((e) => e.sourceRecordId == widget.record.id)
+            .where(
+              (e) => widget.record.id != null
+                  ? e.sourceRecordId == widget.record.id
+                  : e.sourceRecordId == null &&
+                        e.actionIdentity?.projectId ==
+                            PlanVersionService.projectKeyOf(widget.record),
+            )
             .firstOrNull;
         final built =
             entry != null &&

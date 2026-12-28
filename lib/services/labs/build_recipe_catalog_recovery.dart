@@ -68,6 +68,7 @@ abstract final class _RecoveryBuildRecipes {
         type: 'router',
         model: '2911',
         exactModel: true,
+        services: ['dhcp'],
         serviceRules: {
           'dhcp': {'mode': 'server'},
         },

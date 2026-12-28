@@ -23,6 +23,7 @@ class BuildRecipe {
     required this.limit,
     required this.limitAr,
     this.fileLabId,
+    this.allowIsolatedPktDraft = false,
   });
 
   final String id, title, titleAr, goal, goalAr, limit, limitAr;
@@ -30,6 +31,14 @@ class BuildRecipe {
   final NetworkIntent plan;
   final RecipeFileSupport fileSupport;
   final String? fileLabId;
+  final bool allowIsolatedPktDraft;
+
+  /// A handoff is opt-in per recipe; adapter support alone is not evidence.
+  bool get canOpenPktDraft =>
+      allowIsolatedPktDraft &&
+      fileSupport == RecipeFileSupport.workedExample &&
+      findings.every((issue) => !issue.blocks) &&
+      targetCapabilities.every((feature) => feature.generate.isSupported);
 
   String label({required bool arabic}) => switch (fileSupport) {
     RecipeFileSupport.workedExample =>
@@ -213,6 +222,7 @@ abstract final class BuildRecipeCatalog {
         type: 'router',
         model: '2911',
         exactModel: true,
+        services: ['dhcp'],
         serviceRules: {
           'dhcp': {'mode': 'server'},
         },
@@ -437,6 +447,7 @@ abstract final class BuildRecipeCatalog {
       plan: _localDhcp,
       fileSupport: RecipeFileSupport.workedExample,
       fileLabId: 'labs-branch-dhcp',
+      allowIsolatedPktDraft: true,
       limit:
           'Leases are modeled in NetBuilder. The linked challenge has a separate .pkt example.',
       limitAr:

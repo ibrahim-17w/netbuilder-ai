@@ -1,7 +1,12 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
+import '../models/build_record.dart';
+import '../services/adapters/packet_tracer_adapter.dart';
 import '../services/labs/build_recipe_catalog.dart';
 import '../services/labs/graded_lab_catalog.dart';
+import 'build_workspace_screen.dart';
 import 'lab_challenge_screen.dart';
 import 'topology_preview_screen.dart';
 
@@ -59,6 +64,41 @@ class _RecipeDetails extends StatelessWidget {
   final bool arabic;
   String _text(String en, String ar) => arabic ? ar : en;
 
+  void _openDraft(BuildContext context) {
+    if (!recipe.canOpenPktDraft) return;
+    final draft = recipe.plan.copyWith();
+    final now = DateTime.now();
+    final projectKey =
+        'recipe-draft:${recipe.id}:${now.microsecondsSinceEpoch}';
+    final record = BuildRecord(
+      projectName: draft.projectName,
+      projectKey: projectKey,
+      instruction: _text(recipe.goal, recipe.goalAr),
+      intentJson: jsonEncode(draft.toJson(includeSecrets: false)),
+      target: 'packet-tracer',
+      success: false,
+      status: 'planned',
+      createdAt: now,
+    );
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          appBar: AppBar(
+            title: Text(_text('Isolated recipe draft', 'مسودة مستقلة للوصفة')),
+          ),
+          body: BuildWorkspaceScreen(
+            record: record,
+            intent: draft,
+            configText: PacketTracerAdapter.deviceConfigs(
+              draft,
+            ).values.join('\n'),
+            monitorSidecar: false,
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final challengeId = recipe.fileLabId;
@@ -90,6 +130,12 @@ class _RecipeDetails extends StatelessWidget {
                 ),
               ),
             ),
+            if (recipe.canOpenPktDraft)
+              OutlinedButton.icon(
+                icon: const Icon(Icons.add_box_outlined),
+                label: Text(_text('Use as draft', 'استخدم كمسودة')),
+                onPressed: () => _openDraft(context),
+              ),
             if (challenge != null)
               OutlinedButton.icon(
                 icon: const Icon(Icons.assignment_outlined),

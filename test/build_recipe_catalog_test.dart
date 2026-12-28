@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/models/network_intent.dart';
 import 'package:net_builder/screens/build_recipes_screen.dart';
+import 'package:net_builder/screens/build_workspace_screen.dart';
 import 'package:net_builder/services/adapters/packet_tracer_adapter.dart';
 import 'package:net_builder/services/device_cli_simulator.dart';
 import 'package:net_builder/services/labs/build_recipe_catalog.dart';
@@ -388,6 +389,40 @@ void main() {
         duration: const Duration(milliseconds: 100),
       );
       expect(find.text('وصفات بناء الشبكات دون إنترنت'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'only the supported DHCP recipe opens an isolated unsaved draft',
+    (tester) async {
+      expect(
+        BuildRecipeCatalog.all.where((r) => r.canOpenPktDraft).map((r) => r.id),
+        ['local-dhcp'],
+        reason: [
+          for (final issue in recipe('local-dhcp').findings) issue.message,
+          for (final capability in recipe('local-dhcp').targetCapabilities)
+            if (!capability.generate.isSupported) capability.generate.reason,
+        ].join('; '),
+      );
+      await tester.pumpWidget(
+        const MaterialApp(home: BuildRecipesScreen(arabic: false)),
+      );
+      await tester.tap(find.text('Router hands out addresses'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use as draft'));
+      await tester.pumpAndSettle();
+      final draft = tester.widget<BuildWorkspaceScreen>(
+        find.byType(BuildWorkspaceScreen),
+      );
+      expect(draft.record.id, isNull);
+      expect(draft.record.status, 'planned');
+      expect(draft.record.success, isFalse);
+      expect(draft.record.projectKey, startsWith('recipe-draft:local-dhcp:'));
+      expect(draft.intent.revision, recipe('local-dhcp').plan.revision);
+      expect(identical(draft.intent, recipe('local-dhcp').plan), isFalse);
+      expect(draft.monitorSidecar, isFalse);
+      expect(draft.onIntentChanged, isNull);
       expect(tester.takeException(), isNull);
     },
   );
