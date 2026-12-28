@@ -22,6 +22,7 @@ import 'adapters/packet_tracer_adapter.dart';
 import 'device_cli_pt_help.dart';
 import 'dhcp_pool_plan.dart';
 import 'network_tools.dart';
+import 'packet_tracer/catalog.dart';
 import 'protocol_state.dart';
 import 'topology_reasoner.dart';
 
@@ -199,6 +200,7 @@ class DeviceCliSession {
   // True after `interface range ...`: the plan cannot address a range, so
   // `ip address` is refused instead of writing a fake interface name.
   bool _currentIfaceIsRange = false;
+  List<String> _interfaceRange = const [];
 
   // The `ip access-list ...` header of the block being edited. Rule lines
   // are deduplicated inside this block only, so another ACL keeps its own
@@ -1193,7 +1195,7 @@ class DeviceCliSession {
         'network',
         ['network'],
         extra: true,
-        args: 2,
+        args: 1,
         modes: {_CliMode.configRouter},
       ),
       _CmdPattern(
@@ -1978,7 +1980,6 @@ class DeviceCliSession {
         final removed = _removeConfigLine(original);
         return CliReply(removed.lines, updatedIntent: cleared.updatedIntent);
       case 'router-process':
-        _mode = _CliMode.configRouter;
         return _routerProcessCommand(original);
       case 'network':
         return _routerNetworkCommand(original);
@@ -2051,10 +2052,18 @@ class DeviceCliSession {
             '% not in config mode - use "configure terminal" first',
           ]);
         }
-        _currentIface = original.skip(2).join(' ');
+        final expression = original.skip(2).join(' ');
+        final ports = _resolveInterfaceRange(expression);
+        if (ports == null) {
+          return const CliReply([
+            '% Invalid or unavailable interface range. Try Fa0/1 - 4.',
+          ]);
+        }
+        _currentIface = expression;
         _currentIfaceIsRange = true;
+        _interfaceRange = ports;
         _mode = _CliMode.configIf;
-        return _storeConfigLine(original);
+        return const CliReply([]);
       case 'acl-rule':
         return _storeConfigLine(original);
       case 'no-acl-rule':
@@ -2836,16 +2845,14 @@ class DeviceCliSession {
   }
 
   List<String> _showVlanBrief() {
-    final device = _canonicalDevice;
-    if (_typeOf(device) != 'switch') {
+    if (!_isSwitchLike) {
       return const ['% show vlan brief is solely for switches'];
     }
     return ['', ..._vlanTableLines()];
   }
 
   List<String> _showVlanFull() {
-    final device = _canonicalDevice;
-    if (_typeOf(device) != 'switch') {
+    if (!_isSwitchLike) {
       return const ['% show vlan is solely for switches'];
     }
     return [
@@ -6457,6 +6464,12 @@ class DeviceCliSession {
 
   /// Why the arguments of a whole command are wrong, if they are.
   String? _argumentProblem(_CmdPattern p, List<String> args) {
+    if (p.id == 'router-process') return _routingProcessProblem(args);
+    if (p.id == 'network' &&
+        _routerProtocol == 'rip' &&
+        (args.length != 1 || NetworkTools.ipToInt(args.first) == null)) {
+      return 'RIP takes one IPv4 network address, for example 10.0.0.0.';
+    }
     final choices = p.argChoices;
     if (choices != null) {
       for (final arg in args) {
@@ -7118,6 +7131,46 @@ class DeviceCliSession {
     return const CliReply([]);
   }
 
+  // Resolve all selected ports before entering range mode. Missing ports must
+  // not produce a partly applied command or a misleading success response.
+  List<String>? _resolveInterfaceRange(String expression) {
+    final device = _deviceNode;
+    if (device == null) return null;
+    final catalog = PacketTracerCatalog.instance.device(device.model ?? '');
+    final available = <String, String>{
+      for (final entry in _interfaceEntries(_canonicalDevice))
+        _canonIface(entry.display): entry.display,
+      if (catalog == null && _switchTypes.contains(_deviceType))
+        for (final name in _fullSwitchPorts()) _canonIface(name): name,
+      if (catalog != null)
+        for (final port in catalog.ports) _canonIface(port.name): port.name,
+    };
+    if (catalog != null) {
+      final actual = {for (final port in catalog.ports) _canonIface(port.name)};
+      available.removeWhere((name, _) => !actual.contains(name));
+    }
+    final names = <String, String>{};
+    final pattern = RegExp(r'^([a-z][a-z-]*\d+/[\d/]*?)(\d+)(?:-(\d+))?$');
+    for (final term in expression.split(',')) {
+      final raw = term.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+      final match = pattern.firstMatch(raw);
+      if (match == null) return null;
+      final first = int.tryParse(match[2]!);
+      final last = int.tryParse(match[3] ?? match[2]!);
+      if (first == null || last == null || last < first || last - first >= 64) {
+        return null;
+      }
+      for (var i = first; i <= last; i++) {
+        final key = _canonIface('${match[1]}$i');
+        final name = available[key];
+        if (name == null) return null;
+        names[key] = name;
+        if (names.length > 128) return null;
+      }
+    }
+    return names.isEmpty ? null : names.values.toList(growable: false);
+  }
+
   CliReply _updateInterfaceConfig({
     String? description,
     bool clearDescription = false,
@@ -7137,35 +7190,44 @@ class DeviceCliSession {
     String? aclOut,
   }) {
     final iface = _currentIface;
-    if (iface == null || _currentIfaceIsRange) return const CliReply([]);
+    if (iface == null) return const CliReply([_invalidInput]);
+    final ports = _currentIfaceIsRange ? _interfaceRange : [iface];
+    if (ports.isEmpty) return const CliReply([_invalidInput]);
     final device = _canonicalDevice;
-    final existing = intent.interfaceConfigFor(device, iface);
-    final updated = InterfaceConfig(
-      device: device,
-      iface: existing?.iface ?? iface,
-      mode: mode ?? existing?.mode,
-      accessVlan: clearAccessVlan ? null : (accessVlan ?? existing?.accessVlan),
-      nativeVlan: nativeVlan ?? existing?.nativeVlan,
-      trunkAllowedVlans:
-          trunkAllowedVlans ?? existing?.trunkAllowedVlans ?? const [],
-      shutdown: shutdown ?? existing?.shutdown,
-      description: clearDescription
-          ? null
-          : (description ?? existing?.description),
-      channelGroup: channelGroup ?? existing?.channelGroup,
-      channelProtocol: channelProtocol ?? existing?.channelProtocol,
-      standbyGroup: standbyGroup ?? existing?.standbyGroup,
-      standbyPriority: standbyPriority ?? existing?.standbyPriority,
-      standbyVirtualIp: standbyVirtualIp ?? existing?.standbyVirtualIp,
-      natSide: natSide ?? existing?.natSide,
-      aclIn: aclIn ?? existing?.aclIn,
-      aclOut: aclOut ?? existing?.aclOut,
-    );
-    final key = NetworkIntent.ifaceKey(iface);
+    InterfaceConfig update(String port) {
+      final existing = intent.interfaceConfigFor(device, port);
+      return InterfaceConfig(
+        device: device,
+        iface: existing?.iface ?? port,
+        mode: mode ?? existing?.mode,
+        accessVlan: clearAccessVlan
+            ? null
+            : (accessVlan ?? existing?.accessVlan),
+        nativeVlan: nativeVlan ?? existing?.nativeVlan,
+        trunkAllowedVlans:
+            trunkAllowedVlans ?? existing?.trunkAllowedVlans ?? const [],
+        shutdown: shutdown ?? existing?.shutdown,
+        description: clearDescription
+            ? null
+            : (description ?? existing?.description),
+        channelGroup: channelGroup ?? existing?.channelGroup,
+        channelProtocol: channelProtocol ?? existing?.channelProtocol,
+        standbyGroup: standbyGroup ?? existing?.standbyGroup,
+        standbyPriority: standbyPriority ?? existing?.standbyPriority,
+        standbyVirtualIp: standbyVirtualIp ?? existing?.standbyVirtualIp,
+        natSide: natSide ?? existing?.natSide,
+        aclIn: aclIn ?? existing?.aclIn,
+        aclOut: aclOut ?? existing?.aclOut,
+      );
+    }
+
+    final keys = ports.map(NetworkIntent.ifaceKey).toSet();
     final list = [
       for (final c in intent.interfaces)
-        if (!(c.device == device && NetworkIntent.ifaceKey(c.iface) == key)) c,
-      updated,
+        if (!(c.device == device &&
+            keys.contains(NetworkIntent.ifaceKey(c.iface))))
+          c,
+      for (final port in ports) update(port),
     ];
     intent = intent.copyWith(interfaces: list);
     return CliReply(const [], updatedIntent: intent);
@@ -7576,14 +7638,33 @@ class DeviceCliSession {
 
   /// `router ospf|eigrp|rip|bgp <id>`: starts the process in the session and
   /// records the typed routing instance on this device.
-  CliReply _routerProcessCommand(List<String> original) {
-    final stored = _storeConfigLine(original);
-    if (original.length < 2) return stored;
-    final protocol = original[1].toLowerCase();
-    if (!const ['ospf', 'eigrp', 'rip', 'bgp'].contains(protocol)) {
-      return stored;
+  static const _supportedRoutingProtocols = {'ospf', 'eigrp', 'rip', 'bgp'};
+
+  static String? _routingProcessProblem(List<String> args) {
+    if (args.isEmpty || !_supportedRoutingProtocols.contains(args.first)) {
+      return 'Unsupported routing protocol in this simulator.';
     }
-    final id = original.length > 2 ? int.tryParse(original[2]) : null;
+    final protocol = args.first;
+    if (protocol == 'rip') {
+      return args.length == 1
+          ? null
+          : 'router rip does not take a process number.';
+    }
+    final id = args.length == 2 ? int.tryParse(args[1]) : null;
+    final maximum = protocol == 'bgp' ? 4294967295 : 65535;
+    return id != null && id >= 1 && id <= maximum
+        ? null
+        : 'Enter $protocol followed by a valid number (1–$maximum).';
+  }
+
+  CliReply _routerProcessCommand(List<String> original) {
+    final args = original.skip(1).map((part) => part.toLowerCase()).toList();
+    final problem = _routingProcessProblem(args);
+    if (problem != null) return CliReply(['% $problem']);
+    final protocol = args.first;
+    final id = args.length == 2 ? int.parse(args[1]) : null;
+    final stored = _storeConfigLine(original);
+    _mode = _CliMode.configRouter;
     _routerProtocol = protocol;
     _routerProcessId = id;
     final device = _canonicalDevice;
@@ -7607,9 +7688,20 @@ class DeviceCliSession {
   /// `network ...` inside config-router mode: stores the statement verbatim
   /// in the typed instance and records the OSPF area when one is stated.
   CliReply _routerNetworkCommand(List<String> original) {
-    final stored = _storeConfigLine(original);
     final protocol = _routerProtocol;
-    if (protocol == null || original.length < 2) return stored;
+    if (protocol == null || original.length < 2) {
+      return const CliReply([_invalidInput]);
+    }
+    if (original.length == 2 &&
+        (!const {'rip', 'eigrp', 'bgp'}.contains(protocol) ||
+            NetworkTools.ipToInt(original[1]) == null)) {
+      return const CliReply([_invalidInput]);
+    }
+    if (protocol == 'rip' &&
+        (original.length != 2 || NetworkTools.ipToInt(original[1]) == null)) {
+      return const CliReply([_invalidInput]);
+    }
+    final stored = _storeConfigLine(original);
     final device = _canonicalDevice;
     final existing = _typedInstanceFor(device);
     final statement = original.skip(1).join(' ').trim();
@@ -8107,7 +8199,7 @@ class DeviceCliSession {
         .where((p) => p.server.toLowerCase() == local)
         .toList();
     if (pools.isEmpty) {
-      return const ['% No DHCP pool on this device'];
+      return const ['% DHCP service is not enabled on this device'];
     }
     final lines = <String>[];
     for (final pool in pools) {

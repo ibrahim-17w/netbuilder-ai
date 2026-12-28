@@ -1232,7 +1232,7 @@ class CiscoAdapter {
         sb.writeln(' crypto map SITE_VPN');
         sb.writeln('exit');
       }
-      sb.writeln('ip route ${sideRemote.$1} ${remoteMask} $peer');
+      sb.writeln('ip route ${sideRemote.$1} $remoteMask $peer');
     }
   }
 

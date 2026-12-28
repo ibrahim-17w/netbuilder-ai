@@ -534,7 +534,11 @@ void main() {
       );
       s.handle('end');
       final run = s.handle('show running-config').lines.join('\n');
-      expect(run, contains('interface range Fa0/1 - 5'));
+      expect(run, isNot(contains('interface range Fa0/1 - 5')));
+      for (var port = 1; port <= 5; port++) {
+        expect(s.intent.interfaceConfigFor('SW1', 'Fa0/$port')?.mode, 'access');
+      }
+      expect(s.intent.interfaceConfigFor('SW1', 'Fa0/6'), isNull);
       expect(run, contains('switchport mode access'));
     });
   });
