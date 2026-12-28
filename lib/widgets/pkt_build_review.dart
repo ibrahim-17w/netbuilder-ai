@@ -70,8 +70,9 @@ class PktBuildReview extends StatelessWidget {
         if (role.toLowerCase() != 'dhcp') continue;
         yield '${node.name} — ${_t('DHCP provider', 'مزود DHCP')}';
         if (node.serviceRules['dhcp'] is! Map &&
-            node.serviceRules['dhcp'] != null)
+            node.serviceRules['dhcp'] != null) {
           continue;
+        }
         final dhcp = DhcpPoolPlan.configFor(plan, node.name);
         final pools = dhcp?['pools'];
         // Only explicit DHCP fields. Never show a generated running config,
