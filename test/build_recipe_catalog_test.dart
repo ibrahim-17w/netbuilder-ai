@@ -10,6 +10,7 @@ import 'package:net_builder/services/labs/graded_lab_catalog.dart';
 import 'package:net_builder/services/labs/lab_file_tools.dart';
 import 'package:net_builder/services/packet_tracer/hardware_check.dart';
 import 'package:net_builder/services/topology_reasoner.dart';
+import 'package:net_builder/services/wired_preflight.dart';
 
 BuildRecipe recipe(String id) =>
     BuildRecipeCatalog.all.singleWhere((recipe) => recipe.id == id);
@@ -29,10 +30,10 @@ String output(DeviceCliSession cli, String command) =>
 
 void main() {
   test(
-    'thirteen distinct bilingual recipes match catalog ports and honest file labels',
+    'eighteen distinct bilingual recipes match catalog ports and honest file labels',
     () {
       final catalog = BuildRecipeCatalog.all;
-      expect(catalog, hasLength(13));
+      expect(catalog, hasLength(18));
       expect(
         catalog.map((recipe) => recipe.id).toSet(),
         hasLength(catalog.length),
@@ -369,6 +370,136 @@ void main() {
     expect(table(), contains('[110/'));
     expect(table(), contains('via 10.0.0.2'));
   });
+
+  ReachabilityVerdict between(NetworkIntent plan, String from, String to) =>
+      TopologyReasoner.explain(
+        plan: plan,
+        from: from,
+        to: to,
+        target: 'packet-tracer',
+      );
+
+  test(
+    'shutting down an access port leaves the cable and stops only that path',
+    () {
+      final lab = recipe('switch-port-recovery');
+      final sw = cli(lab, 'SW1', privileged: true)
+        ..handle('configure terminal')
+        ..handle('interface f0/2');
+      expect(between(sw.intent, 'PC1', 'PC2').reachable, isTrue);
+      final down = sw.handle('shutdown').updatedIntent!;
+      expect(down.links, lab.plan.links);
+      expect(down.interfaceConfigFor('SW1', 'f0/1')?.shutdown, isNot(true));
+      final blocked = between(down, 'PC1', 'PC2');
+      expect(blocked.reachable, isFalse);
+      expect(blocked.ladder.last.detail, contains('shutdown'));
+      expect(
+        between(
+          sw.handle('no shutdown').updatedIntent!,
+          'PC1',
+          'PC2',
+        ).reachable,
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'asymmetrical trunk only blocks the absent VLAN and a one-sided repair works',
+    () {
+      final lab = recipe('trunk-allow-intersection');
+      final sw = cli(lab, 'SW2', privileged: true);
+      final good = between(sw.intent, 'PC1', 'PC2');
+      final blocked = between(sw.intent, 'PC3', 'PC4');
+      expect(good.reachable, isTrue);
+      expect(blocked.reachable, isFalse);
+      expect(blocked.ladder.last.detail, contains('does not allow VLAN 20'));
+      sw.handle('configure terminal');
+      sw.handle('interface g0/1');
+      final repaired = sw
+          .handle('switchport trunk allowed vlan 10,20')
+          .updatedIntent!;
+      expect(between(repaired, 'PC3', 'PC4').reachable, isTrue);
+    },
+  );
+
+  test('native VLAN disagreement is separate from the modeled tagged path', () {
+    final lab = recipe('native-vlan-note');
+    final sw2 = cli(lab, 'SW2', privileged: true);
+    final result = between(lab.plan, 'PC1', 'PC2');
+    expect(result.reachable, isTrue);
+    expect(
+      result.ladder.map((row) => row.detail).join(' '),
+      contains('Native VLAN mismatch'),
+    );
+    sw2.handle('configure terminal');
+    sw2.handle('interface g0/1');
+    final repaired = sw2
+        .handle('switchport trunk native vlan 99')
+        .updatedIntent!;
+    final now = between(repaired, 'PC1', 'PC2');
+    expect(now.reachable, isTrue);
+    expect(
+      now.ladder.map((row) => row.detail).join(' '),
+      isNot(contains('Native VLAN mismatch')),
+    );
+  });
+
+  test(
+    'restoring hello traffic on a passive transit port does not change area',
+    () {
+      final lab = recipe('ospf-passive-recovery');
+      final r2 = cli(lab, 'R2', privileged: true);
+      String table() => output(r2, 'show ip ospf neighbor');
+      expect(RegExp('FULL/').allMatches(table()), hasLength(1));
+      expect(table(), contains('passive'));
+      for (final command in [
+        'configure terminal',
+        'router ospf 1',
+        'no passive-interface g0/1',
+        'end',
+      ]) {
+        r2.handle(command);
+      }
+      expect(RegExp('FULL/').allMatches(table()), hasLength(2));
+      expect(
+        r2.intent.routingInstanceFor('R2')?.ospfInterfaceAreas,
+        lab.plan.routingInstanceFor('R2')?.ospfInterfaceAreas,
+      );
+    },
+  );
+
+  test(
+    'adjacent routed prefix ranges pass and changing only the mask detects overlap',
+    () {
+      final lab = recipe('overlapping-routed-masks');
+      expect(
+        WiredPreflight.inspect(
+          lab.plan,
+        ).where((issue) => issue.reason.contains('overlap')),
+        isEmpty,
+      );
+      final broken = lab.plan.copyWith(
+        addressing: [
+          for (final addr in lab.plan.addressing)
+            if (addr.node == 'R1' && addr.iface == 'g0/0')
+              const InterfaceAddr(
+                node: 'R1',
+                iface: 'g0/0',
+                ipCidr: '192.168.98.1/24',
+              )
+            else
+              addr,
+        ],
+      );
+      final overlap = WiredPreflight.inspect(
+        broken,
+      ).where((issue) => issue.reason.contains('overlap')).single;
+      expect(overlap.nodes, {'R1'});
+      expect(overlap.reason, contains('192.168.98.1/24'));
+      expect(overlap.reason, contains('192.168.98.129/25'));
+    },
+  );
   testWidgets(
     'phone-sized EN and Arabic catalogs list exact scope and open recipe details',
     (tester) async {
