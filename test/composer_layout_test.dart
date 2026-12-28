@@ -44,6 +44,49 @@ Widget _narrowApp() => MultiProvider(
 Finder _composer() => find.byType(TextField).last;
 
 void main() {
+  testWidgets(
+    'phone expands the real Arabic draft, preserves selection and returns without sending',
+    (tester) async {
+      SettingsService.mobileOverrideForTests = true;
+      addTearDown(() => SettingsService.mobileOverrideForTests = null);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 704);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(_chatHarness());
+      await tester.pumpAndSettle();
+      final controller = tester.widget<TextField>(_composer()).controller!;
+      await tester.enterText(_composer(), 'شبكة تجريبية');
+      controller.selection = const TextSelection(
+        baseOffset: 1,
+        extentOffset: 4,
+      );
+      await tester.tap(find.byTooltip('Expand draft'));
+      await tester.pumpAndSettle();
+      final expanded = find.byKey(const ValueKey('expanded-prompt-input'));
+      final full = tester.widget<TextField>(expanded);
+      expect(full.controller, same(controller));
+      expect(
+        controller.selection,
+        const TextSelection(baseOffset: 1, extentOffset: 4),
+      );
+      expect(Directionality.of(tester.element(expanded)), TextDirection.rtl);
+      await tester.enterText(expanded, 'شبكة\nDraft 2');
+      controller.selection = const TextSelection.collapsed(offset: 2);
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+      expect(controller.text, 'شبكة\nDraft 2');
+      expect(controller.selection.extentOffset, 2);
+      expect(tester.widget<TextField>(_composer()).focusNode!.hasFocus, isTrue);
+      await tester.tap(find.byTooltip('Expand draft'));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(controller.text, 'شبكة\nDraft 2');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('the chat is the only screen: no tabs, no floating controls', (
     tester,
   ) async {

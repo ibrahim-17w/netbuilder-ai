@@ -6129,6 +6129,30 @@ class DeviceCliSession {
       ? _guiPatterns()
       : _cliPatterns();
 
+  /// Literal keywords/closed-set arguments at the caret, in this device's
+  /// current mode. Never calls handle: asking for help cannot change a plan
+  /// or the session history. Never inserts placeholders as literal values.
+  List<String> draftCompletions(String beforeCaret) {
+    final tokens = beforeCaret.toLowerCase().trimLeft().split(RegExp(r'\s+'));
+    final head = tokens.take(tokens.length - 1).toList();
+    final current = tokens.last;
+    final matches = <String>{};
+    for (final pattern in _offered()) {
+      if (!_fits(head, pattern)) continue;
+      final words = head.length < pattern.words.length
+          ? [pattern.words[head.length]]
+          : (pattern.argChoices ?? const <String>{});
+      for (final word in words) {
+        if (word != '?' &&
+            !word.contains('<') &&
+            word.toLowerCase().startsWith(current)) {
+          matches.add(word);
+        }
+      }
+    }
+    return matches.toList()..sort();
+  }
+
   /// The commands accepted in the current mode.
   List<_CmdPattern> _offered() => [
     for (final p in _grammar())

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/models/network_intent.dart';
+import 'package:net_builder/services/settings_service.dart';
 import 'package:net_builder/screens/topology_preview_screen.dart';
 import 'package:net_builder/widgets/topology_canvas.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -39,9 +40,12 @@ Future<void> _submitLine(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-Future<Finder> _openCli(WidgetTester tester) async {
+Future<Finder> _openCli(
+  WidgetTester tester, {
+  Size size = const Size(1400, 1000),
+}) async {
   SharedPreferences.setMockInitialValues({});
-  tester.view.physicalSize = const Size(1400, 1000);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -58,6 +62,15 @@ Future<Finder> _openCli(WidgetTester tester) async {
   await tester.pumpAndSettle();
 
   final cliTile = find.text('CLI');
+  if (cliTile.evaluate().isEmpty) {
+    final deviceSheet = find
+        .descendant(
+          of: find.byType(BottomSheet),
+          matching: find.byType(ListView),
+        )
+        .first;
+    await tester.dragUntilVisible(cliTile, deviceSheet, const Offset(0, -190));
+  }
   await tester.ensureVisible(cliTile);
   await tester.pumpAndSettle();
   await tester.tap(cliTile);
@@ -70,6 +83,71 @@ Future<Finder> _openCli(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+    'phone command strip offers context help, drafts completions and restores history without running',
+    (tester) async {
+      SettingsService.mobileOverrideForTests = true;
+      addTearDown(() => SettingsService.mobileOverrideForTests = null);
+      final field = await _openCli(tester, size: const Size(360, 740));
+      Future<void> tapShortcut(String tooltip) async {
+        final f = find.byTooltip(tooltip);
+        await tester.ensureVisible(f);
+        await tester.pumpAndSettle();
+        await tester.tap(f);
+        await tester.pumpAndSettle();
+      }
+
+      await tester.enterText(field, 'ena');
+      await tapShortcut('Command help');
+      expect(find.text('Command help'), findsOneWidget);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      expect(_inputText(tester), 'ena');
+      await tapShortcut('Tab: complete without running');
+      expect(_inputText(tester), 'enable ');
+      expect(find.text('R1>'), findsOneWidget);
+      expect(_consoleText(tester), isNot(contains('R1> enable')));
+      await _submitLine(tester);
+      expect(find.text('R1#'), findsOneWidget);
+      await tester.enterText(field, 'Gi00');
+      final controller = tester.widget<TextField>(field).controller!;
+      controller.selection = const TextSelection.collapsed(offset: 3);
+      await tapShortcut('Insert slash');
+      expect(controller.text, 'Gi0/0');
+      expect(controller.selection.extentOffset, 4);
+      await tapShortcut('Previous command');
+      expect(controller.text, 'enable');
+      await tapShortcut('Next command or draft');
+      expect(controller.text, 'Gi0/0');
+      expect(controller.selection.extentOffset, 4);
+      // A draft may be identical to the last command. The controller emits
+      // no edit in that case, but Next must still become available.
+      await tester.enterText(field, 'enable');
+      await tapShortcut('Previous command');
+      expect(
+        tester
+            .widget<IconButton>(
+              find.widgetWithIcon(IconButton, Icons.arrow_downward),
+            )
+            .onPressed,
+        isNotNull,
+      );
+      await tapShortcut('Next command or draft');
+      expect(controller.text, 'enable');
+      // At an ambiguous prefix Tab must offer choices; neither opening nor
+      // dismissing it changes the mode, draft or transcript.
+      await tester.enterText(field, 'show ');
+      final priorTranscript = _consoleText(tester);
+      await tapShortcut('Tab: complete without running');
+      expect(find.text('Complete command'), findsOneWidget);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      expect(controller.text, 'show ');
+      expect(_consoleText(tester), priorTranscript);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('CLI guide follows prompt and drafts without executing', (
     tester,
   ) async {

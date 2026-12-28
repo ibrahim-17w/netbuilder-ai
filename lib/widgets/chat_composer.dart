@@ -7,6 +7,56 @@ import '../services/settings_service.dart';
 import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
 
+/// An editor for the original, live draft. It has no submit path: Enter makes
+/// a new line, and both Done and system Back leave the draft in the composer.
+class _ExpandedPromptDraft extends StatelessWidget {
+  const _ExpandedPromptDraft({required this.input});
+  final TextEditingController input;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text('Edit draft'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Done'),
+        ),
+      ],
+    ),
+    body: SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: ValueListenableBuilder<TextEditingValue>(
+          valueListenable: input,
+          builder: (_, value, child) => Directionality(
+            textDirection: BidiText.isRtl(value.text)
+                ? TextDirection.rtl
+                : TextDirection.ltr,
+            child: child!,
+          ),
+          child: TextField(
+            key: const ValueKey('expanded-prompt-input'),
+            controller: input,
+            autofocus: true,
+            expands: true,
+            maxLines: null,
+            minLines: null,
+            textAlignVertical: TextAlignVertical.top,
+            keyboardType: TextInputType.multiline,
+            textInputAction: TextInputAction.newline,
+            decoration: const InputDecoration(
+              labelText: 'Message',
+              alignLabelWithHint: true,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 /// The message box and the suggestions that sit directly above it.
 ///
 /// This is a leaf widget: it owns no conversation state. The screen supplies
@@ -75,6 +125,17 @@ class ChatComposer extends StatelessWidget {
     this.compact = false,
     this.accessoryHeight = 210,
   });
+
+  Future<void> _expandDraft(BuildContext context) async {
+    final wasFocused = focusNode.hasFocus;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => _ExpandedPromptDraft(input: input),
+      ),
+    );
+    if (context.mounted && wasFocused) focusNode.requestFocus();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -536,6 +597,12 @@ class ChatComposer extends StatelessWidget {
                                 attach,
                                 tools,
                                 ?voice,
+                                IconButton(
+                                  key: const ValueKey('expand-prompt-draft'),
+                                  icon: const Icon(Icons.open_in_full),
+                                  tooltip: 'Expand draft',
+                                  onPressed: () => _expandDraft(context),
+                                ),
                                 const Spacer(),
                                 submit,
                               ],

@@ -28,6 +28,7 @@ import '../services/autopilot_service.dart';
 import '../services/config_explainer.dart';
 import '../services/design_quality_service.dart';
 import '../services/device_cli_simulator.dart';
+import '../services/settings_service.dart';
 import '../services/packet_simulation_service.dart';
 import '../services/labs/dynamic_break_fix_generator.dart';
 import '../services/protocol_state.dart';
@@ -5604,6 +5605,102 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel>
   final _focus = FocusNode();
   final _fieldKey = GlobalKey();
 
+  final _submittedLines = <String>[];
+  int? _historyIndex;
+  TextEditingValue? _liveDraft;
+  bool _recalling = false;
+
+  void _historyStep(int step) {
+    if (_submittedLines.isEmpty || (_historyIndex == null && step > 0)) return;
+    _liveDraft ??= _controller.value;
+    final index = ((_historyIndex ?? _submittedLines.length) + step).clamp(
+      0,
+      _submittedLines.length,
+    );
+    _recalling = true;
+    if (index == _submittedLines.length) {
+      _historyIndex = null;
+      _controller.value = _liveDraft!;
+      _liveDraft = null;
+    } else {
+      _historyIndex = index;
+      final line = _submittedLines[index];
+      _controller.value = TextEditingValue(
+        text: line,
+        selection: TextSelection.collapsed(offset: line.length),
+      );
+    }
+    // Recalling an identical value does not notify the controller, but the
+    // buttons must still reflect the history position.
+    setState(() => _recalling = false);
+    _focus.requestFocus();
+  }
+
+  void _insertSlash() {
+    final v = _controller.value;
+    final start = v.selection.isValid ? v.selection.start : v.text.length;
+    final end = v.selection.isValid ? v.selection.end : start;
+    _controller.value = TextEditingValue(
+      text: v.text.replaceRange(start, end, '/'),
+      selection: TextSelection.collapsed(offset: start + 1),
+    );
+    _focus.requestFocus();
+  }
+
+  Future<void> _draftHelp({required bool alwaysShow}) async {
+    final v = _controller.value;
+    final start = v.selection.isValid ? v.selection.start : v.text.length;
+    var end = v.selection.isValid ? v.selection.end : start;
+    final prefix = v.text.substring(0, start);
+    final choices = _session.draftCompletions(prefix);
+    final tokenStart = RegExp(r'\S*$').firstMatch(prefix)!.start;
+    // Replace the complete word even if the caret sits inside it; retain
+    // the rest of the command, including arguments and their spelling.
+    if (start == end) {
+      end += RegExp(r'^\S*').firstMatch(v.text.substring(end))!.end;
+    }
+    String? chosen;
+    if (!alwaysShow && choices.length == 1) {
+      chosen = choices.single;
+    } else {
+      chosen = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(alwaysShow ? 'Command help' : 'Complete command'),
+          content: SizedBox(
+            width: double.maxFinite,
+            height: 240,
+            child: choices.isEmpty
+                ? Text(
+                    _session.assess(prefix).problem ??
+                        'No keyword to complete here. Enter the required argument or edit the command.',
+                  )
+                : ListView.builder(
+                    itemCount: choices.length,
+                    itemBuilder: (_, i) => ListTile(
+                      title: Text(choices[i]),
+                      onTap: () => Navigator.pop(ctx, choices[i]),
+                    ),
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    }
+    if (!mounted || chosen == null || v.text != _controller.text) return;
+    final insert = end == v.text.length ? '$chosen ' : chosen;
+    _controller.value = TextEditingValue(
+      text: v.text.replaceRange(tokenStart, end, insert),
+      selection: TextSelection.collapsed(offset: tokenStart + insert.length),
+    );
+    _focus.requestFocus();
+  }
+
   // Typing assist for the line being typed, reassessed on every keystroke
   // from the same session submitted lines run on, so the colour and the
   // next-word hint can never disagree with what Enter would do.
@@ -5676,6 +5773,12 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel>
   void _onInputChanged() {
     if (!mounted) return;
     setState(() {
+      if (!_recalling &&
+          _historyIndex != null &&
+          _controller.text != _submittedLines[_historyIndex!]) {
+        _historyIndex = null;
+        _liveDraft = null;
+      }
       _assist = _session.assess(_controller.text);
       // Editing the line is going back on it, so the corrected choices
       // from a refused Enter no longer apply, and a popup dismissed for
@@ -5807,6 +5910,12 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel>
     final input = raw.trim();
     _focus.requestFocus();
     if (input.isEmpty) return;
+    _historyIndex = null;
+    _liveDraft = null;
+    if (_submittedLines.isEmpty || _submittedLines.last != input) {
+      if (_submittedLines.length >= 64) _submittedLines.removeAt(0);
+      _submittedLines.add(input);
+    }
     final lower = input.toLowerCase();
     if (lower == 'cls' || lower == 'clr') {
       _controller.clear();
@@ -5971,6 +6080,66 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel>
                 ),
               ],
             ),
+            if (SettingsService.isMobile &&
+                MediaQuery.sizeOf(context).width < 600)
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    IconButton(
+                      color: const Color(0xFFD6DEE8),
+                      disabledColor: const Color(0xFF687481),
+                      tooltip: 'Command help',
+                      icon: const Text(
+                        '?',
+                        style: TextStyle(
+                          color: Color(0xFFD6DEE8),
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      onPressed: () => _draftHelp(alwaysShow: true),
+                    ),
+                    IconButton(
+                      color: const Color(0xFFD6DEE8),
+                      disabledColor: const Color(0xFF687481),
+                      tooltip: 'Tab: complete without running',
+                      icon: const Text(
+                        'Tab',
+                        style: TextStyle(color: Color(0xFFD6DEE8)),
+                      ),
+                      onPressed: () => _draftHelp(alwaysShow: false),
+                    ),
+                    IconButton(
+                      color: const Color(0xFFD6DEE8),
+                      disabledColor: const Color(0xFF687481),
+                      tooltip: 'Previous command',
+                      icon: const Icon(Icons.arrow_upward),
+                      onPressed: _submittedLines.isEmpty
+                          ? null
+                          : () => _historyStep(-1),
+                    ),
+                    IconButton(
+                      color: const Color(0xFFD6DEE8),
+                      disabledColor: const Color(0xFF687481),
+                      tooltip: 'Next command or draft',
+                      icon: const Icon(Icons.arrow_downward),
+                      onPressed: _historyIndex == null
+                          ? null
+                          : () => _historyStep(1),
+                    ),
+                    IconButton(
+                      color: const Color(0xFFD6DEE8),
+                      disabledColor: const Color(0xFF687481),
+                      tooltip: 'Insert slash',
+                      icon: const Text(
+                        '/',
+                        style: TextStyle(color: Color(0xFFD6DEE8)),
+                      ),
+                      onPressed: _insertSlash,
+                    ),
+                  ],
+                ),
+              ),
             if (showHint) ...[
               const SizedBox(height: AppTheme.s6),
               Text(
