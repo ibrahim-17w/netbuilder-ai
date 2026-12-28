@@ -1,3 +1,4 @@
+import 'network_study_exam_evidence.dart';
 import 'network_study_specialized_evidence.dart';
 import 'network_study_diagnostics_followthrough.dart';
 import 'network_study_managed_endpoints.dart';
@@ -42,6 +43,7 @@ class NetworkStudy {
     ...networkStudyManagedEndpoints,
     ...networkStudyDiagnosticsFollowthrough,
     ...networkStudySpecializedEvidence,
+    ...networkStudyExamEvidence,
     ...networkStudyValidation,
     ...networkStudySwitching,
     ...networkStudyStorageNetworks,
