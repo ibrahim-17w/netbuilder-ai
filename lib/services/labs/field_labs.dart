@@ -1,34 +1,61 @@
 part of 'graded_lab_catalog.dart';
 
-/// Original English-language troubleshooting starters with fixed equipment.
+/// Original troubleshooting starters with fixed equipment and reproducible faults.
 class FieldLabScenario {
   final GradedLab lab;
   final NetworkIntent topology;
   final Map<String, String> correctedConfigs;
+  final Set<String> expectedStarterFailures;
   final String faultyDevice;
   final String faultyLine;
   final String replacement;
+  final List<({String device, String line, String replacement})>
+  additionalFaults;
 
   const FieldLabScenario({
     required this.lab,
     required this.topology,
     required this.correctedConfigs,
+    required this.expectedStarterFailures,
     required this.faultyDevice,
     required this.faultyLine,
     this.replacement = '',
+    this.additionalFaults = const [],
   });
 
   static FieldLabScenario? byId(String id) =>
       all.where((scenario) => scenario.lab.id == id).firstOrNull;
 
-  Map<String, String> configs({required bool repaired}) => {
-    ...correctedConfigs,
-    if (!repaired)
-      faultyDevice: correctedConfigs[faultyDevice]!.replaceFirst(
-        faultyLine,
-        replacement,
-      ),
-  };
+  /// Refuse to export an unusable exercise or one that silently tests extra
+  /// failures. Pending/ambiguous readback never qualifies as a staged fault.
+  bool matchesStarterRubric(LabGrade grade) {
+    final missed = grade.results.where((row) => !row.earned).toList();
+    return grade.labId == lab.id &&
+        grade.rubricVersion == lab.rubricVersion &&
+        expectedStarterFailures.isNotEmpty &&
+        missed.length == expectedStarterFailures.length &&
+        missed.every(
+          (row) =>
+              row.status == LabObjectiveStatus.failed &&
+              expectedStarterFailures.contains(row.objective.id),
+        );
+  }
+
+  Map<String, String> configs({required bool repaired}) {
+    final result = {...correctedConfigs};
+    if (repaired) return result;
+    for (final fault in [
+      (device: faultyDevice, line: faultyLine, replacement: replacement),
+      ...additionalFaults,
+    ]) {
+      final config = result[fault.device];
+      if (config == null || !config.contains(fault.line)) {
+        throw StateError('Fault no longer matches ${lab.id}: ${fault.device}');
+      }
+      result[fault.device] = config.replaceFirst(fault.line, fault.replacement);
+    }
+    return result;
+  }
 
   static const _edge = NetworkIntent(
     projectName: 'edge-troubleshooting',
@@ -186,6 +213,7 @@ end
       ),
       topology: _edge,
       correctedConfigs: const {'EDGE': _natConfig},
+      expectedStarterFailures: const {'pat-outside'},
       faultyDevice: 'EDGE',
       faultyLine: ' ip nat outside\n',
     ),
@@ -226,6 +254,7 @@ end
       ),
       topology: _edge,
       correctedConfigs: const {'EDGE': _aclConfig},
+      expectedStarterFailures: const {'acl-binding'},
       faultyDevice: 'EDGE',
       faultyLine: ' ip access-group 110 in',
       replacement: ' ip access-group 110 out',
@@ -259,6 +288,7 @@ end
         'SW1': _lacpConfig('SW1', 'active'),
         'SW2': _lacpConfig('SW2', 'passive'),
       },
+      expectedStarterFailures: const {'lacp-SW2-24'},
       faultyDevice: 'SW2',
       faultyLine:
           'interface FastEthernet0/24\n switchport mode access\n'
@@ -268,6 +298,7 @@ end
           'interface FastEthernet0/24\n switchport mode access\n'
           ' speed 100\n duplex full',
     ),
+    _fieldRecoveryScenario,
   ];
 
   static LabObjective _saved(

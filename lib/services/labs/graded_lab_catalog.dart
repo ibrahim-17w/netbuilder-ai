@@ -2,6 +2,7 @@ import '../../models/network_intent.dart';
 import 'lab_grading.dart';
 
 part 'field_labs.dart';
+part 'field_recovery_lab.dart';
 
 /// A graded assignment: a brief, a starter file where one is supplied, and a
 /// deterministic rubric.

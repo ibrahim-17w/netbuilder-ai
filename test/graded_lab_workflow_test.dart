@@ -378,18 +378,28 @@ void main() {
   );
 
   for (final scenario in FieldLabScenario.all) {
-    test(
-      '${scenario.lab.id} opens with one reproducible saved fault',
-      () async {
-        final lab = scenario.lab;
-        final starter = await LabFileTools.generate(lab);
-        final corrected = await LabFileTools.generate(lab, workedExample: true);
-        final missed = starter.grade(lab).results.where((row) => !row.earned);
+    test('${scenario.lab.id} opens with reproducible saved faults', () async {
+      final lab = scenario.lab;
+      final starter = await LabFileTools.generate(lab);
+      final corrected = await LabFileTools.generate(lab, workedExample: true);
+      final missed = starter.grade(lab).results.where((row) => !row.earned);
+      if (lab.id == 'labs-netbuilder-field-recovery') {
+        expect(missed.map((row) => row.objective.id).toSet(), {
+          'recovery-trunk',
+          'recovery-east-visitor',
+          'recovery-acl-direction',
+          'recovery-acl-order',
+        });
+        expect(
+          missed.every((row) => row.status == LabObjectiveStatus.failed),
+          isTrue,
+        );
+      } else {
         expect(missed.single.status, LabObjectiveStatus.failed);
-        expect(corrected.grade(lab).allPassed, isTrue);
-        expect(corrected.hash, isNot(starter.hash));
-      },
-    );
+      }
+      expect(corrected.grade(lab).allPassed, isTrue);
+      expect(corrected.hash, isNot(starter.hash));
+    });
   }
 
   test('study pack is original and internally consistent', () {

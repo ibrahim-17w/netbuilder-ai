@@ -384,14 +384,12 @@ class LabFileTools {
           'The worked example failed its saved-file checks. It could not be exported.',
         );
       }
-      if (field != null && !workedExample) {
-        final missed = inspected.grade(lab).results.where((row) => !row.earned);
-        if (missed.length != 1 ||
-            missed.single.status != LabObjectiveStatus.failed) {
-          throw const LabSubmitError(
-            'The starter did not reproduce exactly one saved configuration fault.',
-          );
-        }
+      if (field != null &&
+          !workedExample &&
+          !field.matchesStarterRubric(inspected.grade(lab))) {
+        throw const LabSubmitError(
+          'The starter did not reproduce its authored saved configuration faults.',
+        );
       }
       if (brokenRelay) {
         final missed = inspected.grade(lab).results.where((row) => !row.earned);
