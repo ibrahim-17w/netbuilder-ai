@@ -822,10 +822,18 @@ class _PracticeExamScreenState extends State<PracticeExamScreen> {
     final fresh = PracticeExam.freshPractice(attempt);
     final retry = attempt.retryQuestions.take(8).toList();
     final weakest = attempt.weakestSkill;
+    final decision = PracticeExam.fieldPracticeDecision(attempt);
+    final nextSkill = decision == null
+        ? weakest?.skill
+        : PracticeExam.studySkill(decision);
     final skills = attempt.skillResults.where((r) => !r.mastered).toList();
-    final drill = weakest == null
+    final drill = nextSkill == null
         ? const <StudyQuestion>[]
-        : PracticeExam.drillSkill(attempt, weakest.skill);
+        : PracticeExam.drillSkill(
+            attempt,
+            nextSkill,
+            limit: attempt.form.isField ? 3 : 6,
+          );
     return AppPanel(
       title: _t('Study plan', 'خطة الدراسة'),
       subtitle: ranked.isEmpty
@@ -835,6 +843,16 @@ class _PracticeExamScreenState extends State<PracticeExamScreen> {
             )
           : '${_t('Focus on', 'ركّز على')} ${ranked.take(3).map((row) => _topicLabel(row.key)).join(' · ')}',
       children: [
+        if (decision != null) ...[
+          Text(
+            _t('Next decision to practice', 'القرار التالي للتدرّب عليه'),
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          Text(_ar ? decision.promptAr : decision.prompt),
+          if (!attempt.answers.containsKey(decision.id))
+            Text(_t('You left this unanswered.', 'لم تُجب عن هذا السؤال.')),
+          Text(_ar ? decision.explanationAr : decision.explanation),
+        ],
         for (final skill in skills)
           Text(
             '${PracticeExam.skillLabel(skill.skill, arabic: _ar)} · '
@@ -859,7 +877,7 @@ class _PracticeExamScreenState extends State<PracticeExamScreen> {
                   ),
                 ),
               ),
-            if (weakest != null && drill.isNotEmpty)
+            if (nextSkill != null && drill.isNotEmpty)
               FilledButton.tonal(
                 onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
@@ -869,8 +887,10 @@ class _PracticeExamScreenState extends State<PracticeExamScreen> {
                 ),
                 child: Text(
                   _t(
-                    'Drill ${PracticeExam.skillLabel(weakest.skill)}',
-                    'تدرّب على ${PracticeExam.skillLabel(weakest.skill, arabic: true)}',
+                    attempt.form.isField
+                        ? 'Try a short practice drill'
+                        : 'Drill ${PracticeExam.skillLabel(nextSkill)}',
+                    'تدرّب على ${PracticeExam.skillLabel(nextSkill, arabic: true)}',
                   ),
                 ),
               ),

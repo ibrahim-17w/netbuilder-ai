@@ -39,6 +39,41 @@ PracticeExamAttempt _answer(PracticeExamForm form, int count) {
 
 void main() {
   test(
+    'field feedback prioritizes a wrong decision and excludes the exam banks from drills',
+    () {
+      final form = PracticeExam.byId(PracticeExam.fieldRetakeId)!;
+      final question = form.questions.firstWhere(
+        (q) => q.id == 'b-ospf-two-paths',
+      );
+      final untouched = PracticeExamAttempt.start(_start, form: form);
+      expect(PracticeExam.fieldPracticeDecision(untouched), isNull);
+      final attempt = untouched.answer(
+        question,
+        (question.answer + 1) % 4,
+        _start,
+      );
+      final finished = attempt.finish(_start.add(const Duration(minutes: 2)));
+      expect(PracticeExam.fieldPracticeDecision(finished)?.id, question.id);
+      final drill = PracticeExam.drillSkill(
+        finished,
+        PracticeExam.studySkill(question),
+        limit: 3,
+      );
+      expect(drill, isNotEmpty);
+      final examIds = PracticeExam.forms
+          .where((f) => f.isField)
+          .expand((f) => f.questions.map((q) => q.id))
+          .toSet();
+      expect(drill.any((q) => examIds.contains(q.id)), isFalse);
+      expect(drill.length, lessThanOrEqualTo(3));
+      expect(
+        PracticeExam.drillSkill(attempt, PracticeExam.studySkill(question)),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
     'retake changes ten cases while preserving domain counts, labs and timing',
     () {
       final a = PracticeExam.byId(PracticeExam.fieldId)!;

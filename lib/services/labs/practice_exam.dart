@@ -199,6 +199,15 @@ class PracticeExam {
 
   static const ccnaV2Starts = 'February 3, 2027';
 
+  /// Review an observed wrong decision before an unanswered one. Only finished
+  /// field assessments may surface their question explanations here.
+  static StudyQuestion? fieldPracticeDecision(PracticeExamAttempt attempt) {
+    if (!attempt.finished || !attempt.form.isField) return null;
+    final missed = attempt.skillResults.expand((score) => score.missed);
+    return missed.where((q) => attempt.answers.containsKey(q.id)).firstOrNull ??
+        missed.firstOrNull;
+  }
+
   static String studySkill(StudyQuestion question) {
     final id = question.id;
     if (id.contains('ospf')) return 'ospf';
@@ -270,6 +279,22 @@ class PracticeExam {
     String skill, {
     int limit = 6,
   }) {
+    if (attempt.form.isField) {
+      if (!attempt.finished) return const [];
+      final topic = fieldPracticeDecision(attempt)?.topic;
+      final examIds = forms
+          .where((form) => form.isField)
+          .expand((form) => form.questions.map((q) => q.id))
+          .toSet();
+      final practiceOnly = StudyPack.all.where(
+        (q) => q.level == StudyPack.ccna && !examIds.contains(q.id),
+      );
+      final exact = practiceOnly.where((q) => studySkill(q) == skill);
+      final related = practiceOnly.where(
+        (q) => q.topic == topic && studySkill(q) != skill,
+      );
+      return [...exact, ...related].take(limit).toList();
+    }
     final pool = StudyPack.all.where((q) => studySkill(q) == skill).toList();
     final seen = attempt.form.questions.map((q) => q.id).toSet();
     final unseen = pool.where((q) => !seen.contains(q.id)).toList();
