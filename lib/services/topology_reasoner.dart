@@ -1489,8 +1489,9 @@ class TopologyReasoner {
                 a.node == router &&
                 plan.interfaceConfigFor(router, a.iface)?.shutdown != true &&
                 NetworkTools.sameSubnet(a.ipCidr, target),
-          ))
+          )) {
             continue;
+          }
           final decision = ModeledRouteDecision.explain(
             plan,
             router,
@@ -1586,13 +1587,14 @@ class TopologyReasoner {
           final disabled =
               plan.ospfAdjacencyBlock(link.a, link.aIf) ??
               plan.ospfAdjacencyBlock(link.b, link.bIf);
-          if (disabled != null)
+          if (disabled != null) {
             return ReasonStep(
               check: 'Routing',
               detail: 'No OSPF adjacency: $disabled.',
               command: 'show ip ospf neighbor',
               blocked: true,
             );
+          }
         }
         final a = link == null ? null : areaFor(link.a, link.aIf);
         final b = link == null ? null : areaFor(link.b, link.bIf);

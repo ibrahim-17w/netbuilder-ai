@@ -20,8 +20,13 @@ class CiscoAdapter {
       sb.writeln('no ip domain-lookup');
       sb.writeln('service password-encryption');
       sb.writeln('!');
-      final addrs = intent.addressing.where((a) => a.node == n.name).toList();
-      for (final a in addrs) {
+      final allAddrs = intent.addressing
+          .where((a) => a.node == n.name)
+          .toList();
+      final addrs = allAddrs
+          .where((a) => NetworkTools.parseCidr(a.ipCidr) != null)
+          .toList();
+      for (final a in allAddrs) {
         if (n.type == 'router' &&
             intent.security.interVlanRouting &&
             _isDot1qAddress(intent, a)) {
@@ -32,9 +37,11 @@ class CiscoAdapter {
         sb.writeln(
           ' description ${ifaceCfg?.description ?? 'to-${_peerOf(intent, n.name, a.iface)}'}',
         );
-        sb.writeln(
-          ' ip address ${_netHost(a.ipCidr)} ${_mask(_prefix(a.ipCidr))}',
-        );
+        if (a.ipCidr.isNotEmpty) {
+          sb.writeln(
+            ' ip address ${_netHost(a.ipCidr)} ${_mask(_prefix(a.ipCidr))}',
+          );
+        }
         if (isDceSerial(intent, n.name, a.iface)) {
           // Packet Tracer rejects a serial interface without a clock rate on
           // the DCE end (and rejects one WITH it on the DTE end), so this
@@ -160,19 +167,19 @@ class CiscoAdapter {
       // IPv6: unicast-routing plus spelled-out addresses on router
       // interfaces; endpoints get SLAAC from the advertisements these
       // lines trigger, so only router interfaces need configured addresses.
-      final hasV6 = addrs.any((a) => a.ip6Cidr != null);
+      final hasV6 = allAddrs.any((a) => a.ip6Cidr != null);
       if (n.type == 'router' && hasV6) {
         sb.writeln('ipv6 unicast-routing');
-        for (final a in addrs.where((a) => a.ip6Cidr != null)) {
+        for (final a in allAddrs.where((a) => a.ip6Cidr != null)) {
           sb.writeln('interface ${a.iface}');
           sb.writeln(' ipv6 address ${a.ip6Cidr}');
           sb.writeln(' ipv6 enable');
-          if (intent.routing == 'ospf') {
+          if (intent.routing == 'ospf' && addrs.isNotEmpty) {
             sb.writeln(' ipv6 ospf 1 area 0');
           }
           sb.writeln('exit');
         }
-        if (intent.routing == 'ospf') {
+        if (intent.routing == 'ospf' && addrs.isNotEmpty) {
           sb.writeln('ipv6 router ospf 1');
           sb.writeln(' router-id ${_netHost(addrs.first.ipCidr)}');
           sb.writeln('exit');
@@ -245,8 +252,9 @@ class CiscoAdapter {
     switch (cfg.protocol) {
       case 'ospf':
         sb.writeln('router ospf ${cfg.processId ?? 1}');
-        if (cfg.ospfPassive['default'] == true)
+        if (cfg.ospfPassive['default'] == true) {
           sb.writeln(' passive-interface default');
+        }
         for (final e in cfg.ospfPassive.entries.where(
           (e) => e.key != 'default',
         )) {
@@ -375,6 +383,12 @@ class CiscoAdapter {
         sb.writeln('exit');
       default:
         break;
+    }
+    for (final r in cfg.ipv6StaticRoutes) {
+      final ad = r.administrativeDistance;
+      sb.writeln(
+        'ipv6 route ${r.prefix}/${r.prefixLength} ${r.nextHop}${ad == null ? '' : ' $ad'}',
+      );
     }
     // Explicit static routes ride alongside any dynamic protocol, and
     // are the whole routing story for a static typed instance. The

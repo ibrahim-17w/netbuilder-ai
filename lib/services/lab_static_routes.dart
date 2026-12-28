@@ -16,8 +16,9 @@ class LabStaticRoutes {
       final ad = route.administrativeDistance ?? 1;
       if (ad < 1 ||
           ad >= 255 ||
-          egress(plan, instance.device, route.nextHop) == null)
+          egress(plan, instance.device, route.nextHop) == null) {
         continue;
+      }
       final subnet = NetworkTools.subnet(
         '${route.prefix}/${route.prefixLength}',
       );
@@ -54,8 +55,10 @@ class LabStaticRoutes {
       if ((cfg?.protocol ?? plan.routing).toLowerCase() != 'ospf') return null;
       if (cfg == null) return 0;
       for (final e in cfg.ospfInterfaceAreas.entries) {
-        if (NetworkIntent.ifaceKey(e.key) == NetworkIntent.ifaceKey(row.iface))
+        if (NetworkIntent.ifaceKey(e.key) ==
+            NetworkIntent.ifaceKey(row.iface)) {
           return e.value;
+        }
       }
       final host = NetworkTools.ipToInt(row.ipCidr.split('/').first);
       for (final statement in cfg.networks) {
@@ -65,8 +68,9 @@ class LabStaticRoutes {
             wild = NetworkTools.ipToInt(w[1]);
         if (base != null &&
             wild != null &&
-            ((base ^ host) & (0xffffffff ^ wild)) == 0)
+            ((base ^ host) & (0xffffffff ^ wild)) == 0) {
           return int.tryParse(w[3]) ?? NetworkTools.ipToInt(w[3]);
+        }
       }
       return cfg.ospfInterfaceAreas.isEmpty &&
               cfg.networks.isEmpty &&
@@ -80,14 +84,16 @@ class LabStaticRoutes {
       if (cur.cost > 0) {
         for (final row in plan.addressing.where((a) => a.node == cur.node)) {
           if (area(cur.node, row) != cur.area ||
-              plan.interfaceConfigFor(cur.node, row.iface)?.shutdown == true)
+              plan.interfaceConfigFor(cur.node, row.iface)?.shutdown == true) {
             continue;
+          }
           final network = NetworkTools.subnet(row.ipCidr);
-          if (network != null)
+          if (network != null) {
             learned.putIfAbsent(
               '${network.network}/${network.prefix}',
               () => (hop: cur.hop, port: cur.port, cost: cur.cost + 1),
             );
+          }
         }
       }
       for (final l in plan.links) {
@@ -99,21 +105,24 @@ class LabStaticRoutes {
         if (other == start ||
             !plan.nodes.any(
               (n) => n.name == other && {'router', 'firewall'}.contains(n.type),
-            ))
+            )) {
           continue;
+        }
         final a = addr(cur.node, local), b = addr(other, far);
         if (a == null ||
             b == null ||
             !NetworkTools.sameSubnet(a.ipCidr, b.ipCidr) ||
             plan.ospfAdjacencyBlock(cur.node, local) != null ||
-            plan.ospfAdjacencyBlock(other, far) != null)
+            plan.ospfAdjacencyBlock(other, far) != null) {
           continue;
+        }
         final ar = area(cur.node, a);
         if (ar == null ||
             ar != area(other, b) ||
             (cur.area >= 0 && ar != cur.area) ||
-            !seen.add('$other/$ar'))
+            !seen.add('$other/$ar')) {
           continue;
+        }
         queue.add((
           node: other,
           hop: cur.cost == 0 ? b.ipCidr.split('/').first : cur.hop,
@@ -149,8 +158,9 @@ class LabStaticRoutes {
           far = left ? link.bIf : link.aIf;
       if (requireUp &&
           (plan.interfaceConfigFor(src, iface)?.shutdown == true ||
-              plan.interfaceConfigFor(dst, far)?.shutdown == true))
+              plan.interfaceConfigFor(dst, far)?.shutdown == true)) {
         continue;
+      }
       final local = plan.addressing
           .where(
             (a) =>
@@ -169,8 +179,9 @@ class LabStaticRoutes {
       if (local != null &&
           remote != null &&
           remote.ipCidr.split('/').first == via &&
-          NetworkTools.sameSubnet(local.ipCidr, remote.ipCidr))
+          NetworkTools.sameSubnet(local.ipCidr, remote.ipCidr)) {
         return iface;
+      }
     }
     return null;
   }

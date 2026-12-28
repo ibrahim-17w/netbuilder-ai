@@ -74,6 +74,24 @@ void main() {
       expect(table(), contains('[110/2] via 10.0.0.2'));
     },
   );
+  test('adding the first typed static does not replace legacy OSPF', () {
+    final s =
+        DeviceCliSession(
+            intent: parallelPlan().copyWith(routingInstances: []),
+            deviceName: 'R1',
+          )
+          ..handle('enable')
+          ..handle('conf t');
+    expect(
+      s.handle(route).updatedIntent!.routingInstanceFor('R1')!.protocol,
+      'ospf',
+    );
+    s.handle('end');
+    expect(
+      s.handle('show ip ospf neighbor').lines.join(' '),
+      contains('FULL/'),
+    );
+  });
   test(
     'same prefix distinct next hops retained; removal is exact; malformed AD rejected',
     () {

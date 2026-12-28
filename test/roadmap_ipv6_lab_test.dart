@@ -1,0 +1,132 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:net_builder/models/network_intent.dart';
+import 'package:net_builder/services/device_cli_simulator.dart';
+import 'package:net_builder/services/adapters/cisco_adapter.dart';
+
+NetworkIntent seed() => NetworkIntent(
+  projectName: 'v6',
+  nodes: const [
+    NetNode(name: 'R1', type: 'router', model: '2911'),
+    NetNode(name: 'R2', type: 'router', model: '2911'),
+    NetNode(name: 'R3', type: 'router', model: '2911'),
+  ],
+  links: const [
+    NetLink(a: 'R1', aIf: 'Gi0/0', b: 'R2', bIf: 'Gi0/0'),
+    NetLink(a: 'R2', aIf: 'Gi0/1', b: 'R3', bIf: 'Gi0/0'),
+  ],
+  addressing: const [
+    InterfaceAddr(node: 'R1', iface: 'Gi0/0', ipCidr: '10.0.0.1/30'),
+  ],
+  routing: 'none',
+);
+DeviceCliSession session(NetworkIntent p, String name) =>
+    DeviceCliSession(intent: p, deviceName: name)..handle('enable');
+NetworkIntent configure(NetworkIntent p, String n, List<String> cmds) {
+  final s = session(p, n)..handle('conf t');
+  for (final c in cmds) {
+    final reply = s.handle(c);
+    expect(reply.lines.where((l) => l.startsWith('%')), isEmpty, reason: c);
+  }
+  return NetworkIntent.fromJson(s.intent.toJson());
+}
+
+NetworkIntent lab() {
+  var p = configure(seed(), 'R1', [
+    'interface Gi0/0',
+    'ipv6 address 2001:db8:a::1/64',
+  ]);
+  p = configure(p, 'R2', [
+    'interface Gi0/0',
+    'ipv6 address 2001:db8:a::2/64',
+    'exit',
+    'interface Gi0/1',
+    'ipv6 address 2001:db8:b::1/64',
+  ]);
+  return configure(p, 'R3', [
+    'interface Gi0/0',
+    'ipv6 address 2001:db8:b::2/64',
+  ]);
+}
+
+void main() {
+  test('IPv6 /64s are saved, inspected, and reached over one modeled link', () {
+    final p = lab();
+    final r = session(p, 'R1');
+    expect(p.addressing.first.ipCidr, '10.0.0.1/30');
+    expect(
+      r.handle('show ipv6 interface brief').lines.join(' '),
+      contains('2001:db8:a::1/64'),
+    );
+    expect(
+      r.handle('show ipv6 route').lines.join(' '),
+      contains('2001:db8:a::/64'),
+    );
+    expect(
+      r.handle('show running-config').lines.join(' '),
+      contains('ipv6 address 2001:db8:a::1/64'),
+    );
+    expect(
+      r.handle('ping 2001:db8:a::2').lines.join(' '),
+      contains('echo reply from'),
+    );
+    expect(
+      r.handle('ping ipv6 2001:db8:b::2').lines.join(' '),
+      contains('not verified'),
+    );
+    expect(
+      r.handle('ping 2001:db8:a::f').lines.join(' '),
+      contains('unknown or ambiguous'),
+    );
+  });
+  test(
+    'routed IPv6 echo needs both routes; shuts and route deletion withdraw reachability',
+    () {
+      var p = configure(lab(), 'R1', [
+        'ipv6 route 2001:db8:b::/64 2001:db8:a::2',
+      ]);
+      expect(
+        session(p, 'R1').handle('ping ipv6 2001:db8:b::2').lines.join(' '),
+        contains('return path'),
+      );
+      p = configure(p, 'R3', ['ipv6 route 2001:db8:a::/64 2001:db8:b::1']);
+      expect(
+        session(p, 'R1').handle('ping ipv6 2001:db8:b::2').lines.join(' '),
+        contains('paths verified'),
+      );
+      expect(
+        session(p, 'R1').handle('show ipv6 route').lines.join(' '),
+        contains('S  2001:db8:b::/64'),
+      );
+      expect(
+        CiscoAdapter.render(p)['R1'],
+        contains('ipv6 route 2001:db8:b::/64 2001:db8:a::2'),
+      );
+      final down = configure(p, 'R2', ['interface Gi0/0', 'shutdown']);
+      expect(
+        session(down, 'R1').handle('show ipv6 route').lines.join(' '),
+        isNot(contains('S  ')),
+      );
+      p = configure(p, 'R1', ['no ipv6 route 2001:db8:b::/64 2001:db8:a::2']);
+      expect(
+        session(p, 'R1').handle('ping 2001:db8:b::2').lines.join(' '),
+        contains('not verified'),
+      );
+    },
+  );
+  test(
+    'invalid IPv6 inputs and dual-stack changes do not damage another address family',
+    () {
+      final s = session(lab(), 'R1')
+        ..handle('conf t')
+        ..handle('interface Gi0/0');
+      expect(s.handle('ipv6 address 2001:db8::1/129').updatedIntent, isNull);
+      expect(s.handle('ipv6 address 2001:db8:a::2/64').updatedIntent, isNull);
+      final v6only = s.handle('no ip address').updatedIntent!;
+      expect(v6only.addressing.first.ip6Cidr, '2001:db8:a::1/64');
+      s.handle('ip address 10.0.0.1 255.255.255.252');
+      final v4only = s.handle('no ipv6 address').updatedIntent!;
+      expect(v4only.addressing.first.ipCidr, '10.0.0.1/30');
+      expect(v4only.addressing.first.ip6Cidr, isNull);
+    },
+  );
+}

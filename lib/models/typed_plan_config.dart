@@ -330,6 +330,7 @@ class RoutingInstanceConfig {
   final Map<String, bool> ospfPassive;
   final List<String> networks;
   final List<StaticRouteConfig> staticRoutes;
+  final List<StaticRouteConfig> ipv6StaticRoutes;
   final List<String> neighbors;
 
   const RoutingInstanceConfig({
@@ -342,6 +343,7 @@ class RoutingInstanceConfig {
     this.ospfPassive = const {},
     this.networks = const [],
     this.staticRoutes = const [],
+    this.ipv6StaticRoutes = const [],
     this.neighbors = const [],
   });
 
@@ -355,6 +357,7 @@ class RoutingInstanceConfig {
     Map<String, bool>? ospfPassive,
     List<String>? networks,
     List<StaticRouteConfig>? staticRoutes,
+    List<StaticRouteConfig>? ipv6StaticRoutes,
     List<String>? neighbors,
   }) => RoutingInstanceConfig(
     device: device ?? this.device,
@@ -366,6 +369,7 @@ class RoutingInstanceConfig {
     ospfPassive: ospfPassive ?? this.ospfPassive,
     networks: networks ?? this.networks,
     staticRoutes: staticRoutes ?? this.staticRoutes,
+    ipv6StaticRoutes: ipv6StaticRoutes ?? this.ipv6StaticRoutes,
     neighbors: neighbors ?? this.neighbors,
   );
 
@@ -378,6 +382,8 @@ class RoutingInstanceConfig {
     if (ospfAreas.isNotEmpty) 'ospfAreas': ospfAreas,
     if (ospfInterfaceAreas.isNotEmpty) 'ospfInterfaceAreas': ospfInterfaceAreas,
     if (networks.isNotEmpty) 'networks': networks,
+    if (ipv6StaticRoutes.isNotEmpty)
+      'ipv6StaticRoutes': [for (final r in ipv6StaticRoutes) r.toJson()],
     if (staticRoutes.isNotEmpty)
       'staticRoutes': [
         for (final r in staticRoutes) r.toJson(includeSecrets: includeSecrets),
@@ -408,6 +414,12 @@ class RoutingInstanceConfig {
                 entry.key as String: entry.value as int,
         },
         networks: _stringList(j['networks']),
+        ipv6StaticRoutes: [
+          if (j['ipv6StaticRoutes'] is List)
+            for (final e in j['ipv6StaticRoutes'] as List)
+              if (e is Map)
+                StaticRouteConfig.fromJson(Map<String, dynamic>.from(e)),
+        ],
         staticRoutes: j['staticRoutes'] is List
             ? [
                 for (final e in j['staticRoutes'] as List)
@@ -433,6 +445,7 @@ class RoutingInstanceConfig {
         (entry) => other.ospfInterfaceAreas[entry.key] == entry.value,
       ) &&
       _listEquals(other.networks, networks) &&
+      _listEquals(other.ipv6StaticRoutes, ipv6StaticRoutes) &&
       _listEquals(other.staticRoutes, staticRoutes) &&
       _listEquals(other.neighbors, neighbors);
 
@@ -451,6 +464,7 @@ class RoutingInstanceConfig {
     ),
     Object.hashAll(networks),
     Object.hashAll(staticRoutes),
+    Object.hashAll(ipv6StaticRoutes),
     Object.hashAll(neighbors),
   );
 }

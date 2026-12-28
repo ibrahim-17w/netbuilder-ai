@@ -102,8 +102,9 @@ abstract final class ModeledRouteDecision {
         // If the saved plan identifies a direct next-hop endpoint, both
         // interfaces must still be usable before ranking the route.
         if ((mixed || LabStaticRoutes.hasDirectPeer(plan, device, hop)) &&
-            LabStaticRoutes.egress(plan, device, hop) == null)
+            LabStaticRoutes.egress(plan, device, hop) == null) {
           continue;
+        }
         candidates.add((
           length: length,
           distance:

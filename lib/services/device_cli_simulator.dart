@@ -24,6 +24,8 @@ import 'dhcp_pool_plan.dart';
 import 'cli_dhcp_pool.dart';
 import 'network_tools.dart';
 import 'lab_static_routes.dart';
+import 'ipv6_lab.dart';
+import 'ipv6_tools.dart';
 import 'packet_tracer/catalog.dart';
 import 'protocol_state.dart';
 import 'topology_reasoner.dart';
@@ -726,6 +728,10 @@ class DeviceCliSession {
   ({String? id, bool ambiguous, bool incomplete}) _resolveCli(
     List<String> lower,
   ) {
+    // 'ip' is a complete keyword, not an ambiguous abbreviation of 'ipv6'.
+    if (lower.length == 2 && 'show'.startsWith(lower[0]) && lower[1] == 'ip') {
+      return (id: null, ambiguous: false, incomplete: true);
+    }
     final patterns = _cliPatterns();
     final inMode = [
       for (final p in patterns)
@@ -781,6 +787,10 @@ class DeviceCliSession {
     'nameif': 'nameif <name> security-level <n>',
     'version': 'show version',
     'brief': 'show ip interface brief',
+    'ipv6-brief': 'show ipv6 interface brief',
+    'ipv6-route-show': 'show ipv6 route',
+    'no-ipv6-address': 'no ipv6 address [address/prefix]',
+    'no-ipv6-route': 'no ipv6 route <prefix> <next-hop> [distance]',
     'interfaces': 'show interfaces [name]',
     'interfaces-status': 'show interfaces status',
     'interfaces-trunk': 'show interfaces trunk',
@@ -1033,6 +1043,21 @@ class DeviceCliSession {
       // its `show ?` listing, R1.json); `show flash` still resolves because
       // the typed word is a prefix of it.
       _CmdPattern('flash', ['show', 'flash:']),
+      _CmdPattern('ipv6-brief', ['show', 'ipv6', 'interface', 'brief']),
+      _CmdPattern('ipv6-route-show', ['show', 'ipv6', 'route']),
+      _CmdPattern(
+        'no-ipv6-address',
+        ['no', 'ipv6', 'address'],
+        extra: true,
+        modes: {_CliMode.configIf},
+      ),
+      _CmdPattern(
+        'no-ipv6-route',
+        ['no', 'ipv6', 'route'],
+        extra: true,
+        args: 2,
+        modes: {_CliMode.config},
+      ),
       _CmdPattern('brief', ['show', 'ip', 'interface', 'brief']),
       _CmdPattern('brief', ['show', 'ip', 'interfaces', 'brief']),
       _CmdPattern('brief', ['show', 'interface', 'brief']),
@@ -1789,6 +1814,10 @@ class DeviceCliSession {
     if (res.incomplete) return const CliReply([_incomplete]);
     final id = res.id;
     if (id == null) return CliReply(_rejected(lower));
+    if (id == 'store-ipv6' && lower.length >= 2) {
+      if ('address'.startsWith(lower[1])) return _ipv6Address(original);
+      if ('route'.startsWith(lower[1])) return _ipv6Static(original);
+    }
     if (id.startsWith('store-')) return _storeConfigLine(original);
 
     switch (id) {
@@ -1830,6 +1859,14 @@ class DeviceCliSession {
         return const CliReply([]);
       case 'hostname':
         return _hostnameCommand(original);
+      case 'ipv6-brief':
+        return CliReply(_ipv6Brief());
+      case 'ipv6-route-show':
+        return CliReply(_ipv6Table());
+      case 'no-ipv6-address':
+        return _ipv6Address(original, remove: true);
+      case 'no-ipv6-route':
+        return _ipv6Static(original, remove: true);
       case 'ip-address':
         return _ipAddress(original);
       case 'no-ip-address':
@@ -2585,8 +2622,9 @@ class DeviceCliSession {
         final key = '${r.prefix}/${r.prefixLength}';
         if (ownSubnets.contains(key) ||
             (learned.containsKey(key) &&
-                (r.administrativeDistance ?? 1) >= 110))
+                (r.administrativeDistance ?? 1) >= 110)) {
           continue;
+        }
         routes.add((
           netInt: NetworkTools.ipToInt(r.prefix)!,
           prefix: r.prefixLength,
@@ -2606,8 +2644,9 @@ class DeviceCliSession {
       if (ownSubnets.contains(e.key) ||
           routes.any(
             (r) => r.network == info.network && r.prefix == info.prefix,
-          ))
+          )) {
         continue;
+      }
       routes.add((
         netInt: NetworkTools.ipToInt(info.network)!,
         prefix: info.prefix,
@@ -3657,6 +3696,9 @@ class DeviceCliSession {
       } else {
         addLine(' no ip address');
       }
+      if (entry.addr?.ip6Cidr != null) {
+        addLine(' ipv6 address ${entry.addr!.ip6Cidr}');
+      }
       final description = typed?.description?.trim();
       if (description != null && description.isNotEmpty) {
         addLine(' description $description');
@@ -3683,10 +3725,18 @@ class DeviceCliSession {
       body.add('!');
     }
 
+    final policy =
+        _typedInstanceFor(_canonicalDevice)?.ospfPassive ??
+        const <String, bool>{};
+    final passiveLines = [
+      if (policy['default'] == true) ' passive-interface default',
+      for (final e in policy.entries.where((e) => e.key != 'default'))
+        ' ${e.value ? '' : 'no '}passive-interface ${e.key}',
+    ];
     final hasSessionOspf = _sessionConfig.any(
       (l) => l.trim().toLowerCase().startsWith('router ospf'),
     );
-    if (intent.routing.trim().toLowerCase() == 'ospf' && !hasSessionOspf) {
+    if (_ospfRunning && !hasSessionOspf) {
       final networks = <({int netInt, String line})>[];
       final seen = <String>{};
       for (final row in _addressingFor(_canonicalDevice)) {
@@ -3706,14 +3756,24 @@ class DeviceCliSession {
         ));
       }
       networks.sort((a, b) => a.netInt.compareTo(b.netInt));
-      body.add('router ospf 1');
+      body.add(
+        'router ospf ${_typedInstanceFor(_canonicalDevice)?.processId ?? 1}',
+      );
       body.add(' log-adjacency-changes');
+      body.addAll(passiveLines);
       for (final n in networks) {
         body.add(n.line);
       }
       body.add('!');
     }
 
+    for (final r
+        in _typedInstanceFor(_canonicalDevice)?.ipv6StaticRoutes ??
+            const <StaticRouteConfig>[]) {
+      body.add(
+        'ipv6 route ${r.prefix}/${r.prefixLength} ${r.nextHop}${r.administrativeDistance == null ? '' : ' ${r.administrativeDistance}'}',
+      );
+    }
     for (final r
         in _typedInstanceFor(_canonicalDevice)?.staticRoutes ??
             const <StaticRouteConfig>[]) {
@@ -3738,7 +3798,12 @@ class DeviceCliSession {
     ]);
     if (_sessionConfig.isNotEmpty) {
       body.add('!');
-      body.addAll(_sessionConfig);
+      for (final line in _sessionConfig) {
+        body.add(line);
+        if (line.trim().toLowerCase().startsWith('router ospf ')) {
+          body.addAll(passiveLines);
+        }
+      }
       body.add('!');
     }
     for (final pool in _authoredPools) {
@@ -3808,7 +3873,8 @@ class DeviceCliSession {
           flushIface();
           continue;
         }
-        if (line.startsWith('ip address ')) {
+        if (line.startsWith('ip address ') ||
+            line.startsWith('ipv6 address ')) {
           ifaceLines.add(line);
           ifaceHasAddress = true;
           continue;
@@ -3817,6 +3883,11 @@ class DeviceCliSession {
           ifaceLines.add(line);
           continue;
         }
+        continue;
+      }
+      if (line.startsWith('ip route ') || line.startsWith('ipv6 route ')) {
+        flushIface();
+        body.add(line);
         continue;
       }
       if (line.startsWith('router ')) {
@@ -5216,6 +5287,141 @@ class DeviceCliSession {
 
   // --- ip address ----------------------------------------------------------
 
+  CliReply _ipv6Address(List<String> words, {bool remove = false}) {
+    if (_mode != _CliMode.configIf ||
+        _currentIface == null ||
+        _currentIfaceIsRange) {
+      return const CliReply(['% Select one interface first.']);
+    }
+    final value = remove ? null : Ipv6Lab.cidr(words.last);
+    if ((!remove && (words.length != 3 || value == null)) ||
+        (remove && words.length > 4)) {
+      return const CliReply([_invalidInput]);
+    }
+    final key = NetworkIntent.ifaceKey(_currentIface!);
+    final next = [...intent.addressing];
+    final i = next.indexWhere(
+      (a) =>
+          a.node == _canonicalDevice && NetworkIntent.ifaceKey(a.iface) == key,
+    );
+    final old = i < 0 ? null : next[i];
+    if (remove &&
+        (old == null ||
+            old.ip6Cidr == null ||
+            (words.length == 4 &&
+                Ipv6Lab.cidr(words.last) != Ipv6Lab.cidr(old.ip6Cidr!)))) {
+      return const CliReply(['% No matching configured IPv6 address.']);
+    }
+    if (!remove &&
+        (next.any(
+          (a) =>
+              a != old &&
+              a.ip6Cidr != null &&
+              Ipv6Tools.compress(a.ip6Cidr!.split('/').first) ==
+                  value!.split('/').first,
+        ))) {
+      return const CliReply(['% Duplicate IPv6 address in this design.']);
+    }
+    if (remove && old!.ipCidr.isEmpty) {
+      next.removeAt(i);
+    } else {
+      final row = InterfaceAddr(
+        node: _canonicalDevice,
+        iface: old?.iface ?? _currentIface!,
+        ipCidr: old?.ipCidr ?? '',
+        ip6Cidr: value,
+      );
+      if (i < 0) {
+        next.add(row);
+      } else {
+        next[i] = row;
+      }
+    }
+    return _withUpdatedIntent(const [], intent.copyWith(addressing: next));
+  }
+
+  CliReply _ipv6Static(List<String> words, {bool remove = false}) {
+    if (_mode != _CliMode.config) {
+      return const CliReply([
+        '% Configure IPv6 routes in global configuration mode.',
+      ]);
+    }
+    final i = remove ? 3 : 2;
+    if (words.length < i + 2 || words.length > i + 3) {
+      return const CliReply([_invalidInput]);
+    }
+    final prefix = Ipv6Lab.cidr(words[i], network: true),
+        hop = Ipv6Lab.address(words[i + 1]);
+    final ad = words.length == i + 3 ? int.tryParse(words.last) : 1;
+    if (prefix == null || hop == null || ad == null || ad < 1 || ad > 255) {
+      return const CliReply([_invalidInput]);
+    }
+    if (Ipv6Tools.classify(hop)?.toLowerCase().contains('link-local') == true) {
+      return const CliReply([
+        '% Scoped link-local next hops are not modeled; use a global or unique-local next hop.',
+      ]);
+    }
+    final instance =
+        _typedInstanceFor(_canonicalDevice) ??
+        RoutingInstanceConfig(
+          device: _canonicalDevice,
+          protocol: intent.routing,
+        );
+    final parts = prefix.split('/');
+    bool same(StaticRouteConfig r) =>
+        r.prefix == parts.first &&
+        r.prefixLength == int.parse(parts.last) &&
+        r.nextHop == hop &&
+        (r.administrativeDistance ?? 1) == ad;
+    final routes = [
+      for (final r in instance.ipv6StaticRoutes)
+        if (!same(r)) r,
+      if (!remove)
+        StaticRouteConfig(
+          prefix: parts.first,
+          prefixLength: int.parse(parts.last),
+          nextHop: hop,
+          administrativeDistance: ad == 1 ? null : ad,
+        ),
+    ];
+    return _withUpdatedIntent(
+      const [],
+      _withInstance(
+        _canonicalDevice,
+        instance.copyWith(ipv6StaticRoutes: routes),
+      ),
+    );
+  }
+
+  List<String> _ipv6Brief() => [
+    'Interface                  IPv6 address (saved design)',
+    for (final e in _interfaceEntries(_canonicalDevice))
+      '${e.display}  ${intent.interfaceConfigFor(_canonicalDevice, e.display)?.shutdown == true ? 'administratively down' : 'configured'}  ${e.addr?.ip6Cidr ?? 'unassigned'}',
+  ];
+  List<String> _ipv6Table() {
+    final lines = <String>[
+      'IPv6 routing table (modeled; connected/local and directly resolved static routes only)',
+    ];
+    final seen = <String>{};
+    for (final a in Ipv6Lab.rows(
+      intent,
+      _canonicalDevice,
+    ).where((a) => Ipv6Lab.up(intent, a))) {
+      final prefix = Ipv6Tools.prefixInfo(a.ip6Cidr!)!;
+      final net = '${prefix['network']}${prefix['prefix']}';
+      if (seen.add('${a.iface}/$net')) {
+        lines.add('C  $net directly connected, ${a.iface}');
+      }
+      lines.add('L  ${Ipv6Lab.host(a)}/128 local, ${a.iface}');
+    }
+    for (final r in Ipv6Lab.active(intent, _canonicalDevice)) {
+      lines.add(
+        'S  ${r.prefix}/${r.prefixLength} [${r.administrativeDistance ?? 1}/0] via ${r.nextHop}',
+      );
+    }
+    return lines;
+  }
+
   CliReply _ipAddress(List<String> original) {
     if (_mode != _CliMode.configIf || _currentIface == null) {
       return const CliReply([
@@ -5270,14 +5476,23 @@ class DeviceCliSession {
     }
     final nodeName = _canonicalDevice;
     final iface = _currentIface!;
-    final next = [
-      for (final a in intent.addressing)
-        if (!(a.node.toLowerCase() == nodeName.toLowerCase() &&
-            _canonIface(a.iface) == _canonIface(iface)))
-          a,
-    ];
-    if (next.length == intent.addressing.length) {
-      return const CliReply([]);
+    final next = [...intent.addressing];
+    final i = next.indexWhere(
+      (a) =>
+          a.node.toLowerCase() == nodeName.toLowerCase() &&
+          _canonIface(a.iface) == _canonIface(iface),
+    );
+    if (i < 0 || next[i].ipCidr.isEmpty) return const CliReply([]);
+    final old = next[i];
+    if (old.ip6Cidr == null) {
+      next.removeAt(i);
+    } else {
+      next[i] = InterfaceAddr(
+        node: old.node,
+        iface: old.iface,
+        ipCidr: '',
+        ip6Cidr: old.ip6Cidr,
+      );
     }
     intent = intent.copyWith(addressing: next);
     return CliReply(const [], updatedIntent: intent);
@@ -5424,6 +5639,13 @@ class DeviceCliSession {
   CliReply _ping(List<String> original, {bool windows = false}) {
     if (original.length < 2) return const CliReply([_invalidInput]);
     final arg = original[1];
+    if (arg.contains(':') || arg.toLowerCase() == 'ipv6') {
+      final explicit = arg.toLowerCase() == 'ipv6';
+      if (original.length != (explicit ? 3 : 2)) {
+        return const CliReply([_invalidInput]);
+      }
+      return CliReply([Ipv6Lab.ping(intent, _canonicalDevice, original.last)]);
+    }
     final device = _canonicalDevice;
     final isIpLiteral = NetworkTools.ipToInt(arg) != null;
 
@@ -6542,6 +6764,10 @@ class DeviceCliSession {
     'nameif': 'Assign a name to this interface',
     'version': 'System hardware and software status',
     'brief': 'IP interface status and configuration, in brief',
+    'ipv6-brief':
+        'Configured IPv6 addresses and saved interface administrative state',
+    'ipv6-route-show':
+        'Modeled IPv6 connected and directly resolved static routes',
     'interfaces': 'Interface status and configuration',
     'interfaces-status': 'Show interface status',
     'interfaces-trunk': 'Show interface trunk information',
@@ -8177,6 +8403,7 @@ class DeviceCliSession {
       ospfPassive: existing?.ospfPassive ?? const {},
       networks: existing?.networks ?? const [],
       staticRoutes: existing?.staticRoutes ?? const [],
+      ipv6StaticRoutes: existing?.ipv6StaticRoutes ?? const [],
       neighbors: existing?.neighbors ?? const [],
     );
     return _withUpdatedIntent(stored.lines, _withInstance(device, next));
@@ -8227,6 +8454,7 @@ class DeviceCliSession {
       ospfPassive: existing?.ospfPassive ?? const {},
       networks: networks,
       staticRoutes: existing?.staticRoutes ?? const [],
+      ipv6StaticRoutes: existing?.ipv6StaticRoutes ?? const [],
       neighbors: existing?.neighbors ?? const [],
     );
     return _withUpdatedIntent(stored.lines, _withInstance(device, next));
@@ -8254,9 +8482,18 @@ class DeviceCliSession {
           r,
       route,
     ];
-    final next = (existing ?? RoutingInstanceConfig(device: device)).copyWith(
-      staticRoutes: routes,
-    );
+    final next =
+        (existing ??
+                RoutingInstanceConfig(
+                  device: device,
+                  protocol:
+                      _supportedRoutingProtocols.contains(
+                        intent.routing.toLowerCase(),
+                      )
+                      ? intent.routing.toLowerCase()
+                      : 'static',
+                ))
+            .copyWith(staticRoutes: routes);
     return _withUpdatedIntent(const [], _withInstance(device, next));
   }
 
@@ -8317,8 +8554,9 @@ class DeviceCliSession {
         NetworkTools.ipToInt(nextHop) == null ||
         rest.length > nextAt + 2 ||
         (rest.length > nextAt + 1 &&
-            (distance == null || distance < 1 || distance > 255)))
+            (distance == null || distance < 1 || distance > 255))) {
       return null;
+    }
     return (
       prefix: prefix,
       prefixLength: prefixLength,
