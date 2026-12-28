@@ -75,14 +75,14 @@ class PlanChangeReview {
     Map<String, Map<String, dynamic>> links(NetworkIntent p) => {
       for (final cable in p.links)
         ([
-          cable.a + ' ' + cable.aIf,
-          cable.b + ' ' + cable.bIf,
+          '${cable.a} ${cable.aIf}',
+          '${cable.b} ${cable.bIf}',
         ]..sort()).join(' ↔ '): {
           'wire': cable.cable ?? (cable.isSerial ? 'Serial' : 'Copper'),
           if (cable.isSerial)
             'clock': cable.dceEnd == 'a'
-                ? cable.a + ' ' + cable.aIf
-                : cable.b + ' ' + cable.bIf,
+                ? '${cable.a} ${cable.aIf}'
+                : '${cable.b} ${cable.bIf}',
           'exactPorts': cable.exactPorts,
         },
     };
@@ -117,7 +117,7 @@ class PlanChangeReview {
           final name = row[owner]?.toString();
           final port = row['iface']?.toString();
           if (name == null || port == null) continue;
-          result[name + ' ' + port] = Map<String, dynamic>.from(row);
+          result['$name $port'] = Map<String, dynamic>.from(row);
         }
         return result;
       }
