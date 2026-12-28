@@ -2471,6 +2471,14 @@ extension _ChatScreenUi on _ChatScreenState {
     if (_busy) return;
     _setState(() => _busy = true);
     try {
+      final identity = _actionIdentity(intent);
+      final approved = await PktBuildReview.show(
+        context,
+        plan: intent,
+        readiness: _readiness(intent),
+        arabic: BidiText.isRtl(_lastBrief) ? true : null,
+      );
+      if (!approved || !_actionIsCurrent(identity)) return;
       // engineHealthy: false so every failure answers with guidance instead
       // of silently deferring to an engine this screen is not about.
       final result = await _compilePktOnDevice(

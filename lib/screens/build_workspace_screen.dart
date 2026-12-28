@@ -21,6 +21,7 @@ import '../services/planner_suggestions_service.dart';
 import '../services/settings_service.dart';
 import '../services/plan_version_service.dart';
 import '../services/request_understanding/build_readiness.dart';
+import '../widgets/pkt_build_review.dart';
 import '../services/request_understanding/build_action_identity.dart';
 import '../services/request_understanding/artifact_evidence_service.dart';
 import '../models/request_requirement.dart';
@@ -439,20 +440,8 @@ class _PhoneBuildPanelState extends State<_PhoneBuildPanel> {
       return;
     }
     final readiness = _workspaceReadiness(intent, widget.record);
-    if (!readiness.canBuild) {
-      await showLinesDialog(
-        context,
-        title: 'Fix these plan errors first',
-        subtitle:
-            '${intent.nodes.length} devices, ${intent.links.length} links',
-        icon: Icons.error_outline,
-        warn: true,
-        lines: [for (final blocker in readiness.blockers) blocker.reason],
-      );
-      return;
-    }
-
-    final requirements = _workspaceRequirements(widget.record);
+    final reviewedRecord = widget.record;
+    final requirements = _workspaceRequirements(reviewedRecord);
     final storedAction = PlanVersionService.actionIdentityOf(widget.record);
     final outcomeProject = PlanVersionService.requestOutcomeOf(
       widget.record,
@@ -470,12 +459,24 @@ class _PhoneBuildPanelState extends State<_PhoneBuildPanel> {
     );
     bool current() =>
         mounted &&
+        widget.record.id == reviewedRecord.id &&
+        widget.record.target == reviewedRecord.target &&
+        widget.record.projectName == reviewedRecord.projectName &&
         widget.intent.buildRevision == intent.buildRevision &&
         BuildActionIdentity.digestRequirements(
               _workspaceRequirements(widget.record),
             ) ==
             actionIdentity.requirementsDigest;
     setState(() => _busy = true);
+    final approved = await PktBuildReview.show(
+      context,
+      plan: intent,
+      readiness: readiness,
+    );
+    if (!approved || !current()) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
     final layout = PacketTracerAdapter.intentLayoutFromNotes(intent);
     final plan = PacketTracerAdapter.autopilotPlan(intent, layout: layout);
     final jobs = PktBuildJobService.instance;

@@ -634,11 +634,12 @@ extension _ChatScreenPkt on _ChatScreenState {
         ..._messages,
         ChatMessage(
           role: 'model',
-          text:
-              '$why.\n\n'
-              'The network itself is untouched: the same devices, the same '
-              'links, the same configuration - only where they sit on the '
-              'canvas changed.$guessedNote\n\n${result.text}',
+          text: result.actions.any((a) => a.kind == 'pkt_open')
+              ? '$why.\n\n'
+                    'The network itself is untouched: the same devices, the same '
+                    'links, the same configuration - only where they sit on the '
+                    'canvas changed.$guessedNote\n\n${result.text}'
+              : 'Drawing choice kept in the plan.\n\n${result.text}',
           createdAt: DateTime.now().toIso8601String(),
           actions: <ChatAction>[
             if (_lastIntent != null)
@@ -972,7 +973,9 @@ extension _ChatScreenPkt on _ChatScreenState {
         ..._messages,
         ChatMessage(
           role: 'model',
-          text: delta.isEmpty
+          text: !result.actions.any((a) => a.kind == 'pkt_open')
+              ? result.text
+              : delta.isEmpty
               ? 'Editing the file in place: `$target`. The lab itself is '
                     'unchanged.\n\n${result.text}'
               : 'Editing the file in place: `$target`. Change applied: '
@@ -1634,6 +1637,26 @@ extension _ChatScreenPkt on _ChatScreenState {
             '${warnings.isEmpty ? '' : '**Warnings**\n${warnings.join('\n')}\n\n'}'
             'Fix these in the brief (or in the network inspector) and ask me '
             'to build it again.',
+        actions: const <ChatAction>[],
+      );
+    }
+    final approved = await PktBuildReview.show(
+      context,
+      plan: intent,
+      readiness: _readiness(intent),
+      replacingFile: inPlacePath.trim().isNotEmpty,
+      arabic: BidiText.isRtl(_lastBrief) ? true : null,
+    );
+    if (!approved) {
+      return (
+        text: 'Build cancelled before writing. No .pkt was created or changed.',
+        actions: const <ChatAction>[],
+      );
+    }
+    if (!_actionIsCurrent(buildIdentity)) {
+      return (
+        text:
+            'Build stopped because the reviewed project or request changed. No file was written.',
         actions: const <ChatAction>[],
       );
     }

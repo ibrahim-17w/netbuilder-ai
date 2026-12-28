@@ -27,6 +27,7 @@ import '../services/pkt_build_job_service.dart';
 import '../services/request_understanding/artifact_evidence_service.dart';
 import '../services/request_understanding/build_action_identity.dart';
 import '../services/request_understanding/build_readiness.dart';
+import '../widgets/pkt_build_review.dart';
 import '../widgets/correction_badges.dart';
 import '../widgets/simulator_capability_dialog.dart';
 import '../widgets/verification_report.dart';
@@ -2171,11 +2172,17 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
       );
       return;
     }
-    setState(() {
-      _busy = true;
-      _log = 'Generating .pkt offline (no Packet Tracer needed)...';
-    });
+    setState(() => _busy = true);
     try {
+      final approved = await PktBuildReview.show(
+        context,
+        plan: intent,
+        readiness: readiness,
+      );
+      if (!approved || !mounted || _currentAction != action) return;
+      setState(
+        () => _log = 'Generating .pkt offline (no Packet Tracer needed)...',
+      );
       final svc = AutopilotService.of(context);
       final ok = await svc.healthy;
       if (!ok) {
