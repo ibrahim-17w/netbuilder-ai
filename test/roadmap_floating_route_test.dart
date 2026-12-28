@@ -1,0 +1,99 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:net_builder/models/network_intent.dart';
+import 'package:net_builder/models/typed_plan_config.dart';
+import 'package:net_builder/services/device_cli_simulator.dart';
+import 'package:net_builder/services/modeled_route_decision.dart';
+
+NetworkIntent parallelPlan() => NetworkIntent(
+  projectName: 'parallel lab',
+  routing: 'ospf',
+  nodes: const [
+    NetNode(name: 'R1', type: 'router', model: '2911'),
+    NetNode(name: 'R2', type: 'router', model: '2911'),
+  ],
+  links: const [
+    NetLink(a: 'R1', aIf: 'Gi0/0', b: 'R2', bIf: 'Gi0/0'),
+    NetLink(a: 'R1', aIf: 'Gi0/1', b: 'R2', bIf: 'Gi0/1'),
+  ],
+  addressing: const [
+    InterfaceAddr(node: 'R1', iface: 'Gi0/0', ipCidr: '10.0.0.1/30'),
+    InterfaceAddr(node: 'R2', iface: 'Gi0/0', ipCidr: '10.0.0.2/30'),
+    InterfaceAddr(node: 'R1', iface: 'Gi0/1', ipCidr: '10.0.0.5/30'),
+    InterfaceAddr(node: 'R2', iface: 'Gi0/1', ipCidr: '10.0.0.6/30'),
+    InterfaceAddr(node: 'R2', iface: 'Lo0', ipCidr: '192.0.2.1/24'),
+  ],
+  routingInstances: const [
+    RoutingInstanceConfig(
+      device: 'R1',
+      protocol: 'ospf',
+      ospfInterfaceAreas: {'Gi0/0': 0},
+    ),
+    RoutingInstanceConfig(
+      device: 'R2',
+      protocol: 'ospf',
+      ospfInterfaceAreas: {'Gi0/0': 0, 'Lo0': 0},
+    ),
+  ],
+);
+void main() {
+  const route = 'ip route 192.0.2.0 255.255.255.0 10.0.0.6 200';
+  test(
+    'floating static survives OSPF and takes over only while primary is down',
+    () {
+      final cli = DeviceCliSession(intent: parallelPlan(), deviceName: 'R1')
+        ..handle('enable')
+        ..handle('conf t');
+      final saved = cli.handle(route).updatedIntent!;
+      expect(saved.routingInstanceFor('R1')!.protocol, 'ospf');
+      final s = DeviceCliSession(
+        intent: NetworkIntent.fromJson(saved.toJson()),
+        deviceName: 'R1',
+      )..handle('enable');
+      String table() => s
+          .handle('show ip route')
+          .lines
+          .where((l) => l.contains('192.0.2.0'))
+          .join(' ');
+      expect(table(), contains('[110/2] via 10.0.0.2'));
+      expect(s.handle('show running-config').lines.join(' '), contains(route));
+      for (final cmd in ['conf t', 'interface Gi0/0', 'shutdown', 'end']) {
+        s.handle(cmd);
+      }
+      expect(table(), contains('[200/0] via 10.0.0.6'));
+      expect(
+        ModeledRouteDecision.explain(s.intent, 'R1', '192.0.2.7').egress,
+        'gigabitethernet0/1',
+      );
+      for (final cmd in ['conf t', 'interface Gi0/1', 'shutdown', 'end']) {
+        s.handle(cmd);
+      }
+      expect(table(), isEmpty);
+      for (final cmd in ['conf t', 'interface Gi0/0', 'no shutdown', 'end']) {
+        s.handle(cmd);
+      }
+      expect(table(), contains('[110/2] via 10.0.0.2'));
+    },
+  );
+  test(
+    'same prefix distinct next hops retained; removal is exact; malformed AD rejected',
+    () {
+      final s = DeviceCliSession(intent: parallelPlan(), deviceName: 'R1')
+        ..handle('enable')
+        ..handle('conf t');
+      s.handle(route);
+      s.handle('ip route 192.0.2.0 255.255.255.0 10.0.0.2 9');
+      expect(s.intent.routingInstanceFor('R1')!.staticRoutes.length, 2);
+      s.handle('no $route');
+      expect(
+        s.intent.routingInstanceFor('R1')!.staticRoutes.single.nextHop,
+        '10.0.0.2',
+      );
+      expect(
+        s
+            .handle('ip route 192.0.2.0 255.255.255.0 10.0.0.2 bananas')
+            .updatedIntent,
+        isNull,
+      );
+    },
+  );
+}

@@ -24,6 +24,8 @@ import '../models/typed_plan_config.dart';
 import 'fuzzy_match.dart';
 import 'human_language.dart';
 import 'network_tools.dart';
+import 'lab_static_routes.dart';
+import 'modeled_route_decision.dart';
 import 'protocol_state.dart';
 
 /// One rung of the deterministic check ladder: what was checked and what the
@@ -546,8 +548,12 @@ class TopologyReasoner {
       bool stpBlocked(NetLink l) =>
           roles[(l.a, l.aIf)] == StpPortRole.alternate ||
           roles[(l.b, l.bIf)] == StpPortRole.alternate;
-      if (path.links.any(stpBlocked)) {
-        final alt = _walk(plan, nodeA.name, nodeB.name, skip: stpBlocked);
+      bool unavailable(NetLink l) =>
+          stpBlocked(l) ||
+          plan.interfaceConfigFor(l.a, l.aIf)?.shutdown == true ||
+          plan.interfaceConfigFor(l.b, l.bIf)?.shutdown == true;
+      if (path.links.any(unavailable)) {
+        final alt = _walk(plan, nodeA.name, nodeB.name, skip: unavailable);
         if (alt != null) path = alt;
       }
     }
@@ -1470,6 +1476,55 @@ class TopologyReasoner {
     ];
     if (instances.isEmpty) return null;
 
+    // When OSPF and a floating static coexist, check the actual first hop
+    // for the request and reply, not just the presence of a router process.
+    if (instances.any(
+      (i) => i.protocol == 'ospf' && i.staticRoutes.isNotEmpty,
+    )) {
+      final selected = <String>[];
+      for (final router in routersOnPath) {
+        for (final target in [destCidr, srcCidr]) {
+          if (plan.addressing.any(
+            (a) =>
+                a.node == router &&
+                plan.interfaceConfigFor(router, a.iface)?.shutdown != true &&
+                NetworkTools.sameSubnet(a.ipCidr, target),
+          ))
+            continue;
+          final decision = ModeledRouteDecision.explain(
+            plan,
+            router,
+            target.split('/').first,
+          );
+          final port = decision.egress;
+          if (port == null ||
+              !pathLinks.any(
+                (l) =>
+                    (l.a == router &&
+                        NetworkIntent.ifaceKey(l.aIf) ==
+                            NetworkIntent.ifaceKey(port)) ||
+                    (l.b == router &&
+                        NetworkIntent.ifaceKey(l.bIf) ==
+                            NetworkIntent.ifaceKey(port)),
+              )) {
+            return ReasonStep(
+              check: 'Routing not modeled',
+              cannotTell: true,
+              detail:
+                  'No unique matching outgoing interface on the inspected path at $router. ${decision.explanation}',
+              command: 'show ip route',
+            );
+          }
+          selected.add('$router via $port');
+        }
+      }
+      return ReasonStep(
+        check: 'Routing',
+        detail:
+            'Saved forward/return route choices on the modeled path: ${selected.join('; ')}.',
+        command: 'show ip route',
+      );
+    }
     final dynamicInst = instances.where(
       (i) => i.protocol.trim().toLowerCase() != 'static',
     );
@@ -1582,7 +1637,7 @@ class TopologyReasoner {
 
     bool hasRoute(RoutingInstanceConfig inst, String targetCidr) {
       final ip = targetCidr.split('/').first.trim();
-      return inst.staticRoutes.any((r) {
+      return LabStaticRoutes.installed(plan, inst).any((r) {
         if (r.prefixLength <= 0) return true; // default route
         return NetworkTools.contains(
           '${r.prefix.trim()}/${r.prefixLength}',

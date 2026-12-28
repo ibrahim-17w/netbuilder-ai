@@ -22,6 +22,7 @@ import 'adapters/packet_tracer_adapter.dart';
 import 'device_cli_pt_help.dart';
 import 'dhcp_pool_plan.dart';
 import 'network_tools.dart';
+import 'lab_static_routes.dart';
 import 'packet_tracer/catalog.dart';
 import 'protocol_state.dart';
 import 'topology_reasoner.dart';
@@ -2494,7 +2495,9 @@ class DeviceCliSession {
     final device = _canonicalDevice;
     final ownRows = [
       for (final r in _addressingFor(device))
-        if (_validIp(r) != null) r,
+        if (_validIp(r) != null &&
+            intent.interfaceConfigFor(device, r.iface)?.shutdown != true)
+          r,
     ];
     final ownSubnets = <String>{};
     final routes =
@@ -2530,11 +2533,59 @@ class DeviceCliSession {
       ));
     }
 
+    final cfg = _typedInstanceFor(device);
+    final combinedOspf =
+        cfg?.protocol == 'ospf' && cfg!.staticRoutes.isNotEmpty;
+    final learned = combinedOspf
+        ? LabStaticRoutes.ospf(intent, device)
+        : const <String, ({String hop, String port, int cost})>{};
+    if (cfg != null) {
+      for (final r in LabStaticRoutes.installed(intent, cfg)) {
+        final key = '${r.prefix}/${r.prefixLength}';
+        if (ownSubnets.contains(key) ||
+            (learned.containsKey(key) &&
+                (r.administrativeDistance ?? 1) >= 110))
+          continue;
+        routes.add((
+          netInt: NetworkTools.ipToInt(r.prefix)!,
+          prefix: r.prefixLength,
+          order: order++,
+          code: 'S',
+          network: r.prefix,
+          iface: null,
+          via: r.nextHop,
+          metric: '[${r.administrativeDistance ?? 1}/0]',
+          age: null,
+        ));
+      }
+    }
+
+    for (final e in learned.entries) {
+      final info = NetworkTools.subnet(e.key)!;
+      if (ownSubnets.contains(e.key) ||
+          routes.any(
+            (r) => r.network == info.network && r.prefix == info.prefix,
+          ))
+        continue;
+      routes.add((
+        netInt: NetworkTools.ipToInt(info.network)!,
+        prefix: info.prefix,
+        order: order++,
+        code: 'O',
+        network: info.network,
+        iface: _fullIfaceName(e.value.port),
+        via: e.value.hop,
+        metric: '[110/${e.value.cost}]',
+        age: _simulatedOspfRouteAge,
+      ));
+    }
     // Remote subnets are only a router/firewall's to hold, and only when
     // the plan declares routing: OSPF -> O, static -> S (EIGRP/BGP/RIP get
     // their PT letters). `none` declares no routes, so none are invented.
     if (_routingTypes.contains(_typeOf(device))) {
-      final label = switch (intent.routing.trim().toLowerCase()) {
+      final label = switch ((cfg?.protocol ?? intent.routing)
+          .trim()
+          .toLowerCase()) {
         'ospf' => 'O',
         'static' => 'S',
         'eigrp' => 'D',
@@ -2542,7 +2593,7 @@ class DeviceCliSession {
         'rip' => 'R',
         _ => null,
       };
-      if (label != null) {
+      if (label != null && !combinedOspf && !(label == 'S' && cfg != null)) {
         final (reachableLower, parent, canonicalOf) = _bfsFrom(device);
         final ownerBySubnet = <String, String>{};
         final subnetInfoByKey = <String, SubnetInfo>{};
@@ -3622,6 +3673,13 @@ class DeviceCliSession {
       body.add('!');
     }
 
+    for (final r
+        in _typedInstanceFor(_canonicalDevice)?.staticRoutes ??
+            const <StaticRouteConfig>[]) {
+      body.add(
+        'ip route ${r.prefix} ${NetworkTools.prefixToMask(r.prefixLength)} ${r.nextHop}${r.administrativeDistance == null ? '' : ' ${r.administrativeDistance}'}',
+      );
+    }
     body.addAll([
       'ip classless',
       '!',
@@ -7799,14 +7857,10 @@ class DeviceCliSession {
   /// Parses `ip route <net> <mask> <next-hop> [distance]` (or a CIDR prefix)
   /// into the device's typed static route list.
   CliReply _ipRouteCommand(List<String> original) {
-    final stored = _storeConfigLine(original);
     final parsed = _parseRouteWords(original);
-    if (parsed == null) return stored;
+    if (parsed == null) return const CliReply([_invalidInput]);
     final device = _canonicalDevice;
     final existing = _typedInstanceFor(device);
-    if (existing != null && existing.protocol.toLowerCase() != 'static') {
-      return stored;
-    }
     final route = StaticRouteConfig(
       prefix: parsed.prefix,
       prefixLength: parsed.prefixLength,
@@ -7816,23 +7870,16 @@ class DeviceCliSession {
     final routes = [
       for (final r in existing?.staticRoutes ?? const <StaticRouteConfig>[])
         if (!(r.prefix == parsed.prefix &&
-            r.prefixLength == parsed.prefixLength))
+            r.prefixLength == parsed.prefixLength &&
+            r.nextHop == parsed.nextHop &&
+            (r.administrativeDistance ?? 1) == (parsed.distance ?? 1)))
           r,
       route,
     ];
-    final next = RoutingInstanceConfig(
-      device: device,
-      protocol: 'static',
-      processId: existing?.processId,
-      autonomousSystem: existing?.autonomousSystem,
-      ospfAreas: existing?.ospfAreas ?? const [],
-      ospfInterfaceAreas: existing?.ospfInterfaceAreas ?? const {},
-      ospfPassive: existing?.ospfPassive ?? const {},
-      networks: existing?.networks ?? const [],
+    final next = (existing ?? RoutingInstanceConfig(device: device)).copyWith(
       staticRoutes: routes,
-      neighbors: existing?.neighbors ?? const [],
     );
-    return _withUpdatedIntent(stored.lines, _withInstance(device, next));
+    return _withUpdatedIntent(const [], _withInstance(device, next));
   }
 
   /// `no ip route ...`: removes the session line and the typed route.
@@ -7842,14 +7889,15 @@ class DeviceCliSession {
     if (parsed == null) return removed;
     final device = _canonicalDevice;
     final existing = _typedInstanceFor(device);
-    if (existing == null || existing.protocol.toLowerCase() != 'static') {
+    if (existing == null) {
       return removed;
     }
     final routes = [
       for (final r in existing.staticRoutes)
         if (!(r.prefix == parsed.prefix &&
             r.prefixLength == parsed.prefixLength &&
-            (parsed.nextHop.isEmpty || r.nextHop == parsed.nextHop)))
+            r.nextHop == parsed.nextHop &&
+            (r.administrativeDistance ?? 1) == (parsed.distance ?? 1)))
           r,
     ];
     if (routes.length == existing.staticRoutes.length) return removed;
@@ -7885,6 +7933,14 @@ class DeviceCliSession {
     final distance = nextAt + 1 < rest.length
         ? int.tryParse(rest[nextAt + 1])
         : null;
+    final net = NetworkTools.subnet('$prefix/$prefixLength');
+    if (net == null ||
+        net.network != prefix ||
+        NetworkTools.ipToInt(nextHop) == null ||
+        rest.length > nextAt + 2 ||
+        (rest.length > nextAt + 1 &&
+            (distance == null || distance < 1 || distance > 255)))
+      return null;
     return (
       prefix: prefix,
       prefixLength: prefixLength,

@@ -1,5 +1,6 @@
 import '../models/network_intent.dart';
 import 'network_tools.dart';
+import 'lab_static_routes.dart';
 import 'packet_tracer/catalog.dart';
 
 typedef RouteDecision = ({String? egress, String explanation});
@@ -69,6 +70,21 @@ abstract final class ModeledRouteDecision {
       }
     }
     for (final inst in plan.routingInstances.where((r) => r.device == device)) {
+      final mixed = inst.protocol == 'ospf' && inst.staticRoutes.isNotEmpty;
+      final learned = mixed
+          ? LabStaticRoutes.ospf(plan, device)
+          : const <String, ({String hop, String port, int cost})>{};
+      for (final e in learned.entries) {
+        final prefix = NetworkTools.parseCidr(e.key)!;
+        if (!_covers(prefix.$1, prefix.$2, target)) continue;
+        candidates.add((
+          length: prefix.$2,
+          distance: 110,
+          label: 'Modeled OSPF ${e.key} via ${e.value.hop} (distance 110)',
+          port: null,
+          hop: e.value.hop,
+        ));
+      }
       for (final route in inst.staticRoutes) {
         final base = NetworkTools.ipToInt(route.prefix.trim());
         final length = route.prefixLength;
@@ -83,9 +99,16 @@ abstract final class ModeledRouteDecision {
           continue;
         }
         final hop = route.nextHop.trim();
+        // If the saved plan identifies a direct next-hop endpoint, both
+        // interfaces must still be usable before ranking the route.
+        if ((mixed || LabStaticRoutes.hasDirectPeer(plan, device, hop)) &&
+            LabStaticRoutes.egress(plan, device, hop) == null)
+          continue;
         candidates.add((
           length: length,
-          distance: distance,
+          distance:
+              distance ??
+              (LabStaticRoutes.hasDirectPeer(plan, device, hop) ? 1 : null),
           label:
               'Static ${route.prefix}/$length via $hop${distance == null ? '' : ' (distance $distance)'}',
           port: null,
