@@ -85,6 +85,7 @@ class OnDevicePktFixer {
     required Directory outDir,
     String outName = '',
     String project = '',
+    bool runningConfigOnly = false,
   }) => Isolate.run(
     () => applyFixes(
       sourcePath: sourcePath,
@@ -92,6 +93,7 @@ class OnDevicePktFixer {
       outDir: outDir,
       outName: outName,
       project: project,
+      runningConfigOnly: runningConfigOnly,
     ),
   );
 
@@ -102,6 +104,7 @@ class OnDevicePktFixer {
     required Directory outDir,
     String outName = '',
     String project = '',
+    bool runningConfigOnly = false,
   }) {
     final trimmedSource = sourcePath.trim();
     if (trimmedSource.isEmpty) {
@@ -219,7 +222,11 @@ class OnDevicePktFixer {
           );
         }
         if (cli.isNotEmpty) {
-          final applied = _applyCliBatch(workingLines, cli);
+          final applied = _applyCliBatch(
+            workingLines,
+            cli,
+            narrowTrunkAllowList: runningConfigOnly,
+          );
           workingLines = applied.lines;
           addedVlans.addAll(applied.addedVlans);
           for (final row in applied.changes) {
@@ -301,12 +308,19 @@ class OnDevicePktFixer {
 
       final configChanged = !_listEquals(beforeLines, workingLines);
       if (configChanged) {
+        final startupPattern = RegExp(
+          r'<STARTUPCONFIG(?:\s[^>]*)?>(.*?)</STARTUPCONFIG>|<STARTUPCONFIG\s*/>',
+          dotAll: true,
+        );
+        final savedStartup = startupPattern.firstMatch(block)?.group(0);
         block = _replaceConfigTag(block, 'RUNNINGCONFIG', workingLines);
-        if (RegExp(
-              r'<STARTUPCONFIG(?:\s[^>]*)?>(.*?)</STARTUPCONFIG>',
-              dotAll: true,
-            ).hasMatch(block) ||
-            RegExp(r'<STARTUPCONFIG\s*/>').hasMatch(block)) {
+        if (runningConfigOnly) {
+          if (savedStartup != startupPattern.firstMatch(block)?.group(0)) {
+            throw const OnDevicePktFixError(
+              'Running-only trial changed saved startup configuration.',
+            );
+          }
+        } else if (savedStartup != null) {
           block = _replaceConfigTag(block, 'STARTUPCONFIG', workingLines);
         }
       }
@@ -1133,7 +1147,11 @@ class OnDevicePktFixer {
     List<({String section, String command})> changes,
     Set<int> addedVlans,
   })
-  _applyCliBatch(List<String> initialLines, List<String> cli) {
+  _applyCliBatch(
+    List<String> initialLines,
+    List<String> cli, {
+    bool narrowTrunkAllowList = false,
+  }) {
     var hasTrailingEnd =
         initialLines.isNotEmpty &&
         initialLines.last.trim().toLowerCase() == 'end';
@@ -1204,7 +1222,11 @@ class OnDevicePktFixer {
           },
           header: 'interface $activeKey',
         );
-        final merged = _mergeLine(section.body, cmd);
+        final merged = _mergeLine(
+          section.body,
+          cmd,
+          narrowTrunkAllowList: narrowTrunkAllowList,
+        );
         section.body
           ..clear()
           ..addAll(merged.lines);
@@ -1344,8 +1366,9 @@ class OnDevicePktFixer {
 
   static ({List<String> lines, bool changed}) _mergeLine(
     List<String> body,
-    String rawCommand,
-  ) {
+    String rawCommand, {
+    bool narrowTrunkAllowList = false,
+  }) {
     final cmd = rawCommand.trim();
     final low = cmd.toLowerCase();
 
@@ -1375,10 +1398,15 @@ class OnDevicePktFixer {
     }
 
     final words = low.split(RegExp(r'\s+'));
-    final family = words.first == 'hostname'
+    const trunkAllow = 'switchport trunk allowed vlan ';
+    final exactTrunk = narrowTrunkAllowList && low.startsWith(trunkAllow);
+    final family = exactTrunk
+        ? trunkAllow
+        : words.first == 'hostname'
         ? 'hostname '
         : (words.length >= 2 ? '${words[0]} ${words[1]}' : low);
     final isReplaceable =
+        exactTrunk ||
         _replaceFamilies.contains(family) ||
         family == 'hostname ' ||
         family == 'ip default-gateway';

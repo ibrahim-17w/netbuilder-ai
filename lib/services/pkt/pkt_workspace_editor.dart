@@ -399,6 +399,47 @@ class PktWorkspaceEditor {
     return edited;
   }
 
+  /// Narrow trunk-only edit: do not change administrative state, port mode,
+  /// VLAN database, or ACLs. The caller verifies the scope on reopened bytes.
+  static Future<LabFileInspection> addAllowedTrunkVlan(
+    LabFileInspection source,
+    String device,
+    String port, {
+    required Set<int> observed,
+    required int vlan,
+  }) async {
+    final sw = source.evidence.device(device);
+    final saved = sw?.parsed.interfaceNamed(port);
+    if (sw == null ||
+        !sw.isSwitch ||
+        !sw.configurationUsable ||
+        !ethernetPorts(sw).containsKey(canonicalInterface(port)) ||
+        saved == null ||
+        !saved.isTrunk ||
+        saved.isShutdown ||
+        saved.trunkAllowed == null ||
+        saved.trunkAllowed!.length != observed.length ||
+        !saved.trunkAllowed!.containsAll(observed) ||
+        vlan < 1 ||
+        vlan > 4094 ||
+        observed.contains(vlan) ||
+        !sw.definesVlan(vlan)) {
+      throw const LabSubmitError(
+        'The saved trunk allow-list changed or is not editable.',
+      );
+    }
+    final updated = {...observed, vlan}.toList()..sort();
+    return _apply(source, [
+      {
+        'device': device,
+        'fix_cli': [
+          'interface $port',
+          'switchport trunk allowed vlan ${_trunkVlans(updated)}',
+        ],
+      },
+    ], runningConfigOnly: true);
+  }
+
   static String _trunkVlans(List<int> sorted) {
     if (sorted.isEmpty) return 'all';
     final ranges = <String>[];
@@ -487,8 +528,9 @@ class PktWorkspaceEditor {
 
   static Future<LabFileInspection> _apply(
     LabFileInspection source,
-    List<Map<String, dynamic>> fixes,
-  ) async {
+    List<Map<String, dynamic>> fixes, {
+    bool runningConfigOnly = false,
+  }) async {
     if (!supportsTopologyEdits(source.evidence)) {
       throw const LabSubmitError(
         'This file has incomplete or ambiguous saved device records.',
@@ -503,6 +545,7 @@ class PktWorkspaceEditor {
         sourcePath: input.path,
         fixes: fixes,
         outDir: work,
+        runningConfigOnly: runningConfigOnly,
       );
       final bytes = await File(result['path'] as String).readAsBytes();
       final inspected = await LabSubmissionService.inspectBytes(

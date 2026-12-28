@@ -12,6 +12,7 @@ import 'diagnostic_playbooks.dart';
 import 'networking_catalog.dart';
 import 'networking_facts.dart';
 import 'offline_knowledge.dart';
+import 'wired_failure_knowledge.dart';
 
 /// A single unified knowledge document stored in both FTS5 and the in-memory
 /// BM25 mirror.
@@ -424,6 +425,18 @@ class UnifiedKnowledgeIndex {
           title: ok.title,
           aliases: ok.aliases,
           body: ok.body,
+        ),
+      );
+    }
+    for (final item in WiredFailureKnowledge.cases) {
+      docs.add(
+        UnifiedKnowledgeDoc(
+          docId: 'offline_kb:${item.id}',
+          kind: 'offline_kb',
+          title: item.indexTitle,
+          aliases: item.signals.join(' '),
+          body: item.indexBody,
+          source: item.source,
         ),
       );
     }

@@ -33,6 +33,7 @@ import '../theme/app_theme.dart';
 import '../widgets/config_audit_dialog.dart';
 import '../widgets/engineering_docs_dialog.dart';
 import '../widgets/pkt_compatibility_panel.dart';
+import '../widgets/pkt_saved_trunk_repair_panel.dart';
 import '../widgets/saved_hop_decision_note.dart';
 import '../widgets/topology_canvas.dart';
 import 'chat_screen.dart';
@@ -836,6 +837,31 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                 },
                 icon: const Icon(Icons.skip_next),
                 label: const Text('Step through trace'),
+              ),
+            if (!_hasChanges &&
+                file != null &&
+                from != null &&
+                to != null &&
+                reply.pingStatus == PktPingStatus.blocked)
+              PktSavedTrunkRepairPanel(
+                file: file,
+                source: from.device,
+                destination: to.device,
+                sourceIp: from.ip,
+                destinationIp: to.ip,
+                reopenOriginal: () => LabSubmissionService.inspectFile(
+                  path: widget.filePath,
+                  name: _fileName,
+                ),
+                openCopy: (copy) {
+                  Navigator.of(sheet).pop();
+                  Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          PktViewerScreen(filePath: copy.path, intent: null),
+                    ),
+                  );
+                },
               ),
             if (file != null && from != null && to != null)
               PktPingEvidencePanel(

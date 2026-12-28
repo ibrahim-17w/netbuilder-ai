@@ -69,6 +69,7 @@ import 'scope_gate.dart';
 import 'text_normalization_pipeline.dart';
 import 'topology_reasoner.dart';
 import 'troubleshoot_flows.dart';
+import 'wired_failure_knowledge.dart';
 import 'unified_cli_analyzer.dart';
 import 'unified_knowledge_store.dart';
 import 'validator_service.dart';
@@ -1269,6 +1270,18 @@ class OfflineAssistantService {
     // the corpus ladder, which answers it directly). Runs before the
     // knowledge table: the ladder IS the deeper version of that answer.
     final cliReport = UnifiedCliAnalyzer.analyze(rawText);
+    // A tightly scoped wired symptom deserves a discriminating check rather
+    // than the generic flow opener. Named project reachability above and real
+    // CLI output keep precedence; a narrative alone never supplies a finding.
+    final wiredCase = cliReport == null
+        ? WiredFailureKnowledge.find(originalText)
+        : null;
+    if (wiredCase != null) {
+      return AssistantReply(
+        _join(opening, wiredCase.answer(arabic: arabic)),
+        intent: 'troubleshoot',
+      );
+    }
     // A named ping-works-but-browse-fails state has its own fixed ladder in
     // the triage layer (inside NetworkingIntellect). The flow opener's
     // ping-plus-fault-word heuristic would claim it for a switch-port
