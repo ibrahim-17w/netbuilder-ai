@@ -1645,6 +1645,7 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
   String? _dragging;
   Map<String, Offset>? _dragStart;
   Offset _dragPointer = Offset.zero;
+  Offset _dragDistance = Offset.zero;
   NetworkIntent? _vlanIntent;
   Map<String, int> _cachedVlans = const {};
   NetworkIntent? _graphIntent;
@@ -2077,6 +2078,7 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                     ? null
                     : (d) {
                         _dragPointer = d.globalPosition;
+                        _dragDistance = Offset.zero;
                         _dragStart = Map.of(_positions);
                         setState(() => _dragging = entry.key);
                       },
@@ -2087,40 +2089,47 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                             (d.globalPosition - _dragPointer) /
                             _view.value.getMaxScaleOnAxis();
                         _dragPointer = d.globalPosition;
+                        if (delta == Offset.zero) return;
+                        _dragDistance += delta;
                         final moving = widget.selectedNodes.contains(entry.key)
                             ? widget.selectedNodes
                             : <String>{entry.key};
-                        setState(() {
-                          for (final name in moving) {
-                            if (!_canDrag(name)) {
-                              continue;
-                            }
-                            final current = _positions[name];
-                            if (current == null) {
-                              continue;
-                            }
-                            var point = current + delta;
-                            if (widget.snapToGrid && widget.gridSize > 0) {
-                              point = Offset(
-                                (point.dx / widget.gridSize).round() *
-                                    widget.gridSize,
-                                (point.dy / widget.gridSize).round() *
-                                    widget.gridSize,
-                              );
-                            }
-                            _positions[name] = Offset(
-                              point.dx.clamp(
-                                frame.origin.dx + 44,
-                                frame.origin.dx + frame.size.width - 44,
-                              ),
-                              point.dy.clamp(
-                                frame.origin.dy + 24,
-                                frame.origin.dy + frame.size.height - 48,
-                              ),
+                        var moved = false;
+                        for (final name in moving) {
+                          if (!_canDrag(name)) {
+                            continue;
+                          }
+                          final current = _dragStart?[name];
+                          if (current == null) {
+                            continue;
+                          }
+                          var point = current + _dragDistance;
+                          if (widget.snapToGrid && widget.gridSize > 0) {
+                            point = Offset(
+                              (point.dx / widget.gridSize).round() *
+                                  widget.gridSize,
+                              (point.dy / widget.gridSize).round() *
+                                  widget.gridSize,
                             );
                           }
-                          _displayedPositionsSrc = null;
-                        });
+                          final next = Offset(
+                            point.dx.clamp(
+                              frame.origin.dx + 44,
+                              frame.origin.dx + frame.size.width - 44,
+                            ),
+                            point.dy.clamp(
+                              frame.origin.dy + 24,
+                              frame.origin.dy + frame.size.height - 48,
+                            ),
+                          );
+                          if (_positions[name] != next) {
+                            _positions[name] = next;
+                            moved = true;
+                          }
+                        }
+                        if (moved) {
+                          setState(() => _displayedPositionsSrc = null);
+                        }
                       },
                 onPanEnd: !_canDrag(entry.key)
                     ? null
@@ -3034,8 +3043,31 @@ class TopologyDiagramPainter extends CustomPainter {
       (!isDenseOverview ||
           name == selected ||
           name == dragging ||
+          traceNodes.contains(name) ||
+          focusedCable?.a == name ||
+          focusedCable?.b == name ||
           selectedNodes.contains(name) ||
           (issues[name]?.isNotEmpty ?? false));
+
+  // Keep the shape, type and fault indicators of every wire. The tiny
+  // plug caps are useful only on an inspected wire or at reading scale.
+  bool showsCablePlugs(NetLink link) =>
+      !isDenseOverview ||
+      identical(focusedCable, link) ||
+      highlightedLinks.contains((link.a, link.b)) ||
+      highlightedLinks.contains((link.b, link.a));
+
+  // Stay on the original 24-unit lattice; even a very large fit-to-screen
+  // view should not allocate a point for every fine-grid intersection.
+  double gridStepFor(Rect bounds) {
+    if (!isDenseOverview) return 24;
+    var step = 96.0;
+    while (bounds.isFinite &&
+        (bounds.width > 62 * step || bounds.height > 62 * step)) {
+      step *= 2;
+    }
+    return step;
+  }
 
   const TopologyDiagramPainter({
     required this.intent,
@@ -3073,14 +3105,17 @@ class TopologyDiagramPainter extends CustomPainter {
         ..color = kWorkspaceDot
         ..strokeWidth = 1.3
         ..strokeCap = StrokeCap.round;
-      final bounds = visibleRect ?? (Offset.zero & size);
-      final startX = math.max(0, (bounds.left / 24).floor() * 24).toDouble();
-      final startY = math.max(0, (bounds.top / 24).floor() * 24).toDouble();
-      final endX = math.min(size.width, bounds.right + 24);
-      final endY = math.min(size.height, bounds.bottom + 24);
+      final bounds = (visibleRect ?? (Offset.zero & size)).intersect(
+        Offset.zero & size,
+      );
+      final step = gridStepFor(bounds);
+      final startX = math.max(0.0, (bounds.left / step).floor() * step);
+      final startY = math.max(0.0, (bounds.top / step).floor() * step);
+      final endX = math.min(size.width, bounds.right + step);
+      final endY = math.min(size.height, bounds.bottom + step);
       final pts = <Offset>[];
-      for (var x = startX; x < endX; x += 24) {
-        for (var y = startY; y < endY; y += 24) {
+      for (var x = startX; x < endX; x += step) {
+        for (var y = startY; y < endY; y += step) {
           pts.add(Offset(x, y));
         }
       }
@@ -3282,7 +3317,7 @@ class TopologyDiagramPainter extends CustomPainter {
         );
       }
       _paintCable(canvas, points, style);
-      _paintCablePlugs(canvas, points, style);
+      if (showsCablePlugs(link)) _paintCablePlugs(canvas, points, style);
       if (style.serialClock && points.length > 1) {
         final fromDce = link.dceEnd == 'a';
         _drawSerialClock(
