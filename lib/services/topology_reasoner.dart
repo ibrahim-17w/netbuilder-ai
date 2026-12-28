@@ -992,6 +992,8 @@ class TopologyReasoner {
     steps.add(
       ReasonStep(
         check: 'Addressing',
+        atDevice: failing.name,
+        atPort: addr.iface,
         blocked: !addr.cannotTell,
         cannotTell: addr.cannotTell,
         detail: addr.problem!,

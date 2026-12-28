@@ -296,6 +296,8 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     _poweredOff = poweredOffByNote(_intent);
     if (widget.startInEditMode) _mode = _PreviewMode.edit;
     _activeTrace = widget.initialTrace;
+    _traceFrom = _activeTrace?.from;
+    _traceTo = _activeTrace?.to;
     _refreshPdu();
     _simOpen = widget.initialTrace != null;
     _traceIndex = 0;
@@ -341,9 +343,9 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
 
   ({({String a, String b})? link, double? progress}) _currentPacketState() {
     final trace = _activeTrace;
-    if (trace == null) return (link: null, progress: null);
-    final link = _traceIndex + 1 < trace.hopNodes.length
-        ? (a: trace.hopNodes[_traceIndex], b: trace.hopNodes[_traceIndex + 1])
+    final nodes = _traversableHops(trace);
+    final link = _traceIndex + 1 < nodes.length
+        ? (a: nodes[_traceIndex], b: nodes[_traceIndex + 1])
         : null;
     return (link: link, progress: _packetProgress);
   }
@@ -698,8 +700,8 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       positions: {..._displayedBoardPositions, ...?_layout},
     );
     _recordUndo();
-    final from = _traceFrom;
-    final to = _traceTo;
+    final from = _activeTrace?.from;
+    final to = _activeTrace?.to;
     final stillThere =
         from != null &&
         to != null &&
@@ -2856,8 +2858,9 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
             action: SnackBarAction(
               label: _draftText('Inspect', 'فحص'),
               onPressed: () {
-                if (mounted && identical(base, _intent))
+                if (mounted && identical(base, _intent)) {
                   _showDevicePanel(name, focusPort: hit.port);
+                }
               },
             ),
           ),
@@ -3645,6 +3648,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   @override
   Widget build(BuildContext context) {
     _ensureDerivedPlanCaches();
+    final traceHops = _traversableHops(_activeTrace);
     final compactToolbar = MediaQuery.sizeOf(context).width < 460;
     final blockingHardware = _cachedHardwareIssues
         .where((i) => i.blocking)
@@ -3921,6 +3925,18 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                     }
                   },
                   itemBuilder: (context) => [
+                    PopupMenuItem(
+                      value: 'simulate',
+                      child: ListTile(
+                        dense: true,
+                        leading: const Icon(Icons.route_outlined),
+                        title: Text(
+                          _simOpen
+                              ? 'Hide packet simulation'
+                              : 'Simulate packet path',
+                        ),
+                      ),
+                    ),
                     if (_editing && compactToolbar) ...[
                       PopupMenuItem(
                         value: 'compact-undo',
@@ -4086,18 +4102,6 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                         _draftText(
                           'What if one cable is unplugged?',
                           'ماذا لو فُصل كابل واحد؟',
-                        ),
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: 'simulate',
-                      child: ListTile(
-                        dense: true,
-                        leading: const Icon(Icons.route_outlined),
-                        title: Text(
-                          _simOpen
-                              ? 'Hide packet simulation'
-                              : 'Simulate packet path',
                         ),
                       ),
                     ),
@@ -4561,16 +4565,15 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       showGrid: _showGrid,
                       showLegend: !_immersive,
                       selectedNodes: _selectedSnapshot(),
-                      traceNodes: _activeTrace?.hopNodes ?? const [],
-                      activeTraceIndex:
-                          (_activeTrace?.hopNodes.length ?? 0) >= 2
+                      traceNodes: traceHops,
+                      activeTraceIndex: traceHops.length >= 2
                           ? _traceIndex
                           : null,
                       traceFailedAtActive:
                           _activeTrace != null &&
                           _activeTrace!.reachable == false &&
-                          _activeTrace!.hopNodes.isNotEmpty &&
-                          _traceIndex == _activeTrace!.hopNodes.length - 1,
+                          traceHops.isNotEmpty &&
+                          _traceIndex == traceHops.length - 1,
                       packetListenable: _packetNotifier,
                       poweredOffNodes: _poweredOff,
                       stpRoles: _cachedStpRoles,
@@ -4617,10 +4620,17 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   ),
                 ),
                 if (!_immersive && _editing && !_selectingGroup) _paletteBar(),
-                if (!_immersive &&
-                    _activeTrace != null &&
-                    _activeTrace!.hopNodes.length >= 2)
-                  _buildTraceBar(context, _activeTrace!),
+                if (!_immersive)
+                  if (_activeTrace case final trace?)
+                    if (trace.reachable != true || traceHops.length >= 2)
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: MediaQuery.sizeOf(context).height * 0.32,
+                        ),
+                        child: SingleChildScrollView(
+                          child: _buildTraceBar(context, trace, traceHops),
+                        ),
+                      ),
               ],
             ),
           ),
@@ -4672,27 +4682,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
             onChanged: (value) => setState(() => _traceTo = value),
           ),
           FilledButton.tonal(
-            onPressed: !canTrace
-                ? null
-                : () {
-                    final verdict = TopologyReasoner.explain(
-                      plan: _intent,
-                      from: from,
-                      to: to,
-                      target: 'can $from ping $to',
-                    );
-                    _traceTimer?.cancel();
-                    setState(() {
-                      _traceTimer = null;
-                      _traceFrom = from;
-                      _traceTo = to;
-                      _activeTrace = verdict;
-                      _refreshPdu();
-                      _traceIndex = 0;
-                      _packetProgress = 0;
-                    });
-                    _syncPacketNotifier();
-                  },
+            onPressed: !canTrace ? null : () => _runSimulatedPing(from, to),
             child: const Text('Trace'),
           ),
           if (canTrace)
@@ -4733,6 +4723,40 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
         ],
       ),
     );
+  }
+
+  // The full cabled path is not proof a packet traversed all of it.
+  List<String> _traversableHops(ReachabilityVerdict? trace) {
+    if (trace == null) return const [];
+    if (trace.reachable == true) return trace.hopNodes;
+    final device = trace.ladder.where((r) => r.blocked).firstOrNull?.atDevice;
+    if (device == null) return const [];
+    final i = trace.hopNodes.indexOf(device);
+    return i < 0 ? const [] : trace.hopNodes.sublist(0, i + 1);
+  }
+
+  void _runSimulatedPing(String from, String to) {
+    if (!_intent.nodes.any((n) => n.name == from) ||
+        !_intent.nodes.any((n) => n.name == to)) {
+      return;
+    }
+    final verdict = TopologyReasoner.explain(
+      plan: _intent,
+      from: from,
+      to: to,
+      target: 'can $from ping $to',
+    );
+    _traceTimer?.cancel();
+    setState(() {
+      _traceTimer = null;
+      _traceFrom = from;
+      _traceTo = to;
+      _activeTrace = verdict;
+      _refreshPdu();
+      _traceIndex = 0;
+      _packetProgress = 0;
+    });
+    _syncPacketNotifier();
   }
 
   /// The packet-level PDU walk for the active trace, recomputed whenever
@@ -5127,15 +5151,24 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     _ => '—',
   };
 
-  Widget _buildTraceBar(BuildContext context, ReachabilityVerdict trace) {
-    final nodes = trace.hopNodes;
-    final currentHop = nodes[_traceIndex.clamp(0, nodes.length - 1)];
+  Widget _buildTraceBar(
+    BuildContext context,
+    ReachabilityVerdict trace,
+    List<String> nodes,
+  ) {
+    final currentHop = nodes.isEmpty
+        ? null
+        : nodes[_traceIndex.clamp(0, nodes.length - 1)];
     final isBlockedEnd =
         trace.reachable == false && _traceIndex == nodes.length - 1;
     final blockedStep = trace.ladder.where((s) => s.blocked).firstOrNull;
     final activeStep = trace.ladder.isEmpty
         ? null
         : trace.ladder[_traceIndex.clamp(0, trace.ladder.length - 1)];
+    final issue =
+        blockedStep ?? trace.ladder.where((r) => r.cannotTell).firstOrNull;
+    final device = issue?.atDevice;
+    final location = [?device, ?issue?.atPort].join(' ');
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
@@ -5148,108 +5181,150 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            children: [
-              IconButton(
-                tooltip: 'Previous hop',
-                onPressed: _traceIndex <= 0
-                    ? null
-                    : () {
-                        _traceTimer?.cancel();
-                        setState(() {
-                          _traceTimer = null;
-                          _traceIndex--;
-                          _packetProgress = 0;
-                        });
-                        _syncPacketNotifier();
-                      },
-                icon: const Icon(Icons.chevron_left),
+          if (trace.reachable != true) ...[
+            Text(
+              '${trace.from} → ${trace.to}: ${trace.reachable == false ? _draftText('Blocked', 'محظور') : _draftText('Not enough evidence', 'الأدلة غير كافية')}',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            if (issue != null)
+              Text(
+                '${issue.check}${location.isEmpty ? "" : " · $location"}: ${issue.detail}',
               ),
-              IconButton(
-                tooltip: _traceTimer != null ? 'Pause trace' : 'Play trace',
-                onPressed: () => _toggleTracePlayback(nodes.length),
-                icon: Icon(
-                  _traceTimer != null ? Icons.pause_circle : Icons.play_circle,
-                ),
-              ),
-              Expanded(
-                child: Text(
-                  'Step ${_traceIndex + 1} of ${nodes.length} · $currentHop',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: isBlockedEnd
-                        ? Theme.of(context).colorScheme.error
-                        : null,
+            if (issue != null && issue.fixes.isNotEmpty)
+              Text('${_draftText('Try', 'جرّب')}: ${issue.fixes.first}'),
+            Wrap(
+              children: [
+                if (device != null && _nodeNamed(device) != null)
+                  TextButton(
+                    onPressed: () {
+                      setState(() {
+                        _foundOnCanvas = device;
+                        _deviceFocus = (
+                          name: device,
+                          request: (_deviceFocus?.request ?? 0) + 1,
+                        );
+                        if (TopologyScopeIndex(
+                              _intent,
+                            ).matching(_topologyScope)?.contains(device) ==
+                            false) {
+                          _topologyScope = (site: null, vlan: null);
+                        }
+                      });
+                      _showDevicePanel(device, focusPort: issue?.atPort);
+                    },
+                    child: Text("${_draftText('Inspect', 'فحص')} $device"),
+                  ),
+                TextButton.icon(
+                  onPressed: () => _runSimulatedPing(trace.from, trace.to),
+                  icon: const Icon(Icons.replay),
+                  label: Text(
+                    _draftText('Rerun this ping', 'إعادة اختبار الاتصال'),
                   ),
                 ),
-              ),
-              IconButton(
-                tooltip: 'Next hop',
-                onPressed: _traceIndex + 1 >= nodes.length
-                    ? null
-                    : () {
-                        _traceTimer?.cancel();
-                        setState(() {
-                          _traceTimer = null;
-                          _traceIndex++;
-                          _packetProgress = 0;
-                        });
-                        _syncPacketNotifier();
-                      },
-                icon: const Icon(Icons.chevron_right),
-              ),
-              IconButton(
-                tooltip: 'Simulation events',
-                onPressed: () =>
-                    setState(() => _simEventsOpen = !_simEventsOpen),
-                icon: Icon(
-                  _simEventsOpen
-                      ? Icons.list_alt_outlined
-                      : Icons.list_outlined,
+                if (nodes.length < 2)
+                  IconButton(
+                    tooltip: 'Clear trace',
+                    onPressed: _clearTrace,
+                    icon: const Icon(Icons.close),
+                  ),
+              ],
+            ),
+          ],
+          if (nodes.length >= 2)
+            Row(
+              children: [
+                IconButton(
+                  tooltip: 'Previous hop',
+                  onPressed: _traceIndex <= 0
+                      ? null
+                      : () {
+                          _traceTimer?.cancel();
+                          setState(() {
+                            _traceTimer = null;
+                            _traceIndex--;
+                            _packetProgress = 0;
+                          });
+                          _syncPacketNotifier();
+                        },
+                  icon: const Icon(Icons.chevron_left),
                 ),
-              ),
-              IconButton(
-                tooltip: 'Clear trace',
-                onPressed: _clearTrace,
-                icon: const Icon(Icons.close),
-              ),
-            ],
-          ),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AppTag(
-                label: trace.reachable == true ? 'reachable' : 'blocked',
-                tone: trace.reachable == true
-                    ? AppTone.success
-                    : AppTone.danger,
-              ),
-              const SizedBox(width: AppTheme.s8),
-              Expanded(
-                child: Text(
-                  activeStep == null
-                      ? 'No check applies to this plan.'
-                      : '${activeStep.check}: ${activeStep.detail}',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: isBlockedEnd
-                        ? Theme.of(context).colorScheme.error
-                        : null,
+                IconButton(
+                  tooltip: _traceTimer != null ? 'Pause trace' : 'Play trace',
+                  onPressed: () => _toggleTracePlayback(nodes.length),
+                  icon: Icon(
+                    _traceTimer != null
+                        ? Icons.pause_circle
+                        : Icons.play_circle,
                   ),
                 ),
-              ),
-            ],
-          ),
-          if (isBlockedEnd && blockedStep != null)
-            Padding(
-              padding: const EdgeInsets.only(left: 12, bottom: 2),
-              child: Text(
-                'Blocked at: ${blockedStep.check}',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Theme.of(context).colorScheme.error,
+                Expanded(
+                  child: Text(
+                    'Step ${_traceIndex + 1} of ${nodes.length} · $currentHop',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: isBlockedEnd
+                          ? Theme.of(context).colorScheme.error
+                          : null,
+                    ),
+                  ),
                 ),
-              ),
+                IconButton(
+                  tooltip: 'Next hop',
+                  onPressed: _traceIndex + 1 >= nodes.length
+                      ? null
+                      : () {
+                          _traceTimer?.cancel();
+                          setState(() {
+                            _traceTimer = null;
+                            _traceIndex++;
+                            _packetProgress = 0;
+                          });
+                          _syncPacketNotifier();
+                        },
+                  icon: const Icon(Icons.chevron_right),
+                ),
+                IconButton(
+                  tooltip: 'Simulation events',
+                  onPressed: () =>
+                      setState(() => _simEventsOpen = !_simEventsOpen),
+                  icon: Icon(
+                    _simEventsOpen
+                        ? Icons.list_alt_outlined
+                        : Icons.list_outlined,
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Clear trace',
+                  onPressed: _clearTrace,
+                  icon: const Icon(Icons.close),
+                ),
+              ],
+            ),
+          if (trace.reachable == true)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                AppTag(
+                  label: trace.reachable == true ? 'reachable' : 'blocked',
+                  tone: trace.reachable == true
+                      ? AppTone.success
+                      : AppTone.danger,
+                ),
+                const SizedBox(width: AppTheme.s8),
+                Expanded(
+                  child: Text(
+                    activeStep == null
+                        ? 'No check applies to this plan.'
+                        : '${activeStep.check}: ${activeStep.detail}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: isBlockedEnd
+                          ? Theme.of(context).colorScheme.error
+                          : null,
+                    ),
+                  ),
+                ),
+              ],
             ),
           // Packet Tracer's simulation event list: every reasoner check in
           // order, the current step highlighted, scrollable when long.
