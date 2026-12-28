@@ -21,6 +21,7 @@ import '../models/typed_plan_config.dart';
 import 'adapters/packet_tracer_adapter.dart';
 import 'device_cli_pt_help.dart';
 import 'dhcp_pool_plan.dart';
+import 'cli_dhcp_pool.dart';
 import 'network_tools.dart';
 import 'lab_static_routes.dart';
 import 'packet_tracer/catalog.dart';
@@ -197,6 +198,7 @@ class DeviceCliSession {
   String _hostname;
   _CliMode _mode = _CliMode.user;
   String? _currentIface;
+  String? _currentPoolName;
 
   // True after `interface range ...`: the plan cannot address a range, so
   // `ip address` is refused instead of writing a fake interface name.
@@ -1118,7 +1120,26 @@ class DeviceCliSession {
       if (isSwitch) _CmdPattern('mac-table', ['show', 'mac-address-table']),
       if (isSwitch)
         for (final sub in const ['dynamic', 'static', 'interfaces'])
-          _CmdPattern('mac-$sub', ['show', 'mac', 'address-table', sub]),
+          _CmdPattern(
+            'mac-$sub',
+            ['show', 'mac', 'address-table', sub],
+            extra: sub == 'interfaces',
+            args: sub == 'interfaces' ? 1 : 0,
+          ),
+      if (isSwitch)
+        _CmdPattern(
+          'mac-address',
+          ['show', 'mac', 'address-table', 'address'],
+          extra: true,
+          args: 1,
+        ),
+      if (isSwitch)
+        _CmdPattern(
+          'mac-vlan',
+          ['show', 'mac', 'address-table', 'vlan'],
+          extra: true,
+          args: 1,
+        ),
       if (isSwitch) _CmdPattern('spanning-tree', ['show', 'spanning-tree']),
       if (isSwitch) _CmdPattern('spanning-tree', ['show', 'spanning', 'tree']),
       if (isSwitch)
@@ -1948,7 +1969,9 @@ class DeviceCliSession {
       case 'mac-dynamic':
       case 'mac-static':
       case 'mac-interfaces':
-        return CliReply(_showMacAddressTable());
+      case 'mac-address':
+      case 'mac-vlan':
+        return CliReply(_showMacAddressTable(id, original));
       case 'spanning-tree':
       case 'spanning-tree-active':
       case 'spanning-tree-detail':
@@ -1956,7 +1979,7 @@ class DeviceCliSession {
       case 'spanning-tree-interface':
       case 'spanning-tree-summary':
       case 'spanning-tree-vlan':
-        return CliReply(_showSpanningTree());
+        return CliReply(_showSpanningTree(id, original));
       case 'access-lists':
         return CliReply(_showAccessLists());
       case 'users':
@@ -2029,7 +2052,9 @@ class DeviceCliSession {
       case 'show-dhcp-binding':
         return CliReply(_showDhcpBinding());
       case 'show-dhcp-pool':
-        return CliReply(_showDhcpPool());
+        return CliReply(
+          _showDhcpPool(original.length == 5 ? original.last : null),
+        );
       case 'counters-errors':
         return CliReply(_showCountersErrors());
       case 'logging':
@@ -2054,8 +2079,18 @@ class DeviceCliSession {
         _mode = _CliMode.configAcl;
         return _namedAclCommand(original);
       case 'dhcp-pool':
+        if (_deviceType != 'router') {
+          return const CliReply([
+            '% CLI-authored DHCP pools are supported on simulated routers.',
+          ]);
+        }
+        if (original.length != 4 ||
+            !RegExp(r'^[A-Za-z0-9_.-]{1,64}$').hasMatch(original.last)) {
+          return const CliReply([_invalidInput]);
+        }
+        _currentPoolName = original.last;
         _mode = _CliMode.configDhcp;
-        return _storeConfigLine(original);
+        return _setDhcpOption();
       case 'interface-range':
         if (!configMode) {
           return const CliReply([
@@ -2083,8 +2118,14 @@ class DeviceCliSession {
       case 'dhcp-dns-server':
       case 'dhcp-domain-name':
       case 'dhcp-lease':
+        return _setDhcpOption(
+          key: id.substring('dhcp-'.length),
+          value: original.skip(1).join(' '),
+        );
       case 'dhcp-option':
-        return _storeConfigLine(original);
+        return const CliReply([
+          '% Custom DHCP option codes are not modeled; no change applied.',
+        ]);
       default:
         return CliReply([_unrecognized(original.first)]);
     }
@@ -3700,6 +3741,9 @@ class DeviceCliSession {
       body.addAll(_sessionConfig);
       body.add('!');
     }
+    for (final pool in _authoredPools) {
+      body.addAll(pool.config);
+    }
     body.add('end');
     final bytes = body.fold<int>(1, (sum, line) => sum + line.length + 1);
     return [
@@ -3795,6 +3839,9 @@ class DeviceCliSession {
     }
     flushIface();
     if (section == 'router') body.add('exit');
+    for (final pool in _authoredPools) {
+      body.addAll(pool.config);
+    }
     final bytes = body.fold<int>(1, (sum, line) => sum + line.length + 1);
     return ['Using $bytes bytes', ...body];
   }
@@ -4620,7 +4667,27 @@ class DeviceCliSession {
     ];
   }
 
-  List<String> _showMacAddressTable() {
+  List<String> _showMacAddressTable(String view, List<String> words) {
+    String canonMac(String address) =>
+        address.toLowerCase().replaceAll(RegExp(r'[.:\-]'), '');
+    final address = view == 'mac-address' ? canonMac(words.last) : null;
+    if (address != null &&
+        (words.length != 5 || !RegExp(r'^[a-f0-9]{12}$').hasMatch(address))) {
+      return const [_invalidInput];
+    }
+    final filter = view == 'mac-interfaces' ? words.skip(4).join('') : null;
+    if (filter != null &&
+        !_fullSwitchPorts().any((p) => _canonIface(p) == _canonIface(filter)) &&
+        !_interfaceEntries(
+          _canonicalDevice,
+        ).any((e) => _canonIface(e.display) == _canonIface(filter))) {
+      return const ['% Unknown switch interface.'];
+    }
+    final vlan = view == 'mac-vlan' ? int.tryParse(words.last) : null;
+    if (view == 'mac-vlan' &&
+        (words.length != 5 || vlan == null || vlan < 1 || vlan > 4094)) {
+      return const [_invalidInput];
+    }
     final lines = [
       '          Mac Address Table',
       '-------------------------------------------',
@@ -4628,12 +4695,26 @@ class DeviceCliSession {
       '------- ---------------  ------------ -----------',
     ];
     for (final e in _interfaceEntries(_canonicalDevice)) {
-      if (!e.linked || e.peer == null) continue;
+      if (!e.linked || e.peer == null || view == 'mac-static') continue;
+      if (filter != null && _canonIface(e.display) != _canonIface(filter)) {
+        continue;
+      }
+      final typed = intent.interfaces
+          .where(
+            (i) =>
+                i.device == _canonicalDevice &&
+                _canonIface(i.iface) == _canonIface(e.display),
+          )
+          .firstOrNull;
+      if (typed?.shutdown == true) continue;
+      final portVlan = typed?.accessVlan ?? _peerDisplayVlan(e.peer);
+      if (vlan != null && vlan != portVlan) continue;
       // Simulated MAC (the plan carries none): deterministic hash of the
       // peer name, the same seed `arp -a` uses on hosts.
       final mac = _simulatedMac(e.peer!.toLowerCase());
+      if (address != null && canonMac(mac) != address) continue;
       lines.add(
-        '${_peerDisplayVlan(e.peer).toString().padRight(8)}'
+        '${portVlan.toString().padRight(8)}'
         '${mac.padRight(18)}${'DYNAMIC'.padRight(13)}${e.display}',
       );
     }
@@ -4675,7 +4756,57 @@ class DeviceCliSession {
     return names.isEmpty ? null : names.first;
   }
 
-  List<String> _showSpanningTree() {
+  List<String> _showSpanningTree(String view, List<String> words) {
+    if (view == 'spanning-tree-vlan') {
+      final vlan = words.length == 4 ? int.tryParse(words.last) : null;
+      if (vlan == null || vlan < 1 || vlan > 4094) return const [_invalidInput];
+      if (vlan != 1) {
+        final known =
+            intent.vlans.contains(vlan) ||
+            intent.interfaces.any(
+              (i) =>
+                  i.accessVlan == vlan ||
+                  i.nativeVlan == vlan ||
+                  i.trunkAllowedVlans.contains(vlan),
+            );
+        if (!known) {
+          return ['% VLAN $vlan is not configured in this simulated lab.'];
+        }
+        final members = <String>[];
+        for (final e in _interfaceEntries(_canonicalDevice)) {
+          if (!e.linked) continue;
+          final cfg = intent.interfaces
+              .where(
+                (i) =>
+                    i.device == _canonicalDevice &&
+                    _canonIface(i.iface) == _canonIface(e.display),
+              )
+              .firstOrNull;
+          if (cfg == null || cfg.shutdown == true) continue;
+          if (cfg.mode == 'trunk' &&
+              (cfg.trunkAllowedVlans.isEmpty ||
+                  cfg.trunkAllowedVlans.contains(vlan))) {
+            members.add(' ${e.display} (trunk)');
+          } else if (cfg.mode != 'trunk' && cfg.accessVlan == vlan) {
+            members.add(' ${e.display} (access)');
+          }
+        }
+        return [
+          'VLAN $vlan - cabled member ports on $_canonicalDevice:',
+          if (members.isEmpty) ' No configured member ports.' else ...members,
+          '% No separate per-VLAN root or STP port roles are modeled.',
+        ];
+      }
+    }
+    if (view == 'spanning-tree-inconsistentports') {
+      return const ['% Inconsistent-port detection is not modeled.'];
+    }
+    if (view == 'spanning-tree-interface' && words.length < 4) {
+      return const [_incomplete];
+    }
+    final portFilter = view == 'spanning-tree-interface'
+        ? _canonIface(words.skip(3).join(''))
+        : null;
     final device = _canonicalDevice;
     final roles = computeStpRoles(intent);
     final root = _stpRootName();
@@ -4711,6 +4842,20 @@ class DeviceCliSession {
     final ordered = ports.values.toList()
       ..sort((a, b) => _ifaceOrder(a.full, b.full));
 
+    if (view == 'spanning-tree-summary') {
+      final blocked = ordered
+          .where((p) => roleOf(p.full) == StpPortRole.alternate)
+          .length;
+      return [
+        'Simulated spanning-tree summary (single common tree)',
+        'Instance    Forwarding    Blocking    Total',
+        'VLAN0001    ${ordered.length - blocked}             $blocked           ${ordered.length}',
+      ];
+    }
+    if (portFilter != null &&
+        !ordered.any((p) => _canonIface(p.full) == portFilter)) {
+      return const ['% No participating port matches that interface.'];
+    }
     int portNumber(String full, int fallback) {
       final lower = full.toLowerCase();
       final m = RegExp(r'^[a-z-]+0/(\d+)$').firstMatch(lower);
@@ -4748,6 +4893,7 @@ class DeviceCliSession {
       '---------------- ---- --- --------- -------- --------------------------------',
     ];
     for (final (index, p) in ordered.indexed) {
+      if (portFilter != null && _canonIface(p.full) != portFilter) continue;
       final role = roleOf(p.full) ?? StpPortRole.designated;
       final (roleLabel, status) = switch (role) {
         StpPortRole.root => ('Root', 'FWD'),
@@ -4763,6 +4909,11 @@ class DeviceCliSession {
         '${p.short.padRight(17)}${roleLabel.padRight(5)}'
         '${status.padRight(4)}${cost.padRight(10)}'
         '${'128.$nbr'.padRight(9)}P2p',
+      );
+    }
+    if (view == 'spanning-tree-detail') {
+      lines.add(
+        'Simulated common tree; BPDU counters and topology-change times are not modeled.',
       );
     }
     return lines;
@@ -5634,9 +5785,19 @@ class DeviceCliSession {
   }
 
   String? _dhcpServerIp() {
-    final name =
-        _leases[_canonicalDevice.toLowerCase()]?.server ??
-        _dhcpServerNode()?.name;
+    final lease = _leases[_canonicalDevice.toLowerCase()];
+    final name = lease?.server ?? _dhcpServerNode()?.name;
+    if (lease != null) {
+      final prefix = _prefixFromMask(lease.mask);
+      if (prefix != null) {
+        for (final row in _addressingFor(lease.server)) {
+          if (_validIp(row) != null &&
+              NetworkTools.sameSubnet('${lease.ip}/$prefix', row.ipCidr)) {
+            return _validIp(row);
+          }
+        }
+      }
+    }
     if (name == null) return null;
     for (final row in _addressingFor(name)) {
       final ip = _validIp(row);
@@ -5701,9 +5862,66 @@ class DeviceCliSession {
     String source,
   ) {
     final lease = _leasesByPlan[plan]?[source.toLowerCase()];
-    return lease == null
+    return lease == null ||
+            (lease.expires != null &&
+                !lease.expires!.isAfter(DateTime.now().toUtc()))
         ? null
         : (ip: lease.ip, server: lease.server, pool: lease.pool);
+  }
+
+  NetNode? get _poolNode =>
+      intent.nodes.where((n) => n.name == _canonicalDevice).firstOrNull;
+  List<CliDhcpPool> get _authoredPools {
+    final node = _poolNode;
+    return node == null ? [] : CliDhcpPool.read(node);
+  }
+
+  CliReply _setDhcpOption({String? key, String? value}) {
+    final node = _poolNode;
+    if (node == null) {
+      return const CliReply(['% No router in this lab matches this console.']);
+    }
+    final pools = _authoredPools;
+    final name = _currentPoolName!;
+    final idx = pools.indexWhere(
+      (p) => p.name.toLowerCase() == name.toLowerCase(),
+    );
+    if (idx >= 0 && key == null) return const CliReply([]);
+    final previous = idx >= 0 ? pools[idx] : CliDhcpPool(name, const {});
+    final updated = CliDhcpPool(previous.name, {
+      ...previous.settings,
+      ?key: value!,
+    });
+    final error = updated.validate();
+    if (error != null) return CliReply([error]);
+    if (idx >= 0) {
+      pools[idx] = updated;
+    } else {
+      pools.add(updated);
+    }
+    final nextNode = NetNode.fromJson({
+      ...node.toJson(),
+      'serviceRules': {
+        ...node.serviceRules,
+        CliDhcpPool.key: [for (final p in pools) p.toJson()],
+      },
+    });
+    final next = intent.copyWith(
+      nodes: [
+        for (final n in intent.nodes)
+          if (n.name == node.name) nextNode else n,
+      ],
+    );
+    final existing = _leasesByPlan[intent];
+    if (existing != null) {
+      final inherited = Map.of(existing);
+      inherited.removeWhere(
+        (_, lease) => lease.server == node.name && lease.pool == updated.name,
+      );
+      _leasesByPlan[next] = inherited;
+    }
+    intent = next;
+    return CliReply(const [], updatedIntent: next);
   }
 
   static final _leasesByPlan =
@@ -5717,6 +5935,8 @@ class DeviceCliSession {
             String mask,
             String gateway,
             String? dns,
+            DateTime? expires,
+            String? domain,
           })
         >
       >();
@@ -5729,9 +5949,16 @@ class DeviceCliSession {
       String mask,
       String gateway,
       String? dns,
+      DateTime? expires,
+      String? domain,
     })
   >
-  get _leases => _leasesByPlan[intent] ??= {};
+  get _leases {
+    final leases = _leasesByPlan[intent] ??= {};
+    final now = DateTime.now().toUtc();
+    leases.removeWhere((_, l) => l.expires != null && !l.expires!.isAfter(now));
+    return leases;
+  }
 
   List<
     ({
@@ -5762,10 +5989,34 @@ class DeviceCliSession {
           })
         >[];
     for (final node in intent.nodes) {
+      final authored = CliDhcpPool.read(node);
+      for (final p in authored) {
+        final net = p.network;
+        if (net == null || p.validate() != null) continue;
+        result.add((
+          server: node.name,
+          name: p.name,
+          start: net.firstHost,
+          mask: net.mask,
+          gateway: p.settings['default-router'] ?? '0.0.0.0',
+          dns: p.settings['dns-server'],
+          size: net.usableHosts,
+          excludedFirst: null,
+          excludedLast: null,
+        ));
+      }
       if (node.type == 'router' &&
           node.serviceRules['dhcp'] is Map &&
           (node.serviceRules['dhcp'] as Map)['mode'] == 'server') {
         for (final pool in DhcpPoolPlan.routerPools(intent, node.name)) {
+          if (authored.any(
+            (p) =>
+                p.name.toLowerCase() == pool.name.toLowerCase() ||
+                p.network?.network == pool.network &&
+                    p.network?.mask == pool.mask,
+          )) {
+            continue;
+          }
           final start = NetworkTools.ipToInt(pool.network);
           if (start == null || pool.prefixLength > 30) continue;
           result.add((
@@ -5833,6 +6084,75 @@ class DeviceCliSession {
     return result;
   }
 
+  /// Follow an untagged client discovery through modeled access/trunk ports.
+  /// Only actual router ingress addresses prove a local scope; do not infer
+  /// relay or dot1Q encapsulation from a subinterface number.
+  Set<String> _authoredDhcpIngress(String server) {
+    final routerCidrs = <String>{};
+    final nodes = {for (final n in intent.nodes) n.name: n};
+    final work = <({String device, int vlan})>[
+      (device: _canonicalDevice, vlan: 1),
+    ];
+    final seen = <({String device, int vlan})>{};
+    bool isBridge(String n) => {
+      'switch',
+      'multilayer switch',
+      'bridge',
+      'hub',
+    }.contains(nodes[n]?.type);
+    bool trunk(InterfaceConfig? c) => c?.mode == 'trunk';
+    bool allows(InterfaceConfig? c, int v) =>
+        c == null ||
+        c.trunkAllowedVlans.isEmpty ||
+        c.trunkAllowedVlans.contains(v);
+    InterfaceConfig? port(String d, String name) => intent.interfaces
+        .where(
+          (i) => i.device == d && _canonIface(i.iface) == _canonIface(name),
+        )
+        .firstOrNull;
+    while (work.isNotEmpty) {
+      final here = work.removeLast();
+      if (!seen.add(here)) continue;
+      for (final cable in intent.wiredLinks) {
+        if (cable.a != here.device && cable.b != here.device) continue;
+        final normal = cable.a == here.device;
+        final peer = normal ? cable.b : cable.a;
+        final peerPort = normal ? cable.bIf : cable.aIf;
+        final outgoing = port(here.device, normal ? cable.aIf : cable.bIf);
+        final incoming = port(peer, peerPort);
+        if (outgoing?.shutdown == true || incoming?.shutdown == true) continue;
+        int? tag;
+        if (isBridge(here.device)) {
+          if (trunk(outgoing)) {
+            if (!allows(outgoing, here.vlan)) continue;
+            if (here.vlan != (outgoing?.nativeVlan ?? 1)) tag = here.vlan;
+          } else if (here.vlan != (outgoing?.accessVlan ?? 1)) {
+            continue;
+          }
+        }
+        if (peer == server && tag == null) {
+          for (final row in intent.addressing) {
+            if (row.node == server &&
+                _canonIface(row.iface) == _canonIface(peerPort) &&
+                _validIp(row) != null) {
+              routerCidrs.add(row.ipCidr);
+            }
+          }
+        } else if (isBridge(peer)) {
+          if (tag != null && !trunk(incoming)) continue;
+          final vlan =
+              tag ??
+              (trunk(incoming)
+                  ? (incoming?.nativeVlan ?? 1)
+                  : (incoming?.accessVlan ?? 1));
+          if (trunk(incoming) && !allows(incoming, vlan)) continue;
+          work.add((device: peer, vlan: vlan));
+        }
+      }
+    }
+    return routerCidrs;
+  }
+
   List<String> _ipconfigRenew() {
     final cfg = _endpointCfg();
     final pools = _plannedDhcpPools();
@@ -5851,6 +6171,15 @@ class DeviceCliSession {
         : const <String>{};
     final matching = pools.where((pool) {
       final prefix = _prefixFromMask(pool.mask)!;
+      final owner = intent.nodes.firstWhere((n) => n.name == pool.server);
+      if (CliDhcpPool.read(owner).any((p) => p.name == pool.name)) {
+        return _authoredDhcpIngress(pool.server).any(
+          (cidr) =>
+              NetworkTools.subnet(cidr)?.network ==
+                  NetworkTools.subnet('${pool.start}/$prefix')?.network &&
+              NetworkTools.parseCidr(cidr)?.$2 == prefix,
+        );
+      }
       if (planned == null) return lan.contains(pool.server);
       return NetworkTools.sameSubnet(planned.ipCidr, '${pool.start}/$prefix');
     }).toList();
@@ -5864,7 +6193,29 @@ class DeviceCliSession {
     final pool = matching.single;
     final key = _canonicalDevice.toLowerCase();
     final previous = _leases[key];
-    if (previous?.server == pool.server && previous?.pool == pool.name) {
+    final owner = intent.nodes.firstWhere((n) => n.name == pool.server);
+    final authored = CliDhcpPool.read(
+      owner,
+    ).where((p) => p.name == pool.name).firstOrNull;
+    final duration = authored == null
+        ? null
+        : CliDhcpPool.parseLease(authored.settings['lease']);
+    final expires = duration == null
+        ? null
+        : DateTime.now().toUtc().add(duration);
+    if (previous != null &&
+        previous.server == pool.server &&
+        previous.pool == pool.name) {
+      _leases[key] = (
+        ip: previous.ip,
+        server: pool.server,
+        pool: pool.name,
+        mask: pool.mask,
+        gateway: pool.gateway,
+        dns: pool.dns == '0.0.0.0' ? null : pool.dns,
+        expires: expires,
+        domain: authored?.settings['domain-name'],
+      );
       _hostReleased = false;
       return const [];
     }
@@ -5880,6 +6231,7 @@ class DeviceCliSession {
     }
     final taken = <String>{
       pool.gateway,
+      if (pool.dns != null) pool.dns!,
       for (final row in intent.addressing)
         if (!intent.nodes.any(
           (n) =>
@@ -5910,6 +6262,8 @@ class DeviceCliSession {
         mask: pool.mask,
         gateway: pool.gateway,
         dns: pool.dns == '0.0.0.0' ? null : pool.dns,
+        domain: authored?.settings['domain-name'],
+        expires: expires,
       );
       _hostReleased = false;
       return const [];
@@ -5978,7 +6332,7 @@ class DeviceCliSession {
       '',
       '$iface Connection:(default port)',
       '',
-      '   Connection-specific DNS Suffix..: ',
+      '   Connection-specific DNS Suffix..: ${_leases[_canonicalDevice.toLowerCase()]?.domain ?? ''}',
       '   Physical Address................: $mac',
       '   Link-local IPv6 Address.........: $linkLocalV6',
       '   IPv6 Address....................: $globalV6',
@@ -8303,48 +8657,47 @@ class DeviceCliSession {
       if (active.isEmpty) '% No active leases in this simulated plan',
       for (final lease in active)
         '${lease.value.ip.padRight(17)}${lease.key.padRight(24)}'
-            'Simulated               Automatic',
+            '${lease.value.expires?.toIso8601String() ?? 'Simulated'}    Automatic  ${lease.value.pool}',
     ];
   }
 
-  List<String> _showDhcpPool() {
-    // A pool configured in this session wins: it is the one the student
-    // just typed, and the plan's own pool is still printed when there is
-    // no session pool.
-    final start = _sessionConfig.indexWhere(
-      (l) => l.toLowerCase().startsWith('ip dhcp pool '),
-    );
-    if (start >= 0) {
-      final name = _sessionConfig[start]
-          .substring('ip dhcp pool '.length)
-          .trim();
-      final lines = <String>['Pool $name :'];
-      for (final raw in _sessionConfig.skip(start + 1)) {
-        final t = raw.trim();
-        if (t.toLowerCase().startsWith('ip dhcp pool ')) break;
-        if (t.startsWith('network ')) {
-          lines.add(' Network ${t.substring('network '.length)}');
-        } else if (t.startsWith('default-router ')) {
-          lines.add(' Default router ${t.substring(15)}');
-        } else if (t.startsWith('dns-server ')) {
-          lines.add(' DNS server ${t.substring(11)}');
-        } else if (t.startsWith('domain-name ')) {
-          lines.add(' Domain name ${t.substring(12)}');
-        } else if (t.startsWith('lease ')) {
-          lines.add(' Lease ${t.substring(6)}');
-        }
+  List<String> _showDhcpPool(String? selected) {
+    final rows = <String>[];
+    final authored = _authoredPools;
+    bool matches(String name) =>
+        selected == null || name.toLowerCase() == selected.toLowerCase();
+    for (final p in authored.where((p) => matches(p.name))) {
+      rows.add('Pool ${p.name} :');
+      if (p.settings.isEmpty) rows.add(' No settings yet.');
+      const labels = {
+        'network': 'Network',
+        'default-router': 'Default router',
+        'dns-server': 'DNS server',
+        'lease': 'Lease',
+        'domain-name': 'Domain name',
+      };
+      for (final e in p.settings.entries) {
+        rows.add(' ${labels[e.key] ?? e.key} ${e.value}');
       }
-      if (lines.length == 1) lines.add(' No settings yet.');
-      return lines;
+      final leased = _leases.values
+          .where((l) => l.server == _canonicalDevice && l.pool == p.name)
+          .length;
+      rows.add(' Leased addresses               : $leased');
     }
     final local = _canonicalDevice.toLowerCase();
     final pools = _plannedDhcpPools()
-        .where((p) => p.server.toLowerCase() == local)
+        .where(
+          (p) =>
+              p.server.toLowerCase() == local &&
+              matches(p.name) &&
+              !authored.any((a) => a.name == p.name),
+        )
         .toList();
-    if (pools.isEmpty) {
+    if (pools.isEmpty && rows.isEmpty) {
+      if (selected != null) return ['% Unknown DHCP pool $selected'];
       return const ['% DHCP service is not enabled on this device'];
     }
-    final lines = <String>[];
+    final lines = rows;
     for (final pool in pools) {
       final count = _leases.values
           .where(
