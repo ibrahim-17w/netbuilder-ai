@@ -1840,6 +1840,10 @@ extension _ChatScreenPkt on _ChatScreenState {
         _writeExportStatus(body, res);
         _writeVerification(body, check);
       }
+      body.writeln(
+        '- Saved-file comparison: '
+        '${jobs.currentVerification?.planMatchSentence ?? 'Not checked.'}',
+      );
       body.writeln(evidence.lines.join('\n'));
       // Every build is read back and judged against the design rubric, and only
       // the ones that hold together are remembered. This runs after the file
@@ -2157,6 +2161,10 @@ extension _ChatScreenPkt on _ChatScreenState {
         );
       _writeExportStatus(body, report);
       _writeVerification(body, check);
+      body.writeln(
+        '- Saved-file comparison: '
+        '${jobs.currentVerification?.planMatchSentence ?? 'Not checked.'}',
+      );
       body.writeln(evidence.lines.join('\n'));
       // Same design review the engine build records, so a phone-built lab
       // is held to the same rubric and remembered the same way.

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/pkt_verification.dart';
+import '../services/pkt_semantic_verifier.dart' as semantic;
 
 /// Independent evidence stages. A generated or decoded file is not proof that
 /// Packet Tracer opened it or that any live connectivity test passed.
@@ -65,6 +66,18 @@ class PktVerificationStatus extends StatelessWidget {
           _t(context, 'File read-back checked', 'فحص إعادة قراءة الملف'),
           summary?.readBackState,
         ),
+        _check(
+          context,
+          'plan-match',
+          _t(
+            context,
+            'Saved file matches the approved plan',
+            'مطابقة الملف المحفوظ للمخطط المعتمد',
+          ),
+          summary?.planMatchState,
+        ),
+        if (summary?.planMatch case final report?)
+          _planComparison(context, report),
         _check(
           context,
           'native-open',
@@ -139,6 +152,78 @@ class PktVerificationStatus extends StatelessWidget {
                 color: theme.colorScheme.error,
               ),
             ),
+          ),
+      ],
+    );
+  }
+
+  Widget _planComparison(
+    BuildContext context,
+    semantic.PktSemanticReport report,
+  ) {
+    final style = Theme.of(context).textTheme.bodySmall;
+    final different = report.checks
+        .where((item) => item.status != semantic.PktVerificationStatus.verified)
+        .toList();
+    final mismatches = different
+        .where((item) => item.status == semantic.PktVerificationStatus.mismatch)
+        .length;
+    final unknown = different.length - mismatches;
+    final matching = report.checks.length - different.length;
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          ar
+              ? 'مطابق: $matching · مختلف: $mismatches · غير متحقق: $unknown'
+              : '$matching matched · $mismatches different · $unknown not verified',
+          style: style,
+        ),
+        if (different.isNotEmpty)
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: const EdgeInsets.only(bottom: 6),
+            title: Text(
+              _t(context, 'Show saved-file findings', 'عرض نتائج فحص الملف'),
+            ),
+            children: [
+              for (final item in different.take(20))
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text(
+                      [
+                        item.label,
+                        _t(
+                          context,
+                          item.status == semantic.PktVerificationStatus.mismatch
+                              ? 'Different'
+                              : 'Not verified',
+                          item.status == semantic.PktVerificationStatus.mismatch
+                              ? 'مختلف'
+                              : 'غير متحقق',
+                        ),
+                        if (item.expected case final value?)
+                          ar ? 'المتوقع: $value' : 'Expected: $value',
+                        if (item.actual case final value?)
+                          ar ? 'في الملف: $value' : 'In file: $value',
+                      ].join(' · '),
+                      style: style,
+                    ),
+                  ),
+                ),
+              if (different.length > 20)
+                Text(
+                  _t(
+                    context,
+                    'Showing the first 20 findings.',
+                    'تظهر أول ٢٠ نتيجة.',
+                  ),
+                  style: style,
+                ),
+            ],
           ),
       ],
     );

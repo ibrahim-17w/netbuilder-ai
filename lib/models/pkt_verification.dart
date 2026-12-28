@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../services/pkt_semantic_verifier.dart' as semantic;
 import '../services/request_understanding/artifact_evidence_service.dart';
 import '../services/request_understanding/build_action_identity.dart';
 
@@ -12,6 +13,8 @@ class PktVerificationSummary {
   final PktVerificationCheckState generatedState;
   final PktVerificationCheckState readBackState;
   final PktVerificationCheckState nativeOpenState;
+  final PktVerificationCheckState planMatchState;
+  final semantic.PktSemanticReport? planMatch;
   final PktVerificationCheckState connectivityState;
   final int passed;
   final int failed;
@@ -28,6 +31,8 @@ class PktVerificationSummary {
     this.generatedState = PktVerificationCheckState.notChecked,
     this.readBackState = PktVerificationCheckState.notChecked,
     this.nativeOpenState = PktVerificationCheckState.notChecked,
+    this.planMatchState = PktVerificationCheckState.notChecked,
+    this.planMatch,
     this.connectivityState = PktVerificationCheckState.notChecked,
     this.passed = 0,
     this.failed = 0,
@@ -43,6 +48,7 @@ class PktVerificationSummary {
     required BuildActionIdentity? actionIdentity,
     required String artifactHash,
     Map<String, dynamic>? audit,
+    semantic.PktSemanticReport? planMatch,
   }) {
     final bound =
         actionIdentity?.isComplete == true &&
@@ -65,6 +71,49 @@ class PktVerificationSummary {
           : audit?['unreadable'] == true
           ? PktVerificationCheckState.failed
           : PktVerificationCheckState.notChecked,
+      planMatch: readBack ? planMatch : null,
+      planMatchState: readBack
+          ? _planState(planMatch)
+          : PktVerificationCheckState.notChecked,
+    );
+  }
+
+  static PktVerificationCheckState _planState(
+    semantic.PktSemanticReport? report,
+  ) => switch (report?.status) {
+    semantic.PktVerificationStatus.verified => PktVerificationCheckState.passed,
+    semantic.PktVerificationStatus.mismatch => PktVerificationCheckState.failed,
+    semantic.PktVerificationStatus.notVerified =>
+      PktVerificationCheckState.partial,
+    null => PktVerificationCheckState.notChecked,
+  };
+
+  /// Merge a later saved-file audit without dropping native observations.
+  PktVerificationSummary withSavedFileEvidence(PktVerificationSummary audit) {
+    if (audit.actionIdentity != actionIdentity ||
+        audit.artifactHash != artifactHash ||
+        audit.readBackState != PktVerificationCheckState.passed) {
+      return this;
+    }
+    return PktVerificationSummary(
+      actionIdentity: actionIdentity,
+      artifactHash: artifactHash,
+      generatedState: generatedState,
+      readBackState: audit.readBackState,
+      nativeOpenState: nativeOpenState,
+      planMatchState: audit.planMatch == null
+          ? planMatchState
+          : audit.planMatchState,
+      planMatch: audit.planMatch ?? planMatch,
+      connectivityState: connectivityState,
+      passed: passed,
+      failed: failed,
+      skipped: skipped,
+      manual: manual,
+      nativeVersion: nativeVersion,
+      nativeError: nativeError,
+      nativeRunId: nativeRunId,
+      checkedAt: checkedAt,
     );
   }
 
@@ -88,6 +137,7 @@ class PktVerificationSummary {
       generatedState: stale(generatedState),
       readBackState: stale(readBackState),
       nativeOpenState: stale(nativeOpenState),
+      planMatchState: stale(planMatchState),
       connectivityState: stale(connectivityState),
       passed: passed,
       failed: failed,
@@ -174,6 +224,8 @@ class PktVerificationSummary {
       artifactHash: artifactHash,
       generatedState: generatedState,
       readBackState: readBackState,
+      planMatchState: planMatchState,
+      planMatch: planMatch,
       nativeOpenState: opened
           ? PktVerificationCheckState.passed
           : openFailed
@@ -197,6 +249,8 @@ class PktVerificationSummary {
     'artifactHash': artifactHash,
     'generatedState': generatedState.name,
     'readBackState': readBackState.name,
+    'planMatchState': planMatchState.name,
+    if (planMatch != null) 'planMatch': planMatch!.toJson(),
     'nativeOpenState': nativeOpenState.name,
     'connectivityState': connectivityState.name,
     'passed': passed,
@@ -239,8 +293,28 @@ class PktVerificationSummary {
         nativeRunId.isNotEmpty &&
         DateTime.tryParse(checkedAt) != null &&
         RegExp(r'^\d+\.\d+(?:\.\d+){0,2}$').hasMatch(version);
+    semantic.PktSemanticReport? planMatch;
+    final savedComparison = json['planMatch'];
+    if (identity?.isComplete == true &&
+        ArtifactEvidenceService.validHash(
+          json['artifactHash']?.toString() ?? '',
+        ) &&
+        readState('readBackState') == PktVerificationCheckState.passed &&
+        readState('planMatchState') != PktVerificationCheckState.stale &&
+        savedComparison is Map<String, dynamic>) {
+      try {
+        planMatch = semantic.PktSemanticReport.fromJson(savedComparison);
+      } on FormatException {
+        // An unrecognized optional report does not hide valid older evidence.
+      }
+    }
     return PktVerificationSummary(
       actionIdentity: identity,
+      planMatch: planMatch,
+      planMatchState:
+          readState('planMatchState') == PktVerificationCheckState.stale
+          ? PktVerificationCheckState.stale
+          : _planState(planMatch),
       artifactHash: '${json['artifactHash'] ?? ''}',
       generatedState: readState('generatedState'),
       readBackState: readState('readBackState'),
@@ -260,6 +334,19 @@ class PktVerificationSummary {
       checkedAt: checkedAt,
     );
   }
+
+  String get planMatchSentence => switch (planMatchState) {
+    PktVerificationCheckState.passed =>
+      'Checked saved settings match the approved plan.',
+    PktVerificationCheckState.failed =>
+      'Some saved settings differ from the approved plan. Open Build details to review them.',
+    PktVerificationCheckState.partial =>
+      'Some requested settings could not be verified from the saved file. Open Build details.',
+    PktVerificationCheckState.stale =>
+      'The saved-file comparison is out of date.',
+    PktVerificationCheckState.notChecked =>
+      'Saved settings were not compared with the approved plan.',
+  };
 
   List<String> get lines => [
     '- Generated: ${generatedState.name}.',

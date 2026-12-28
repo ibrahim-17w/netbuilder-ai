@@ -5,9 +5,12 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/network_intent.dart';
 import '../models/request_coverage.dart';
 import '../models/pkt_verification.dart';
 import 'pkt/on_device_pkt_builder.dart';
+import 'pkt_semantic_verifier.dart';
+import 'request_understanding/saved_artifact_audit.dart';
 import 'request_understanding/build_action_identity.dart';
 import 'request_understanding/artifact_evidence_service.dart';
 
@@ -772,9 +775,10 @@ class PktBuildJobService extends ChangeNotifier {
     final verification =
         actionIdentity != null &&
             ArtifactEvidenceService.validHash(artifactHash)
-        ? PktVerificationSummary.generated(
+        ? _savedPlanEvidence(
             actionIdentity: actionIdentity,
             artifactHash: artifactHash,
+            planJson: planJson,
             audit: audit,
           )
         : null;
@@ -817,6 +821,46 @@ class PktBuildJobService extends ChangeNotifier {
     notifyListeners();
   }
 
+  static PktVerificationSummary _savedPlanEvidence({
+    required BuildActionIdentity actionIdentity,
+    required String artifactHash,
+    required String planJson,
+    Map<String, dynamic>? audit,
+  }) {
+    final base = PktVerificationSummary.generated(
+      actionIdentity: actionIdentity,
+      artifactHash: artifactHash,
+      audit: audit,
+    );
+    if (audit == null ||
+        planJson.isEmpty ||
+        base.readBackState != PktVerificationCheckState.passed) {
+      return base;
+    }
+    try {
+      final json = jsonDecode(planJson);
+      if (json is! Map<String, dynamic>) return base;
+      final requested = NetworkIntent.fromJson(json);
+      if (requested.revision != actionIdentity.planRevision ||
+          requested.buildRevision != actionIdentity.buildRevision) {
+        return base;
+      }
+      final report = PktSemanticVerifier.compare(
+        requested: requested,
+        evidence: SavedArtifactAudit(audit),
+      );
+      return PktVerificationSummary.generated(
+        actionIdentity: actionIdentity,
+        artifactHash: artifactHash,
+        audit: audit,
+        planMatch: report,
+      );
+    } catch (_) {
+      // Independent original readback remains available; never claim a match.
+      return base;
+    }
+  }
+
   /// Attach a finished phone audit without adding a second history row.
   /// The build snapshot and saved-byte hash must both still match. A late
   /// callback from an older job cannot overwrite a newer job's evidence.
@@ -847,13 +891,15 @@ class PktBuildJobService extends ChangeNotifier {
       // The read-back facts ride on the verification summary. A native run
       // already recorded is never rolled back by a late audit callback.
       final current = _verification;
+      final savedEvidence = _savedPlanEvidence(
+        actionIdentity: actionIdentity,
+        artifactHash: artifactHash,
+        planJson: _planJson,
+        audit: audit,
+      );
       _verification = current == null || current.nativeRunId.isEmpty
-          ? PktVerificationSummary.generated(
-              actionIdentity: actionIdentity,
-              artifactHash: artifactHash,
-              audit: audit,
-            )
-          : current;
+          ? savedEvidence
+          : current.withSavedFileEvidence(savedEvidence);
     }
     _recordCurrent();
     notifyListeners();
