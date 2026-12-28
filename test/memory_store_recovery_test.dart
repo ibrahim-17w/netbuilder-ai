@@ -23,6 +23,63 @@ void main() {
   sqfliteFfiInit();
   databaseFactory = databaseFactoryFfi;
 
+  test('an unreadable store is not renamed or replaced', () async {
+    final tmp = await Directory.systemTemp.createTemp('mem-unreadable-');
+    addTearDown(() => tmp.delete(recursive: true));
+    final db = File('${tmp.path}/memory.db');
+    final bytes = List<int>.filled(4096, 0x3f);
+    await db.writeAsBytes(bytes);
+    await expectLater(
+      MemoryService.openStoreForTest(db.path),
+      throwsStateError,
+    );
+    expect(await db.readAsBytes(), bytes);
+    expect(
+      await tmp.list().map((entry) => entry.uri.pathSegments.last).toList(),
+      ['memory.db'],
+    );
+  });
+
+  for (final suffix in ['-wal', '-shm', '-journal']) {
+    test('a missing database does not overwrite an orphaned $suffix', () async {
+      final tmp = await Directory.systemTemp.createTemp('mem-orphan-');
+      addTearDown(() => tmp.delete(recursive: true));
+      final path = '${tmp.path}/memory.db';
+      final journal = File('$path$suffix');
+      await journal.writeAsBytes([17, 29, 61]);
+      await expectLater(MemoryService.openStoreForTest(path), throwsStateError);
+      expect(await journal.readAsBytes(), [17, 29, 61]);
+      expect(await File(path).exists(), isFalse);
+    });
+  }
+
+  test('app startup reads committed rows still in a copied WAL', () async {
+    final tmp = await Directory.systemTemp.createTemp('mem-wal-');
+    addTearDown(() => tmp.delete(recursive: true));
+    final original = '${tmp.path}/original.db';
+    final saved = '${tmp.path}/saved.db';
+    final db = await MemoryService.openStoreForTest(original);
+    try {
+      await db.rawQuery('PRAGMA wal_autocheckpoint = 0');
+      await db.execute('CREATE TABLE recovery_sample (body TEXT)');
+      await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+      await db.insert('recovery_sample', {'body': 'committed before shutdown'});
+      expect(await File('$original-wal').length(), greaterThan(0));
+      await File(original).copy(saved);
+      await File('$original-wal').copy('$saved-wal');
+    } finally {
+      await db.close();
+    }
+    final restored = await MemoryService.openStoreForTest(saved);
+    try {
+      expect(await restored.query('recovery_sample'), [
+        {'body': 'committed before shutdown'},
+      ]);
+    } finally {
+      await restored.close();
+    }
+  });
+
   /// A store at version 7 that has ALSO had the version-8 table created: the
   /// exact half-applied state the real memory.db was found in.
   Future<Database> halfAppliedStore(String path) async {

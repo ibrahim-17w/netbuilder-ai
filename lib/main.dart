@@ -329,9 +329,10 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
           'The app still plans, answers and compiles .pkt files in this '
           'session, but nothing is written to disk - so conversations, '
           'saved networks and learned rules will not be here next time.\n\n'
-          'Your previous store was kept next to the new one, named '
-          'memory.db.unreadable-<timestamp>. Send it along with a bug report '
-          'and it can be recovered.',
+          'This app did not replace the unreadable database. Close other '
+          'NetBuilder windows and try again. If the problem persists, keep '
+          'the database and any journal files together. They may contain '
+          'private chat and project data, so do not post them publicly.',
         ),
         actions: [
           TextButton(

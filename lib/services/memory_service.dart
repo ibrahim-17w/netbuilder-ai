@@ -54,12 +54,6 @@ class MemoryService extends ChangeNotifier {
   @visibleForTesting
   Database? get databaseForTest => _active;
 
-  /// The file the store was recovered FROM, when a launch found the existing
-  /// database unopenable. Non-null means history was preserved on disk under
-  /// this name rather than lost - the app says so instead of opening an empty
-  /// store that looks like a fresh install.
-  String? recoveredFrom;
-
   Future<void> init() async {
     if (injected != null) return;
     if (_db != null) return;
@@ -111,6 +105,19 @@ class MemoryService extends ChangeNotifier {
   /// why. Losing every lab and every chat to a schema hiccup is not an
   /// acceptable failure mode when the file is still sitting right there.
   static Future<Database> _openStore(String path) async {
+    // An orphaned journal may contain the only copy of committed history.
+    // Never let a fresh database open at that basename and consume it.
+    if (!await File(path).exists()) {
+      for (final suffix in const ['-wal', '-shm', '-journal']) {
+        final type = await FileSystemEntity.type(
+          '$path$suffix',
+          followLinks: false,
+        );
+        if (type != FileSystemEntityType.notFound) {
+          throw StateError('Memory database is missing but a journal remains.');
+        }
+      }
+    }
     Object? failure;
     for (var attempt = 0; attempt < 4; attempt++) {
       try {
@@ -130,18 +137,9 @@ class MemoryService extends ChangeNotifier {
         'windows, then retry. ($failure)',
       );
     }
-    // The store is unopenable, not empty. Move it aside - never over it -
-    // so its bytes survive for recovery, then open a fresh one.
-    final stamp = DateTime.now().toIso8601String().replaceAll(':', '-');
-    final kept = '$path.unreadable-$stamp';
-    try {
-      await File(path).rename(kept);
-    } catch (_) {
-      // Could not move it: opening over it would destroy the evidence and
-      // the history, so fail loudly instead.
-      rethrow;
-    }
-    return _openAt(path);
+    // Do not rename or replace an unreadable store automatically. A failed
+    // restore must not turn a recovery opportunity into an empty history.
+    throw StateError('Could not open the existing memory database. ($failure)');
   }
 
   static bool _isTransientOpenError(Object error) {
@@ -966,7 +964,7 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
   static Future<void> createSchema(DatabaseExecutor db) => _create(db);
 
   @visibleForTesting
-  static Future<Database> openStoreForTest(String path) => _openAt(path);
+  static Future<Database> openStoreForTest(String path) => _openStore(path);
 
   /// Used by unit tests to take a store from [oldVersion] to the current
   /// schema, so the migration chain is testable against a real file.
