@@ -138,7 +138,7 @@ void main() {
     expect(count(plan, 'server'), 1);
   });
   test(
-    'the full enterprise request retains 55 devices and reports the existing limit',
+    'the full enterprise request retains 55 devices; only live autopilot flags its size',
     () {
       final plan = NetworkIntent.parseSimple(
         'lab',
@@ -149,10 +149,20 @@ void main() {
       expect(count(plan, 'pc'), 36);
       expect(count(plan, 'server'), 4);
       expect(plan.nodes.length, 55);
+      // The offline .pkt build has no fixed device-count ceiling since 1.3.7;
+      // the desktop live-placement safeguard is where the limit still applies.
       expect(
         ValidatorService.validate(
           plan,
           target: 'packet-tracer',
+        ).any((i) => i.message.contains('more than 50')),
+        false,
+      );
+      expect(
+        ValidatorService.validate(
+          plan,
+          target: 'packet-tracer',
+          offlineBuild: false,
         ).any((i) => i.message.contains('more than 50')),
         true,
       );

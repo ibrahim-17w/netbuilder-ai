@@ -45,6 +45,53 @@ void main() {
     );
   });
 
+  test('a turn that also edits something is not a grouped addition', () {
+    // Pure additions keep the grouped-addition review.
+    expect(
+      ChatTurnContinuity.isGroupedAddition('add 2 PCs and 1 server'),
+      isTrue,
+    );
+    expect(
+      ChatTurnContinuity.isGroupedAddition('please add a printer and 2 PCs'),
+      isTrue,
+    );
+    // A clause that changes, renames or removes a named device is a mixed
+    // edit: it belongs to the general edit flow, which names the device that
+    // does not exist and holds the rest of the request untouched.
+    for (final mixed in const [
+      'add a printer and change only SRV9 to DNS',
+      'add 2 switches and remove SW3',
+      'add a printer and rename R1 to Edge1',
+      'add 2 PCs and change SRV1 to DNS',
+      'أضف طابعة وغيّر SRV9 إلى DNS',
+      'أضف جهازين واحذف SW3',
+    ]) {
+      expect(
+        ChatTurnContinuity.isGroupedAddition(mixed),
+        isFalse,
+        reason: mixed,
+      );
+      expect(ChatTurnContinuity.canonicalGroup(mixed), isNull, reason: mixed);
+    }
+    // Every other edit stays on the grouped review, which refuses the whole
+    // turn. The general flow would drop or garble these clauses: "enable
+    // OSPF" is plan-wide, "connect it to SW1" is a placement, and a rename to
+    // a name without a number cannot be checked against the plan.
+    for (final held in const [
+      'add 2 PCs and enable OSPF',
+      'add a PC and connect it to SW1',
+      'add 1 laptop; set the SSID to Lab',
+      'add a printer\nmove R1 to the top',
+    ]) {
+      expect(
+        ChatTurnContinuity.isGroupedAddition(held),
+        isTrue,
+        reason: held,
+      );
+      expect(ChatTurnContinuity.canonicalGroup(held), isNull, reason: held);
+    }
+  });
+
   test(
     'editable planning requirements separate people, clients, and equipment',
     () {

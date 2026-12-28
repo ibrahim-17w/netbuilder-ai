@@ -1,0 +1,14 @@
+# The workflow pins every third-party action to a commit SHA (see the comment
+# at the top of .github/workflows/ci.yml), because the release jobs hand them
+# signing secrets. A pin that never moves is its own risk, so Dependabot moves
+# them: it rewrites the SHA and the "# vN" comment beside it together, and
+# stays inside that major version unless the comment is changed by hand.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: ci

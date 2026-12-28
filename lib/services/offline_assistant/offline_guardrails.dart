@@ -15,7 +15,9 @@ final RegExp _guardRx2 = RegExp(
   r'alerts?)\b',
 );
 final RegExp _guardRx3 = RegExp(r'مولع|أحمر|لمبة|ضوء');
-final RegExp _guardRx4 = RegExp(r'يطقطق|طقطقة|صوت');
+final RegExp _guardRx4 = RegExp(
+  r'يطقطق|طقطقة|صوت (?:غريب|عالي|غير طبيعي|مزعج)|ضجيج|أزيز',
+);
 final RegExp _guardRx5 = RegExp(r'يرمش|رمش|وميض');
 final RegExp _guardRx6 = RegExp(r'مقلوب|مقلوبة');
 final RegExp _guardRx7 = RegExp(
@@ -182,7 +184,7 @@ final RegExp _guardRx59 = RegExp(
 final RegExp _guardRx60 = RegExp(r'أحمر');
 final RegExp _guardRx61 = RegExp(r'كابل|مثلث|cable|triangle');
 final RegExp _guardRx62 = RegExp(
-  r'مولع|لمبة|ضوء|يطقطق|طقطقة|صوت|يرمش|رمش|وميض|مقلوب|مقلوبة|'
+  r'مولع|لمبة|ضوء|يطقطق|طقطقة|يرمش|رمش|وميض|مقلوب|مقلوبة|'
   r'أفضل\s*(?:راوتر|موزع)|راوتر\s*للالعاب|للعبة|للاعب',
 );
 final RegExp _guardRx63 = RegExp(
@@ -940,11 +942,18 @@ AssistantReply? _guardrailReply({
   final negativePrefix = _guardRx28.hasMatch(g);
   final prefixMatch = _guardRx29.firstMatch(g);
   final prefixContext = _guardRx30.hasMatch(g);
+  // A prefix without an explicit IPv4 address may belong to DHCPv6 PD.
+  final ipv6Delegation =
+      RegExp(
+        r'\b(?:ipv6|dhcpv6|ia_pd|prefix delegation|delegated)\b',
+      ).hasMatch(g) &&
+      !RegExp(r'\b(?:\d{1,3}\.){3}\d{1,3}\s*/').hasMatch(g);
   if (negativePrefix) {
     return _invalidPrefixReply(arabic, '/-1');
   }
   if (prefixMatch != null &&
       prefixContext &&
+      !ipv6Delegation &&
       int.parse(prefixMatch.group(1)!) > 32) {
     return _invalidPrefixReply(arabic, '/${prefixMatch.group(1)}');
   }
@@ -1032,7 +1041,7 @@ AssistantReply? _guardrailReply({
   //    cable or a simulation triangle is the link/LED topic, not a dead router
   //    LED, so the cable case keeps the decoder that already names it.
   final redSymptom = _guardRx60.hasMatch(g) && !_guardRx61.hasMatch(g);
-  if (redSymptom || _guardRx62.hasMatch(g)) {
+  if (redSymptom || _guardRx4.hasMatch(g) || _guardRx62.hasMatch(g)) {
     return _arabicSymptomReply(g);
   }
 

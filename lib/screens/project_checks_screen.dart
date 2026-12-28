@@ -55,6 +55,8 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
     final oldVersion = _activeRecord;
     String cidr = '';
     LocalCheckRepair? proposal;
+    final accepted = <LocalCheckRepair>[];
+    var currentCheck = row;
     final approved = await showDialog<LocalCheckRepair>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -67,11 +69,16 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(row.label),
+                  Text(currentCheck.label),
+                  for (var i = 0; i < accepted.length; i++)
+                    Text(
+                      'Step ${i + 1}: ${accepted[i].device} ${accepted[i].port}: ${accepted[i].before} → ${accepted[i].after}',
+                    ),
                   const Text(
                     'Offline rule-based review. Enter the intended IPv4 subnet from your design. The app can propose a supported source-mask correction only; it never guesses your subnet or changes your network.',
                   ),
                   TextField(
+                    key: ValueKey(currentCheck),
                     decoration: const InputDecoration(
                       labelText: 'Intended IPv4 subnet (CIDR)',
                     ),
@@ -84,9 +91,9 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
                   TextButton(
                     onPressed: () => refresh(() {
                       proposal = OfflineCheckRepair.propose(
-                        original,
+                        accepted.isEmpty ? original : accepted.last.plan,
                         rows,
-                        row,
+                        currentCheck,
                         cidr,
                       );
                     }),
@@ -96,6 +103,45 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
                     Text(
                       '${change.device} ${change.port}: ${change.before} → ${change.after}. Reviewed against saved expectations.',
                     ),
+                    const Text(
+                      'Saved checks: modeled before → after (no packets sent)',
+                    ),
+                    for (final item in change.evidence) Text(item),
+                    if (rows.any(
+                      (candidate) =>
+                          candidate.isPing &&
+                          candidate.allow &&
+                          OfflineProjectChecks.evaluate(
+                                candidate,
+                                change.plan,
+                              ) ==
+                              ModeledCheckOutcome.differs,
+                    ))
+                      PopupMenuButton<ProjectCheck>(
+                        tooltip:
+                            'Queue this step and review another failed allowed path',
+                        itemBuilder: (_) => [
+                          for (final candidate in rows)
+                            if (candidate.isPing &&
+                                candidate.allow &&
+                                OfflineProjectChecks.evaluate(
+                                      candidate,
+                                      change.plan,
+                                    ) ==
+                                    ModeledCheckOutcome.differs)
+                              PopupMenuItem(
+                                value: candidate,
+                                child: Text(candidate.label),
+                              ),
+                        ],
+                        onSelected: (candidate) => refresh(() {
+                          accepted.add(change);
+                          currentCheck = candidate;
+                          proposal = null;
+                          cidr = '';
+                        }),
+                        child: const Text('Queue step and choose next check'),
+                      ),
                     PktPlanSaveMismatchNotice(
                       reasons: pktPlanSaveMismatches(
                         change.plan,
@@ -117,9 +163,9 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: proposal == null
+              onPressed: proposal == null && accepted.isEmpty
                   ? null
-                  : () => Navigator.pop(ctx, proposal),
+                  : () => Navigator.pop(ctx, proposal ?? accepted.last),
               child: const Text('Save new local revision'),
             ),
           ],

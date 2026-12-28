@@ -171,6 +171,48 @@ class LabCaseComparison {
     for (final name in right.keys.where(left.containsKey)) {
       final a = left[name]!;
       final b = right[name]!;
+      if (a.model != b.model || a.type != b.type) {
+        changes.add(
+          LabCaseChange(
+            device: name,
+            description: '$name: device type/model changed',
+          ),
+        );
+      }
+      // Host addressing can change without router CLI config changing.
+      Map<String, List<String>> hostPorts(LabDevice d) {
+        final table = <String, List<String>>{};
+        for (final row in d.ports) {
+          final k = (row['name'] ?? row['port'] ?? '')
+              .toString()
+              .trim()
+              .toLowerCase();
+          final observed = {
+            for (final field in ['ip', 'mask', 'gateway', 'dhcp'])
+              if (row[field] != null) field: row[field],
+          };
+          if (observed.isNotEmpty) {
+            table.putIfAbsent(k, () => []).add(jsonEncode(observed));
+          }
+        }
+        for (final rows in table.values) {
+          rows.sort();
+        }
+        return table;
+      }
+
+      final hostBefore = hostPorts(a), hostAfter = hostPorts(b);
+      for (final port in {...hostBefore.keys, ...hostAfter.keys}) {
+        if (jsonEncode(hostBefore[port]) != jsonEncode(hostAfter[port])) {
+          changes.add(
+            LabCaseChange(
+              device: name,
+              port: port,
+              description: '$name $port: saved port addressing changed',
+            ),
+          );
+        }
+      }
       if (a.config == b.config) continue;
       final ports = {...a.parsed.interfaces.keys, ...b.parsed.interfaces.keys};
       final beforeCount = changes.length;

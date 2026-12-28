@@ -111,20 +111,38 @@ void main() {
       await tester.tap(find.text('Save named check'));
     });
     await settleIo();
+    // The screen is a lazy list. In the default test window the saved check's
+    // card is below the fold until it is scrolled to, as a person would.
+    final scrollable = find
+        .descendant(
+          of: find.byType(ProjectChecksScreen),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('First uplink admin'),
+      200,
+      scrollable: scrollable,
+    );
     expect(find.text('First uplink admin'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Run offline checks'),
+      -200,
+      scrollable: scrollable,
+    );
     await tester.runAsync(() async {
       await tester.tap(find.text('Run offline checks'));
     });
     await settleIo();
-    expect(find.text('Modeled: matches expectation'), findsOneWidget);
-    expect(
-      tester
-          .widget<OutlinedButton>(
-            find.widgetWithText(OutlinedButton, 'Run in Packet Tracer'),
-          )
-          .onPressed,
-      isNull,
+    await tester.scrollUntilVisible(
+      find.text('Modeled: matches expectation'),
+      200,
+      scrollable: scrollable,
     );
+    expect(find.text('Modeled: matches expectation'), findsOneWidget);
+    final liveRun = find.widgetWithText(OutlinedButton, 'Run in Packet Tracer');
+    await tester.scrollUntilVisible(liveRun, -200, scrollable: scrollable);
+    expect(tester.widget<OutlinedButton>(liveRun).onPressed, isNull);
     await tester.pumpWidget(const SizedBox());
   });
 

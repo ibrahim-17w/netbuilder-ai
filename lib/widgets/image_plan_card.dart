@@ -9,12 +9,14 @@ class ImagePlanCardWidget extends StatelessWidget {
   final Map<String, dynamic> payload;
   final bool done;
   final VoidCallback? onBuild;
+  final ValueChanged<String>? onInventoryConfirmed;
 
   const ImagePlanCardWidget({
     super.key,
     required this.payload,
     this.done = false,
     this.onBuild,
+    this.onInventoryConfirmed,
   });
 
   String get _title {
@@ -72,7 +74,11 @@ class ImagePlanCardWidget extends StatelessWidget {
     final links = _links;
     final shownLinks = links.take(10).toList();
     final hiddenLinks = links.length - shownLinks.length;
-    final canBuild = !done && _brief.isNotEmpty && onBuild != null;
+    final ar = Directionality.of(context) == TextDirection.rtl;
+    final canBuild =
+        !done &&
+        (onInventoryConfirmed != null ||
+            (_brief.isNotEmpty && onBuild != null));
 
     return Container(
       key: const ValueKey('image-plan-card'),
@@ -167,7 +173,9 @@ class ImagePlanCardWidget extends StatelessWidget {
           if (_fromVision && links.isNotEmpty) ...[
             const SizedBox(height: 4),
             Text(
-              'Connections seen',
+              ar
+                  ? 'وصلات رصدها النموذج (غير مؤكدة)'
+                  : 'Connections seen (unverified)',
               style: theme.textTheme.labelSmall?.copyWith(
                 fontWeight: FontWeight.w700,
               ),
@@ -213,12 +221,33 @@ class ImagePlanCardWidget extends StatelessWidget {
             children: [
               FilledButton.icon(
                 key: const ValueKey('image-plan-build'),
-                onPressed: canBuild ? onBuild : null,
+                onPressed: !canBuild
+                    ? null
+                    : onInventoryConfirmed == null
+                    ? onBuild
+                    : () async {
+                        final brief = await showDialog<String>(
+                          context: context,
+                          builder: (_) =>
+                              _InventoryReview(draft: draft, ar: ar),
+                        );
+                        if (context.mounted && brief != null) {
+                          onInventoryConfirmed!(brief);
+                        }
+                      },
                 icon: Icon(
                   done ? Icons.check : Icons.auto_awesome_motion_outlined,
                   size: 16,
                 ),
-                label: Text(done ? 'Sent to planner' : 'Build this plan'),
+                label: Text(
+                  done
+                      ? 'Sent to planner'
+                      : onInventoryConfirmed == null
+                      ? 'Build this plan'
+                      : ar
+                      ? 'راجع الأجهزة'
+                      : 'Review device inventory',
+                ),
               ),
               if (_brief.isNotEmpty) ...[
                 const SizedBox(width: 10),
@@ -237,6 +266,120 @@ class ImagePlanCardWidget extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _InventoryReview extends StatefulWidget {
+  const _InventoryReview({required this.draft, required this.ar});
+  final TopologyDraft draft;
+  final bool ar;
+
+  @override
+  State<_InventoryReview> createState() => _InventoryReviewState();
+}
+
+class _InventoryReviewState extends State<_InventoryReview> {
+  static const types = <String, String>{
+    'router': 'موجّه',
+    'switch': 'مبدّل',
+    'pc': 'حاسوب',
+    'server': 'خادم',
+    'laptop': 'حاسوب محمول',
+    'printer': 'طابعة',
+    'firewall': 'جدار حماية',
+    'ap': 'نقطة وصول',
+    'cloud': 'سحابة',
+    'modem': 'مودم',
+    'phone': 'هاتف',
+    'tablet': 'جهاز لوحي',
+  };
+  late final selected = [
+    for (final d in widget.draft.devices)
+      types.containsKey(d.type) ? d.type : '?',
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final ar = widget.ar;
+    final valid = !selected.contains('?') && selected.any(types.containsKey);
+    return AlertDialog(
+      title: Text(ar ? 'تأكيد قائمة الأجهزة' : 'Confirm device inventory'),
+      content: SizedBox(
+        width: 460,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                ar
+                    ? 'اختر نوع كل جهاز غير واضح أو استبعده. المخطّط سيولّد التوصيلات والعناوين والإعدادات؛ لن ينسخها من الصورة.'
+                    : 'Choose a type for each unclear device or exclude it. The planner will generate cables, addresses and settings, not copy them from the image.',
+              ),
+              for (var i = 0; i < selected.length; i++) ...[
+                const SizedBox(height: 12),
+                Text(widget.draft.devices[i].name),
+                DropdownButton<String>(
+                  key: ValueKey('image-inventory-type-$i'),
+                  value: selected[i],
+                  isExpanded: true,
+                  onChanged: (value) => setState(() => selected[i] = value!),
+                  items: [
+                    DropdownMenuItem(
+                      value: '?',
+                      child: Text(ar ? 'غير واضح' : 'Unclear type'),
+                    ),
+                    DropdownMenuItem(
+                      value: '-',
+                      child: Text(ar ? 'استبعاد' : 'Exclude device'),
+                    ),
+                    for (final t in types.entries)
+                      DropdownMenuItem(
+                        value: t.key,
+                        child: Text(
+                          ar
+                              ? t.value
+                              : ImageTopologyService.labelFor(t.key, 1),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(ar ? 'إلغاء' : 'Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('confirm-image-inventory'),
+          onPressed: !valid
+              ? null
+              : () {
+                  final devices = [
+                    for (var i = 0; i < selected.length; i++)
+                      if (types.containsKey(selected[i]))
+                        TopologyDeviceDraft(
+                          name: widget.draft.devices[i].name,
+                          type: selected[i],
+                        ),
+                  ];
+                  Navigator.pop(
+                    context,
+                    ImageTopologyService.briefForPlanner(
+                      TopologyDraft(devices: devices),
+                    ),
+                  );
+                },
+          child: Text(
+            ar ? 'استخدم القائمة في المسودة' : 'Use inventory in draft',
+          ),
+        ),
+      ],
     );
   }
 }

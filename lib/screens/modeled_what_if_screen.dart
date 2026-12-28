@@ -15,6 +15,7 @@ class _ModeledWhatIfScreenState extends State<ModeledWhatIfScreen> {
   String? _from, _to, _device;
   int? _cable;
   bool _deviceMode = false;
+  bool _restore = false;
 
   Widget _field<T>(
     String label,
@@ -81,20 +82,39 @@ class _ModeledWhatIfScreenState extends State<ModeledWhatIfScreen> {
               (value) => setState(() => _device = value),
             )
           else
-            _field('Cable to mask', _cable, [
-              for (final (i, link) in plan.links.indexed)
-                _item(
-                  i,
-                  '${i + 1}. ${link.a} ${link.aIf} ↔ ${link.b} ${link.bIf}',
-                ),
-            ], (value) => setState(() => _cable = value)),
+            _field(
+              'Cable to mask',
+              _cable,
+              [
+                for (final (i, link) in plan.links.indexed)
+                  _item(
+                    i,
+                    '${i + 1}. ${link.a} ${link.aIf} ↔ ${link.b} ${link.bIf}',
+                  ),
+              ],
+              (value) => setState(() {
+                _cable = value;
+                _restore = false;
+              }),
+            ),
+          if (!_deviceMode && _cable != null)
+            SwitchListTile(
+              title: const Text('Restore selected cable on scratch copy'),
+              subtitle: const Text(
+                'Compare the masked path with the restored plan; this does not measure protocol convergence.',
+              ),
+              value: _restore,
+              onChanged: (v) => setState(() => _restore = v),
+            ),
           if (from != null && to != null && from == to)
             const Text('Choose two different flow endpoints.'),
           if (scratch != null && from != null && to != null && from != to)
             ModeledFlowResult(
-              result: ModeledFlowComparison.run(plan, scratch, from, to),
-              beforeLabel: 'Original',
-              afterLabel: 'Masked',
+              result: !_deviceMode && _restore
+                  ? ModeledFlowComparison.run(scratch, plan, from, to)
+                  : ModeledFlowComparison.run(plan, scratch, from, to),
+              beforeLabel: !_deviceMode && _restore ? 'Masked' : 'Original',
+              afterLabel: !_deviceMode && _restore ? 'Restored' : 'Masked',
             ),
         ],
       ),

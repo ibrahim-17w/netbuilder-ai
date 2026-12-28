@@ -192,13 +192,17 @@ class MemoryService extends ChangeNotifier {
         // session left behind.
         await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
       },
-      onCreate: (db, v) async => _create(db),
+      onCreate: (db, v) async {
+        await _create(db);
+        await _createStoreMeta(db);
+      },
       onUpgrade: (db, oldVersion, newVersion) async =>
           _upgrade(db, oldVersion, newVersion),
       // Let SQLite maintain its own planner statistics when it judges them
       // stale - cheap insurance for the hot sweeps on a grown library.
       onOpen: (db) async {
         await _createPlanCheckpoints(db);
+        await _createStoreMeta(db);
         try {
           await db.rawQuery('PRAGMA optimize');
         } catch (_) {}
@@ -972,7 +976,22 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
 )''';
 
   /// Used by unit tests to create schema on an in-memory db.
-  static Future<void> createSchema(DatabaseExecutor db) => _create(db);
+  static Future<void> createSchema(DatabaseExecutor db) async {
+    await _create(db);
+    await _createStoreMeta(db);
+  }
+
+  /// The store's own bookkeeping, one row per key. Nothing here is user
+  /// content: it is not exported, not restored and not shown on any screen.
+  /// Created on every open as well as on creation, so a store that predates
+  /// it gains the table at the next launch without a schema-version bump.
+  static Future<void> _createStoreMeta(DatabaseExecutor db) async {
+    await db.execute('''
+CREATE TABLE IF NOT EXISTS store_meta(
+ key TEXT PRIMARY KEY,
+ value TEXT NOT NULL
+)''');
+  }
 
   @visibleForTesting
   static Future<Database> openStoreForTest(String path) => _openStore(path);
@@ -3347,6 +3366,24 @@ BEGIN
 END''');
   }
 
+  /// Records a completed stored-privacy migration. The table is created on
+  /// every open; this only adds the row.
+  static Future<void> _markPrivacyMigrationDone(Database db) => db.insert(
+    'store_meta',
+    {'key': _privacyMigrationKey, 'value': '1'},
+    conflictAlgorithm: ConflictAlgorithm.replace,
+  );
+
+  static Future<bool> _privacyMigrationDone(Database db) async {
+    final rows = await db.query(
+      'store_meta',
+      columns: ['value'],
+      where: 'key = ?',
+      whereArgs: [_privacyMigrationKey],
+    );
+    return rows.isNotEmpty;
+  }
+
   Future<void> saveChatPlanCheckpoint(
     String conversation,
     int id,
@@ -3685,25 +3722,27 @@ AND NOT EXISTS (
 
   /// Idempotent upgrade: secure credentials first, then redact legacy rows.
   String privacyError = '';
+  static const _privacyMigrationKey = 'stored_privacy_migration';
+
+  /// The ONE-TIME upgrade of pre-redaction rows. Everything the app writes
+  /// today is already sanitized on the way in, and re-walking every table on
+  /// every launch cost seconds on a real history (hundreds of builds,
+  /// transcripts thousands of characters long) and blew the startup deadline
+  /// - "using safe defaults" - on machines whose store was exactly the one
+  /// this pass exists to protect. A completed run records itself in
+  /// `store_meta`; to walk the tables again, delete that row.
+  ///
+  /// The marker must not be `PRAGMA user_version`. sqflite owns that counter
+  /// for the schema version and stamps it (16) on every open, so a gate read
+  /// from it always reported "done" and this migration never ran on a real
+  /// launch. Its test opened the store without a version and so never saw it.
   Future<void> migrateStoredPrivacy() async {
     final db = _active;
     if (db == null) return;
     await db.rawQuery('PRAGMA secure_delete = ON');
-    // The migration is a ONE-TIME upgrade of pre-redaction rows: everything
-    // the app writes today is already sanitized on the way in. Re-walking
-    // every table on every launch cost seconds on a real history (hundreds
-    // of builds, transcripts thousands of characters long) and blew the
-    // startup deadline - "using safe defaults" - on machines whose store was
-    // exactly the one this pass exists to protect. A completed run records
-    // itself in user_version; a future upgrade that needs the walk again
-    // bumps past 1 and re-runs.
-    final version =
-        (await db.rawQuery('PRAGMA user_version')).single.values.single
-            as int? ??
-        0;
-    if (version >= 1) return;
+    if (await _privacyMigrationDone(db)) return;
     await _migrateStoredPrivacyOnce(db);
-    await db.rawQuery('PRAGMA user_version = 1');
+    await _markPrivacyMigrationDone(db);
   }
 
   Future<void> _migrateStoredPrivacyOnce(Database db) async {

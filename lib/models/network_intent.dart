@@ -1,5 +1,6 @@
 // Universal intent model: target-agnostic network description.
 // Adapters compile this into GNS3 / Cisco / PT / Terraform.
+import '../services/pkt/pkt_config_preservation.dart';
 import '../services/nlu/lexicon.dart';
 import '../services/nlu/parser.dart' as brief_reader;
 import '../services/human_language.dart';
@@ -17,6 +18,7 @@ import '../services/packet_tracer/brief_reader.dart' show PtBriefRequest;
 import '../services/packet_tracer/endpoint_reference.dart';
 import '../services/sizing_service.dart';
 import '../services/plan_working_data_budget.dart';
+import '../services/net_design_knowledge.dart';
 
 // The intent model is one library split across part files by seam:
 // the building-block types, the device-kind table, the security
@@ -33,7 +35,8 @@ class NetworkIntent {
   static final RegExp _rx2 = RegExp(r'-(\d{1,3})\s*$');
   static final RegExp _rx3 = RegExp(
     r'\b\d+\s*(?:routers?|switches|switch|pcs?|servers?|laptops?|'
-    r'printers?|firewalls?|phones?|tablets?|clouds?|modems?)\b',
+    r'printers?|firewalls?|phones?|tablets?|clouds?|modems?)\b|'
+    r'\b\d+\s+wired\s+(?:pcs?|computers?|workstations?|desktops?|printers?)\b',
   );
   static final RegExp _rx4 = RegExp(
     r'\b(username|user|login|account|name|cli(?:ent)?\s?name|clinet\s?name)\b\s*'
@@ -445,6 +448,7 @@ class NetworkIntent {
   final List<String> assumptions;
   final List<String> questions;
   final double confidence;
+  final Map<String, List<String>> importedConfigDigests;
   final String planningSource;
   final SecurityIntent security;
 
@@ -479,6 +483,7 @@ class NetworkIntent {
     this.assumptions = const [],
     this.questions = const [],
     this.confidence = 0.5,
+    this.importedConfigDigests = const {},
     this.planningSource = 'local',
     this.security = const SecurityIntent(),
     this.layout = const {},
@@ -507,6 +512,8 @@ class NetworkIntent {
     'assumptions': assumptions,
     'questions': questions,
     'confidence': confidence,
+    if (includeSecrets && importedConfigDigests.isNotEmpty)
+      'importedConfigDigests': importedConfigDigests,
     'planningSource': planningSource,
     'security': security.toJson(includeSecrets: includeSecrets),
     if (layout.isNotEmpty)
@@ -784,6 +791,9 @@ class NetworkIntent {
         .map((e) => e.toString())
         .toList(),
     confidence: ((j['confidence'] as num?)?.toDouble() ?? 0.5).clamp(0.0, 1.0),
+    importedConfigDigests: PktConfigPreservation.fromJson(
+      j['importedConfigDigests'],
+    ),
     planningSource: j['planningSource'] as String? ?? 'local',
     security: SecurityIntent.fromJson(
       Map<String, dynamic>.from((j['security'] as Map?) ?? const {}),
@@ -859,6 +869,7 @@ class NetworkIntent {
     assumptions: assumptions ?? this.assumptions,
     questions: questions ?? this.questions,
     confidence: confidence ?? this.confidence,
+    importedConfigDigests: importedConfigDigests,
     planningSource: planningSource ?? this.planningSource,
     security: security ?? this.security,
     layout: layout ?? this.layout,
@@ -4722,16 +4733,18 @@ class NetworkIntent {
     final a = ip.trim().split('.');
     final b = network.trim().split('.');
     if (a.length != 4 || b.length != 4) return false;
-    var value = 0;
+    if (prefix < 0 || prefix > 32) return false;
+    var value = 0, base = 0;
     for (var i = 0; i < 4; i++) {
       final x = int.tryParse(a[i]);
       final y = int.tryParse(b[i]);
-      if (x == null || y == null) return false;
-      value |= (x & 255) << (8 * (3 - i));
+      if (x == null || y == null || x < 0 || x > 255 || y < 0 || y > 255) {
+        return false;
+      }
+      value = (value << 8) | x;
+      base = (base << 8) | y;
     }
-    final base = int.tryParse(b.join('.'));
-    if (base == null) return false;
-    final width = prefix.clamp(0, 32);
+    final width = prefix;
     final mask = width == 0 ? 0 : (0xFFFFFFFF << (32 - width)) & 0xFFFFFFFF;
     return (value & mask) == (base & mask);
   }
@@ -4849,12 +4862,22 @@ class NetworkIntent {
   /// headcount it also stated should grow them. The answer travels as a normal
   /// follow-up message ([PlanPromptOption.reply]), so "add 15 more PCs" is
   /// planned by the same code path a typed request uses.
+  static final _explicitSharedSeats = RegExp(
+    r'\b(?:use|share|sharing)\s+(?:the\s+same\s+)?\d+\s+'
+    r'(?:wired\s+)?(?:pcs?|computers?|workstations?|desktops?)\b',
+    caseSensitive: false,
+  );
+
   static PlanPrompt? headcountPrompt({
     required String brief,
     required List<NetNode> nodes,
   }) {
     final stated = statedUserCount(brief);
     if (stated == null) return null;
+    if (RegExp(r'\bshifts?\b', caseSensitive: false).hasMatch(brief) &&
+        _explicitSharedSeats.hasMatch(brief)) {
+      return null;
+    }
     final seats = deskSeats(nodes);
     if (seats == 0 || seats == stated) return null;
     final missing = (stated - seats).abs();
@@ -4935,6 +4958,7 @@ class NetworkIntent {
     String bridged,
     String rawText, [
     String? routerModelHint,
+    String? switchModelHint,
   ]) {
     final lower = bridged.toLowerCase();
     // The sizing pack answers business briefs - "10 employees and two floors"
@@ -4955,7 +4979,13 @@ class NetworkIntent {
     if (sized == null) {
       return _withHeadcountCheck(
         bridged,
-        _parseBridgedBrief(projectName, bridged, rawText, routerModelHint),
+        _parseBridgedBrief(
+          projectName,
+          bridged,
+          rawText,
+          routerModelHint,
+          switchModelHint,
+        ),
       );
     }
     final intent = _parseBridgedBrief(
@@ -4963,6 +4993,7 @@ class NetworkIntent {
       sized.expandedBrief,
       rawText,
       routerModelHint,
+      switchModelHint,
     );
     return _withHeadcountCheck(
       bridged,
@@ -5019,6 +5050,7 @@ class NetworkIntent {
     String text,
     String rawText, [
     String? routerModelHint,
+    String? switchModelHint,
   ]) {
     final lower = text.toLowerCase();
     if (_looksLikeSecurityBranchLab(lower)) {
@@ -5135,7 +5167,9 @@ class NetworkIntent {
     final routerModel = (routerModelHint?.trim().isNotEmpty ?? false)
         ? routerModelHint!.trim()
         : bestRouterModel(lower);
-    final switchModel = bestSwitchModel(lower);
+    final switchModel = (switchModelHint?.trim().isNotEmpty ?? false)
+        ? switchModelHint!.trim()
+        : bestSwitchModel(lower);
     for (var i = 1; i <= routerCount; i++) {
       nodes.add(NetNode(name: 'R$i', type: 'router', model: routerModel));
     }
@@ -5246,7 +5280,7 @@ class NetworkIntent {
         break;
       }
     }
-    final base = baseCidr != null
+    var base = baseCidr != null
         ? '${baseCidr.group(1)!}/${baseCidr.group(2)!}'
         : '192.168.1.0/24';
     var transitPool = 0;
@@ -5715,7 +5749,35 @@ class NetworkIntent {
     // switch -> the cabled sibling it trunked to (empty when the switch got
     // its own router uplink). The addressing pass reads this.
     final trunkedFrom = <String, String>{};
+    // A single explicit LAN is one broadcast domain. With one router,
+    // automatically cable sibling access switches to each other instead of
+    // generating one routed interface and a guessed subnet per switch.
+    // Leave explicit cabling, VLANs and multi-site or WAN briefs alone.
+    final explicitFlatLan =
+        routers.length == 1 &&
+        switches.length > 1 &&
+        linksExplicit.isEmpty &&
+        !wantsInterVlan &&
+        vlans.isEmpty &&
+        !hasMultipleInventorySites &&
+        shape == null &&
+        _rx106.allMatches(lower).length == 1 &&
+        RegExp(
+          r'\b(?:on|in|using)\s+(?:the\s+)?(?:same\s+)?lan\s+(?:subnet\s+)?\d',
+        ).hasMatch(lower);
+    if (explicitFlatLan) {
+      shapeAssumptions.add(
+        'The access switches share the requested LAN and one gateway.',
+      );
+    }
     for (var i = 0; i < switches.length; i++) {
+      if (explicitFlatLan && i > 0) {
+        final parent = switches[i - 1].name;
+        final child = switches[i].name;
+        trunkedFrom[child] = parent;
+        addLink(NetLink(a: parent, aIf: 'f0/2', b: child, bIf: 'f0/1'));
+        continue;
+      }
       final r = routerWithRoom(
         i,
         siteId: hasMultipleInventorySites ? switches[i].siteId : null,
@@ -6146,11 +6208,32 @@ class NetworkIntent {
       for (final m in allStated)
         if (!isRouteDestination(m)) '${m.group(1)!}/${m.group(2)!}',
     ];
+    // With only two routers and one cable, "on 10.0.0.0/8" is the
+    // link's subnet. Reserving it as a LAN that does not exist also blocks
+    // every generated 10.x transit subnet. Leave explicitly named LANs and
+    // multi-link topologies on their normal scoped allocation path.
+    final directPairSubnet =
+        nodes.length == 2 &&
+            routers.length == 2 &&
+            links.length == 1 &&
+            stated.length == 1 &&
+            allStated.length == 1 &&
+            RegExp(
+              r'\b(?:on|over)\s+$',
+              caseSensitive: false,
+            ).hasMatch(text.substring(0, allStated.single.start))
+        ? stated.single
+        : null;
     final statedTransit = <String>[];
     final statedLan = <String>[];
     for (final c in stated) {
       final prefix = int.tryParse(c.split('/').last) ?? 24;
-      (prefix >= 30 ? statedTransit : statedLan).add(c);
+      // A lone ordinary LAN can legitimately request a /30. A /31 or /32
+      // cannot serve as a shared host LAN; keep that request for the capacity gate.
+      (c == directPairSubnet || (prefix >= 30 && routers.length >= 2)
+              ? statedTransit
+              : statedLan)
+          .add(c);
     }
     // Every subnet the brief claims or an earlier LAN already holds, so a
     // derived block never lands on a taken one.
@@ -6158,6 +6241,27 @@ class NetworkIntent {
       ...stated,
       for (final m in allStated) '${m.group(1)!}/${m.group(2)!}',
     };
+    final addressConflicts = <String>{};
+    bool overlapsCidr(String a, String b) {
+      final x = a.split('/'), y = b.split('/');
+      final px = int.tryParse(x.last), py = int.tryParse(y.last);
+      if (px == null || py == null) return false;
+      return sameNetwork(x.first, y.first, py) ||
+          sameNetwork(y.first, x.first, px);
+    }
+
+    bool claimDerived(String candidate) {
+      // A default route is not an allocation. A more specific stated LAN
+      // or transit block must not accidentally receive a second assignment.
+      if (usedSubnets.any(
+        (c) => !c.endsWith('/0') && overlapsCidr(candidate, c),
+      )) {
+        return false;
+      }
+      usedSubnets.add(candidate);
+      return true;
+    }
+
     final lanQueue = <String>[...statedLan];
     // A stated LAN subnet that the brief tied to a site ("192.168.20.0/24 at
     // the branch") belongs to that site's LANs. The sites are matched in the
@@ -6172,7 +6276,7 @@ class NetworkIntent {
     for (final match in _rx90.allMatches(text)) {
       final cidr = '${match.group(1)}/${match.group(2)}';
       if ((int.tryParse(match.group(2)!) ?? 24) >= 30) continue;
-      if (isRouteDestination(match)) continue;
+      if (isRouteDestination(match) || statedTransit.contains(cidr)) continue;
       final context = scopeReader.contextAt(match.start, end: match.end);
       if (context.vlanId != null) {
         vlanSubnetQueues['${context.siteId ?? ''}|${context.vlanId}'] = cidr;
@@ -6211,9 +6315,16 @@ class NetworkIntent {
         var third = (int.tryParse(o[2]) ?? 0) + k;
         third = third.clamp(0, 254);
         final candidate = '${o[0]}.${o[1]}.$third.0/24';
-        if (usedSubnets.add(candidate)) return candidate;
+        if (claimDerived(candidate)) return candidate;
       }
-      return '192.168.250.0/24';
+      for (int k = 0; k < 4096; k++) {
+        final candidate = '172.${16 + (k >> 8)}.${k & 255}.0/24';
+        if (claimDerived(candidate)) return candidate;
+      }
+      addressConflicts.add(
+        'No disjoint LAN address block was found. Specify an available subnet.',
+      );
+      return '192.168.250.0/24'; // Suppressed by the review gate.
     }
 
     /// The next free /24 in a block: "192.168.10.0/24" -> "192.168.11.0/24".
@@ -6224,16 +6335,28 @@ class NetworkIntent {
         third += 1;
         if (third > 254) break;
         final candidate = '${o[0]}.${o[1]}.$third.0/24';
-        if (usedSubnets.add(candidate)) return candidate;
+        if (claimDerived(candidate)) return candidate;
       }
       return derivedLanSubnet();
+    }
+
+    String freshTransit() {
+      for (var guard = 0; guard < 65536; guard++) {
+        final n = transitPool++ * 4;
+        final candidate =
+            '10.${(n >> 16) & 255}.${(n >> 8) & 255}.${n & 255}/30';
+        if (claimDerived(candidate)) return candidate;
+      }
+      addressConflicts.add(
+        'No disjoint transit block was found. Specify a routed-link subnet.',
+      );
+      return '10.0.0.0/30'; // Suppressed by the review gate.
     }
 
     String nextSubnet(bool transit) {
       if (transit) {
         if (statedTransit.isNotEmpty) return statedTransit.removeAt(0);
-        final k = transitPool++;
-        return '10.0.0.${k * 4}/30';
+        return freshTransit();
       }
       if (lanQueue.isNotEmpty) return lanQueue.removeAt(0);
       return derivedLanSubnet();
@@ -6325,9 +6448,159 @@ class NetworkIntent {
     // per-switch restart at .10 handed four PCs of "4 switches, 30 PCs, one
     // VLAN" the same address and the validator blocked the build with a
     // duplicate-IP finding per collision.
-    final nextHost = <String, int>{};
-    int takeHost(String subnet) =>
-        nextHost.update(subnet, (h) => h + 1, ifAbsent: () => 10);
+    final hostCursors = <String, int>{};
+    final designReasons = <String>{};
+    void explain(String id, String detail) {
+      final lesson = NetDesignKnowledge.byId(id);
+      designReasons.add('${lesson?.title ?? id}: $detail');
+    }
+
+    int capacity(String cidr) {
+      final bits = int.tryParse(cidr.split('/').last) ?? 32;
+      return bits < 0 || bits > 30 ? 0 : (1 << (32 - bits)) - 2;
+    }
+
+    int prefixForDemand(int required) {
+      var prefix = 30;
+      while (prefix > 0 && ((1 << (32 - prefix)) - 2) < required) {
+        prefix--;
+      }
+      return prefix;
+    }
+
+    // Only an explicit percentage tied to address growth changes the design.
+    // Names, percentages about traffic, open questions and unrelated prose do not.
+    final growthText = rawText
+        .toLowerCase()
+        .replaceAllMapped(RegExp('[٠-٩۰-۹]'), (m) {
+          final code = m[0]!.codeUnitAt(0);
+          return '${code >= 0x6f0 ? code - 0x6f0 : code - 0x660}';
+        })
+        .replaceAll('٪', '%');
+    final growthMatch = RegExp(
+      r'(?:reserve|allow|plan for|leave)\s+(\d{1,3})\s*%\s+(?:(?:future|address|host|ip)\s+)*growth\b'
+      r'|(?:احتياطي|احجز|اترك|اتركوا)\s+(\d{1,3})\s*%\s+(?:للنمو|للتوسع)',
+    ).firstMatch(growthText);
+    final noGrowth = RegExp(
+      r"\b(?:no|not|never|without|don't|do not)\b[^.,;\n]{0,36}(?:reserve|allow|growth)|(?:بدون|لا|بلا|مو)[^\u060c.\u061b\n]{0,32}(?:نمو|احجز|اترك|احتياطي)",
+    ).hasMatch(growthText);
+    final pct = growthMatch == null || noGrowth
+        ? 0
+        : int.tryParse(growthMatch[1] ?? growthMatch[2]!) ?? 0;
+    final simpleLan =
+        routers.length <= 1 &&
+        switches.length <= 1 &&
+        vlans.isEmpty &&
+        (routers.isEmpty || switches.isNotEmpty || endpoints.length <= 1) &&
+        sites == null;
+    if (pct > 0 && !simpleLan) {
+      explain(
+        'growth-headroom',
+        'Growth target not applied: identify the LAN or VLAN to reserve space in.',
+      );
+    }
+
+    final boundLans = <String>{};
+    String bindLan(String block) {
+      if (boundLans.any((existing) => overlapsCidr(existing, block))) {
+        addressConflicts.add(
+          '$block overlaps another separately routed LAN. Specify disjoint subnets.',
+        );
+      }
+      boundLans.add(block);
+      return block;
+    }
+
+    String budgetLan(String cidr, int hosts, {required bool routed}) {
+      final extra = simpleLan ? (hosts * pct + 99) ~/ 100 : 0;
+      final needed = hosts + extra + (routed ? 1 : 0);
+      final available = capacity(cidr);
+      final pinned = allStated.any(
+        (m) => '${m.group(1)!}/${m.group(2)!}' == cidr,
+      );
+      if (needed > available && pinned) {
+        addressConflicts.add(
+          '$cidr has $available usable LAN addresses, but $needed are required ($hosts endpoints, ${routed ? 1 : 0} gateway, $extra reserved). Compare before changing: (1) An aligned /${prefixForDemand(needed)} supplies ${(1 << (32 - prefixForDemand(needed))) - 2} usable addresses; check ownership and overlap first. (2) A separately addressed VLAN keeps this prefix but needs its own nonoverlapping subnet, gateway, VLAN ports and routing. (3) Another switch adds physical ports only, not IP addresses. No option was applied.',
+        );
+        return bindLan(cidr);
+      }
+      if (!pinned && (extra > 0 || needed > available)) {
+        final prefix = prefixForDemand(needed);
+        String? subnet;
+        if (prefix >= 24) {
+          subnet = '${cidr.split('/').first}/$prefix';
+        } else {
+          // Allocate each automatically grown LAN as a whole aligned block.
+          // Skip overlaps, including routed destinations and high-numbered VLANs.
+          final step = 1 << (32 - prefix);
+          final occupied = {
+            ...usedSubnets,
+            for (final v in vlans) _vlanSubnet(v),
+          };
+          for (final pool in [(0xac100000, 1 << 20), (0x0a000000, 1 << 24)]) {
+            for (int n = pool.$1; n + step <= pool.$1 + pool.$2; n += step) {
+              final start =
+                  '${(n >> 24) & 255}.${(n >> 16) & 255}.${(n >> 8) & 255}.${n & 255}';
+              final candidate = '$start/$prefix';
+              final blocked = occupied.any(
+                (other) =>
+                    !other.endsWith('/0') && overlapsCidr(candidate, other),
+              );
+              if (!blocked) {
+                subnet = candidate;
+                break;
+              }
+            }
+            if (subnet != null) break;
+          }
+        }
+        if (subnet == null) {
+          addressConflicts.add(
+            'No disjoint private block of /$prefix remains for $needed addresses.',
+          );
+          return bindLan(cidr);
+        }
+        usedSubnets.add(subnet);
+        explain(
+          extra > 0 ? 'growth-headroom' : 'vlsm-host-budget',
+          '$hosts endpoints + ${routed ? 1 : 0} gateway + $extra spare addresses: $subnet.',
+        );
+        return bindLan(subnet);
+      }
+      if (extra > 0) {
+        explain(
+          'growth-headroom',
+          'Kept $cidr: $extra spare addresses fit without changing the requested prefix.',
+        );
+      }
+      return bindLan(cidr);
+    }
+
+    int takeHost(String subnet, {bool routed = true}) {
+      final limit = capacity(subnet);
+      final gateway = routed ? gatewayHostFor(subnet) : -1;
+      final cursor = hostCursors[subnet] ?? 0;
+      if (limit == 0 || cursor >= limit - (routed ? 1 : 0)) {
+        addressConflicts.add(
+          'No free usable endpoint address remains in $subnet.',
+        );
+        return 0; // No partial plan is returned: see gate below.
+      }
+      // Preserve .10 onward for roomy networks, wrap into .1-.9 if needed.
+      // Never return network, broadcast, or the configured gateway.
+      final first = limit >= 10 ? 10 : 1;
+      var i = cursor;
+      final gatewayIndex = (gateway - first + limit) % limit;
+      if (routed && i >= gatewayIndex) i++;
+      hostCursors[subnet] = cursor + 1;
+      if (first != 10 || (routed && i != cursor) || first + i > limit) {
+        explain(
+          'vlsm-host-budget',
+          'Endpoints use usable hosts within $subnet; infrastructure addresses are reserved.',
+        );
+      }
+      return (first - 1 + i) % limit + 1;
+    }
 
     bool bothRouters(NetLink l) {
       final aNode = nodes.firstWhere((n) => n.name == l.a);
@@ -6346,11 +6619,25 @@ class NetworkIntent {
     // CIDR order (transit /30s first, then LAN /24s) lands correctly.
     for (final l in links.where(bothRouters)) {
       final sub = nextSubnet(true);
+      final prefix = int.tryParse(sub.split('/').last) ?? 32;
+      if (prefix >= 32) {
+        addressConflicts.add('$sub cannot address both ends of a routed link.');
+        continue;
+      }
+      final firstTransitHost = prefix == 31 ? 0 : 1;
       addressing.add(
-        InterfaceAddr(node: l.a, iface: l.aIf, ipCidr: hostIn(sub, 1)),
+        InterfaceAddr(
+          node: l.a,
+          iface: l.aIf,
+          ipCidr: hostIn(sub, firstTransitHost),
+        ),
       );
       addressing.add(
-        InterfaceAddr(node: l.b, iface: l.bIf, ipCidr: hostIn(sub, 2)),
+        InterfaceAddr(
+          node: l.b,
+          iface: l.bIf,
+          ipCidr: hostIn(sub, firstTransitHost + 1),
+        ),
       );
     }
     // LAN links: the ROUTER side gets .1 (the PC default gateway).
@@ -6433,11 +6720,16 @@ class NetworkIntent {
           final requested =
               vlanSubnetQueues.remove('$ownerSite|vlan $v') ??
               vlanSubnetQueues.remove('|vlan $v');
-          final subnet =
+          final proposedSubnet =
               requested ??
-              (usedSubnets.add(_vlanSubnet(v))
+              (claimDerived(_vlanSubnet(v))
                   ? _vlanSubnet(v)
                   : derivedLanSubnet());
+          final subnet = budgetLan(
+            proposedSubnet,
+            endpointVlan.where((id) => id == v).length,
+            routed: true,
+          );
           addressing.add(
             InterfaceAddr(
               node: routerName,
@@ -6458,7 +6750,11 @@ class NetworkIntent {
           }
         }
       } else {
-        final sub = lanSubnetFor(routerName);
+        final sub = budgetLan(
+          lanSubnetFor(routerName),
+          endpointsOnSwitch.length,
+          routed: true,
+        );
         addressing.add(
           InterfaceAddr(
             node: routerName,
@@ -6491,7 +6787,7 @@ class NetworkIntent {
       final routerIsB = bNode.type == 'router' && aIsEndpoint;
       if (!routerIsA && !routerIsB) continue;
       final routerName = routerIsA ? l.a : l.b;
-      final sub = lanSubnetFor(routerName);
+      final sub = budgetLan(lanSubnetFor(routerName), 1, routed: true);
       addressing.add(
         InterfaceAddr(
           node: routerName,
@@ -6518,8 +6814,7 @@ class NetworkIntent {
       final routerIsA = aNode.type == 'router' && bNode.type == 'firewall';
       final routerIsB = aNode.type == 'firewall' && bNode.type == 'router';
       if (!routerIsA && !routerIsB) continue;
-      final k = transitPool++;
-      final sub = '10.0.0.${k * 4}/30';
+      final sub = freshTransit();
       addressing.add(
         InterfaceAddr(
           node: routerIsA ? l.a : l.b,
@@ -6541,18 +6836,37 @@ class NetworkIntent {
     // addressed in the base subnet.  There is no gateway to point at - the
     // devices reach each other without one - and none is invented.
     if (routers.isEmpty) {
-      var hostIdx = 0;
+      base = budgetLan(
+        base,
+        endpoints
+            .where((ep) => deviceKindOf(ep.type)?.ipConfig ?? false)
+            .length,
+        routed: false,
+      );
       for (final ep in endpoints) {
         if (!(deviceKindOf(ep.type)?.ipConfig ?? false)) continue;
         addressing.add(
           InterfaceAddr(
             node: ep.name,
             iface: endpointPort(ep.name),
-            ipCidr: hostIn(base, 10 + hostIdx),
+            ipCidr: hostIn(base, takeHost(base, routed: false)),
           ),
         );
-        hostIdx++;
       }
+    }
+
+    if (addressConflicts.isNotEmpty) {
+      final reason = addressConflicts.join(' ');
+      return NetworkIntent(
+        projectName: projectName,
+        notes: [reason],
+        assumptions: [reason],
+        questions: [
+          'Choose a larger subnet for this LAN or split these endpoints into separately addressed VLANs.',
+        ],
+        planningSource: 'address-capacity-review',
+        confidence: 0,
+      );
     }
 
     // EXPLICIT PER-DEVICE ADDRESSES win over the derived ones: "R1 is
@@ -7577,6 +7891,7 @@ class NetworkIntent {
         assumptions: [
           ..._structureAssumptions(lower, text),
           ...shapeAssumptions,
+          ...designReasons,
           if (lower.contains('scanner'))
             'Packet Tracer has no scanner device, so the scanner(s) asked '
                 'for were placed as printer(s) — say so if that substitution '
@@ -7633,6 +7948,7 @@ class NetworkIntent {
               '1 switch, 4 pcs") to replace it.',
         ..._structureAssumptions(lower, text),
         ...shapeAssumptions,
+        ...designReasons,
         if (lower.contains('scanner'))
           'Packet Tracer has no scanner device, so the scanner(s) asked '
               'for were placed as printer(s) — say so if that substitution '
@@ -7662,7 +7978,9 @@ class NetworkIntent {
 
   /// VLAN N's LAN subnet: 192.168.[N].0/24 in documentation space.
   /// Deterministic and human-explainable - "VLAN 20 lives in 192.168.20.0/24".
-  static String _vlanSubnet(int vlan) => '192.168.$vlan.0/24';
+  static String _vlanSubnet(int vlan) => vlan <= 255
+      ? '192.168.$vlan.0/24'
+      : '172.${16 + (vlan >> 8)}.${vlan & 255}.0/24';
 
   /// The two ends of a site-to-site tunnel, read off the plan itself.
   ///

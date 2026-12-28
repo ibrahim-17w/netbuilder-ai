@@ -1002,6 +1002,38 @@ void main() {
       expect(reply.text, contains('default gateways'));
     });
 
+    test('shortest cable path is not proof of the active routed path', () {
+      final allLinks = singleRouterLinks();
+      final devices = singleRouterDevices()
+        ..add(
+          routerDevice(
+            'Shortcut',
+            [
+              iface(
+                'GigabitEthernet0/0',
+                ip: '203.0.113.1',
+                mask: '255.255.255.0',
+              ),
+            ],
+            configLines: ['hostname Shortcut', 'interface GigabitEthernet0/0'],
+          ),
+        );
+      final analysis = analysisFor(devices, [
+        allLinks.first,
+        link('SW1', 'FastEthernet0/2', 'Shortcut', 'GigabitEthernet0/0'),
+        link('Shortcut', 'GigabitEthernet0/1', 'SW2', 'FastEthernet0/2'),
+        ...allLinks.skip(1),
+      ]);
+      final reply = PktAnalysisChat.checkPing(
+        analysis,
+        source: 'PC1',
+        destination: 'PC2',
+      );
+      expect(reply.pingStatus, PktPingStatus.inconclusive);
+      expect(reply.text, contains('Another cable path exists'));
+      expect(reply.text, isNot(contains('assign')));
+    });
+
     test('an ICMP deny ACL applied on the router is blocked', () {
       final analysis = analysisFor(
         singleRouterDevices(withAclDeny: true),

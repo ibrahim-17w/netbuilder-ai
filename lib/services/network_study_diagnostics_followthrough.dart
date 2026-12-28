@@ -28,7 +28,7 @@ const List<NetworkStudyEntry> networkStudyDiagnosticsFollowthrough = [
       'مسار الملف المحفوظ مقارنة باختبار ping داخل Packet Tracer',
     ],
     english:
-        'A saved-file path check reasons from the recorded topology and configuration; it never sends an ICMP echo. In Packet Tracer, run a ping or inspect the echo and reply events in Simulation Mode. Model inference, simulator traffic and physical network traffic are three different levels of evidence. Do not use one as proof of another.',
+        'A saved-file path check reasons from the recorded topology and configuration; it never sends an ICMP echo. In Packet Tracer, run a ping or inspect the echo and reply events in Simulation Mode. Model inference, observed simulator runtime traffic and a live physical-network result are three separate levels of evidence. Do not use one as proof of another.',
     arabic:
         'يفحص تحليل الملف المحفوظ التوصيلات والإعدادات المسجلة، ولا يرسل أي طلب ICMP. في Packet Tracer نفّذ ping أو راقب أحداث الطلب والرد في وضع المحاكاة. الاستنتاج من الملف وحركة المحاكي وحركة شبكة حقيقية ثلاثة أنواع مختلفة من الأدلة، ولا يُثبت أحدها الآخر.',
     sourceLabel:

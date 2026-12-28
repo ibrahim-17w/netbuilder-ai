@@ -1,6 +1,9 @@
 import 'dart:convert';
+import 'dart:ui' show Offset;
+import '../local_plan_tools.dart';
 import '../../models/network_intent.dart';
 import '../layout_engine.dart';
+import '../campus_cluster_coordinates.dart';
 import '../layout_intent.dart';
 import '../network_tools.dart';
 import '../dhcp_pool_plan.dart';
@@ -308,6 +311,9 @@ class PacketTracerAdapter {
     // Display-name-only legacy positions are unsafe to inherit. A user-
     // approved copy is written onto the actual plan by the topology editor.
     final drawn = intent;
+    final autoClusters = effective.isEmpty
+        ? automaticCampusPositions(drawn)
+        : const <String, List<int>>{};
     return {
       'project': intent.projectName,
       // A plan converted from a saved .pkt carries the SOURCE machine's port
@@ -317,7 +323,9 @@ class PacketTracerAdapter {
       // stays strict: there, a wrong port is a request to honour or report.
       'imported': intent.planningSource == 'packet-tracer-import',
       if (effective.isNotEmpty || drawn.layout.isNotEmpty)
-        'layout': resolveLayoutForEngine(drawn, effective),
+        'layout': resolveLayoutForEngine(drawn, effective)
+      else if (autoClusters.isNotEmpty)
+        'layout': {'style': 'campus', 'positions': autoClusters},
       'requirement': 'PT window open, maximized, focused, uninterrupted',
       'steps': [
         {
@@ -460,6 +468,17 @@ class PacketTracerAdapter {
     return out;
   }
 
+  /// Shared default for untouched campus trees. Explicit drawing choices,
+  /// pinned coordinates and imported .pkt layouts stay on their original paths.
+  static Map<String, List<int>> automaticCampusPositions(NetworkIntent intent) {
+    if (intent.layout.isNotEmpty ||
+        intent.planningSource == 'packet-tracer-import' ||
+        intentLayoutFromNotes(intent).isNotEmpty) {
+      return const {};
+    }
+    return campusClusterCoordinates(intent);
+  }
+
   /// The drawing's resolved spot for every device, as the engine payload wants
   /// it: `{"R1": [700, 60]}`, one whole-pixel `[x, y]` per device.
   ///
@@ -488,15 +507,17 @@ class PacketTracerAdapter {
       sideEdge: '${layout['sideEdge'] ?? 'left'}',
       zones: zones,
     );
-    return <String, List<int>>{
+    final proposed = {
       for (final spot in snapshot.spots)
-        spot.name: switch (intent.layout[spot.name]) {
-          final point? when point.dx.isFinite && point.dy.isFinite => <int>[
-            point.dx.round(),
-            point.dy.round(),
-          ],
-          _ => <int>[spot.x.toInt(), spot.y.toInt()],
-        },
+        spot.name: Offset(spot.x.toInt().toDouble(), spot.y.toInt().toDouble()),
+    };
+    final pinned = <String, Offset>{
+      for (final entry in intent.layout.entries) entry.key: ?entry.value,
+    };
+    final positioned = retainPinnedPlanPositions(intent, proposed, pinned);
+    return {
+      for (final e in positioned.entries)
+        e.key: [e.value.dx.round(), e.value.dy.round()],
     };
   }
 

@@ -4,8 +4,20 @@
 # keyboard, so an unpinned install can ship a different input/OCR stack than
 # the one the tests exercised. Bump these deliberately, and record the bump in
 # docs/dependencies.md.
+#
+# This file names the direct pins only. CI and the installer install from
+# requirements.lock, which also freezes every transitive package and carries a
+# hash per artifact, so two runs cannot quietly resolve different stacks. After
+# changing a pin here, regenerate the lock and commit both together:
+#
+#   uv pip compile --universal --generate-hashes --python-version 3.12 \
+#     sidecar/requirements.txt -o sidecar/requirements.lock
+#
+# tool/check_sidecar_lock.py fails CI when the two disagree.
 pyautogui==0.9.54
 pywinauto==0.6.9
 pillow==13.0.0
 pynput==1.8.2
 respan-gateway==0.3.0
+# The frozen bundle's build tool is part of what makes a release reproducible.
+pyinstaller==6.22.3

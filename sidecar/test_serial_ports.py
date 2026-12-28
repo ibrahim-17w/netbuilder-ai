@@ -50,8 +50,16 @@ def reset_hw_memory():
 
 
 @pytest.fixture(autouse=True)
-def _isolated_hardware_memory():
-    """Every test starts with no learned module and no attempt debt."""
+def _isolated_hardware_memory(monkeypatch):
+    """Every test starts with no learned module and no attempt debt.
+
+    The Physical-tab install is gated on the RPA/OCR stack being present.
+    These tests script every read and click themselves, so the gate is
+    opened here rather than depending on a Tesseract install that CI
+    machines do not have.
+    """
+    monkeypatch.setattr(pt, "HAS_RPA", True)
+    monkeypatch.setattr(pt, "TESSERACT_CMD", "tesseract-not-really")
     reset_hw_memory()
     yield
 

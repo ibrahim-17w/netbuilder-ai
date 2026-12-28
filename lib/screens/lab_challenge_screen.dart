@@ -1,3 +1,4 @@
+import 'lab_custom_screen.dart';
 import 'dart:async';
 
 import 'package:file_picker/file_picker.dart';
@@ -833,6 +834,25 @@ class _LabChallengeScreenState extends State<LabChallengeScreen> {
                   ),
                 ),
               ),
+              if (widget.lab.custom)
+                OutlinedButton(
+                  onPressed: _busy
+                      ? null
+                      : () => Navigator.of(context).push<void>(
+                          MaterialPageRoute(
+                            builder: (_) => LabCustomScreen(
+                              arabic: _ar,
+                              sourceLab: widget.lab,
+                            ),
+                          ),
+                        ),
+                  child: Text(
+                    _t(
+                      'Edit a grading rubric copy',
+                      'تعديل نسخة من معايير التقييم',
+                    ),
+                  ),
+                ),
             ],
           ),
         ],

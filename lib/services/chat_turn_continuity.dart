@@ -14,9 +14,43 @@ abstract final class ChatTurnContinuity {
     caseSensitive: false,
   );
 
+  /// A later clause that edits a device by name, in a form the typed edit
+  /// flow reads: "change only SRV9 to DNS", "remove SW3", "rename R1 to
+  /// Edge1".
+  ///
+  /// Such a turn starts like a grouped addition, but it is a mixed edit. The
+  /// grouped-addition review can only refuse it outright; the general edit
+  /// flow checks the named device and reports what is wrong ("No device named
+  /// SRV9"), or applies every clause.
+  ///
+  /// Other edits ("enable OSPF", "set the SSID", "connect it to SW1") stay
+  /// on the grouped path on purpose. The general flow reads those poorly: it
+  /// can drop the clause or rebuild the inventory around it. The review's
+  /// refusal, which asks for separate turns, is the honest answer there.
+  ///
+  /// `\b` cannot follow an Arabic word (it only sees ASCII word characters),
+  /// so that alternative is framed by "not a letter of either language".
+  static final _namedDeviceEdit = RegExp(
+    r'^(?:change|rename|remove|delete)\b[^,;\n.!?]*\b[A-Za-z]+[-_]?\d+\b'
+    r'|^و?(?:غيّر|غير|احذف|ازل|أزل|سمّ|سمي)(?![A-Za-z0-9_\u0600-\u06FF])'
+    r'[^,؛\n.!?]*\b[A-Za-z]+[-_]?\d+\b',
+    caseSensitive: false,
+    unicode: true,
+  );
+
+  static bool _editsNamedDevice(String text) => text
+      .trim()
+      .split(_groupDelimiter)
+      .skip(1)
+      .any((clause) => _namedDeviceEdit.hasMatch(clause.trim()));
+
+  /// True for "add 2 PCs and 1 server" style turns: every clause adds
+  /// devices, or names something the review must ask about. A turn that
+  /// also edits a named device is not one of these.
   static bool isGroupedAddition(String text) {
     final t = text.trim();
     if (t.endsWith('?') || t.endsWith('؟')) return false;
+    if (_editsNamedDevice(t)) return false;
     return RegExp(
           r'^(?:(?:please|لو سمحت|من فضلك)\s+)?(?:add|ad|أضف|اضف|ضيف|زود)\s+',
           caseSensitive: false,

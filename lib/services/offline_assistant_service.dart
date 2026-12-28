@@ -9,6 +9,26 @@ import 'arabic_networking_bridge.dart';
 import 'arabizi_bridge.dart';
 import 'arabic_social_words.dart';
 import 'assistant_voice.dart';
+import 'beginner_network_advice.dart';
+import 'read_only_network_advice.dart';
+import 'student_ethernet_ring.dart';
+import 'tagged_services_lab.dart';
+import 'routed_branch_vlan_lab.dart';
+import 'novice_layout_advice.dart';
+import 'beginner_port_budget.dart';
+import 'beginner_rate_budget.dart';
+import 'wired_growth_context.dart';
+import 'shared_desk_ports.dart';
+import 'physical_port_layouts.dart';
+import 'peak_wired_seats.dart';
+import 'explicit_design_questions.dart';
+import 'explicit_equipment_capacity.dart';
+import 'explicit_forwarding_questions.dart';
+import 'explicit_network_observations.dart';
+import 'explicit_service_questions.dart';
+import 'explicit_transfer_measurements.dart';
+import 'measured_network_math.dart';
+import 'beginner_remaining_budget.dart';
 import 'casual_english.dart';
 import 'chat_capabilities.dart';
 import 'clarification_service.dart';
@@ -16,6 +36,8 @@ import 'compositional_fallback.dart';
 import 'concept_knowledge.dart';
 import 'config_auditor_service.dart';
 import 'conversation_memory.dart';
+import 'contextual_quantitative.dart';
+import 'camera_poe_triage.dart';
 import 'diagnosis_case.dart';
 import 'diagnostic_playbooks.dart';
 import 'dialogue_followup.dart';
@@ -25,13 +47,8 @@ import 'fault_report.dart';
 import 'human_language.dart';
 import 'knowledge_index.dart';
 import 'learned_answers_service.dart';
+import 'lan_capacity_question.dart';
 import 'network_study.dart';
-import 'explicit_design_questions.dart';
-import 'explicit_equipment_capacity.dart';
-import 'explicit_forwarding_questions.dart';
-import 'explicit_network_observations.dart';
-import 'explicit_service_questions.dart';
-import 'explicit_transfer_measurements.dart';
 import 'network_advice_evidence.dart';
 import 'networking_catalog.dart';
 import 'networking_fact_book.dart';
@@ -43,6 +60,8 @@ import 'networking_triage.dart';
 import 'network_tools.dart';
 import 'plan_device_explainer.dart';
 import 'offline_knowledge.dart';
+import 'net_design_knowledge.dart';
+import 'net_design_registry.dart';
 import 'plan_config_composer.dart';
 import 'plan_repair_service.dart';
 import 'request_understanding/normalizer.dart';
@@ -250,6 +269,17 @@ class OfflineAssistantService {
     // MEMORY: the earlier turns of this conversation are the difference
     // between a useful answer and a generic one. The offline path has no
     // model, so it reads them directly.
+    final originalProposalWording = rawText;
+    if (ReadOnlyNetworkAdvice.defersExport(rawText)) {
+      rawText = ReadOnlyNetworkAdvice.draftWording(rawText);
+      normalized = CasualEnglish.normalize(rawText);
+      if (!RegExp(r'[\p{L}\p{N}]', unicode: true).hasMatch(rawText)) {
+        return AssistantReply(
+          'Export deferred. Nothing was written.',
+          intent: 'ack',
+        );
+      }
+    }
     final asks = ConversationMemory.userAsks(history);
     final originalAsk = asks.isEmpty ? '' : asks.first;
     final bridgedInput = ArabiziBridge.hasArabizi(rawText)
@@ -355,6 +385,23 @@ class OfflineAssistantService {
     final responseText = NetworkIntent.bridgeBrief(
       rawText.isEmpty ? normalized : rawText,
     ).toLowerCase();
+    // Exact offline design questions use the original script: normalizing into
+    // English first loses Arabic lesson anchors and digits. Never take build
+    // commands, pending flows, stored exact answers, or plan/review commands.
+    final explicitDesignQuestion = RegExp(
+      r'^(?:what|why|when|where|which|how|explain|identify|define|ما|ماهو|ماذا|شو|كيف|ليش|لماذا|هل|اشرح|ايش|أي|اي)(?:\s|$)',
+      caseSensitive: false,
+    ).hasMatch(rawText.trim());
+    if (explicitDesignQuestion &&
+        !responsePreferences.configurationOnly &&
+        (activeFlow == null || activeFlow.isEmpty) &&
+        learnedAnswer == null &&
+        clarifyingQuestions.isEmpty) {
+      final exact =
+          NetDesignRegistry.answer(rawText) ??
+          NetDesignKnowledge.answer(rawText);
+      if (exact != null) return AssistantReply(exact, intent: 'question');
+    }
     if (responsePreferences.maxSentences != null &&
         RegExp(r'\b(?:explain|difference|compare)\b').hasMatch(responseText) &&
         RegExp(r'\bstatic\b').hasMatch(responseText) &&
@@ -534,30 +581,46 @@ class OfflineAssistantService {
       history: history,
     );
     if (guardrail != null) return guardrail;
-    // A fully specified educational title must not be swallowed by broad
-    // keywords such as "ping", "wildcard", or "limit".
-    final unknownCompatibility = NetworkAdviceEvidence.unknownVersionSupport(
+    if (target == 'packet-tracer' &&
+        (activeFlow == null || activeFlow.isEmpty) &&
+        learnedAnswer == null &&
+        clarifyingQuestions.isEmpty &&
+        !responsePreferences.configurationOnly) {
+      final branch = RoutedBranchVlanLab.draft(
+        'offline-proposal',
+        originalProposalWording,
+      );
+      if (branch != null) {
+        return AssistantReply(
+          RoutedBranchVlanLab.describe(branch, arabic: arabic, saved: false),
+          intent: 'howto',
+        );
+      }
+    }
+    final invalidDraft = ReadOnlyNetworkAdvice.infeasibleDraft(
       originalText,
       arabic: arabic,
     );
-    if (unknownCompatibility != null) {
+    if (invalidDraft != null) {
+      return AssistantReply(invalidDraft, intent: 'howto');
+    }
+    // An explicit explanation of a whole curated topic is the exact answer.
+    // The keyword concept reply below ("explain ... switch ... router") is
+    // for questions no curated entry owns; it used to shadow the beginner
+    // lesson "two local computers through a switch no router".
+    final ownedTopic = NetworkStudy.exactEntry(originalText);
+    if (ownedTopic != null) {
       return AssistantReply(
-        unknownCompatibility,
+        NetworkAdviceEvidence.study(ownedTopic, arabic: arabic),
         quickReplies: _nextStepsFor(plan, help: true),
         intent: 'howto',
       );
     }
-    final explicitStudy = NetworkStudy.exactEntry(originalText);
-    if (explicitStudy != null) {
-      return AssistantReply(
-        _join(
-          opening,
-          NetworkAdviceEvidence.study(explicitStudy, arabic: arabic),
-        ),
-        quickReplies: _nextStepsFor(plan, help: true),
-        intent: 'howto',
-      );
-    }
+    final authority = ReadOnlyNetworkAdvice.authority(
+      originalText,
+      arabic: arabic,
+    );
+    if (authority != null) return AssistantReply(authority, intent: 'howto');
     if ((activeFlow == null || activeFlow.isEmpty) &&
         learnedAnswer == null &&
         clarifyingQuestions.isEmpty &&
@@ -572,6 +635,362 @@ class OfflineAssistantService {
       if (explicitCalculation != null) {
         return AssistantReply(explicitCalculation, intent: 'howto');
       }
+      // An explicit inventory calculation is more specific than nearby
+      // troubleshooting terms such as 'printer' or 'Wi-Fi'.
+      final remainingBudget =
+          BeginnerRemainingBudget.declaredPowerCeilings(
+            originalText,
+            arabic: arabic,
+          ) ??
+          BeginnerRemainingBudget.explicitAddressRemainder(
+            originalText,
+            arabic: arabic,
+          ) ??
+          BeginnerRateBudget.singleFlowIdealCeiling(
+            originalText,
+            arabic: arabic,
+          ) ??
+          BeginnerRemainingBudget.answer(originalText, arabic: arabic);
+      if (remainingBudget != null) {
+        return AssistantReply(remainingBudget, intent: 'howto');
+      }
+      final servicesLab = target == 'packet-tracer'
+          ? TaggedServicesLab.draft('offline-proposal', originalProposalWording)
+          : null;
+      if (servicesLab != null) {
+        return AssistantReply(
+          TaggedServicesLab.describe(servicesLab, arabic: arabic, saved: false),
+          intent: 'howto',
+        );
+      }
+      final ring = target == 'packet-tracer'
+          ? StudentEthernetRing.draft('offline-proposal', originalText)
+          : null;
+      if (ring != null) {
+        return AssistantReply(
+          StudentEthernetRing.describe(ring, arabic: arabic, saved: false),
+          intent: 'howto',
+        );
+      }
+      final measuredMath = MeasuredNetworkMath.answer(
+        originalText,
+        arabic: arabic,
+      );
+      if (measuredMath != null) {
+        return AssistantReply(measuredMath, intent: 'howto');
+      }
+      final peakSeatAdvice = PeakWiredSeats.answer(
+        originalText,
+        arabic: arabic,
+      );
+      if (peakSeatAdvice != null) {
+        return AssistantReply(peakSeatAdvice, intent: 'howto');
+      }
+      final proposal = PhysicalPortLayouts.proposalSizing(
+        originalProposalWording,
+        arabic: arabic,
+      );
+      if (proposal != null) return AssistantReply(proposal, intent: 'howto');
+      final physicalLayout = PhysicalPortLayouts.answer(
+        originalText,
+        arabic: arabic,
+      );
+      if (physicalLayout != null) {
+        return AssistantReply(physicalLayout, intent: 'howto');
+      }
+      final sharedDesks = SharedDeskPorts.answer(
+        originalText,
+        arabic: arabic,
+        history: history,
+      );
+      if (sharedDesks != null) {
+        return AssistantReply(sharedDesks, intent: 'howto');
+      }
+      final contextGrowth = WiredGrowthContext.answer(
+        originalText,
+        arabic: arabic,
+        history: history,
+      );
+      if (contextGrowth != null) {
+        return AssistantReply(contextGrowth, intent: 'howto');
+      }
+      final exactRates = BeginnerRateBudget.answer(
+        originalText,
+        arabic: arabic,
+      );
+      if (exactRates != null) {
+        return AssistantReply(exactRates, intent: 'howto');
+      }
+      final exactPorts = BeginnerPortBudget.explicitLedger(
+        originalText,
+        arabic: arabic,
+      );
+      if (exactPorts != null) {
+        return AssistantReply(exactPorts, intent: 'advice');
+      }
+      final unknownCalculation = ReadOnlyNetworkAdvice.uncertainCalculation(
+        originalText,
+        arabic: arabic,
+      );
+      if (unknownCalculation != null) {
+        return AssistantReply(unknownCalculation, intent: 'howto');
+      }
+      final layoutAdvice = NoviceLayoutAdvice.answer(
+        originalText,
+        arabic: arabic,
+      );
+      if (layoutAdvice != null) {
+        return AssistantReply(layoutAdvice, intent: 'advice');
+      }
+      final printPath = BeginnerNetworkAdvice.printerTriage(
+        originalText,
+        arabic: arabic,
+      );
+      if (printPath != null) {
+        return AssistantReply(
+          printPath.text,
+          questions: [if (printPath.question != null) printPath.question!],
+          intent: 'howto',
+        );
+      }
+      final connectionPath = BeginnerNetworkAdvice.connectionTriage(
+        originalText,
+        arabic: arabic,
+      );
+      if (connectionPath != null) {
+        return AssistantReply(connectionPath, intent: 'howto');
+      }
+      final localPrint = BeginnerNetworkAdvice.localPrintingOutage(
+        originalText,
+        arabic: arabic,
+      );
+      if (localPrint != null) {
+        return AssistantReply(localPrint, intent: 'howto');
+      }
+      final coverage = BeginnerNetworkAdvice.roomCoverage(
+        originalText,
+        arabic: arabic,
+      );
+      if (coverage != null) {
+        return AssistantReply(
+          coverage.text,
+          questions: [if (coverage.question != null) coverage.question!],
+          intent: 'howto',
+        );
+      }
+      final officeStarter = BeginnerNetworkAdvice.openingOffice(
+        originalText,
+        arabic: arabic,
+        previousUser: history.reversed
+            .where(
+              (m) => m.role == 'user' && m.text.trim() != originalText.trim(),
+            )
+            .firstOrNull
+            ?.text,
+      );
+      if (officeStarter != null) {
+        return AssistantReply(
+          officeStarter.text,
+          questions: officeStarter.questions,
+          intent: 'advice',
+        );
+      }
+      final singleDevice = BeginnerNetworkAdvice.singleDeviceBrowsing(
+        originalText,
+        arabic: arabic,
+        previousUser: history.reversed
+            .where((m) => m.isUser && m.text.trim() != originalText.trim())
+            .firstOrNull
+            ?.text,
+      );
+      if (singleDevice != null) {
+        return AssistantReply(
+          singleDevice.text,
+          questions: [
+            if (singleDevice.question != null) singleDevice.question!,
+          ],
+          intent: 'howto',
+        );
+      }
+      final novice = BeginnerNetworkAdvice.wifiPrinting(
+        originalText,
+        arabic: arabic,
+        previousUser: history.reversed
+            .where(
+              (m) => m.role == 'user' && m.text.trim() != originalText.trim(),
+            )
+            .firstOrNull
+            ?.text,
+      );
+      if (novice != null) {
+        return AssistantReply(
+          novice.text,
+          questions: [if (novice.question != null) novice.question!],
+          intent: 'howto',
+        );
+      }
+      final dhcpRange = ContextualQuantitative.inclusiveDhcpRange(
+        originalText,
+        arabic: arabic,
+      );
+      if (dhcpRange != null) return AssistantReply(dhcpRange, intent: 'howto');
+      final physicalPorts = arabic
+          ? BeginnerPortBudget.arabicLinkedPair(originalText)
+          : BeginnerPortBudget.linkedPair(originalText);
+      if (physicalPorts != null) {
+        return AssistantReply(physicalPorts, intent: 'advice');
+      }
+      final power =
+          ContextualQuantitative.statedPoeBudget(
+            originalText,
+            arabic: arabic,
+          ) ??
+          ContextualQuantitative.correctedPoeBudget(
+            originalText,
+            arabic: arabic,
+            previousUser: history.reversed
+                .where((m) => m.isUser && m.text.trim() != originalText.trim())
+                .firstOrNull
+                ?.text,
+          );
+      if (power != null) return AssistantReply(power, intent: 'howto');
+      final cameraPoe = CameraPoeTriage.answer(originalText, arabic: arabic);
+      if (cameraPoe != null) return AssistantReply(cameraPoe, intent: 'howto');
+    }
+    // A fully specified educational title must not be swallowed by broad
+    // keywords such as "ping", "wildcard", or "limit".
+    final unknownCompatibility = NetworkAdviceEvidence.unknownVersionSupport(
+      originalText,
+      arabic: arabic,
+    );
+    if (unknownCompatibility != null) {
+      return AssistantReply(
+        unknownCompatibility,
+        quickReplies: _nextStepsFor(plan, help: true),
+        intent: 'howto',
+      );
+    }
+    if ((activeFlow == null || activeFlow.isEmpty) &&
+        learnedAnswer == null &&
+        clarifyingQuestions.isEmpty &&
+        !responsePreferences.configurationOnly &&
+        NetworkStudy.isOperationalInquiry(originalText)) {
+      final math = ContextualQuantitative.planningAnswer(
+        originalText,
+        arabic: arabic,
+      );
+      if (math != null) return AssistantReply(math, intent: 'howto');
+    }
+    if (!arabic &&
+        (activeFlow == null || activeFlow.isEmpty) &&
+        learnedAnswer == null &&
+        clarifyingQuestions.isEmpty &&
+        !responsePreferences.configurationOnly) {
+      final capacity =
+          LanCapacityQuestion.answer(originalText) ??
+          (NetworkStudy.isOperationalInquiry(originalText)
+              ? ContextualQuantitative.answer(originalText)
+              : null);
+      if (capacity != null) {
+        return AssistantReply(capacity, intent: 'howto');
+      }
+    }
+    if (!arabic &&
+        plan == null &&
+        (activeFlow == null || activeFlow.isEmpty) &&
+        learnedAnswer == null &&
+        clarifyingQuestions.isEmpty &&
+        !responsePreferences.configurationOnly &&
+        NetworkStudy.isOperationalInquiry(originalText)) {
+      final beginner = BeginnerPortBudget.answer(originalText);
+      if (beginner != null) return AssistantReply(beginner, intent: 'advice');
+    }
+    AssistantReply? replyWithAdvisor() {
+      final advice = AdvisorService.advise(
+        // The normalized text, not the raw one: a typo'd question ("what
+        // routr for 30 staff?") must reach the advisor's topic words, and
+        // CasualEnglish already fixed it on the planner path.
+        t.isEmpty ? rawText : t,
+        plan: plan,
+        target: target,
+        environmentProfile: environmentProfile,
+        briefScale: briefScale,
+      );
+      if (advice != null) {
+        return AssistantReply(
+          _join(
+            opening,
+            '${arabic ? '$_arabicLead\n\n' : ''}'
+            '${_localizedContinuity(plan, t, history, arabic: arabic)}${advice.toText(seed: seed, tone: tone, concise: concise)}',
+          ),
+          questions: advice.questions,
+          quickReplies: advice.quickReplies.isNotEmpty
+              ? advice.quickReplies
+              : _nextStepsFor(plan),
+          intent: 'advice',
+          advice: advice,
+        );
+      }
+      return null;
+    }
+
+    // A recommendation between actual options belongs to the structured
+    // advisor, not a definition that happens to share the words.
+    final meshChoice = RegExp(
+      r'\bmesh\b.{0,45}\b(?:or|vs|versus)\b.{0,28}\b(?:access points?|wired aps?)\b|'
+      r'\b(?:access points?|wired aps?)\b.{0,45}\b(?:or|vs|versus)\b.{0,28}\bmesh\b',
+    ).hasMatch(t);
+    final upsChoice =
+        RegExp(
+          r'\b(?:do (?:i|we) need|should (?:i|we) (?:get|buy|use)|worth it)\b',
+        ).hasMatch(t) &&
+        RegExp(r'\bups\b').hasMatch(t) &&
+        RegExp(r'\b(?:router|modem|ont|switch|wifi)\b').hasMatch(t);
+    final distinctSchoolGroups =
+        RegExp(r'\bstudents?\b').hasMatch(t) &&
+        RegExp(r'\bstaff\b').hasMatch(t) &&
+        RegExp(r'\bguests?\b').hasMatch(t) &&
+        RegExp(r'\b(?:separate|segment)\b').hasMatch(t);
+    final firewallChoice =
+        RegExp(r'\b(?:which|what) firewall\b').hasMatch(t) &&
+        RegExp(r'\b(?:need|choose|get|buy|use|recommend)\b').hasMatch(t);
+    if ((meshChoice || upsChoice || distinctSchoolGroups || firewallChoice) &&
+        (activeFlow == null || activeFlow.isEmpty) &&
+        learnedAnswer == null &&
+        clarifyingQuestions.isEmpty &&
+        !responsePreferences.configurationOnly &&
+        NetworkStudy.isOperationalInquiry(originalText)) {
+      final recommendation = replyWithAdvisor();
+      if (recommendation != null) return recommendation;
+    }
+    final explicitStudy =
+        NetworkStudy.exactEntry(originalText) ??
+        ((activeFlow == null || activeFlow.isEmpty) &&
+                learnedAnswer == null &&
+                clarifyingQuestions.isEmpty &&
+                !responsePreferences.configurationOnly
+            ? NetworkStudy.specificContextualQuestion(originalText) ??
+                  NetworkStudy.specificOperationalQuestion(originalText)
+            : null);
+    if (explicitStudy != null) {
+      return AssistantReply(
+        _join(
+          opening,
+          NetworkAdviceEvidence.study(explicitStudy, arabic: arabic),
+        ),
+        quickReplies: _nextStepsFor(plan, help: true),
+        intent: 'howto',
+      );
+    }
+    if (!arabic &&
+        plan == null &&
+        (activeFlow == null || activeFlow.isEmpty) &&
+        learnedAnswer == null &&
+        clarifyingQuestions.isEmpty &&
+        !responsePreferences.configurationOnly &&
+        NetworkStudy.isOperationalInquiry(originalText)) {
+      final advice = BeginnerNetworkAdvice.answer(originalText);
+      if (advice != null) return AssistantReply(advice, intent: 'advice');
     }
     if (!arabic &&
         EnglishNetworkingHelp.applies(originalText) &&
@@ -1205,31 +1624,8 @@ class OfflineAssistantService {
         intent: intellect.intent,
       );
     }
-    final advice = AdvisorService.advise(
-      // The normalized text, not the raw one: a typo'd question ("what
-      // routr for 30 staff?") must reach the advisor's topic words, and
-      // CasualEnglish already fixed it on the planner path.
-      t.isEmpty ? rawText : t,
-      plan: plan,
-      target: target,
-      environmentProfile: environmentProfile,
-      briefScale: briefScale,
-    );
-    if (advice != null) {
-      return AssistantReply(
-        _join(
-          opening,
-          '${arabic ? '$_arabicLead\n\n' : ''}'
-          '${_localizedContinuity(plan, t, history, arabic: arabic)}${advice.toText(seed: seed, tone: tone, concise: concise)}',
-        ),
-        questions: advice.questions,
-        quickReplies: advice.quickReplies.isNotEmpty
-            ? advice.quickReplies
-            : _nextStepsFor(plan),
-        intent: 'advice',
-        advice: advice,
-      );
-    }
+    final advisorFallback = replyWithAdvisor();
+    if (advisorFallback != null) return advisorFallback;
     // APP CAPABILITIES: "validate the plan", "any duplicate IPs", "what
     // should I improve" are things this app really does - they are Action
     // Hub buttons, and the same services behind those buttons answer here.
@@ -1303,6 +1699,13 @@ class OfflineAssistantService {
         ),
         quickReplies: _nextStepsFor(plan),
         intent: 'recall',
+      );
+    }
+    if (_isChange(t) &&
+        ReadOnlyNetworkAdvice.operationConstraint(originalText)) {
+      return AssistantReply(
+        ReadOnlyNetworkAdvice.observation(arabic: arabic),
+        intent: 'howto',
       );
     }
     if (_isChange(t)) {

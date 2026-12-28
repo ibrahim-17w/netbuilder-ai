@@ -75,6 +75,8 @@ void main() {
           find.text('Masked: No modeled hop at this position'),
           findsOneWidget,
         );
+        await tap(tester, find.text('Restore selected cable on scratch copy'));
+        expect(find.textContaining('Restored:'), findsWidgets);
         await tap(tester, find.byType(BackButton));
         expect(find.byType(TopologyPreviewScreen), findsOneWidget);
         expect(jsonEncode(plan.toJson()), raw);

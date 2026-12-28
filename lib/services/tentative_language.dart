@@ -253,7 +253,46 @@ class TentativeLanguageService {
   /// 4. otherwise not tentative with NO cues - the gate is a tripwire, not
   ///    a general classifier. A turn it does not recognize keeps the chat
   ///    behaviour that existed before this gate.
+  /// These phrases explicitly withhold consent or ask about the current
+  /// network. Recognize them before fuzzy vocabulary can promote a device
+  /// count or a negated verb to a mutation request.
+  static bool explicitHold(String raw) {
+    final t = raw.trim().toLowerCase().replaceAll('’', "'");
+    if (RegExp(
+      r'\b(?:instead|but)\s+(?:please\s+)?(?:add|remove|replace|build|configure)\b',
+    ).hasMatch(t)) {
+      return false;
+    }
+    // "do not add a DNS server; put DHCP on SRV1 only": the prohibition is
+    // one clause, and the rest of the turn is a definite edit. Only a
+    // negation that stands for the whole turn withholds consent.
+    final afterProhibition = RegExp(
+      r"^(?:(?:please|just)\s+)?(?:do not|don't|never)\s+"
+      r'(?:add|remove|delete|replace|move|change|rebuild|export|compile)\b'
+      r'[^;,.!?]*[;,.!?]\s*(.+)$',
+    ).firstMatch(t);
+    if (afterProhibition != null &&
+        RegExp(
+          r'\b(?:add|remove|delete|rename|move|replace|change|put|set|make|'
+          r'assign|configure|enable|disable|connect|wire|cable|use)\b',
+        ).hasMatch(afterProhibition.group(1)!)) {
+      return false;
+    }
+    return RegExp(
+      r"^(?:(?:please|just)\s+)?(?:"
+      r"(?:do not|don't|never)\s+(?:add|remove|delete|replace|move|change|rebuild|export|compile)\b|"
+      r"list\s+(?:the\s+)?(?:current|existing|saved)\b|"
+      r"i\s+might\b.{0,110}\b(?:not now|some other time)[.!]?$|"
+      r"(?:can|could|will)\b.{0,70}\breach\s+each other\b|"
+      r"if\s+(?:we|i)\b.{0,85}\b(?:would|could|should)\b|"
+      r"(?:إذا|اذا|لو)\s+.{0,100}(?:شو|ماذا|كيف))",
+    ).hasMatch(t);
+  }
+
   static TentativeVerdict analyze(String normalizedText) {
+    if (explicitHold(normalizedText)) {
+      return const TentativeVerdict(tentative: true, cues: ['read-only turn']);
+    }
     final normalized = bridgeBriefWithMapping(normalizedText);
     var t = List.generate(
       normalized.normalizedText.length,

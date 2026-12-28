@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import '../widgets/pkt_logical_drawing_notice.dart';
+import '../widgets/pkt_ping_evidence_panel.dart';
 import 'package:flutter/services.dart';
 
 import '../models/network_intent.dart';
@@ -803,6 +804,8 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
   };
 
   void _showPingResult(PktAnalysisReply reply) {
+    final file = (_edited ?? _original)?.file;
+    final from = _source, to = _destination;
     _showFilePanel(
       'Offline IPv4 ping check',
       Builder(
@@ -826,6 +829,22 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                 },
                 icon: const Icon(Icons.skip_next),
                 label: const Text('Step through trace'),
+              ),
+            if (file != null && from != null && to != null)
+              PktPingEvidencePanel(
+                hash: _hasChanges ? '' : file.hash,
+                file: _hasChanges ? null : file,
+                snapshot: PktAnalysisChat.snapshot(
+                  file.audit,
+                  path: '',
+                  name: file.name,
+                  forPing: true,
+                ),
+                source: from.device,
+                sourceIp: from.ip,
+                destination: to.device,
+                destinationIp: to.ip,
+                forward: reply,
               ),
           ],
         ),
@@ -869,9 +888,9 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
 
       label = '${details(from, first)} → ${details(to, second)}';
     }
-    final isFailedHop =
-        _ping != null &&
-        _ping!.pingStatus == PktPingStatus.blocked &&
+    // Cable order does not identify a failed forwarding hop.
+    final showDiagnosis =
+        _ping?.pingStatus == PktPingStatus.blocked &&
         _traceStep + 2 == path.length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -901,12 +920,7 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
             Expanded(
               child: Text(
                 'Hop ${_traceStep + 1} of ${path.length - 1} · $label',
-                style: TextStyle(
-                  fontWeight: isFailedHop ? FontWeight.w600 : FontWeight.normal,
-                  color: isFailedHop
-                      ? Theme.of(context).colorScheme.error
-                      : null,
-                ),
+                style: TextStyle(fontWeight: FontWeight.normal),
               ),
             ),
             IconButton(
@@ -933,7 +947,7 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
             ),
           ],
         ),
-        if (isFailedHop)
+        if (showDiagnosis)
           Padding(
             padding: const EdgeInsets.only(left: 12, bottom: 4),
             child: Wrap(
@@ -941,7 +955,7 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
-                  'Packet blocked at $to',
+                  'Offline check: blocked. The cable step is not a confirmed drop point.',
                   style: TextStyle(
                     fontSize: 12,
                     color: Theme.of(context).colorScheme.error,
@@ -951,10 +965,10 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                   onPressed: () => _openInChat(
                     file,
                     initialDraft:
-                        'Fix why ping fails at $to ($from -> $to): ${_ping!.text}',
+                        'Explain this saved-file result without changing the lab: ${_ping!.text}',
                   ),
                   icon: const Icon(Icons.auto_fix_high, size: 16),
-                  label: const Text('Ask Chat to fix this hop'),
+                  label: const Text('Explain saved evidence'),
                 ),
               ],
             ),
@@ -1832,6 +1846,7 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
     final diagram = Padding(
       padding: const EdgeInsets.all(AppTheme.s8),
       child: TopologyCanvas(
+        allowPngDownload: true,
         key: ValueKey(widget.filePath),
         intent: intent,
         layout: result == null

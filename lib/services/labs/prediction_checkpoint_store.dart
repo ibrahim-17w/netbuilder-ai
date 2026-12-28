@@ -28,7 +28,7 @@ class PredictionCheckpointStore {
       final revealed = value['revealed'];
       if (lesson is! int ||
           lesson < 0 ||
-          lesson > 2 ||
+          lesson > 3 ||
           variant is! bool ||
           (prediction != null && prediction is! bool) ||
           revealed is! bool ||

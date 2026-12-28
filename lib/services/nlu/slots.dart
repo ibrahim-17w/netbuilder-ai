@@ -1,6 +1,7 @@
 import '../../models/network_intent.dart';
 import '../../models/request_requirement.dart';
 import 'lexicon.dart';
+import 'model_number_intent.dart';
 import 'requirement_scope_reader.dart';
 import '../domain_vocabulary.dart';
 
@@ -182,7 +183,6 @@ class BriefSlotPipeline {
     caseSensitive: false,
   );
   static final RegExp _rx32 = RegExp(r'^[./]\d');
-  static final RegExp _rx33 = RegExp(r'^\d{1,3}$');
   static final RegExp _rx34 = RegExp(
     r'\b(?:domain|directory|active\s+directory|ad)\s+$',
     caseSensitive: false,
@@ -861,6 +861,7 @@ class BriefSlotPipeline {
   static final _pcQty = RegExp(
     r'(?<![\d./])\b(\d+)\s*(?:x\s+|×\s+)?(?:(?:more|extra|additional|further)\s+)?'
     '$_qtyGap'
+    r'(?:wired\s+)?'
     // Only the plural "hosts": singular "host" is also infrastructure
     // wording ("a host route"), and counting it would invent a PC.
     // "desktops" and "end devices" are the endpoint words home and office
@@ -889,6 +890,7 @@ class BriefSlotPipeline {
         k: RegExp(
           '\\b(\\d+)\\s*(?:x\\s+|×\\s+)?(?:(?:more|extra|additional|further)\\s+)?'
           '$_qtyGap'
+          '${kind.type == 'printer' ? r'(?:wired\s+)?' : ''}'
           '${RegExp.escape(k)}s?\\b',
         ),
   };
@@ -975,12 +977,19 @@ class BriefSlotPipeline {
         final at = m.start;
         // A number glued to a password, address or name is not a count - see
         // [_numberStartsMidToken] and [_numberIsCredentialValueAt].
-        if (_numberStartsMidToken(lower, at, m.group(1) ?? '')) continue;
-        // A recognised model directly before its kind is not an inventory
-        // count: "2911 routers" names the model, not thousands of devices.
-        // Explicit quantities before the model are handled by the model scan.
-        if (_bareModelTypes[m.group(1)] == type) continue;
+        final first = m.group(1) ?? '';
+        if (_numberStartsMidToken(lower, at, first)) continue;
         if (_numberIsCredentialValueAt(lower, at)) continue;
+        // A catalog model next to its device noun identifies the model,
+        // not thousands of devices, unless the prompt marks it as a count.
+        if (_bareModelTypes[first] == type &&
+            !numericModelIsExplicitQuantity(
+              lower.substring((at - 42).clamp(0, at), at),
+              lower.substring(at + first.length),
+              type,
+            )) {
+          continue;
+        }
         // "domain controller" is a software role, not Packet Tracer's generic
         // controller device: counting one invented a CTRL1 nobody asked for.
         if (_softwareControllerAt(lower, at)) continue;
@@ -1141,9 +1150,15 @@ class BriefSlotPipeline {
         if (!nounBeforeSeen.add('${kind.type}:$k')) continue;
         for (final m in _nounBeforeQty[k]!.allMatches(lower)) {
           final digits = m.group(1)!;
-          // "router 829" names the model, not 829 routers.
-          if (modelDigits.contains(digits)) continue;
           final numberAt = m.start + m.group(0)!.lastIndexOf(digits);
+          // A plain "router 829" names the model. An explicit plural
+          // inventory label such as "routers: 829" gives a quantity.
+          if (modelDigits.contains(digits) &&
+              !explicitInventoryLabelBeforeNumber(
+                lower.substring(m.start, numberAt),
+              )) {
+            continue;
+          }
           // "routers:2" and "pcs = 6": the separator belongs to this phrase,
           // so the glue rule must not read the colon as part of a name.
           final separatorBefore =
@@ -1526,6 +1541,62 @@ class BriefSlotPipeline {
     // not a count.
     _scanEverydayDeviceWords(records, lower, clauses);
 
+    // A second, explicitly located count can omit the PC noun when both
+    // branches use the same grammatical form ("18 PCs in Accounts and
+    // 12 in Sales"). Keep them as two allocations, not an invented total.
+    for (final m in _parallelPcLocations.expand((p) => p.allMatches(lower))) {
+      final firstLocation = m.group(2)!;
+      final secondLocation = m.group(4)!;
+      if (firstLocation == secondLocation ||
+          const {
+            'total',
+            'all',
+            'use',
+            'stock',
+            'reserve',
+            'service',
+            'مجموع',
+            'اجمال',
+            'اجمالي',
+            'كامل',
+            'عدد',
+          }.contains(secondLocation)) {
+        continue;
+      }
+      final secondAt = m.start + m.group(0)!.lastIndexOf(m.group(3)!);
+      final index = records.indexWhere(
+        (r) =>
+            r.kind == 'pc' &&
+            r.at == m.start &&
+            !r.total &&
+            !r.correction &&
+            !r.distribution &&
+            !r.add &&
+            r.value.toString() == m.group(1),
+      );
+      if (index < 0 || records.any((r) => r.at == secondAt)) continue;
+      final secondValue = int.tryParse(m.group(3)!);
+      if (secondValue == null || secondValue < 1) continue;
+      final first = records[index];
+      records[index] = _Qty(
+        kind: 'pc',
+        value: first.value,
+        at: first.at,
+        end: first.end,
+        site: firstLocation,
+      );
+      records.add(
+        _Qty(
+          kind: 'pc',
+          value: secondValue,
+          at: secondAt,
+          end: m.end,
+          site: secondLocation,
+        ),
+      );
+    }
+    records.sort((a, b) => a.at.compareTo(b.at));
+
     // Elliptical quantities: "the ground floor 4", "4 on the ground floor",
     // "and 4 more" state a number without a device word of their own. They
     // finish the count of the kind the brief was just talking about, which
@@ -1556,6 +1627,21 @@ class BriefSlotPipeline {
     }
     return records;
   }
+
+  static final _parallelPcLocations = [
+    RegExp(
+      r'\b(\d+)\s+(?:wired\s+)?(?:pcs?|computers?|workstations?|desktops?)\s+'
+      r'in\s+([a-z][a-z-]{1,29})\s+and\s+(\d+)\s+in\s+'
+      r'([a-z][a-z-]{1,29})(?=\s*(?:[,;.!?]|$))',
+    ),
+    // The quantity bridge emits Latin digits, "pcs" and "and", but keeps
+    // Arabic department names and the attached locative preposition بالـ.
+    RegExp(
+      r'\b(\d+)\s+(?:wired\s+)?(?:pcs?|computers?|workstations?|desktops?)\s+'
+      r'بال([\u0621-\u064A]{2,29})\s+and\s+(\d+)\s+'
+      r'بال([\u0621-\u064A]{2,29})(?=\s*(?:[,،;؛.!?؟]|$))',
+    ),
+  ];
 
   static final _pluralSuffix = RegExp(r'(s|x|z|ch|sh)$');
 
@@ -2186,7 +2272,12 @@ class BriefSlotPipeline {
       if (_rx32.hasMatch(lower.substring(token.end))) {
         continue;
       }
-      final prev = adjacentPrev(i);
+      var countIndex = i - 1;
+      var prev = adjacentPrev(i);
+      if (const {'cisco', 'catalyst', 'isr', 'asa'}.contains(prev)) {
+        prev = adjacentPrev(i - 1);
+        countIndex--;
+      }
       if (prev == 'vlan') continue;
       if (_numberIsCredentialValueAt(lower, token.start)) continue;
       final clause = _clauseOf(clauses, token.start);
@@ -2195,8 +2286,8 @@ class BriefSlotPipeline {
       }
 
       int? digitBefore;
-      if (prev != null && _rx33.hasMatch(prev)) {
-        final beforePrev = adjacentPrev(i - 1);
+      if (prev != null && RegExp(r'^\d+$').hasMatch(prev)) {
+        final beforePrev = adjacentPrev(countIndex);
         if (!const {
           'vlan',
           'area',
@@ -2205,7 +2296,7 @@ class BriefSlotPipeline {
           'interface',
           'ssid',
         }.contains(beforePrev)) {
-          digitBefore = int.parse(prev);
+          digitBefore = int.tryParse(prev);
         }
       }
 

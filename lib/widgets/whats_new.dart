@@ -19,8 +19,13 @@ kChangelogEntries = [
     version: '1.3.7',
     date: 'December 2026',
     changes: [
-      'Reopen generated network files from chat, review imported files, '
-          'and inspect topology changes before applying them.',
+      'Plan and save larger labs: the design editor and on-device .pkt workflow no longer stop at a fixed device count. Ports, addresses and storage still decide what fits.',
+      'File replies in chat survive reopening, with a clickable name and a copyable path. Importing a file shows a review first and leaves the original untouched.',
+      'The viewer separates what the saved bytes prove from what the plan models and from a runtime confirmation.',
+      'Topology tools add a Packet Tracer lane layout, focusing exactly one link, and a reviewable two-port swap.',
+      'Project Checks keep a history, name each check, explain routes, compare scoped what-ifs, and offer a reviewable subnet-mask repair for failed modeled pings.',
+      'Classroom tools add a service matrix, capacity and DHCP rehearsals, equipment and uplink planning, outage impact, handouts and revision-aware rubrics. Study views bring a routing table, branch view and bilingual glossary to phones.',
+      'The offline knowledge base grew to 1,733 indexed records, checked separately in English and Arabic.',
     ],
   ),
   (

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/network_intent.dart';
 import '../services/packet_tracer/catalog.dart';
 import '../services/subnet_worksheet.dart';
+import 'local_change_impact_views.dart';
 
 class SubnetWorksheetScreen extends StatefulWidget {
   const SubnetWorksheetScreen({super.key, required this.plan});
@@ -70,7 +71,21 @@ class _SubnetWorksheetScreenState extends State<SubnetWorksheetScreen> {
         )
         .toList();
     return Scaffold(
-      appBar: AppBar(title: const Text('Subnet worksheet')),
+      appBar: AppBar(
+        title: const Text('Subnet worksheet'),
+        actions: [
+          IconButton(
+            tooltip: 'IPv4 allocation map',
+            icon: const Icon(Icons.stacked_bar_chart),
+            onPressed: () => Navigator.push<void>(
+              context,
+              MaterialPageRoute(
+                builder: (_) => CidrMapScreen(plan: widget.plan),
+              ),
+            ),
+          ),
+        ],
+      ),
       body: SafeArea(
         child: Column(
           children: [

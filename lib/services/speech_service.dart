@@ -79,6 +79,47 @@ class SpeechService {
     return s;
   }
 
+  /// Only normalize explicit four-octet dictation; leave invalid or ambiguous
+  /// numbers, version numbers without spoken separators, and prose untouched.
+  static String networkDictation(String text) {
+    const digit = r'[0-9٠-٩۰-۹]';
+    const separator = r'\s+(?:dot|نقطة|نقطه)\s+';
+    final ip = RegExp(
+      '(?<![\\w.])($digit+(?:$separator$digit+)+)(?![\\w.])',
+      caseSensitive: false,
+    );
+    return text
+        .replaceAllMapped(ip, (m) {
+          final parts = m[1]!
+              .split(RegExp(separator, caseSensitive: false))
+              .map(
+                (s) => String.fromCharCodes(
+                  s.runes.map(
+                    (n) => n >= 0x6f0 && n <= 0x6f9
+                        ? n - 0x6f0 + 48
+                        : n >= 0x660 && n <= 0x669
+                        ? n - 0x660 + 48
+                        : n,
+                  ),
+                ),
+              )
+              .toList();
+          return parts.length == 4 &&
+                  parts.every(
+                    (s) =>
+                        s.length <= 3 &&
+                        int.parse(s) <= 255 &&
+                        (s.length == 1 || !s.startsWith('0')),
+                  )
+              ? parts.join('.')
+              : m[0]!;
+        })
+        .replaceAllMapped(
+          RegExp(r'\bvee\s+lan(?=\s+[0-9]+\b)', caseSensitive: false),
+          (_) => 'VLAN',
+        );
+  }
+
   /// What is said when the selected language has no voice on this device.
   /// Returned instead of speaking: an Arabic answer read by an English voice
   /// is noise, not a fallback.
@@ -241,7 +282,13 @@ class SpeechService {
         _lastError = arabicSpeechMissing;
         return false;
       }
+      if (localeId == null) {
+        _lastError =
+            'English speech recognition is not available. Install an English speech language or type your message.';
+        return false;
+      }
       _lastError = '';
+      listening.value = true;
       await _speech.listen(
         onResult: (SpeechRecognitionResult result) {
           final words = result.recognizedWords.trim();
@@ -250,14 +297,14 @@ class SpeechService {
         },
         listenOptions: SpeechListenOptions(
           localeId: localeId,
+          listenMode: ListenMode.dictation,
           partialResults: true,
           cancelOnError: true,
           listenFor: const Duration(seconds: 60),
           pauseFor: const Duration(seconds: 3),
         ),
       );
-      listening.value = true;
-      return true;
+      return _lastError.isEmpty;
     } catch (e) {
       listening.value = false;
       _lastError = describeSpeechError(e.toString());
@@ -277,7 +324,7 @@ class SpeechService {
   }
 
   /// The locale a listening session uses, from the locales the recognizer
-  /// offers. English falls back to the system language; Arabic does not,
+  /// offers. Neither language falls back to an unrelated system language,
   /// because a recognizer listening in another language transcribes Arabic
   /// speech as unrelated words - the caller refuses the session instead and
   /// [lastError] says why. Pure, so the choice is tested without a device.
@@ -286,11 +333,21 @@ class SpeechService {
     required List<String> availableLocales,
     String? systemLocale,
   }) {
-    final prefix = arabic ? 'ar' : 'en';
-    for (final locale in availableLocales) {
-      if (locale.toLowerCase().startsWith(prefix)) return locale;
+    String tag(String id) => id.toLowerCase().replaceAll('_', '-');
+    final lang = arabic ? 'ar' : 'en';
+    final same = availableLocales.where(
+      (id) => tag(id).split('-').first == lang,
+    );
+    for (final preferred in [
+      if (arabic) 'ar-sy',
+      if (systemLocale != null) tag(systemLocale),
+      if (!arabic) 'en-us',
+    ]) {
+      for (final id in same) {
+        if (tag(id) == preferred) return id;
+      }
     }
-    return arabic ? null : systemLocale;
+    return same.isNotEmpty ? same.first : null;
   }
 
   Future<String?> _pickLocale({required bool arabic}) async {

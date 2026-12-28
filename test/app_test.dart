@@ -52,13 +52,28 @@ void main() {
     );
   });
 
-  test('Packet Tracer blocks implausibly large plans', () {
+  test('the offline Packet Tracer build has no fixed device-count ceiling', () {
+    // 1.3.7 removed the 50-device ceiling from planning and the offline .pkt
+    // build: hardware compatibility, ports, addresses and storage gate a plan
+    // instead. The safeguard remains only on the desktop live-placement path.
+    final nodes = [
+      for (var i = 1; i <= 51; i++) NetNode(name: 'R$i', type: 'router'),
+    ];
+    final issues = ValidatorService.validate(
+      NetworkIntent(projectName: 'large', nodes: nodes),
+      target: 'packet-tracer',
+    );
+    expect(issues.any((i) => i.message.contains('more than 50')), isFalse);
+  });
+
+  test('the live Packet Tracer autopilot keeps its placement safeguard', () {
     final nodes = [
       for (var i = 1; i <= 51; i++) NetNode(name: 'R$i', type: 'router'),
     ];
     final issues = ValidatorService.validate(
       NetworkIntent(projectName: 'too-large', nodes: nodes),
       target: 'packet-tracer',
+      offlineBuild: false,
     );
     expect(ValidatorService.hasErrors(issues), true);
     expect(issues.any((i) => i.message.contains('more than 50')), true);

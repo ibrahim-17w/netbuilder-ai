@@ -35,7 +35,11 @@ def test_a_png_is_read_through_tesseract():
 
 
 def test_junk_base64_is_a_reason_not_a_crash():
-    text, err = pt.ocr_image_data("not-an-image-at-all")
+    # The decode is only reached past the install check, so a reader is
+    # stood in: this pins the bad-image reply, not whether this machine
+    # (or a CI runner) has Tesseract.
+    with patch.object(pt, "TESSERACT_CMD", "tesseract-not-really"):
+        text, err = pt.ocr_image_data("not-an-image-at-all")
     assert text == ""
     assert "unreadable image" in err
 

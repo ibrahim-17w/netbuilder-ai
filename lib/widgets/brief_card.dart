@@ -8,7 +8,7 @@ import '../theme/app_theme.dart';
 /// design brief, shown while the brief is being built so the user can SEE
 /// the state instead of inferring it from whether a build button appeared.
 ///
-/// Read-only in v1 - tap-to-fix slots comes later. The build decision is
+/// Historical cards are read-only. The latest can edit the current brief. The build decision is
 /// made by the chat (a build card is only offered when the brief is
 /// ready); this card explains that state either way.
 class BriefCardWidget extends StatelessWidget {
@@ -18,8 +18,14 @@ class BriefCardWidget extends StatelessWidget {
   /// the card's "enough to build" line from contradicting the target's
   /// device limit on the same screen.
   final int? deviceCount;
+  final VoidCallback? onEdit;
 
-  const BriefCardWidget({super.key, required this.brief, this.deviceCount});
+  const BriefCardWidget({
+    super.key,
+    required this.brief,
+    this.deviceCount,
+    this.onEdit,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -65,6 +71,12 @@ class BriefCardWidget extends StatelessWidget {
                   ),
                 ),
               ),
+              if (onEdit != null)
+                IconButton(
+                  tooltip: 'Review and edit current brief',
+                  icon: const Icon(Icons.edit_outlined),
+                  onPressed: onEdit,
+                ),
             ],
           ),
           const SizedBox(height: 8),

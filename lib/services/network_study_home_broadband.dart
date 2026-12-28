@@ -842,9 +842,9 @@ const networkStudyHomeBroadband = <NetworkStudyEntry>[
       "اجرد كل جهاز يحتاج طاقة احتياطية",
     ],
     english:
-        "Draw ONT or modem, edge gateway, key switch and required APs as separate power dependencies. Keeping only the router powered does not preserve the whole path. Include the provider-side dependency as unknown unless documented.",
+        "Backup power and backup Internet cover different failures. Put the ONT or modem, edge router/gateway, key switch, and required access points on appropriately sized UPS power if they all must stay online. A powered switch alone cannot restore an unpowered upstream box, and even a complete local battery chain cannot keep the ISP online if its equipment fails.",
     arabic:
-        "ارسم طرفية الألياف أو المودم والموجّه والمحوّل الرئيسي ونقاط الوصول كاعتمادات طاقة منفصلة. استمرار طاقة الموجّه وحده لا يحافظ على المسار كله. اعتبر تغذية جهة المزود مجهولة ما لم توثّق.",
+        "تغطي الطاقة الاحتياطية وخط الإنترنت الاحتياطي نوعين مختلفين من الأعطال. إذا كان يلزم استمرار الشبكة فضع جهاز ONT أو المودم والراوتر والسويتش الرئيسي ونقاط الوصول الضرورية على UPS مناسب. بقاء السويتش وحده على الكهرباء لا يعيد خط الإنترنت إن انطفأ الجهاز قبله، ولا تضمن البطارية عمل شبكة المزود نفسها.",
     sourceLabel:
         "FCC Measuring Broadband America Fixed Broadband reports and technical methodology; applicable ISP equipment guide",
   ),

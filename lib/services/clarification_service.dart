@@ -51,6 +51,15 @@ class ClarificationService {
     quickReplyValues: ['10', '25', '50'],
   );
 
+  /// Explicitly edited brief metadata only; never add, move or rewire devices.
+  static const venueQuestion = ClarificationQuestion(
+    id: DesignBrief.venue,
+    question:
+        'What kind of site is this lab for? This changes the brief only, not device assignments.',
+    quickReplies: ['Home', 'Office', 'Campus', 'Branch', 'Data center'],
+    quickReplyValues: ['home', 'office', 'campus', 'branch', 'data center'],
+  );
+
   static const routingQuestion = ClarificationQuestion(
     id: 'routing',
     question:
@@ -297,6 +306,11 @@ class ClarificationService {
   }) {
     if (plan == null || plan.nodes.isEmpty) return null;
     try {
+      if (questionId == DesignBrief.venue) {
+        return venueQuestion.quickReplyValues.contains(fact.value)
+            ? plan
+            : null;
+      }
       if (questionId == DesignBrief.routing) {
         if (!const [
           'static',

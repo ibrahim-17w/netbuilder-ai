@@ -320,7 +320,12 @@ void main() {
           ),
         ),
       );
-      expect(find.textContaining('Enough to build'), findsOneWidget);
+      // Brief completeness is distinct from hardware or storage fit, so the
+      // card promises validation of the plan, not that a build can proceed.
+      expect(
+        find.textContaining('Enough detail to validate the plan'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('an empty brief shrinks away', (tester) async {

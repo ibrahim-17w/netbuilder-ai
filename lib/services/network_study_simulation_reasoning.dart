@@ -740,9 +740,9 @@ const List<NetworkStudyEntry> networkStudySimulationReasoning = [
       "ملف المختبر المحفوظ مقابل إعداد بدء الجهاز المحفوظ في مختبر المحاكاة التعليمي",
     ],
     english:
-        "A topology file can preserve the graph while devices still boot with different saved configuration. Reopen a disposable copy and establish the expected starting state before saying a lab reproduces.",
+        "Saving a Packet Tracer topology file and saving the device configuration are separate checks. On a supported IOS lab device, copy running-config to startup-config before an intentional reload and confirm the expected startup settings. Saving the .pkt or seeing links reopen does not by itself prove the device will boot with all changes.",
     arabic:
-        "قد يحفظ ملف المختبر الرسم فيما تقلع الأجهزة بإعدادات مختلفة محفوظة لديها. أعد فتح نسخة تجريبية وحدد حالة البداية قبل إعلان قابلية تكرار المختبر.",
+        "حفظ ملف طوبولوجيا Packet Tracer وفحص حفظ إعداد الجهاز أمران منفصلان. على جهاز IOS مختبري يدعم ذلك انسخ running-config إلى startup-config قبل إعادة تشغيل مقصودة وتحقق من الإعدادات المتوقعة. حفظ ملف .pkt أو عودة ظهور الروابط وحده لا يثبت أن الجهاز يبدأ بكل التغييرات.",
     sourceLabel:
         "GNS3 documentation — Getting Started and Switching and GNS3, with classroom translation guidance",
   ),

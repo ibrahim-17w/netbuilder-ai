@@ -43,6 +43,7 @@ import '../services/topology_editor_batch.dart';
 import '../widgets/local_plan_preflight_dialogs.dart';
 import '../widgets/android_pkt_fit_dialog.dart';
 import 'modeled_link_focus_screen.dart';
+import 'department_canvas_screen.dart';
 import '../services/packet_tracer_export_layout.dart';
 import '../widgets/pkt_plan_save_preflight.dart';
 import '../services/anchored_topology_note.dart';
@@ -67,6 +68,13 @@ import 'subnet_worksheet_screen.dart';
 import 'topology_outline_screen.dart';
 import 'unplugged_link_screen.dart';
 import 'modeled_what_if_screen.dart';
+import 'scoped_port_screen.dart';
+import 'local_plan_tools_screen.dart';
+import 'local_change_impact_views.dart';
+import '../services/local_change_impact.dart';
+import '../services/project_checks.dart';
+import '../services/memory_service.dart';
+import 'package:provider/provider.dart';
 import 'plan_offline_reviews_screen.dart';
 import 'classroom_capacity_screen.dart';
 
@@ -1285,6 +1293,52 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
 
   bool _confirmingInvariantSave = false;
 
+  Future<bool> _confirmOpenQuestions(NetworkIntent next) async {
+    final pending = next.questions
+        .map((q) => q.trim())
+        .where((q) => q.isNotEmpty)
+        .toSet();
+    if (pending.isEmpty || next.revision == widget.intent.revision) return true;
+    return await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: Text(
+              _draftText('Unresolved requirements', 'متطلبات بحاجة إلى توضيح'),
+            ),
+            scrollable: true,
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _draftText(
+                    'Review these questions before saving. Saving a draft does not mark them resolved.',
+                    'راجع هذه الأسئلة قبل الحفظ. حفظ المسودة لا يعني أن المتطلبات مكتملة.',
+                  ),
+                ),
+                for (final question in pending) ListTile(title: Text(question)),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(c, false),
+                child: Text(_draftText('Keep editing', 'متابعة التعديل')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(c, true),
+                child: Text(
+                  _draftText(
+                    'Save with open questions',
+                    'الحفظ مع الأسئلة المعلّقة',
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
   Future<bool> _confirmPktSave(NetworkIntent next) async {
     final reasons = pktPlanSaveMismatches(next, widget.artifactTarget);
     if (reasons.isEmpty) return true;
@@ -1310,6 +1364,23 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
         false;
   }
 
+  Future<bool> _confirmEditImpact(NetworkIntent next) async {
+    if (next.revision == widget.intent.revision) return true;
+    List<ProjectCheck>? checks;
+    final id = _draftScope;
+    if (id != null) {
+      try {
+        checks = await ProjectChecks(context.read<MemoryService>(), id).load();
+      } catch (_) {
+        // A detached or unavailable check store is not evidence of no checks.
+      }
+    }
+    if (!mounted) return false;
+    final report = LocalEditImpact.compare(widget.intent, next, checks: checks);
+    if (!report.needsReview) return true;
+    return showLocalChangeImpact(context, report);
+  }
+
   Future<void> _save({NetworkIntent? retryDraft}) async {
     if (_saving || _confirmingInvariantSave || !_dirty) return;
     final next = retryDraft ?? _intentWithCurrentLayout;
@@ -1317,10 +1388,14 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     final bool approved;
     try {
       approved =
+          await _confirmOpenQuestions(next) &&
+          mounted &&
           await _confirmDesignInvariantChanges(next) &&
           mounted &&
           (next.revision == widget.intent.revision ||
-              await _confirmPktSave(next));
+              await _confirmPktSave(next)) &&
+          mounted &&
+          await _confirmEditImpact(next);
     } finally {
       _confirmingInvariantSave = false;
     }
@@ -3786,7 +3861,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   ),
                 PopupMenuButton<String>(
                   tooltip: 'More actions',
-                  onSelected: (value) {
+                  onSelected: (value) async {
                     if (value == 'compact-undo') {
                       _undoEdit();
                     } else if (value == 'compact-redo') {
@@ -3856,12 +3931,59 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       _keyboardConnect();
                     } else if (value == 'find-device') {
                       _findPlannedDevice();
+                    } else if (value == 'plan-tools') {
+                      final original = _intent;
+                      final name = await Navigator.of(context).push<String>(
+                        MaterialPageRoute(
+                          builder: (_) => LocalPlanToolsScreen(
+                            plan: _intentWithCurrentLayout,
+                            target: widget.artifactTarget ?? 'packet-tracer',
+                          ),
+                        ),
+                      );
+                      if (!mounted ||
+                          !identical(original, _intent) ||
+                          name == null ||
+                          _intent.nodes.where((n) => n.name == name).length !=
+                              1) {
+                        return;
+                      }
+                      setState(() {
+                        if (TopologyScopeIndex(
+                              _intent,
+                            ).matching(_topologyScope)?.contains(name) ==
+                            false) {
+                          _topologyScope = (site: null, vlan: null);
+                        }
+                        _deviceFocus = (
+                          name: name,
+                          request: (_deviceFocus?.request ?? 0) + 1,
+                        );
+                      });
+                      await _showDevicePanel(name);
                     } else if (value == 'copyLegacyLayout') {
                       _copyLegacyLayout();
                     } else if (value == 'preflight') {
                       _openPlanHealthReview();
                     } else if (value == 'diagnose') {
                       _diagnose();
+                    } else if (value == 'bulk-port-label') {
+                      final original = _intent;
+                      Navigator.of(context)
+                          .push<NetworkIntent>(
+                            MaterialPageRoute(
+                              builder: (_) => ScopedPortScreen(plan: original),
+                            ),
+                          )
+                          .then((next) {
+                            if (mounted &&
+                                !_saving &&
+                                identical(original, _intent) &&
+                                next != null) {
+                              setState(() => _mode = _PreviewMode.edit);
+                              _change(next);
+                            }
+                          });
                     } else if (value == 'modeled-what-if') {
                       Navigator.of(context).push<void>(
                         MaterialPageRoute(
@@ -3894,6 +4016,17 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                                   plan: _intent,
                                   arabic: arabic,
                                 ),
+                        ),
+                      );
+                    } else if (value == 'department-canvas') {
+                      Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) => DepartmentCanvasScreen(
+                            plan: _intentWithCurrentLayout,
+                            arabic:
+                                Localizations.localeOf(context).languageCode ==
+                                'ar',
+                          ),
                         ),
                       );
                     } else if (value == 'unplugged-link-exercise') {
@@ -3970,6 +4103,12 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       value: 'android-pkt-fit',
                       child: Text(
                         _draftText('Android .pkt capacity', 'سعة ملف أندرويد'),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'department-canvas',
+                      child: Text(
+                        _draftText('Department canvas', 'مخطط الأقسام'),
                       ),
                     ),
                     const PopupMenuItem(
@@ -4071,6 +4210,14 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                               : 'Diagnose & Fix',
                         ),
                       ),
+                    const PopupMenuItem(
+                      value: 'plan-tools',
+                      child: Text('Find fields and build recipe'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'bulk-port-label',
+                      child: Text('Bulk label access ports'),
+                    ),
                     const PopupMenuItem(
                       value: 'modeled-what-if',
                       child: Text('Modeled path what-if'),
@@ -4543,6 +4690,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   child: Padding(
                     padding: const EdgeInsets.all(8),
                     child: TopologyCanvas(
+                      allowPngDownload: true,
                       intent: _intent,
                       downIfaces: _cachedDownIfaces,
                       selectedNode:

@@ -126,6 +126,10 @@ void main() {
 
       await tester.tap(find.byTooltip('More actions'));
       await tester.pumpAndSettle();
+      // The menu lists more tools than a 1000 px window shows; scroll to the
+      // entry as a person would before tapping it.
+      await tester.ensureVisible(find.text('Simulate packet path'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Simulate packet path'));
       await tester.pumpAndSettle();
       expect(find.text('Simulate ping:'), findsOneWidget);

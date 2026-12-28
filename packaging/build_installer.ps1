@@ -201,7 +201,7 @@ try {
     $previousPreference = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        # Build inside a clean venv seeded from sidecar/requirements.txt when
+        # Build inside a clean venv seeded from sidecar/requirements.lock when
         # possible, and always exclude unused heavy libraries (cv2/numpy/scipy/
         # matplotlib/pandas/pytest/torch/tkinter) so the bundle stays lean.
         $SidecarPython = $PyInstaller
@@ -209,11 +209,21 @@ try {
         $VenvPython = Join-Path $CleanVenv 'Scripts\python.exe'
         & $PyInstaller -m venv $CleanVenv 2>$null
         if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $VenvPython)) {
+            # The lock is the bundle's exact stack: the direct pins, every
+            # transitive package and PyInstaller itself, one hash per
+            # artifact. --require-hashes turns a lock that no longer matches
+            # PyPI into an install error instead of a different bundle.
             & $VenvPython -m pip install --disable-pip-version-check --quiet `
-                -r (Join-Path $AppRoot 'sidecar\requirements.txt') pyinstaller 2>$null
+                --require-hashes -r (Join-Path $AppRoot 'sidecar\requirements.lock') 2>$null
             if ($LASTEXITCODE -eq 0) {
                 $SidecarPython = $VenvPython
-                Write-Host 'Using isolated PyInstaller venv from sidecar/requirements.txt'
+                Write-Host 'Using isolated PyInstaller venv from sidecar/requirements.lock'
+            } elseif ($RequireSignature) {
+                # An unsigned local build may fall back to the interpreter on
+                # PATH. A release is not frozen from an unlocked environment.
+                throw ('The locked sidecar stack did not install, so a signed release ' +
+                    'would be built from whatever this machine has. See the header of ' +
+                    'sidecar/requirements.txt to regenerate the lock.')
             }
         }
         if ($SidecarPython -eq $PyInstaller) {

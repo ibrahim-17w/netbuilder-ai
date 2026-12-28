@@ -1,0 +1,242 @@
+[
+  {
+    "id": "adv2-single-flow-window-0-en-clean",
+    "lang": "en",
+    "prompt": "A single connection can keep 125 decimal kB in flight, and its round trip is 10 ms. Ignoring headers and all other caps, what is its ideal ceiling in Mbps?",
+    "expected": 100
+  },
+  {
+    "id": "adv2-single-flow-window-0-en-typo",
+    "lang": "en",
+    "prompt": "hey quick thing A single conection can keep 125 decimal kB in flight, and its round trip is 10 ms. Ignoring headers and all other caps, what is its ideal ceiling in Mbps",
+    "expected": 100
+  },
+  {
+    "id": "adv2-single-flow-window-0-ar-clean",
+    "lang": "ar",
+    "prompt": "في اتصال واحد بيقدر يكون معه ١٢٥ كيلوبايت عشري بالطريق، وزمن الرايح جاي ١٠ ملي ثانية. من دون ترويسات أو حدود تانية، قديش السقف النظري بالميغابت بالثانية؟",
+    "expected": 100
+  },
+  {
+    "id": "adv2-single-flow-window-0-ar-typo",
+    "lang": "ar",
+    "prompt": "معلش اختلطت علي في اتصلال واحد بيقدر يكون معه ١٢٥ كيلوبايت عشري بالطريق، وزمن الرايح جاي ١٠ ملي ثانية. من دون ترويسات أو حدود تانية، قديش السقف النظري بالميغابت بالثانية",
+    "expected": 100
+  },
+  {
+    "id": "adv2-single-flow-window-1-en-clean",
+    "lang": "en",
+    "prompt": "A single connection can keep 75 decimal kB in flight, and its round trip is 12 ms. Ignoring headers and all other caps, what is its ideal ceiling in Mbps?",
+    "expected": 50
+  },
+  {
+    "id": "adv2-single-flow-window-1-en-typo",
+    "lang": "en",
+    "prompt": "im a bit lost here A single conection can keep 75 decimal kB in flight, and its round trip is 12 ms. Ignoring headers and all other caps, what is its ideal ceiling in Mbps",
+    "expected": 50
+  },
+  {
+    "id": "adv2-single-flow-window-1-ar-clean",
+    "lang": "ar",
+    "prompt": "في اتصال واحد بيقدر يكون معه 75 كيلوبايت عشري بالطريق، وزمن الرايح جاي 12 ملي ثانية. من دون ترويسات أو حدود تانية، قديش السقف النظري بالميغابت بالثانية؟",
+    "expected": 50
+  },
+  {
+    "id": "adv2-single-flow-window-1-ar-typo",
+    "lang": "ar",
+    "prompt": "لو سمحت ضعت هون في اتصلال واحد بيقدر يكون معه 75 كيلوبايت عشري بالطريق، وزمن الرايح جاي 12 ملي ثانية. من دون ترويسات أو حدود تانية، قديش السقف النظري بالميغابت بالثانية",
+    "expected": 50
+  },
+  {
+    "id": "adv2-single-flow-window-2-en-clean",
+    "lang": "en",
+    "prompt": "A single connection can keep 240 decimal kB in flight, and its round trip is 32 ms. Ignoring headers and all other caps, what is its ideal ceiling in Mbps?",
+    "expected": 60
+  },
+  {
+    "id": "adv2-single-flow-window-2-en-typo",
+    "lang": "en",
+    "prompt": "hey quick thing A single conection can keep 240 decimal kB in flight, and its round trip is 32 ms. Ignoring headers and all other caps, what is its ideal ceiling in Mbps",
+    "expected": 60
+  },
+  {
+    "id": "adv2-single-flow-window-2-ar-clean",
+    "lang": "ar",
+    "prompt": "في اتصال واحد بيقدر يكون معه ۲۴۰ كيلوبايت عشري بالطريق، وزمن الرايح جاي ۳۲ ملي ثانية. من دون ترويسات أو حدود تانية، قديش السقف النظري بالميغابت بالثانية؟",
+    "expected": 60
+  },
+  {
+    "id": "adv2-single-flow-window-2-ar-typo",
+    "lang": "ar",
+    "prompt": "معلش اختلطت علي في اتصلال واحد بيقدر يكون معه ۲۴۰ كيلوبايت عشري بالطريق، وزمن الرايح جاي ۳۲ ملي ثانية. من دون ترويسات أو حدود تانية، قديش السقف النظري بالميغابت بالثانية",
+    "expected": 60
+  },
+  {
+    "id": "adv2-single-flow-window-3-en-clean",
+    "lang": "en",
+    "prompt": "A single connection can keep 120 decimal kB in flight, and its round trip is 40 ms. Ignoring headers and all other caps, what is its ideal ceiling in Mbps?",
+    "expected": 24
+  },
+  {
+    "id": "adv2-single-flow-window-3-en-typo",
+    "lang": "en",
+    "prompt": "im a bit lost here A single conection can keep 120 decimal kB in flight, and its round trip is 40 ms. Ignoring headers and all other caps, what is its ideal ceiling in Mbps",
+    "expected": 24
+  },
+  {
+    "id": "adv2-single-flow-window-3-ar-clean",
+    "lang": "ar",
+    "prompt": "في اتصال واحد بيقدر يكون معه 120 كيلوبايت عشري بالطريق، وزمن الرايح جاي 40 ملي ثانية. من دون ترويسات أو حدود تانية، قديش السقف النظري بالميغابت بالثانية؟",
+    "expected": 24
+  },
+  {
+    "id": "adv2-single-flow-window-3-ar-typo",
+    "lang": "ar",
+    "prompt": "لو سمحت ضعت هون في اتصلال واحد بيقدر يكون معه 120 كيلوبايت عشري بالطريق، وزمن الرايح جاي 40 ملي ثانية. من دون ترويسات أو حدود تانية، قديش السقف النظري بالميغابت بالثانية",
+    "expected": 24
+  },
+  {
+    "id": "adv2-single-flow-window-4-en-clean",
+    "lang": "en",
+    "prompt": "A single connection can keep 160 decimal kB in flight, and its round trip is 20 ms. Ignoring headers and all other caps, what is its ideal ceiling in Mbps?",
+    "expected": 64
+  },
+  {
+    "id": "adv2-single-flow-window-4-en-typo",
+    "lang": "en",
+    "prompt": "hey quick thing A single conection can keep 160 decimal kB in flight, and its round trip is 20 ms. Ignoring headers and all other caps, what is its ideal ceiling in Mbps",
+    "expected": 64
+  },
+  {
+    "id": "adv2-single-flow-window-4-ar-clean",
+    "lang": "ar",
+    "prompt": "في اتصال واحد بيقدر يكون معه ١٦٠ كيلوبايت عشري بالطريق، وزمن الرايح جاي ٢٠ ملي ثانية. من دون ترويسات أو حدود تانية، قديش السقف النظري بالميغابت بالثانية؟",
+    "expected": 64
+  },
+  {
+    "id": "adv2-single-flow-window-4-ar-typo",
+    "lang": "ar",
+    "prompt": "معلش اختلطت علي في اتصلال واحد بيقدر يكون معه ١٦٠ كيلوبايت عشري بالطريق، وزمن الرايح جاي ٢٠ ملي ثانية. من دون ترويسات أو حدود تانية، قديش السقف النظري بالميغابت بالثانية",
+    "expected": 64
+  },
+  {
+    "id": "adv2-single-flow-window-5-en-clean",
+    "lang": "en",
+    "prompt": "A single connection can keep 320 decimal kB in flight, and its round trip is 50 ms. Ignoring headers and all other caps, what is its ideal ceiling in Mbps?",
+    "expected": 51.2
+  },
+  {
+    "id": "adv2-single-flow-window-5-en-typo",
+    "lang": "en",
+    "prompt": "im a bit lost here A single conection can keep 320 decimal kB in flight, and its round trip is 50 ms. Ignoring headers and all other caps, what is its ideal ceiling in Mbps",
+    "expected": 51.2
+  },
+  {
+    "id": "adv2-single-flow-window-5-ar-clean",
+    "lang": "ar",
+    "prompt": "في اتصال واحد بيقدر يكون معه 320 كيلوبايت عشري بالطريق، وزمن الرايح جاي 50 ملي ثانية. من دون ترويسات أو حدود تانية، قديش السقف النظري بالميغابت بالثانية؟",
+    "expected": 51.2
+  },
+  {
+    "id": "adv2-single-flow-window-5-ar-typo",
+    "lang": "ar",
+    "prompt": "لو سمحت ضعت هون في اتصلال واحد بيقدر يكون معه 320 كيلوبايت عشري بالطريق، وزمن الرايح جاي 50 ملي ثانية. من دون ترويسات أو حدود تانية، قديش السقف النظري بالميغابت بالثانية",
+    "expected": 51.2
+  },
+  {
+    "id": "adv2-single-flow-window-6-en-clean",
+    "lang": "en",
+    "prompt": "A single connection can keep 90 decimal kB in flight, and its round trip is 15 ms. Ignoring headers and all other caps, what is its ideal ceiling in Mbps?",
+    "expected": 48
+  },
+  {
+    "id": "adv2-single-flow-window-6-en-typo",
+    "lang": "en",
+    "prompt": "hey quick thing A single conection can keep 90 decimal kB in flight, and its round trip is 15 ms. Ignoring headers and all other caps, what is its ideal ceiling in Mbps",
+    "expected": 48
+  },
+  {
+    "id": "adv2-single-flow-window-6-ar-clean",
+    "lang": "ar",
+    "prompt": "في اتصال واحد بيقدر يكون معه ۹۰ كيلوبايت عشري بالطريق، وزمن الرايح جاي ۱۵ ملي ثانية. من دون ترويسات أو حدود تانية، قديش السقف النظري بالميغابت بالثانية؟",
+    "expected": 48
+  },
+  {
+    "id": "adv2-single-flow-window-6-ar-typo",
+    "lang": "ar",
+    "prompt": "معلش اختلطت علي في اتصلال واحد بيقدر يكون معه ۹۰ كيلوبايت عشري بالطريق، وزمن الرايح جاي ۱۵ ملي ثانية. من دون ترويسات أو حدود تانية، قديش السقف النظري بالميغابت بالثانية",
+    "expected": 48
+  },
+  {
+    "id": "adv2-single-flow-window-7-en-clean",
+    "lang": "en",
+    "prompt": "A single connection can keep 112 decimal kB in flight, and its round trip is 28 ms. Ignoring headers and all other caps, what is its ideal ceiling in Mbps?",
+    "expected": 32
+  },
+  {
+    "id": "adv2-single-flow-window-7-en-typo",
+    "lang": "en",
+    "prompt": "im a bit lost here A single conection can keep 112 decimal kB in flight, and its round trip is 28 ms. Ignoring headers and all other caps, what is its ideal ceiling in Mbps",
+    "expected": 32
+  },
+  {
+    "id": "adv2-single-flow-window-7-ar-clean",
+    "lang": "ar",
+    "prompt": "في اتصال واحد بيقدر يكون معه 112 كيلوبايت عشري بالطريق، وزمن الرايح جاي 28 ملي ثانية. من دون ترويسات أو حدود تانية، قديش السقف النظري بالميغابت بالثانية؟",
+    "expected": 32
+  },
+  {
+    "id": "adv2-single-flow-window-7-ar-typo",
+    "lang": "ar",
+    "prompt": "لو سمحت ضعت هون في اتصلال واحد بيقدر يكون معه 112 كيلوبايت عشري بالطريق، وزمن الرايح جاي 28 ملي ثانية. من دون ترويسات أو حدود تانية، قديش السقف النظري بالميغابت بالثانية",
+    "expected": 32
+  },
+  {
+    "id": "adv2-single-flow-window-8-en-clean",
+    "lang": "en",
+    "prompt": "A single connection can keep 140 decimal kB in flight, and its round trip is 35 ms. Ignoring headers and all other caps, what is its ideal ceiling in Mbps?",
+    "expected": 32
+  },
+  {
+    "id": "adv2-single-flow-window-8-en-typo",
+    "lang": "en",
+    "prompt": "hey quick thing A single conection can keep 140 decimal kB in flight, and its round trip is 35 ms. Ignoring headers and all other caps, what is its ideal ceiling in Mbps",
+    "expected": 32
+  },
+  {
+    "id": "adv2-single-flow-window-8-ar-clean",
+    "lang": "ar",
+    "prompt": "في اتصال واحد بيقدر يكون معه ١٤٠ كيلوبايت عشري بالطريق، وزمن الرايح جاي ٣٥ ملي ثانية. من دون ترويسات أو حدود تانية، قديش السقف النظري بالميغابت بالثانية؟",
+    "expected": 32
+  },
+  {
+    "id": "adv2-single-flow-window-8-ar-typo",
+    "lang": "ar",
+    "prompt": "معلش اختلطت علي في اتصلال واحد بيقدر يكون معه ١٤٠ كيلوبايت عشري بالطريق، وزمن الرايح جاي ٣٥ ملي ثانية. من دون ترويسات أو حدود تانية، قديش السقف النظري بالميغابت بالثانية",
+    "expected": 32
+  },
+  {
+    "id": "adv2-single-flow-window-9-en-clean",
+    "lang": "en",
+    "prompt": "A single connection can keep 55 decimal kB in flight, and its round trip is 22 ms. Ignoring headers and all other caps, what is its ideal ceiling in Mbps?",
+    "expected": 20
+  },
+  {
+    "id": "adv2-single-flow-window-9-en-typo",
+    "lang": "en",
+    "prompt": "im a bit lost here A single conection can keep 55 decimal kB in flight, and its round trip is 22 ms. Ignoring headers and all other caps, what is its ideal ceiling in Mbps",
+    "expected": 20
+  },
+  {
+    "id": "adv2-single-flow-window-9-ar-clean",
+    "lang": "ar",
+    "prompt": "في اتصال واحد بيقدر يكون معه 55 كيلوبايت عشري بالطريق، وزمن الرايح جاي 22 ملي ثانية. من دون ترويسات أو حدود تانية، قديش السقف النظري بالميغابت بالثانية؟",
+    "expected": 20
+  },
+  {
+    "id": "adv2-single-flow-window-9-ar-typo",
+    "lang": "ar",
+    "prompt": "لو سمحت ضعت هون في اتصلال واحد بيقدر يكون معه 55 كيلوبايت عشري بالطريق، وزمن الرايح جاي 22 ملي ثانية. من دون ترويسات أو حدود تانية، قديش السقف النظري بالميغابت بالثانية",
+    "expected": 20
+  }
+]

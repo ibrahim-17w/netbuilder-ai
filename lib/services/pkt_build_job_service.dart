@@ -663,7 +663,6 @@ class PktBuildJobService extends ChangeNotifier {
         _stage = 'Build could not start';
         _progress = 0;
       } else {
-        _result = result;
         // History records real saved bytes; a generator report is not evidence.
         try {
           _artifactHash = await ArtifactEvidenceService.contentHash(
@@ -673,7 +672,13 @@ class PktBuildJobService extends ChangeNotifier {
           _artifactHash = '';
         }
         if (_runSequence != token || _currentJobId != jobId) return null;
-        if (_cancelRequested) throw const OnDeviceBuildCancelled();
+        if (_cancelRequested) {
+          if (await result.manifest.exists()) await result.manifest.delete();
+          if (await result.file.exists()) await result.file.delete();
+          _artifactHash = '';
+          throw const OnDeviceBuildCancelled();
+        }
+        _result = result;
         _status = PktBuildJobStatus.ready;
         _stage = 'The .pkt is ready to save';
         _progress = 1;

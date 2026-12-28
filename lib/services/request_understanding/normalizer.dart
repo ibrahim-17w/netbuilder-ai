@@ -4,6 +4,7 @@ import '../../models/plan_operation.dart';
 import '../../models/request_interpretation.dart';
 import '../../models/request_requirement.dart';
 import '../network_tools.dart';
+import 'named_switch_pc_placement.dart';
 import '../nlu/lexicon.dart';
 import '../nlu/parser.dart' as brief_parser;
 import '../nlu/slots.dart';
@@ -190,8 +191,11 @@ class RequestInterpretationAdapter {
 
     final lower = _readableText(normalized).toLowerCase();
     final scopes = RequirementScopeReader(lower);
+    final namedPlacement = NamedSwitchPcPlacement.read(lower);
     final classification = NetworkIntent.classifyBrief(lower);
-    final tentative = TentativeLanguageService.analyze(lower).tentative;
+    final tentative =
+        TentativeLanguageService.explicitHold(originalText) ||
+        TentativeLanguageService.analyze(lower).tentative;
     final answerOnly =
         tentative ||
         RegExp(
@@ -218,6 +222,22 @@ class RequestInterpretationAdapter {
               'growth',
             }.contains(classification) ||
             (classification == 'statement' && (commandVerb || routeStatement)));
+    if (!answerOnly &&
+        mutationRequest &&
+        RegExp(
+          r'^(?:please\s+)?add\s+\d+\s+(?:pcs?|computers?)\s+to\s+(?:either\b|the\s+switch\b)',
+        ).hasMatch(lower)) {
+      issues.add(
+        RequestIssue(
+          id: id('placement', 0, 'switch'),
+          kind: RequestIssueKind.ambiguity,
+          code: 'ambiguous_attachment_switch',
+          message:
+              'Name one exact destination switch, such as SW2. No devices were added or moved.',
+          sourceSpans: [?span(0, lower.length)],
+        ),
+      );
+    }
     for (final quantity in BriefSlotPipeline.extractNormalizedQuantities(
       lower,
     )) {
@@ -257,8 +277,14 @@ class RequestInterpretationAdapter {
       final isUserLoad = RegExp(
         r'\b(?:users?|people|employees?|staff|headcount|students?)\b',
       ).hasMatch(excerpt);
+      final placement =
+          quantity.kind == 'pc' && namedPlacement?.count == quantity.value
+          ? namedPlacement
+          : null;
       final quantityScope = quantity.scope;
-      final scope = quantityScope == null
+      final scope = placement != null
+          ? RequirementScope.project(projectId)
+          : quantityScope == null
           ? scopes.scopeAt(
               quantity.start,
               end: quantity.end,
@@ -318,11 +344,12 @@ class RequestInterpretationAdapter {
         projectId: projectId,
         includeService: false,
       );
-      final scopedQuantity =
-          scope.kind == RequirementScopeKind.project ||
-              hierarchy.kind == RequirementScopeKind.vlan ||
-              hierarchy.kind == RequirementScopeKind.device ||
-              hierarchy.kind == RequirementScopeKind.linkInterface
+      final scopedQuantity = placement != null
+          ? scope
+          : scope.kind == RequirementScopeKind.project ||
+                hierarchy.kind == RequirementScopeKind.vlan ||
+                hierarchy.kind == RequirementScopeKind.device ||
+                hierarchy.kind == RequirementScopeKind.linkInterface
           ? hierarchy
           : scope;
       final requirementScope = serviceRole == null
@@ -362,6 +389,26 @@ class RequestInterpretationAdapter {
           projectId.isNotEmpty &&
           basePlanRevision.isNotEmpty &&
           (!increment || quantity.value > 0)) {
+        if (scope.kind != RequirementScopeKind.project &&
+            scope.kind != RequirementScopeKind.site) {
+          // A device/VLAN/interface is a placement constraint, not an
+          // inventory scope. Do not throw constructing addDevices, and do
+          // not turn the request into a project-wide addition.
+          issues.add(
+            RequestIssue(
+              id: 'issue-$requirementId',
+              kind: RequestIssueKind.unsupported,
+              code: 'inventory_placement_needs_review',
+              message:
+                  'This edit names "${scope.scopeId}" as a placement. '
+                  'The existing network was not changed. Add the devices '
+                  'separately, then choose their exact links in the topology editor.',
+              requirementIds: [requirementId],
+              sourceSpans: [evidence],
+            ),
+          );
+          continue;
+        }
         final kind = increment
             ? PlanOperationKind.addDevices
             : PlanOperationKind.setDeviceCount;
@@ -376,12 +423,21 @@ class RequestInterpretationAdapter {
             operationId: 'op-$requirementId',
             kind: kind,
             requirementIds: [requirementId],
-            sourceSpans: [operationSpan ?? evidence],
+            sourceSpans: [
+              if (placement == null)
+                operationSpan ?? evidence
+              else
+                span(0, lower.length) ?? evidence,
+            ],
             projectId: projectId,
             baseRevision: basePlanRevision,
             scope: scope,
             payload: increment
-                ? {'kind': quantity.kind, 'count': quantity.value}
+                ? {
+                    'kind': quantity.kind,
+                    'count': quantity.value,
+                    if (placement != null) 'switchName': placement.switchName,
+                  }
                 : {'kind': quantity.kind, 'total': quantity.value},
           ),
         );

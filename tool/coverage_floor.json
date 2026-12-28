@@ -1,0 +1,9 @@
+{
+  "lib/services/credential_redaction.dart": 90,
+  "lib/services/engine_token.dart": 85,
+  "lib/services/engine_configuration_sync.dart": 80,
+  "sidecar/path_guard.py": 95,
+  "sidecar/xml_guard.py": 95,
+  "sidecar/redaction.py": 95,
+  "sidecar/model_gateway.py": 95
+}

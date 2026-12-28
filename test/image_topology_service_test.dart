@@ -201,7 +201,7 @@ void main() {
       expect(summary, contains('1 server'));
       expect(summary, contains('vision model'));
       expect(summary, contains('1 connection'));
-      expect(summary, contains('Build this plan'));
+      expect(summary, contains('Review device inventory'));
     });
 
     test('OCR summary says it cannot see cables', () {

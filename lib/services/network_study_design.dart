@@ -27,10 +27,11 @@ const networkStudyDesign = <NetworkStudyEntry>[
       "مبدّلان احتياطيان على وحدة UPS واحدة",
     ],
     english:
-        "Two chassis do not survive a shared upstream power loss. Map each chassis to its outlet, power distribution unit, UPS, and circuit; prove that either power path can support the residual load by itself.",
+        "Separate switches protect against one switch failing, but a shared UPS remains a single power failure domain: one outage there can affect both switches. Trace each chassis through its outlet, PDU, UPS and circuit. Have facilities verify that the alternative supply is independent and can support the intended load; test failover only in an authorized maintenance window.",
     arabic:
-        "وجود جهازين لا يحمي من انقطاع مصدر التغذية المشترك. اربط كل جهاز بمقبسه ووحدة توزيع الطاقة وUPS والدائرة، وتحقق أن أي مسار منفرد يتحمّل الحمل المتبقي.",
-    sourceLabel: "Cisco Campus LAN and Wireless LAN Solution Design Guide",
+        "السويتشات المنفصلة بتحميك من عطل سويتش واحد، بس UPS مشترك بيضل نقطة عطل واحدة ممكن تطفي الاثنين. تتبّع كل سويتش من المقبس إلى PDU وUPS والقاطع. خلّي فريق المرافق يتأكد إن التغذية البديلة مستقلة وبتتحمل الحمل، ولا تختبر القطع إلا بوقت صيانة مصرّح فيه.",
+    sourceLabel:
+        "https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst9400/hardware/install/b_c9400_hig/b_c9400_hig_chapter_01.html",
   ),
   NetworkStudyEntry(
     id: "design-ha-vrrp-wrong-vlan",

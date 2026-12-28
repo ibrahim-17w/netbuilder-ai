@@ -1,4 +1,5 @@
 import '../../models/network_intent.dart';
+import '../nlu/model_number_intent.dart';
 import '../nlu/lexicon.dart';
 import 'endpoint_reference.dart';
 import 'catalog.dart';
@@ -56,17 +57,18 @@ typedef _ConnectionMention = ({
 
 /// The router model the brief named, before the hardware clauses were
 /// stripped out of the planner text. Null when the brief left it open.
-String? _routerModelHint(
+String? _hardwareModelHint(
   List<_ModelMention> modelMentions,
   Map<String, _Binding> bindings,
+  String kind,
 ) {
   for (final mention in modelMentions) {
-    if (mention.device.type.toLowerCase() == 'router') {
+    if (mention.device.type.toLowerCase() == kind) {
       return mention.device.model;
     }
   }
   for (final b in bindings.values) {
-    if (b.type.toLowerCase() == 'router' && b.requestedModel != null) {
+    if (b.type.toLowerCase() == kind && b.requestedModel != null) {
       return b.requestedModel;
     }
   }
@@ -85,6 +87,7 @@ class PtBriefRequest {
   /// The router model the brief named, before the hardware clauses were
   /// stripped out of [plannerText]. Null when the brief left the model open.
   final String? routerModelHint;
+  final String? switchModelHint;
   const PtBriefRequest._(
     this.raw,
     this.plannerText,
@@ -92,8 +95,12 @@ class PtBriefRequest {
     this._models,
     this.connections,
     this.routerModelHint,
+    this.switchModelHint,
   );
 
+  static final _arabicRouterInclusion = RegExp(
+    r'(?:^|\s)مع\s+(?:[0-9٠-٩۰-۹]+\s+)?راوتر(?:\s+واحد)?\s*[.!]?\s*$',
+  );
   static final _clauseBreak = RegExp(r'[;\n]|[.!?](?=\s+[A-Za-z])');
   static final _instructionBreak = RegExp(
     r'\b(?:connect|configure|assign|install|keep|run|show|use)\b',
@@ -492,9 +499,25 @@ class PtBriefRequest {
         for (final match in pattern.allMatches(text)) {
           if (_isNegatedDeviceCommand(text, match.start)) continue;
           final prefix = text.substring(0, match.start);
+          final literal = match[0]!;
+          // A numeric catalog alias by itself can be a model or a stated
+          // quantity. Preserve count-labeled inventory before the catalog
+          // reader rewrites model mentions into device names.
+          if (RegExp(r'^\d+$').hasMatch(literal) &&
+              (numericModelIsExplicitQuantity(
+                    prefix,
+                    text.substring(match.end),
+                    device.type,
+                  ) ||
+                  RegExp(
+                    r'(?:[./@_]\s*|\b(?:vlan|area|interface|port|password|pin)\s*)$',
+                    caseSensitive: false,
+                  ).hasMatch(prefix))) {
+            continue;
+          }
           final quantity =
               RegExp(
-                r'(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty)\s*(?:(?:Cisco|Catalyst)\s*)?[`*_]*$',
+                r'\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty)\s*(?:(?:Cisco|Catalyst)\s*)?[`*_]*$',
                 caseSensitive: false,
               ).firstMatch(prefix) ??
               RegExp(
@@ -1211,7 +1234,8 @@ class PtBriefRequest {
       bindings,
       modelMentions,
       connections,
-      _routerModelHint(modelMentions, bindings),
+      _hardwareModelHint(modelMentions, bindings, 'router'),
+      _hardwareModelHint(modelMentions, bindings, 'switch'),
     );
   }
 
@@ -1285,9 +1309,15 @@ class PtBriefRequest {
     // the queued model kinds either.
     final modelTypes = {for (final m in _models) m.device.type};
     final plannerLower = plannerText.toLowerCase();
+    // The general planner reads the dialect router noun, then this hardware
+    // overlay used to drop it because it searched only English keywords.
+    // Preserve a definite inclusion at the end of the inventory; a router
+    // mentioned in an open question or conditional isn't this request.
+    final requestedArabicRouter = _arabicRouterInclusion.hasMatch(plannerText);
     bool isUnnamedDefault(NetNode node) {
       if (node.type != 'router' && node.type != 'switch') return false;
       if (modelTypes.contains(node.type)) return false;
+      if (node.type == 'router' && requestedArabicRouter) return false;
       if (_bindings.values.any(
         (b) => b.name.toLowerCase() == node.name.toLowerCase(),
       )) {

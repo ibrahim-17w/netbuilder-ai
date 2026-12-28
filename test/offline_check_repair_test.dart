@@ -62,6 +62,34 @@ void main() {
   testWidgets(
     'real Project Checks preview saves only on confirmation and reruns',
     (tester) async {
+      final plan = NetworkIntent.fromJson({
+        'nodes': [
+          for (final n in ['A', 'B', 'C', 'D']) {'name': n, 'type': 'pc'},
+        ],
+        'links': [
+          for (final p in [('A', 'B'), ('C', 'D')])
+            {
+              'a': p.$1,
+              'aIf': 'eth0',
+              'b': p.$2,
+              'bIf': 'eth0',
+              'exactPorts': true,
+            },
+        ],
+        'addressing': [
+          for (final p in [
+            ('A', '192.0.2.1/25'),
+            ('B', '192.0.2.129/24'),
+            ('C', '198.51.100.1/25'),
+            ('D', '198.51.100.129/24'),
+          ])
+            {'node': p.$1, 'iface': 'eth0', 'ipCidr': p.$2},
+        ],
+      });
+      final row = ProjectChecks.create(plan, 'A', 'B');
+      final second = ProjectChecks.create(plan, 'C', 'D');
+      await tester.binding.setSurfaceSize(const Size(1400, 2400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
       final dir = Directory.systemTemp.createTempSync('nb-repair-checks-');
       final db = (await tester.runAsync(() async {
         final db = await databaseFactoryFfi.openDatabase('${dir.path}/db');
@@ -80,8 +108,8 @@ void main() {
       );
       final checks = ProjectChecks(memory, 'repair-ui');
       await tester.runAsync(() async {
-        await checks.save([row]);
-        await OfflineProjectChecks(checks).run(plan, [row]);
+        await checks.save([row, second]);
+        await OfflineProjectChecks(checks).run(plan, [row, second]);
       });
       await tester.pumpWidget(
         ChangeNotifierProvider.value(
@@ -100,26 +128,41 @@ void main() {
       }
 
       await settle();
-      final action = find.text('Fix with AI');
-      await tester.ensureVisible(action);
+      final action = find.text('Fix with AI').first;
+      await tester.scrollUntilVisible(
+        action,
+        260,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.tap(action);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), '192.0.2.0/24');
       await tester.pumpAndSettle();
       await tester.tap(find.text('Preview proposal'));
       await tester.pumpAndSettle();
+      expect(find.textContaining('differs → matches'), findsOneWidget);
       expect(
         find.textContaining('192.0.2.1/25 → 192.0.2.1/24'),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(find.text('Queue step and choose next check'));
+      await tester.tap(find.text('Queue step and choose next check'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(second.label).last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Step 1: A eth0'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), '198.51.100.0/24');
+      await tester.tap(find.text('Preview proposal'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('198.51.100.1/25 → 198.51.100.1/24'),
         findsOneWidget,
       );
       await tester.runAsync(
         () async => await tester.tap(find.text('Save new local revision')),
       );
       await settle();
-      expect(
-        find.textContaining('Modeled: matches expectation'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('Modeled: matches expectation'), findsWidgets);
       final versions = await tester.runAsync(
         () => PlanVersionService.timeline(memory, projectKey: 'repair-ui'),
       );

@@ -83,6 +83,9 @@ void main() {
       final before = await recorded();
       expect(before?.nodes, hasLength(4));
       await send('Create a new Packet Tracer network with 950000 switches');
+      await send(
+        'Create a new Packet Tracer network with 1 router, 1 switch and 6 PCs on LAN 192.168.8.0/29.',
+      );
       final after = await recorded();
       expect(after?.buildRevision, before!.buildRevision);
       List<ChatMessage> history = [];
@@ -94,6 +97,7 @@ void main() {
           .map((m) => m.text)
           .join('\n');
       expect(replies, contains('950000 switches'));
+      expect(replies, contains('7 are required'));
       expect(replies, contains('working-data budget'));
       expect(replies, contains('The plan is unchanged'));
     },

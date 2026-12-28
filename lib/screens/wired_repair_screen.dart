@@ -134,6 +134,10 @@ class _WiredRepairState extends State<WiredRepairScreen> {
                   setState(() => verdict = WiredRepairCase.grade(model)),
               child: Text(t('Test repair', 'اختبر الإصلاح')),
             ),
+            if (verdict != null && prediction.text.trim().isNotEmpty)
+              Text(
+                '${t("Your prediction", "توقّعك")}: ${prediction.text.trim()}',
+              ),
             if (verdict != null)
               Semantics(
                 liveRegion: true,

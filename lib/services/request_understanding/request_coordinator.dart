@@ -16,6 +16,7 @@ import 'requirement_merger.dart';
 import 'requirement_validator.dart';
 import '../validator_service.dart';
 import '../network_tools.dart';
+import 'named_switch_pc_placement.dart';
 import '../packet_tracer/catalog.dart';
 import '../topology_edit_service.dart';
 
@@ -89,6 +90,17 @@ class RequestCoordinator {
     required String target,
   }) {
     final interpretation = proposal.interpretation;
+    // Named placement is grounded in an exact local command, never a
+    // model-proposed switch or a replacement for a locally held request.
+    if (local.interpretation.operations.any(
+          (op) => op.payload.containsKey('switchName'),
+        ) ||
+        (interpretation?.operations.any(
+              (op) => op.payload.containsKey('switchName'),
+            ) ??
+            false)) {
+      return local;
+    }
     if (interpretation == null ||
         interpretation.projectId != local.interpretation.projectId ||
         interpretation.turnId != local.interpretation.turnId ||
@@ -185,7 +197,42 @@ class RequestCoordinator {
         base: base,
       );
     }
-    if (legacyCandidate?.planningSource == 'working-data-budget') {
+    if (base == null &&
+        NamedSwitchPcPlacement.read(NetworkIntent.bridgeBrief(text)) != null) {
+      final merge = RequirementMergeResult(
+        requirements: existingRequirements.toList(),
+        conflicts: const [],
+      );
+      return RequestCoordinatorOutcome(
+        interpretation: interpretation.copyWith(
+          requirements: merge.requirements,
+          operations: const [],
+          issues: [
+            RequestIssue(
+              id: 'request-$turnId-named-switch-needs-plan',
+              kind: RequestIssueKind.missingInput,
+              code: 'named_switch_needs_existing_plan',
+              message:
+                  'Open or create the plan containing this switch before adding PCs to it. No new network was created.',
+            ),
+          ],
+          mutationPolicy: MutationPolicy.none,
+        ),
+        merge: merge,
+        candidate: null,
+        changeSet: null,
+        disposition: RequestDisposition.ask,
+        route: CoordinatedRequestRoute.blocked,
+        brief: baseBrief ?? '',
+        target: target,
+      );
+    }
+    if (const {
+      'working-data-budget',
+      'address-capacity-review',
+    }.contains(legacyCandidate?.planningSource)) {
+      final isCapacity =
+          legacyCandidate?.planningSource == 'address-capacity-review';
       final merge = RequirementMergeResult(
         requirements: existingRequirements.toList(),
         conflicts: const [],
@@ -199,9 +246,11 @@ class RequestCoordinator {
           operations: const [],
           issues: [
             RequestIssue(
-              id: 'request-$turnId-working-data-budget',
+              id: 'request-$turnId-${isCapacity ? 'address-capacity' : 'working-data-budget'}',
               kind: RequestIssueKind.invalid,
-              code: 'plan_working_data_budget',
+              code: isCapacity
+                  ? 'plan_address_capacity'
+                  : 'plan_working_data_budget',
               message: explanation,
             ),
           ],
@@ -404,6 +453,35 @@ class RequestCoordinator {
       );
     }
 
+    final missingNamedDevice = base == null
+        ? null
+        : _missingNamedDeviceIssue(
+            text,
+            base,
+            interpretation.operations,
+            turnId,
+          );
+    if (missingNamedDevice != null) {
+      // An edit clause names a device this plan does not have. No reader may
+      // stand in for the turn: the typed one would apply the rest of it, and
+      // the established one would create the device.
+      interpretation = interpretation.copyWith(
+        requirements: merge.requirements,
+        issues: [missingNamedDevice],
+      );
+      return RequestCoordinatorOutcome(
+        target: target,
+        base: base,
+        interpretation: interpretation,
+        merge: merge,
+        candidate: null,
+        changeSet: null,
+        disposition: RequestDisposition.ask,
+        route: CoordinatedRequestRoute.blocked,
+        brief: legacyBrief,
+      );
+    }
+
     if (interpretation.operations.isNotEmpty && base != null) {
       final replacingRouting =
           interpretation.operations.any(
@@ -511,11 +589,63 @@ class RequestCoordinator {
             applied.issues.every(
               (issue) => issue.code == 'candidate_validation_failed',
             );
-        if (validationOnly &&
+        final readerMayStandIn =
+            validationOnly &&
+            !interpretation.operations.any(
+              (op) => op.payload.containsKey('switchName'),
+            ) &&
             legacyCandidate != null &&
             legacyCandidate.revision != base.revision &&
             _preservesInventory(base, legacyCandidate, text) &&
-            _noNewBlockingFindings(base, legacyCandidate, target)) {
+            _noNewBlockingFindings(base, legacyCandidate, target);
+        if (readerMayStandIn &&
+            !_readerPerformedEdits(
+              held: applied.heldCandidate,
+              legacy: legacyCandidate,
+              operations: interpretation.operations,
+            )) {
+          // The reader's plan for this sentence leaves the edit out: asked
+          // for "a printer, and SRV1 as DNS" it adds the printer and keeps
+          // SRV1 as it was. Standing in would answer a request the app could
+          // not read in full, so the whole turn waits.
+          final edited = [
+            for (final operation in interpretation.operations)
+              if (!_isAddition(operation)) ..._editTargets(operation),
+          ];
+          final issue = RequestIssue(
+            id: 'request-$turnId-mixed-edit-unverified',
+            kind: RequestIssueKind.conflict,
+            code: 'mixed_edit_unverified',
+            message:
+                'I could add the devices, but not together with '
+                '${edited.isEmpty ? 'the other edit' : 'the edit to ${edited.join(', ')}'}. '
+                'Nothing was applied. Send the addition and the edit as separate turns.',
+            requirementIds: {
+              for (final operation in interpretation.operations)
+                ...operation.requirementIds,
+            }.toList(),
+            sourceSpans: [
+              for (final operation in interpretation.operations)
+                ...operation.sourceSpans,
+            ],
+          );
+          interpretation = interpretation.copyWith(
+            requirements: merge.requirements,
+            issues: [issue],
+          );
+          return RequestCoordinatorOutcome(
+            target: target,
+            base: base,
+            interpretation: interpretation,
+            merge: merge,
+            candidate: null,
+            changeSet: null,
+            disposition: RequestDisposition.ask,
+            route: CoordinatedRequestRoute.blocked,
+            brief: legacyBrief,
+          );
+        }
+        if (readerMayStandIn) {
           interpretation = interpretation.copyWith(
             requirements: merge.requirements,
             mutationPolicy: MutationPolicy.commitIfValid,
@@ -862,11 +992,97 @@ class RequestCoordinator {
     );
   }
 
+  /// Edits to a device the plan already has that leave the inventory alone.
+  ///
+  /// The established reader never performs these in a compound turn: asked
+  /// "add a printer and change SRV1 to DNS" it adds the printer and leaves
+  /// SRV1 alone. So a turn that carries one may not fall back to the reader's
+  /// plan, and when its additions are supplemented the edited devices must
+  /// come from the typed candidate.
+  static const _inventoryEdits = {
+    PlanOperationKind.renameDevice,
+    PlanOperationKind.assignService,
+    PlanOperationKind.removeService,
+  };
+
+  static bool _isAddition(PlanOperation operation) =>
+      operation.kind == PlanOperationKind.addDevices ||
+      operation.kind == PlanOperationKind.setDeviceCount;
+
+  /// The devices an edit names, for the message that explains a held turn.
+  static List<String> _editTargets(PlanOperation operation) =>
+      switch (operation.kind) {
+        PlanOperationKind.renameDevice => ['${operation.payload['deviceId']}'],
+        PlanOperationKind.removeDevices => [
+          for (final id in operation.payload['deviceIds'] as List? ?? const [])
+            if (id is String) id,
+        ],
+        PlanOperationKind.assignService ||
+        PlanOperationKind.removeService => ['${operation.payload['deviceId']}'],
+        _ => const [],
+      };
+
+  /// True when the established reader's plan already contains every edit this
+  /// turn asked for on a device the plan had. The reader does not perform
+  /// these in a compound turn: "add a printer and change SRV1 to DNS" gives
+  /// it the printer alone, so its plan may not stand in for the turn.
+  static bool _readerPerformedEdits({
+    required NetworkIntent held,
+    required NetworkIntent legacy,
+    required List<PlanOperation> operations,
+  }) {
+    for (final operation in operations) {
+      if (_isAddition(operation) ||
+          operation.kind == PlanOperationKind.preserve) {
+        continue;
+      }
+      switch (operation.kind) {
+        case PlanOperationKind.renameDevice:
+          final renamed = '${operation.payload['newName']}';
+          if (!legacy.nodes.any((node) => node.name == renamed)) return false;
+        case PlanOperationKind.removeDevices:
+          final ids = operation.payload['deviceIds'];
+          if (ids is! List) return false;
+          for (final id in ids) {
+            if (id is String && legacy.nodes.any((node) => node.name == id)) {
+              return false;
+            }
+          }
+        case PlanOperationKind.assignService:
+        case PlanOperationKind.removeService:
+          final deviceId = '${operation.payload['deviceId']}';
+          final service = '${operation.payload['service']}'
+              .trim()
+              .toLowerCase();
+          final node = legacy.nodes
+              .where((node) => node.name == deviceId)
+              .firstOrNull;
+          if (node == null) return false;
+          final has = node.services.any(
+            (entry) => entry.trim().toLowerCase() == service,
+          );
+          if (operation.kind == PlanOperationKind.assignService ? !has : has) {
+            return false;
+          }
+        case PlanOperationKind.setRouting:
+          if (legacy.routing.trim().toLowerCase() !=
+              held.routing.trim().toLowerCase()) {
+            return false;
+          }
+        default:
+          break;
+      }
+    }
+    return true;
+  }
+
   /// A typed inventory edit can be structurally correct while missing the
   /// links and addresses the established topology reader knows how to create.
   /// Reuse only those supporting rows from the legacy candidate, after proving
   /// its device deltas match the typed operations. Existing nodes, links,
-  /// addresses, and layout entries always come from [base].
+  /// addresses, and layout entries always come from the typed candidate, so an
+  /// edit to one of them survives; when the turn only adds devices that is
+  /// the base plan unchanged.
   static _SupplementedAddition? _supplementValidatedAdditions({
     required NetworkIntent base,
     required NetworkIntent typedCandidate,
@@ -879,11 +1095,14 @@ class RequestCoordinator {
         operations.isEmpty ||
         operations.any(
           (operation) =>
+              operation.payload.containsKey('switchName') ||
               !{
                 PlanOperationKind.addDevices,
                 PlanOperationKind.setDeviceCount,
+                ..._inventoryEdits,
               }.contains(operation.kind) ||
-              operation.scope.kind != RequirementScopeKind.project,
+              (!_inventoryEdits.contains(operation.kind) &&
+                  operation.scope.kind != RequirementScopeKind.project),
         ) ||
         issues.isEmpty ||
         issues.any((issue) => issue.code != 'candidate_validation_failed')) {
@@ -899,6 +1118,7 @@ class RequestCoordinator {
       );
     }
     for (final operation in operations) {
+      if (_inventoryEdits.contains(operation.kind)) continue;
       final rawKind = operation.payload['kind'];
       if (rawKind is! String || rawKind.trim().isEmpty) return null;
       final kind = rawKind.trim().toLowerCase();
@@ -971,9 +1191,24 @@ class RequestCoordinator {
 
     final addedNames = addedNodes.map((node) => node.name).toSet();
     final additionsByName = {for (final node in addedNodes) node.name: node};
+    final renamedTo = {
+      for (final operation in operations)
+        if (operation.kind == PlanOperationKind.renameDevice)
+          '${operation.payload['deviceId']}': '${operation.payload['newName']}',
+    };
+    final keptNames = {for (final name in baseNames) renamedTo[name] ?? name};
     final nodes = [
-      ...base.nodes,
+      for (final node in typedCandidate.nodes)
+        if (keptNames.contains(node.name)) node,
       for (final node in addedNodes) additionsByName[node.name]!,
+    ];
+    final keptLinks = [
+      for (final link in typedCandidate.links)
+        if (keptNames.contains(link.a) && keptNames.contains(link.b)) link,
+    ];
+    final keptAddressing = [
+      for (final address in typedCandidate.addressing)
+        if (keptNames.contains(address.node)) address,
     ];
     final groups = <String, Set<String>>{};
     String? anchorFor(String start) {
@@ -998,15 +1233,17 @@ class RequestCoordinator {
     for (final name in addedNames) {
       final anchor = anchorFor(name);
       if (anchor == null) return null;
-      groups.putIfAbsent(anchor, () => <String>{anchor}).add(name);
+      final anchorName = renamedTo[anchor] ?? anchor;
+      groups.putIfAbsent(anchorName, () => <String>{anchorName}).add(name);
     }
 
     var candidate = typedCandidate.copyWith(
       nodes: nodes,
-      links: base.links,
-      addressing: base.addressing,
+      links: keptLinks,
+      addressing: keptAddressing,
       layout: <String, Offset?>{
-        ...base.layout,
+        for (final entry in typedCandidate.layout.entries)
+          if (keptNames.contains(entry.key)) entry.key: entry.value,
         for (final name in addedNames)
           if (legacyCandidate.layout.containsKey(name))
             name: legacyCandidate.layout[name],
@@ -1014,7 +1251,7 @@ class RequestCoordinator {
     );
     final additionalAddresses = <InterfaceAddr>[];
     final usedIpv4 = <String>{
-      for (final address in base.addressing)
+      for (final address in keptAddressing)
         if (address.ipCidr.trim().isNotEmpty)
           address.ipCidr.split('/').first.trim(),
     };
@@ -1035,13 +1272,13 @@ class RequestCoordinator {
           'printer',
           'server',
         }.contains(node.type.toLowerCase())) {
-          final routerLink = base.links.where((link) {
+          final routerLink = keptLinks.where((link) {
             final other = link.a == group.key
                 ? link.b
                 : link.b == group.key
                 ? link.a
                 : '';
-            final otherNode = base.nodes
+            final otherNode = nodes
                 .where((candidate) => candidate.name == other)
                 .firstOrNull;
             return otherNode?.type.toLowerCase() == 'router';
@@ -1053,7 +1290,7 @@ class RequestCoordinator {
           final routerInterface = routerLink.a == routerName
               ? routerLink.aIf
               : routerLink.bIf;
-          final gateway = base.addressing
+          final gateway = keptAddressing
               .where(
                 (address) =>
                     address.node == routerName &&
@@ -1109,7 +1346,7 @@ class RequestCoordinator {
       }
     }
     candidate = candidate.copyWith(
-      addressing: [...base.addressing, ...additionalAddresses],
+      addressing: [...keptAddressing, ...additionalAddresses],
     );
     for (final group in groups.values) {
       final wired = TopologyEditService.autoWire(candidate, group);
@@ -1149,6 +1386,86 @@ class RequestCoordinator {
         'Added layout positions for ${HumanLanguage.count(candidate.layout.length - base.layout.length, 'new device')}.',
     ];
     return _SupplementedAddition(candidate, incidental);
+  }
+
+  /// A verb that edits a device the plan already has, in either language.
+  /// "set", "configure" and "enable" are left out: they take settings
+  /// ("set the SSID to Lab5") far more often than devices.
+  ///
+  /// `\b` only sees ASCII word characters, so it cannot frame an Arabic word.
+  /// Those verbs are framed by "not a letter of either language" instead,
+  /// and may carry the glued conjunction "و" ("وغيّر": and change).
+  static final _editVerb = RegExp(
+    r'\b(?:change|rename|remove|delete|move|replace|swap|connect|disconnect|'
+    r'reconnect|cable|plug|wire)\b'
+    r'|(?:^|[^A-Za-z0-9_\u0600-\u06FF])و?(?:غيّر|غير|عدّل|عدل|احذف|امسح|ازل|أزل|'
+    r'انقل|أنقل|نقل|حرك|سمّ|سمي|أعد تسمية|اعد تسمية|بدّل|بدل|استبدل|افصل|فك|'
+    r'وصل|وصّل|اربط|أربط)(?![A-Za-z0-9_\u0600-\u06FF])',
+    caseSensitive: false,
+    unicode: true,
+  );
+
+  /// A device designator: letters, an optional separator, a number, and not
+  /// an interface name ("GigabitEthernet0/1").
+  static final _designator = RegExp(r'\b([A-Za-z]+[-_]?\d+)(?!/)\b');
+  static final _clauseEnd = RegExp(r'[,،;\n.!?؛]');
+  static final _renameVerb = RegExp(
+    r'rename|سمّ|سمي|تسمية',
+    caseSensitive: false,
+    unicode: true,
+  );
+
+  /// The issue for an edit clause that names a device the plan does not
+  /// have, or null when every such device exists.
+  ///
+  /// "change only SRV9 to DNS" is held with the device's name whichever
+  /// reader meets it. The typed flow says so itself. The established reader
+  /// does not: it reads an unknown "SRV9" as a cue to create SRV2 to SRV9,
+  /// and for an Arabic edit it is the only reader. So before any reader's
+  /// plan may stand for the turn, every device an edit clause names must
+  /// exist. A clause a typed operation already covers is left to that
+  /// operation's own, more precise report.
+  static RequestIssue? _missingNamedDeviceIssue(
+    String text,
+    NetworkIntent base,
+    List<PlanOperation> operations,
+    String turnId,
+  ) {
+    final names = {for (final node in base.nodes) node.name.toLowerCase()};
+    for (final verb in _editVerb.allMatches(text)) {
+      final boundary = text.indexOf(_clauseEnd, verb.end);
+      final clause = text.substring(
+        verb.end,
+        boundary < 0 ? text.length : boundary,
+      );
+      // "rename R1 to Edge1": only R1 has to exist; Edge1 is the new name.
+      final namesIt = _renameVerb.hasMatch(verb[0]!);
+      final designators = _designator.allMatches(clause).toList();
+      for (final found in designators) {
+        final designator = found[1]!;
+        // Plans name devices R1, SW1, SRV1: a capital letter, then a number.
+        // "vlan10" is a setting, not a device.
+        if (designator[0] != designator[0].toUpperCase()) continue;
+        if (namesIt && found != designators.first) continue;
+        final start = verb.end + found.start;
+        final end = verb.end + found.end;
+        final covered = operations.any(
+          (operation) => operation.sourceSpans.any(
+            (span) => span.start <= start && span.end >= end,
+          ),
+        );
+        if (covered || names.contains(designator.toLowerCase())) continue;
+        return RequestIssue(
+          id: 'request-$turnId-device-not-found',
+          kind: RequestIssueKind.missingInput,
+          code: 'device_not_found',
+          message:
+              'No device named "$designator" exists in this plan. '
+              'Use an exact current device name.',
+        );
+      }
+    }
+    return null;
   }
 
   static bool _sameSnapshot(NetworkIntent left, NetworkIntent right) =>
@@ -1212,6 +1529,22 @@ class RequestCoordinator {
     required List<PlanOperation> operations,
     required String text,
   }) {
+    if (operations.length == 1) {
+      final operation = operations.single;
+      final exact = NamedSwitchPcPlacement.read(
+        NetworkIntent.bridgeBrief(text),
+      );
+      if (exact != null &&
+          operation.kind == PlanOperationKind.addDevices &&
+          operation.payload['kind'] == 'pc' &&
+          operation.payload['count'] == exact.count &&
+          '${operation.payload['switchName']}'.toLowerCase() ==
+              exact.switchName.toLowerCase()) {
+        // The exact placement was applied and validated by the typed path.
+        // Do not substitute the legacy read's project-wide auto-placement.
+        return true;
+      }
+    }
     if (operations.isEmpty ||
         operations.any(
           (operation) => !{

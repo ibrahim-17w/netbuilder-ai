@@ -1,6 +1,9 @@
+import 'lab_review_screen.dart';
 import 'pkt_reopen_checklist.dart';
 import 'local_pkt_search.dart';
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -16,6 +19,7 @@ import '../services/labs/lab_compatibility.dart';
 import '../services/labs/lab_file_tools.dart';
 import '../services/labs/lab_evidence_freshness.dart';
 import '../services/labs/lab_grading.dart';
+import '../services/labs/reopened_topology_review.dart';
 import '../services/labs/lab_show_output.dart';
 import '../services/labs/lab_submission_service.dart';
 import '../services/labs/lab_working_copy.dart';
@@ -548,6 +552,120 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
     );
   });
 
+  Future<void> _shareReviewPack(
+    LabFileInspection active,
+    GradedLab? lab,
+  ) => _run(() async {
+    final rows = lab == null || widget.starterOnly
+        ? <LabObjectiveResult>[]
+        : active.grade(lab).results;
+    final selected = <int>{};
+    var attach = false;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, update) => AlertDialog(
+          title: Text(_t('Portable lab review', 'حزمة مراجعة المختبر')),
+          scrollable: true,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                _t(
+                  'The manifest excludes raw logs, configuration and filenames. Choose saved-file results to include; none imply a live simulator test.',
+                  'الملخص لا يشمل السجلات أو الإعدادات أو أسماء الملفات. اختر نتائج فحص الملف. لا تعني هذه النتائج إجراء اختبار مباشر.',
+                ),
+              ),
+              for (var i = 0; i < rows.length; i++)
+                CheckboxListTile(
+                  title: Text(
+                    widget.arabic
+                        ? rows[i].objective.titleAr
+                        : rows[i].objective.title,
+                  ),
+                  subtitle: Text(rows[i].status.name),
+                  value: selected.contains(i),
+                  onChanged: (v) => update(() {
+                    if (v == true) {
+                      selected.add(i);
+                    } else {
+                      selected.remove(i);
+                    }
+                  }),
+                ),
+              CheckboxListTile(
+                title: Text(
+                  _t(
+                    'Attach original .pkt as a separate file',
+                    'إرفاق ملف .pkt الأصلي بشكل منفصل',
+                  ),
+                ),
+                subtitle: Text(
+                  _t(
+                    'Not redacted. It may contain passwords. Only include if safe to share.',
+                    'الملف غير منقح وقد يحتوي على كلمات مرور. أرفقه فقط إذا كان آمناً للمشاركة.',
+                  ),
+                ),
+                value: attach,
+                onChanged: (v) => update(() => attach = v == true),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: Text(_t('Cancel', 'إلغاء')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: Text(_t('Share selection', 'مشاركة المحدد')),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (yes != true ||
+        !mounted ||
+        !await _requireHandoffRevision(active, _activePath)) {
+      return;
+    }
+    final manifest = {
+      'format': 'netbuilder-reviewed-lab-v1',
+      'fileSha256': active.hash,
+      'assumptions': [
+        'Saved-file inspection only; no live simulator result is implied.',
+      ],
+      'originalAttached': attach,
+      'checks': [
+        for (final i in selected)
+          {
+            'objectiveNumber': i + 1,
+            'type': rows[i].objective.type.name,
+            'status': rows[i].status.name,
+          },
+      ],
+    };
+    final names = ['review.json', if (attach) 'lab.pkt'];
+    final params = ShareParams(
+      files: [
+        XFile.fromData(
+          Uint8List.fromList(
+            utf8.encode(const JsonEncoder.withIndent('  ').convert(manifest)),
+          ),
+          name: names.first,
+          mimeType: 'application/json',
+        ),
+        if (attach)
+          XFile.fromData(
+            active.bytes,
+            name: names.last,
+            mimeType: 'application/octet-stream',
+          ),
+      ],
+      fileNameOverrides: names,
+    );
+    await (widget.shareFile?.call(params) ?? SharePlus.instance.share(params));
+  });
   Future<void> _shareReviewed(LabFileInspection active) => _run(() async {
     if (!await _requireHandoffRevision(active, _activePath)) return;
     PktHandoffOutcome outcome;
@@ -1472,6 +1590,23 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
                       '${active.evidence.devices.length} أجهزة · ${active.evidence.links.length} كبلات',
                     ),
                   ),
+                  if (!active.evidence.inventoryComplete ||
+                      !active.evidence.decoded)
+                    ListTile(
+                      leading: const Icon(Icons.info_outline),
+                      title: Text(
+                        _t(
+                          'Partial inventory · read-only',
+                          'جرد جزئي · للقراءة فقط',
+                        ),
+                      ),
+                      subtitle: Text(
+                        _t(
+                          'Only recovered devices and cables are counted here. Missing devices, ports, VLAN membership and live connectivity are not verified. The original file is unchanged.',
+                          'يعرض هذا القسم الأجهزة والكابلات المقروءة فقط. لم يتم التحقق من العناصر المفقودة أو شبكات VLAN أو الاتصال المباشر. الملف الأصلي لم يتغير.',
+                        ),
+                      ),
+                    ),
                   Wrap(
                     spacing: 8,
                     runSpacing: 6,
@@ -1495,6 +1630,57 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
                             _t('Reopen locally', 'إعادة الفتح محليًا'),
                           ),
                         ),
+                      OutlinedButton(
+                        child: Text(
+                          _t('Saved topology checks', 'فحص بنية الملف'),
+                        ),
+                        onPressed: () {
+                          final findings = reopenedTopologyFindings(
+                            active.evidence,
+                          );
+                          showDialog<void>(
+                            context: context,
+                            builder: (c) => AlertDialog(
+                              title: Text(
+                                _t('Saved topology checks', 'فحص بنية الملف'),
+                              ),
+                              content: SizedBox(
+                                width: 450,
+                                child: ListView.builder(
+                                  shrinkWrap: true,
+                                  itemCount: findings.isEmpty
+                                      ? 1
+                                      : findings.length,
+                                  itemBuilder: (_, i) => ListTile(
+                                    title: Text(
+                                      findings.isEmpty
+                                          ? _t(
+                                              'No device-reference or cable-port conflict found in the saved inventory. This is not a live connectivity test.',
+                                              'لم يظهر تعارض في الأجهزة أو التوصيلات المحفوظة. هذا ليس اختبار اتصال مباشر.',
+                                            )
+                                          : findings[i],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(c),
+                                  child: Text(_t('Close', 'إغلاق')),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                      OutlinedButton(
+                        onPressed: _busy
+                            ? null
+                            : () => _shareReviewPack(active, lab),
+                        child: Text(
+                          _t('Share review pack', 'مشاركة حزمة المراجعة'),
+                        ),
+                      ),
                       OutlinedButton(
                         onPressed: _busy ? null : () => _shareReviewed(active),
                         child: Text(_t('Share file', 'مشاركة الملف')),
@@ -1598,6 +1784,24 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
                       : null,
                 ),
               if (!widget.starterOnly && source != null) ...[
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.fact_check_outlined),
+                  onPressed: _busy
+                      ? null
+                      : () => Navigator.push<void>(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => LabReviewScreen(
+                              original: source,
+                              revised: comparison,
+                              arabic: widget.arabic,
+                            ),
+                          ),
+                        ),
+                  label: Text(
+                    _t('Lab acceptance review', 'مراجعة اختبارات المختبر'),
+                  ),
+                ),
                 AppPanel(
                   title: widget.retest
                       ? _t('Fix and retest a copy', 'أصلح نسخةً وأعد اختبارها')

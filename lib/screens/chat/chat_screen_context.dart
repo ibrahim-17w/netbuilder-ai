@@ -573,6 +573,137 @@ extension _ChatScreenContext on _ChatScreenState {
     ];
   }
 
+  Future<void> _editCurrentBrief() async {
+    final original = _lastIntent;
+    final convo = _conversation;
+    if (original == null || _busy) return;
+    final question = await showDialog<ClarificationQuestion>(
+      context: context,
+      builder: (c) => SimpleDialog(
+        title: const Text('Edit current brief'),
+        children: [
+          for (final q in [
+            ClarificationService.scaleQuestion,
+            ClarificationService.routingQuestion,
+            ClarificationService.segmentationQuestion,
+            ClarificationService.venueQuestion,
+          ])
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(c, q),
+              child: Text(
+                '${q.id}: ${_brief.fact(q.id)?.display ?? "Not set"}',
+              ),
+            ),
+        ],
+      ),
+    );
+    if (!mounted ||
+        question == null ||
+        _conversation != convo ||
+        !identical(original, _lastIntent)) {
+      return;
+    }
+    var typed = '';
+    final raw = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(question.question),
+        content: TextField(
+          autofocus: true,
+          onChanged: (v) => typed = v,
+          decoration: InputDecoration(
+            hintText: question.quickReplies.join(' / '),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(c, typed.trim()),
+            child: const Text('Preview'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted ||
+        raw == null ||
+        raw.isEmpty ||
+        _conversation != convo ||
+        !identical(original, _lastIntent) ||
+        _busy) {
+      return;
+    }
+    final fact = ClarificationService.resolveAnswer(question, raw);
+    final candidate = fact == null
+        ? null
+        : ClarificationService.reconcilePlanWithFact(
+            plan: original,
+            questionId: question.id,
+            fact: fact,
+            previousBrief: _lastBrief,
+          );
+    if (candidate == null || fact == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'That change cannot be applied safely. Your plan is unchanged.',
+          ),
+        ),
+      );
+      return;
+    }
+    final before = original.toJson(includeSecrets: false);
+    final after = candidate.toJson(includeSecrets: false);
+    final fields =
+        {
+            ...before.keys,
+            ...after.keys,
+          }.where((k) => jsonEncode(before[k]) != jsonEncode(after[k])).toList()
+          ..sort();
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Review brief change'),
+        content: SingleChildScrollView(
+          child: Text(
+            [
+              '${question.id}: ${_brief.fact(question.id)?.display ?? "Not set"} -> ${fact.display}',
+              'Devices: ${original.nodes.length} -> ${candidate.nodes.length}',
+              'Links: ${original.links.length} -> ${candidate.links.length}',
+              'Changed plan fields: ${fields.isEmpty ? "None" : fields.join(", ")}',
+              PlanVersionDiff.compare(
+                original,
+                candidate,
+              ).toMarkdown().replaceAll('**', ''),
+            ].join('\n'),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Apply to this lab'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted ||
+        accepted != true ||
+        _conversation != convo ||
+        !identical(original, _lastIntent) ||
+        _busy) {
+      return;
+    }
+    await _applyClarificationAnswers([
+      (question: question, fact: fact, raw: raw),
+    ]);
+  }
+
   /// Apply clear clarification answers together and retain unsupported ones.
   Future<void> _applyClarificationAnswers(
     List<({ClarificationQuestion question, BriefFact fact, String raw})>
@@ -671,6 +802,8 @@ extension _ChatScreenContext on _ChatScreenState {
     final sourceText = answers.first.raw;
     final answerRequirements = <Requirement>[];
     for (final answer in applied) {
+      // The lab venue describes intent; it is not verified network configuration.
+      if (answer.question.id == DesignBrief.venue) continue;
       final property = answer.question.id == DesignBrief.routing
           ? 'routing'
           : answer.question.id == DesignBrief.scale

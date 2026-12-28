@@ -82,6 +82,16 @@ class _PredictNetworkScreenState extends State<PredictNetworkScreen> {
                 'Only VLAN 20 is allowed across the trunk; both PCs use VLAN 30.',
                 'يسمح الوصل الجذعي فقط بـ VLAN 20، ويستخدم الجهازان VLAN 30.',
               ),
+      3 =>
+        variant
+            ? t(
+                'Two new DHCP clients are on one switch. The router pool excludes 192.168.50.2 through .254; .1 is the gateway and also excluded.',
+                'يوجد حاسوبان على مبدّل واحد. يستثني الـ DHCP كل العناوين من .2 إلى .254 والبوابة .1.',
+              )
+            : t(
+                'Two new DHCP clients are on one switch. The router pool has free addresses in 192.168.50.0/24 and the gateway is 192.168.50.1.',
+                'يوجد حاسوبان على مبدّل واحد. يملك الـ DHCP عناوين متاحة في 192.168.50.0/24 والبوابة 192.168.50.1.',
+              ),
       _ =>
         variant
             ? t('The PC has no default gateway.', 'ليس للحاسوب بوابة افتراضية.')
@@ -99,6 +109,10 @@ class _PredictNetworkScreenState extends State<PredictNetworkScreen> {
         'Can these PCs exchange ARP across just this link?',
         'هل يستطيع الجهازان تبادل ARP عبر هذه الوصلة وحدها؟',
       ),
+      3 => t(
+        'Can both new clients obtain an IPv4 lease?',
+        'هل يمكن للحاسوبين الحصول على عنوان IPv4 تلقائياً؟',
+      ),
       _ => t(
         'Can the PC send its packet to the remote subnet?',
         'هل يستطيع الحاسوب إرسال الحزمة إلى الشبكة البعيدة؟',
@@ -112,6 +126,10 @@ class _PredictNetworkScreenState extends State<PredictNetworkScreen> {
       1 => t(
         'The trunk must allow the VLAN used by the PCs. A broadcast remains within its own VLAN.',
         'يجب أن تسمح الوصلة الجذعية بشبكة الجهازين الافتراضية. ويبقى البث داخل شبكته الافتراضية.',
+      ),
+      3 => t(
+        'Clients need assignable addresses in the pool. In Packet Tracer, use DHCP on both PCs, check ipconfig, then compare with show ip dhcp binding on the router.',
+        'يحتاج الحاسوبان إلى عناوين قابلة للتخصيص. اختر DHCP ثم افحص ipconfig وقارنه بأمر show ip dhcp binding على الراوتر.',
       ),
       _ => t(
         'The destination is off-link. With no more specific route, the host needs a usable default gateway.',
@@ -138,6 +156,10 @@ class _PredictNetworkScreenState extends State<PredictNetworkScreen> {
       (2, false) => t(
         'Why no looks plausible: the PC cannot send directly to a distant host. It does not need to; it hands the packet to the reachable gateway, which has the route.',
         'لماذا تبدو الإجابة لا معقولة؟ الحاسوب لا يستطيع الإرسال مباشرة إلى مضيف بعيد. لكن يكفي أن يسلّم الحزمة إلى البوابة المتاحة التي تعرف المسار.',
+      ),
+      (3, _) => t(
+        'A reachable DHCP server is not enough: it must have an eligible address available for each client.',
+        'الوصول إلى خادم DHCP لا يكفي. يجب أن يتوفر عنوان صالح لكل حاسوب.',
       ),
       _ => t(
         'Why yes looks plausible: the PC knows the destination IP. That does not identify a next hop; without a gateway or another matching route, it cannot send this off-link packet.',
@@ -189,6 +211,7 @@ class _PredictNetworkScreenState extends State<PredictNetworkScreen> {
                   (0, t('Route', 'المسار')),
                   (1, 'VLAN'),
                   (2, t('Gateway', 'البوابة')),
+                  (3, t('Branch DHCP', 'DHCP للفرع')),
                 ])
                   ChoiceChip(
                     label: Text(label),

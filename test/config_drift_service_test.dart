@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/models/network_intent.dart';
 import 'package:net_builder/models/typed_plan_config.dart';
 import 'package:net_builder/services/config_drift_service.dart';
+import 'package:net_builder/services/dhcp_pool_plan.dart';
 
 /// Plan: R1 (router) with two interfaces, static route, OSPF 1; SW1 with
 /// access VLAN 10, trunk VLANs 10,20, native VLAN 99, shutdown spare port.
@@ -565,6 +566,32 @@ void main() {
       ],
     );
 
+    /// The same lab plus one DNS server on the LAN. Only then does the pool
+    /// carry a dns-server, and only then can a wrong one be a mismatch.
+    NetworkIntent dhcpPlanWithDns() => dhcpPlan().copyWith(
+      nodes: [
+        ...dhcpPlan().nodes,
+        const NetNode(
+          name: 'DNS1',
+          type: 'server',
+          model: 'Server-PT',
+          services: ['dns'],
+        ),
+      ],
+      links: [
+        ...dhcpPlan().links,
+        const NetLink(a: 'SW1', aIf: 'Fa0/5', b: 'DNS1', bIf: 'Fa0'),
+      ],
+      addressing: [
+        ...dhcpPlan().addressing,
+        const InterfaceAddr(
+          node: 'DNS1',
+          iface: 'Fa0',
+          ipCidr: '192.168.1.53/24',
+        ),
+      ],
+    );
+
     String syncedPool() => '''
 hostname SRV1
 !
@@ -594,19 +621,80 @@ end
       final f = firstOf(report, 'dhcp-pool')!;
       expect(f.severity, ConfigDriftSeverity.missing);
       expect(f.message, contains('LAN'));
+      // No dns-server line: this lab has no DNS server. The pool used to name
+      // the router as one, but the generated router config never runs
+      // `ip dns server`, so every client got a resolver that does not answer.
       expect(
         f.fix,
         'ip dhcp pool LAN\n'
         ' network 192.168.1.0 255.255.255.0\n'
         ' default-router 192.168.1.1\n'
-        ' dns-server 192.168.1.1\n'
         'exit',
       );
     });
 
+    test(
+      'a pool names the DNS server the plan names, never an invented one',
+      () {
+        List<Map<String, dynamic>> poolsOf(NetworkIntent intent) =>
+            (DhcpPoolPlan.configFor(intent, 'SRV1')!['pools'] as List)
+                .cast<Map<String, dynamic>>();
+        // No DNS server anywhere: nothing is invented.
+        expect(poolsOf(dhcpPlan()).single.containsKey('dnsServer'), isFalse);
+        // One DNS server on the LAN: the pool points at it, not at the router.
+        expect(poolsOf(dhcpPlanWithDns()).single['dnsServer'], '192.168.1.53');
+        // The DHCP server is also the DNS server: it points at itself.
+        final self = dhcpPlan().copyWith(
+          nodes: [
+            ...dhcpPlan().nodes.where((n) => n.name != 'SRV1'),
+            const NetNode(
+              name: 'SRV1',
+              type: 'server',
+              model: 'Server-PT',
+              services: ['dhcp', 'dns'],
+            ),
+          ],
+        );
+        expect(poolsOf(self).single['dnsServer'], '192.168.1.20');
+        // Two DNS servers: which one to hand out is the designer's call.
+        final two = dhcpPlanWithDns().copyWith(
+          nodes: [
+            ...dhcpPlanWithDns().nodes,
+            const NetNode(
+              name: 'DNS2',
+              type: 'server',
+              model: 'Server-PT',
+              services: ['dns'],
+            ),
+          ],
+          addressing: [
+            ...dhcpPlanWithDns().addressing,
+            const InterfaceAddr(
+              node: 'DNS2',
+              iface: 'Fa0',
+              ipCidr: '192.168.1.54/24',
+            ),
+          ],
+        );
+        expect(poolsOf(two).single.containsKey('dnsServer'), isFalse);
+      },
+    );
+
+    test('a pool matching a plan with a DNS server produces no findings', () {
+      final report = ConfigDriftService.compare(
+        dhcpPlanWithDns(),
+        deviceName: 'SRV1',
+        pastedConfig: syncedPool().replaceAll(
+          'dns-server 192.168.1.1',
+          'dns-server 192.168.1.53',
+        ),
+      );
+      expect(report.findings.where((f) => f.area == 'dhcp-pool'), isEmpty);
+    });
+
     test('network, default-router and dns-server mismatches are separate', () {
       final report = ConfigDriftService.compare(
-        dhcpPlan(),
+        dhcpPlanWithDns(),
         deviceName: 'SRV1',
         pastedConfig: '''
 hostname SRV1
@@ -629,7 +717,7 @@ ip dhcp pool LAN
         containsAll([
           'ip dhcp pool LAN\n network 192.168.1.0 255.255.255.0\nexit',
           'ip dhcp pool LAN\n default-router 192.168.1.1\nexit',
-          'ip dhcp pool LAN\n dns-server 192.168.1.1\nexit',
+          'ip dhcp pool LAN\n dns-server 192.168.1.53\nexit',
         ]),
       );
       expect(pools.map((f) => f.message).join(' '), contains('10.99.0.0'));

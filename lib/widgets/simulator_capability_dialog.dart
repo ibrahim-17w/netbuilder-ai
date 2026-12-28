@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/network_intent.dart';
+import '../services/packet_tracer/catalog.dart';
 import '../services/adapters/cisco_adapter.dart';
 
 /// Local, advisory preview. Never contacts a simulator or starts a job.
@@ -58,6 +59,37 @@ class SimulatorCapabilityDialog extends StatelessWidget {
                 'تشرح المعايير وأدلة الشركات السلوك المتوقع. اختيار المحاكي لا يثبت أن إصدارًا أو جهازًا محددًا يدعم هذه الخطة.',
               ),
             ),
+            if (!isGns3)
+              for (final key in {
+                for (final n in intent.nodes.where(
+                  (n) => CiscoAdapter.cliTypes.contains(n.type),
+                ))
+                  (n.type, (n.model ?? '').trim()),
+              })
+                Builder(
+                  builder: (_) {
+                    final model = PacketTracerCatalog.instance.device(key.$2);
+                    final serial =
+                        model?.ports.any((p) => p.medium == 'serial') ?? false;
+                    return _row(
+                      '${key.$2.isEmpty ? key.$1 : key.$2} • CLI coverage',
+                      model == null
+                          ? 'Exact model unknown: no command support verified.'
+                          : !model.configurable
+                          ? 'No CLI configuration template: unsupported by this exporter.'
+                          : [
+                              if (key.$1 == 'router')
+                                'Routing and DHCP relay: check router process and ip helper-address on the client-facing routed interface.',
+                              if (key.$1 == 'switch')
+                                'VLAN trunk: check switchport mode trunk on the intended switch port.',
+                              serial
+                                  ? 'Serial/WAN: a catalog variant has a serial port. Confirm installed module and DCE end before setting clock rate.'
+                                  : 'No serial port in the bundled variants: do not assume serial commands work.',
+                              'Command execution on this exact Packet Tracer version is unverified.',
+                            ].join('\n'),
+                    );
+                  },
+                ),
             _row(
               'Requires manual verification',
               isGns3

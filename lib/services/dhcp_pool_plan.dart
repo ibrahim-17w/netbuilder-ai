@@ -4,7 +4,9 @@
 // plan says the pools are.
 
 import '../models/network_intent.dart';
+import 'net_design_knowledge.dart';
 import 'network_tools.dart';
+import 'study_dhcp_reservations.dart';
 
 /// One paste-ready IOS `ip dhcp excluded-address` line (or its `no` form),
 /// shared by the generated config, the drift check and its fixes.
@@ -243,6 +245,7 @@ class DhcpPoolPlan {
       (node.serviceRules['dhcp'] as Map?) ?? const {},
     );
     if (explicit.containsKey('pools')) return explicit;
+    final reservations = explicit.remove(StudyDhcpReservations.field);
     // A router serves DHCP from its own LAN interfaces: one pool per LAN
     // subnet, named and addressed exactly like the IOS config the adapter
     // writes (LAN_<network>, gateway = that interface's address), and the
@@ -266,40 +269,41 @@ class DhcpPoolPlan {
     }
     final ipCfg = endpointIpConfig(intent, srv);
     final srvIp = ipCfg['ip'] ?? '0.0.0.0';
-    final mask = ipCfg['mask'] ?? '255.255.255.0';
     final gw = ipCfg['gw'] ?? '0.0.0.0';
-    final oct = srvIp.split('.');
-    final prefix = oct.length == 4
-        ? '${oct[0]}.${oct[1]}.${oct[2]}'
-        : '192.168.10';
-    final poolDns = dnsServerIp(intent) ?? '192.168.1.101';
-    // Inter-VLAN plans: one pool per VLAN, derived from the router's
-    // dot1Q sub-interface addresses in the plan's addressing (the
-    // single source of truth), so a lease's gateway always matches
-    // the interface that actually serves that VLAN.
-    final subIfaces = intent.addressing
-        .where(
-          (a) =>
-              intent.nodes.any((n) => n.name == a.node && n.type == 'router') &&
-              a.iface.contains('.'),
-        )
+    final knownDns = intent.nodes
+        .where((n) => n.type == 'server' && n.services.contains('dns'))
         .toList();
-    if (subIfaces.isNotEmpty) {
-      return {
-        'pools': [
-          for (final a in subIfaces)
-            {
-              'poolName': 'VLAN${a.iface.split('.').last}',
-              'gateway': a.ipCidr.split('/').first,
-              'dnsServer': node.services.contains('dns')
-                  ? srvIp
-                  : a.ipCidr.split('/').first,
-              'startIp': poolStart(a.ipCidr.split('/').first),
-              'mask': '255.255.255.0',
-              'maxUsers': '100',
-            },
+    final poolDns = node.services.contains('dns') && srvIp != '0.0.0.0'
+        ? srvIp
+        : (knownDns.length == 1 ? dnsServerIp(intent) : null);
+    Map<String, dynamic> planned(List<Map<String, String>> pools) => {
+      'pools': pools,
+      if (pools.isNotEmpty)
+        'designEvidence': [
+          for (final id in const ['pkt-dhcp-pool-bind', 'dhcp-exclusions'])
+            if (NetDesignKnowledge.byId(id) != null) id,
+          if (reservations is List && reservations.isNotEmpty)
+            StudyDhcpReservations.lessonId,
         ],
-      };
+      ...explicit,
+    };
+    final subIfaces = intent.addressing.where(
+      (a) =>
+          intent.nodes.any((n) => n.name == a.node && n.type == 'router') &&
+          a.iface.contains('.'),
+    );
+    final vlanPools = [
+      for (final a in subIfaces)
+        ?_serverRange(
+          intent,
+          'VLAN${a.iface.split('.').last}',
+          a.ipCidr,
+          gateway: a.ipCidr.split('/').first,
+          dns: poolDns,
+        ),
+    ];
+    if (subIfaces.isNotEmpty) {
+      return planned(vlanPools);
     }
     final secDhcp = intent.security;
     if (secDhcp.branchNetwork != null && srv == 'DHCP1') {
@@ -308,7 +312,7 @@ class DhcpPoolPlan {
           {
             'poolName': 'HQ_LAN',
             'gateway': '192.168.1.1',
-            'dnsServer': poolDns,
+            'dnsServer': ?poolDns,
             'startIp': '192.168.1.150',
             'mask': '255.255.255.0',
             'maxUsers': '50',
@@ -316,7 +320,7 @@ class DhcpPoolPlan {
           {
             'poolName': 'BRANCH_LAN',
             'gateway': '192.168.2.1',
-            'dnsServer': poolDns,
+            'dnsServer': ?poolDns,
             'startIp': '192.168.2.100',
             'mask': '255.255.255.0',
             'maxUsers': '50',
@@ -324,22 +328,103 @@ class DhcpPoolPlan {
         ],
       };
     }
-    // The builder reads pools out of 'pools' and nothing else, so a
-    // pool described with flat keys is silently dropped and the DHCP
-    // tab ends up switched on but empty - the reported bug.
+    final serverCidr = intent.addressing
+        .where((a) => a.node == srv && a.ipCidr.split('/').first == srvIp)
+        .firstOrNull
+        ?.ipCidr;
+    final pool = serverCidr == null
+        ? null
+        : _serverRange(
+            intent,
+            'LAN',
+            serverCidr,
+            gateway: gw,
+            dns: poolDns,
+            reservations: reservations is List ? reservations : const [],
+          );
+    return planned([?pool]);
+  }
+
+  // Packet Tracer's server panel writes a single contiguous range per pool.
+  // Use the largest free interval, never a guessed .50/.100 or /24. A small
+  // subnet stays small and no static address, gateway, or broadcast is leased.
+  // Limit the default to 100 leases; that is not a device-count limit.
+  static Map<String, String>? _serverRange(
+    NetworkIntent intent,
+    String name,
+    String cidr, {
+    required String gateway,
+    required String? dns,
+    List<dynamic> reservations = const [],
+  }) {
+    final subnet = NetworkTools.subnet(cidr);
+    if (subnet == null || subnet.prefix >= 31) return null;
+    final first = NetworkTools.ipToInt(subnet.firstHost)!;
+    final last = NetworkTools.ipToInt(subnet.lastHost)!;
+    final occupied = <int>{};
+    final gatewayIp = NetworkTools.ipToInt(gateway);
+    if (gatewayIp != null && gatewayIp != 0) {
+      if (gatewayIp < first || gatewayIp > last) return null;
+      occupied.add(gatewayIp);
+    }
+    final dynamicClients = {
+      for (final n in intent.nodes)
+        if (n.serviceRules['addressing'] is Map &&
+            (n.serviceRules['addressing'] as Map)['mode'] == 'dhcp')
+          n.name,
+    };
+    for (final row in intent.addressing) {
+      if (dynamicClients.contains(row.node)) continue;
+      final ip = NetworkTools.ipToInt(row.ipCidr.split('/').first);
+      if (ip != null && ip >= first && ip <= last) occupied.add(ip);
+    }
+    // Store intervals, not each individual IP: reserving a large range must
+    // cost the same as reserving one address.
+    final reserved = [for (final ip in occupied) (ip, ip)];
+    for (final entry in reservations) {
+      if (entry is! Map ||
+          entry['first'] is! String ||
+          entry['last'] is! String) {
+        return null;
+      }
+      final lo = NetworkTools.ipToInt(entry['first'] as String);
+      final hi = NetworkTools.ipToInt(entry['last'] as String);
+      if (lo == null || hi == null || lo < first || hi > last || hi < lo) {
+        return null;
+      }
+      reserved.add((lo, hi));
+    }
+    reserved.sort((a, b) => a.$1.compareTo(b.$1));
+    var start = first;
+    var bestStart = first;
+    var bestCount = 0;
+    for (final interval in [...reserved, (last + 1, last + 1)]) {
+      final count = interval.$1 - start;
+      if (count > bestCount) {
+        bestCount = count;
+        bestStart = start;
+      }
+      if (interval.$2 >= start) start = interval.$2 + 1;
+    }
+    if (bestCount == 0) return null;
+    final leases = bestCount > 100 ? 100 : bestCount;
+    // Keep the familiar .100 start for a /24 LAN when the full selected
+    // allocation fits there; tight networks use the computed interval.
+    final preferred = first + 99;
+    if (name == 'LAN' &&
+        subnet.prefix == 24 &&
+        preferred >= bestStart &&
+        preferred + leases <= bestStart + bestCount) {
+      bestStart = preferred;
+    }
     return {
-      'pools': [
-        {
-          'poolName': 'LAN',
-          'gateway': gw,
-          // serve our own DNS when this box is also the DNS server
-          'dnsServer': node.services.contains('dns') ? srvIp : gw,
-          'startIp': '$prefix.100',
-          'mask': mask,
-          'maxUsers': '100',
-        },
-      ],
-      ...explicit,
+      'poolName': name,
+      'gateway': gateway,
+      'dnsServer': ?dns,
+      'mask': NetworkTools.prefixToMask(subnet.prefix),
+      'startIp': NetworkTools.intToIp(bestStart),
+      'endIp': NetworkTools.intToIp(bestStart + leases - 1),
+      'maxUsers': '$leases',
     };
   }
 }

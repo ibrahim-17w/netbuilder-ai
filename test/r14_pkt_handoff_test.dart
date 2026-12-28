@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -109,6 +110,7 @@ void main() {
       addTearDown(() => fixture!.dir.delete(recursive: true));
       final file = fixture!.copied;
       var shares = 0;
+      var packs = 0;
       Future<void> waitFor(Finder finder) async {
         await tester.runAsync(() async {
           for (var i = 0; i < 120; i++) {
@@ -131,13 +133,44 @@ void main() {
         MaterialApp(
           home: LabFileWorkspace(
             initialPath: file.path,
-            shareFile: (_) async {
+            shareFile: (params) async {
+              if (params.fileNameOverrides?.first == "review.json") {
+                expect(params.files, hasLength(1));
+                final manifest =
+                    jsonDecode(
+                          utf8.decode(await params.files!.first.readAsBytes()),
+                        )
+                        as Map;
+                expect(manifest["originalAttached"], false);
+                expect(manifest["checks"], isEmpty);
+                expect(manifest.keys.toSet(), {
+                  "format",
+                  "fileSha256",
+                  "assumptions",
+                  "originalAttached",
+                  "checks",
+                });
+                packs++;
+                return const ShareResult("preview", ShareResultStatus.success);
+              }
               shares++;
               return const ShareResult('fake', ShareResultStatus.success);
             },
           ),
         ),
       );
+      await waitFor(find.text('Reopen locally'));
+      await press('Share review pack');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await press('Share selection');
+      await tester.runAsync(() async {
+        for (var i = 0; i < 150 && packs == 0; i++) {
+          await tester.pump(const Duration(milliseconds: 25));
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+      });
+      expect(packs, 1);
       await waitFor(find.text('Reopen locally'));
       await press('Reopen locally');
       await waitFor(find.textContaining('Reopened in NetBuilder.'));

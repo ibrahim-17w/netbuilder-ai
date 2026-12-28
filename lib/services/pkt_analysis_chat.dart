@@ -18,6 +18,8 @@ import 'pkt/pkt_edit_request_parser.dart';
 import 'pkt/pkt_goal_recipes.dart';
 import 'pkt/saved_gateway_edit.dart';
 import 'pkt_scan_diff.dart';
+import 'pkt/pkt_route_evidence.dart';
+import 'saved_lab_inventory_wording.dart';
 import 'semantic_intent_normalizer.dart';
 import 'text_normalization_pipeline.dart';
 
@@ -240,7 +242,7 @@ class PktAnalysisChat {
   }
 
   static List<String> designChecks(Map<String, dynamic> analysis) {
-    final notes = <String>[];
+    final notes = <String>[...PktRouteEvidence.warnings(analysis)];
     final configured = <int>{};
     final accessPorts = <int, Set<String>>{};
     final roles = <String, String>{};
@@ -607,6 +609,35 @@ class PktAnalysisChat {
         name: cliDiag.fixes.isEmpty ? '' : fileName,
       );
     }
+    final deviceNames = ((analysis['devices'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((d) => '${d['name'] ?? ''}'.trim());
+    final unknown = SavedLabInventoryWording.missingDevice(
+      question,
+      deviceNames,
+    );
+    if (unknown != null) {
+      final file = '${analysis['name'] ?? 'this file'}';
+      return PktAnalysisReply(
+        'Device `$unknown` was not found in the saved snapshot of `$file`. '
+        'Check the exact device label or ask to list devices.',
+      );
+    }
+    final inventoryIntent = SavedLabInventoryWording.resolve(
+      question,
+      deviceNames,
+    );
+    if (inventoryIntent != null) {
+      if (_asksScanLimits(inventoryIntent)) {
+        return PktAnalysisReply(_scanLimitsText(analysis));
+      }
+      final answer = _answerInventoryQuery(
+        inventoryIntent,
+        analysis,
+        previousAnalysis: previousAnalysis,
+      );
+      if (answer != null) return PktAnalysisReply(answer);
+    }
     final findings = _findings(analysis);
     final explanatory = _isExplanatory(q);
     if (_asksScanLimits(q)) {
@@ -644,6 +675,11 @@ class PktAnalysisChat {
     // on the table, which may be a different network entirely.
     final reachability = _reachability(q, analysis);
     if (reachability != null) return reachability;
+    final pair = SavedLabInventoryWording.pair(question, deviceNames);
+    if (pair != null) {
+      final check = _checkSavedPath(analysis, pair.$1, pair.$2);
+      if (check != null) return PktAnalysisReply(check.text);
+    }
     if (EnglishNetworkingHelp.applies(question)) {
       final contextualPing = _englishPingFollowup(
         question,
@@ -918,14 +954,20 @@ class PktAnalysisChat {
 
     final from = resolve(source);
     final to = resolve(destination);
-    if (from == null || to == null || (manual && from == to)) {
+    if (from == null || to == null || from.toLowerCase() == to.toLowerCase()) {
       return null;
     }
-    if (manual &&
-        devices.map((device) => device.toLowerCase()).toSet().length !=
-            devices.length) {
-      return const PktAnalysisReply(
-        'Device names are duplicated in this save.',
+    final labels = <String>{};
+    final duplicates = <String>{};
+    for (final name in devices) {
+      final label = name.toLowerCase();
+      if (!labels.add(label)) duplicates.add(label);
+    }
+    if (duplicates.isNotEmpty) {
+      return PktAnalysisReply(
+        'Device names are duplicated in this save: ${duplicates.join(', ')}. '
+        'I cannot distinguish the saved devices for this check. '
+        'No packets were sent.',
       );
     }
     final filePath = '${analysis['path'] ?? ''}'.trim();
@@ -1358,7 +1400,28 @@ class PktAnalysisChat {
     // trunk in between must carry that VLAN, native VLANs must agree where
     // the segment VLAN would travel untagged, and a router ending a
     // segment must hold an address in the segment's subnet.
+    String? alternatePathGap;
     final segmentProof = _l2SegmentProof(
+      onUnaddressedHop: (router, neighbor, port) {
+        final alternate = _pathBetween(from, to, [
+          for (final link in links)
+            if (!((link.a == router &&
+                    link.b == neighbor &&
+                    canonicalInterface(link.aIf) == port) ||
+                (link.b == router &&
+                    link.a == neighbor &&
+                    canonicalInterface(link.bIf) == port)))
+              link,
+        ]);
+        if (alternate.isEmpty) return false;
+        alternatePathGap =
+            'The shortest saved cable path enters $router '
+            'through $port toward $neighbor, but no matching subnet is '
+            'saved on that attachment. Another cable path exists. '
+            'The active forwarding path and cause of a failed ping are not '
+            'confirmed from saved cable geometry.';
+        return true;
+      },
       path: path,
       hops: hops,
       devMap: devMap,
@@ -1370,6 +1433,12 @@ class PktAnalysisChat {
     );
     if (segmentProof.blocked != null) {
       return onPath(segmentProof.blocked!, PktPingStatus.blocked);
+    }
+    if (alternatePathGap case final reason?) {
+      return onPath(
+        PktAnalysisReply('Inconclusive: $reason'),
+        PktPingStatus.inconclusive,
+      );
     }
     incompleteReasons.addAll(segmentProof.incomplete);
 
@@ -2381,6 +2450,7 @@ class PktAnalysisChat {
     List<String> proofs,
   })
   _l2SegmentProof({
+    required bool Function(String, String, String) onUnaddressedHop,
     required List<String> path,
     required List<({String a, String aIf, String b, String bIf})> hops,
     required Map<String, Map<String, dynamic>> devMap,
@@ -2624,6 +2694,7 @@ class PktAnalysisChat {
             facing.isNotEmpty &&
             (facingRows.isNotEmpty || devOf(name)?['configObserved'] == true);
         if (evidenceComplete) {
+          if (onUnaddressedHop(name, neighbor, facing)) continue;
           return (
             blocked: PktAnalysisReply(
               'Blocked: router **$name** has no saved IPv4 address in '
@@ -3288,6 +3359,25 @@ class PktAnalysisChat {
         return 'No earlier snapshot of `$fileName` is saved in this conversation yet. '
             'Apply an edit or create a fixed copy first, then ask "what changed?".';
       }
+      bool partial(Map<String, dynamic> snapshot) {
+        for (final (countKey, recordsKey) in [
+          ('deviceCount', 'devices'),
+          ('linkCount', 'links'),
+        ]) {
+          final total = snapshot[countKey];
+          final entries = snapshot[recordsKey];
+          if (total is num && entries is List && total > entries.length) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      if (partial(previousAnalysis) || partial(analysis)) {
+        return 'At least one saved snapshot contains only part of the design. '
+            'I cannot tell which devices or links were removed just because '
+            'they are missing from the snapshot.';
+      }
       final diff = PktScanDiff.diff(previousAnalysis, analysis);
       final beforeName = '${previousAnalysis['name'] ?? 'before'}';
       return PktScanDiff.toMarkdown(
@@ -3370,7 +3460,8 @@ class PktAnalysisChat {
         for (final rawSw in (d['switchports'] as List?) ?? const []) {
           if (rawSw is! Map) continue;
           final sw = Map<String, dynamic>.from(rawSw);
-          final port = '${sw['port'] ?? sw['name'] ?? ''}'.trim();
+          final port = '${sw['interface'] ?? sw['port'] ?? sw['name'] ?? ''}'
+              .trim();
           final mode = '${sw['mode'] ?? 'access'}'.trim();
           if (q.contains('trunk') &&
               !q.contains('switchport') &&
@@ -3499,6 +3590,7 @@ class PktAnalysisChat {
 
     if (_containsAny(q, const [
       'which pcs use dhcp',
+      'which computers use dhcp',
       'which hosts use dhcp',
       'which devices use dhcp',
       'static or dhcp',
@@ -3509,6 +3601,7 @@ class PktAnalysisChat {
       final staticHosts = <String>{};
       for (final row in ifaces) {
         final dev = '${row['device'] ?? ''}'.trim();
+        if (mentionedDevice != null && dev != mentionedDevice) continue;
         final dhcp = row['dhcp'];
         if (dev.isEmpty || dhcp is! bool) continue;
         if (dhcp) {
@@ -3547,6 +3640,7 @@ class PktAnalysisChat {
     ])) {
       final vlanLines = <String>[];
       for (final d in devices) {
+        if (mentionedDevice != null && d['name'] != mentionedDevice) continue;
         final vlans = (d['vlans'] as List?) ?? const [];
         if (vlans.isEmpty) continue;
         vlanLines.add('- `${d['name']}`: VLANs ${vlans.join(', ')}');
@@ -3566,6 +3660,7 @@ class PktAnalysisChat {
     ])) {
       final svcLines = <String>[];
       for (final d in devices) {
+        if (mentionedDevice != null && d['name'] != mentionedDevice) continue;
         final svcs = (d['services'] as List?) ?? const [];
         if (svcs.isEmpty) continue;
         svcLines.add('- `${d['name']}`: ${svcs.join(', ')}');
@@ -3670,9 +3765,17 @@ class PktAnalysisChat {
       if (devices.isEmpty) {
         return 'No device entries were found in `$fileName`.';
       }
+      final total = analysis['deviceCount'] is num
+          ? (analysis['deviceCount'] as num).toInt()
+          : devices.length;
       final b = StringBuffer()
-        ..writeln('**Devices in `$fileName` (${devices.length} total)**')
+        ..writeln('**Devices in `$fileName` ($total total)**')
         ..writeln();
+      if (total > devices.length) {
+        b.writeln(
+          'This saved chat snapshot contains ${devices.length} of those device records.',
+        );
+      }
       for (final d in devices.take(40)) {
         b.writeln('- `${d['name']}` (${d['type']})');
       }
@@ -3704,7 +3807,14 @@ class PktAnalysisChat {
                           mentionedDevice.toLowerCase(),
                 )
                 .toList();
+      final reportedLinkCount = analysis['linkCount'];
+      final partialNote =
+          reportedLinkCount is num && reportedLinkCount > links.length
+          ? 'The saved snapshot of `$fileName` contains only ${links.length} '
+                'of $reportedLinkCount reported link records. Connections may be missing below.'
+          : null;
       if (filtered.isEmpty) {
+        if (partialNote != null) return partialNote;
         return mentionedDevice == null
             ? 'No cabled links were saved in `$fileName`.'
             : 'No saved cable connects to `$mentionedDevice` in `$fileName`.';
@@ -3712,13 +3822,15 @@ class PktAnalysisChat {
       final b = StringBuffer()
         ..writeln(
           mentionedDevice == null
-              ? '**Saved links in `$fileName` (${filtered.length})**'
-              : '**Saved connections for `$mentionedDevice` (${filtered.length})**',
+              ? '**Saved links in `$fileName` (${filtered.length} shown in snapshot)**'
+              : '**Saved connections for `$mentionedDevice` (${filtered.length} shown in snapshot)**',
         )
         ..writeln();
+      if (partialNote != null) b.writeln(partialNote);
       for (final l in filtered.take(40)) {
         b.writeln('- `${l['a']}` ${l['aIf']} <-> `${l['b']}` ${l['bIf']}');
       }
+      if (filtered.length > 40) b.writeln('Showing the first 40 links.');
       return b.toString().trimRight();
     }
 

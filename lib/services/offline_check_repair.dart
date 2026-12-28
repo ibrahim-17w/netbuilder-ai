@@ -10,6 +10,7 @@ typedef LocalCheckRepair = ({
   String port,
   String before,
   String after,
+  List<String> evidence,
 });
 
 abstract final class OfflineCheckRepair {
@@ -124,9 +125,11 @@ abstract final class OfflineCheckRepair {
         ModeledCheckOutcome.matches) {
       return null;
     }
+    final evidence = <String>[];
     for (final row in checks) {
       final before = OfflineProjectChecks.evaluate(row, plan);
       final after = OfflineProjectChecks.evaluate(row, candidate);
+      evidence.add('${row.label}: ${before.name} → ${after.name}');
       if ((before == ModeledCheckOutcome.matches && before != after) ||
           (!row.allow && before != after)) {
         return null;
@@ -138,6 +141,7 @@ abstract final class OfflineCheckRepair {
       port: edited.iface,
       before: edited.ipCidr,
       after: after,
+      evidence: List.unmodifiable(evidence),
     );
   }
 }

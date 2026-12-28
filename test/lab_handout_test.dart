@@ -93,6 +93,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('More actions'));
     await tester.pumpAndSettle();
+    // The menu lists more tools than a 1000 px window shows. A person scrolls
+    // it to reach the handout entry, so this test does too.
+    await tester.ensureVisible(find.text('Lab handout and answer key'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Lab handout and answer key'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Save student handout'));

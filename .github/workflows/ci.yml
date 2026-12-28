@@ -1,10 +1,42 @@
 name: ci
 
+# Third-party actions are pinned to the commit their version tag resolved to on
+# 2026-12-20 (the comment names the tag), because the release jobs hand them
+# signing secrets. .github/dependabot.yml keeps the pins moving. To move one by
+# hand: `git ls-remote --tags https://github.com/<owner>/<repo>.git
+# 'refs/tags/vN' 'refs/tags/vN^{}'` and use the peeled (`^{}`) commit.
 on:
   push:
     branches: [main]
     tags: ['v*']
+    # Documentation cannot change a build result and no test reads these
+    # files. CHANGELOG.md is deliberately not listed: the version contract
+    # test reads it. Tag pushes are never filtered.
+    paths-ignore:
+      - 'docs/**'
+      - '**/README.md'
+      - 'CONTRIBUTING.md'
+      - 'SECURITY.md'
+      - 'LICENSE'
+      - 'IDENTITY.md'
+      - 'USER.md'
+      - 'what-still-needs-improvement.md'
+      - 'sidecar/FIX_NOTES_*.md'
+      - 'pilot/*.md'
+      - '.gitattributes'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**/README.md'
+      - 'CONTRIBUTING.md'
+      - 'SECURITY.md'
+      - 'LICENSE'
+      - 'IDENTITY.md'
+      - 'USER.md'
+      - 'what-still-needs-improvement.md'
+      - 'sidecar/FIX_NOTES_*.md'
+      - 'pilot/*.md'
+      - '.gitattributes'
   workflow_dispatch:
 
 concurrency:
@@ -24,9 +56,9 @@ jobs:
     name: analyze + test (ubuntu)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
@@ -40,6 +72,14 @@ jobs:
 
       - name: Resolve dependencies
         run: flutter pub get
+
+      # The generated localizations are committed, so nothing rebuilds them
+      # here. That only stays true if a template edit is never committed
+      # without its output: regenerate and fail on any difference.
+      - name: Generated localizations are current
+        run: |
+          flutter gen-l10n
+          git diff --exit-code --stat -- lib/l10n
 
       - name: Pilot scorecard tool tests
         run: python3 -m unittest pilot.test_summarize_metrics -v
@@ -60,7 +100,14 @@ jobs:
         run: flutter test test/version_contract_test.dart
 
       - name: Test suite
-        run: flutter test
+        run: flutter test --coverage
+
+      # Coverage is a ratchet, not a target. It guards only the files that
+      # draw a security boundary (redaction, the engine token, the path and
+      # XML guards), where an untested branch is a way for a secret or a path
+      # to slip through. tool/coverage_floor.json holds the numbers.
+      - name: Coverage floor (security boundaries)
+        run: python3 tool/check_coverage_floor.py coverage/lcov.info
 
       # The golden corpus is the app's behavior contract for real phrasings and
       # advice shapes. Run it as its own named Linux gate so a regression is
@@ -68,16 +115,39 @@ jobs:
       - name: Golden corpus (Linux)
         run: flutter test test/nlu_golden_set_test.dart test/advisor_golden_test.dart
 
+      # The Linux build needs the GTK 3 headers and the Ninja/Clang toolchain;
+      # the hosted image does not carry the -dev package by default.
+      - name: Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev
+
       - name: Release build (Linux target, proof the bundle assembles)
         run: flutter build linux --release
+
+  # OSV knows the advisories for the Dart packages, which nothing else in this
+  # file checks (pip-audit reads only the Python side). The job fails on a pin
+  # with a known vulnerability, the same contract pip-audit gives the engine.
+  # SARIF upload is off so the job does not depend on code scanning being
+  # enabled for the repository; turn it on to see alerts under Security.
+  osv:
+    name: dependency audit (ubuntu)
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
+    with:
+      upload-sarif: false
+      scan-args: --lockfile=pubspec.lock
 
   windows:
     name: test + build (windows)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
@@ -108,9 +178,9 @@ jobs:
     timeout-minutes: 30
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
@@ -130,19 +200,27 @@ jobs:
       # widget harness cannot produce. The test name in the output names the
       # platform it ran on.
       - name: Offline workflow integration test
-        run: flutter test integration_test -d windows
+        # Flutter's Windows device reader cannot reconnect for the second
+        # test app in a single CLI process. Give every file its own process.
+        run: |
+          $suites = @(Get-ChildItem -LiteralPath integration_test -Filter '*_test.dart' -File -Recurse | Sort-Object FullName)
+          if ($suites.Count -eq 0) { throw 'No Windows integration tests were found' }
+          foreach ($suite in $suites) {
+            flutter test $suite.FullName -d windows --reporter expanded
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
   android-integration:
     name: offline workflows and saved cases (Android API 35)
     timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
@@ -155,33 +233,48 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       # Setup follows https://github.com/ReactiveCircus/android-emulator-runner.
-      # The same test runs on Windows above; only the device changes.
+      # The same test runs on Windows above; only the device changes. On a
+      # failure the emulator's logcat and device state are printed before
+      # the step fails, because "device offline" alone says nothing about
+      # what the app did at launch.
       - name: Run Android integration tests
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: flutter test integration_test/ -d emulator-5554 --reporter expanded
+          script: |
+            set -o pipefail
+            status=0
+            flutter test integration_test/ -d emulator-5554 --reporter expanded || status=$?
+            if [ "$status" -ne 0 ]; then
+              ADB="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}/platform-tools/adb"
+              echo "--- adb devices ---"
+              "$ADB" devices || true
+              echo "--- emulator logcat (last 600 lines) ---"
+              "$ADB" -s emulator-5554 logcat -d -t 2000 2>&1 | tail -n 600 || true
+            fi
+            exit "$status"
 
   windows-package:
     name: signed Windows package (tags)
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
           cache: pip
+          cache-dependency-path: sidecar/requirements.lock
 
       - name: Log tool versions
         run: |
@@ -197,7 +290,9 @@ jobs:
       - name: Install engine build dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r sidecar/requirements.txt pyinstaller
+          # PyInstaller is one of the locked pins, so the bundle's build tool
+          # is the same one the tests ran against.
+          pip install --require-hashes -r sidecar/requirements.lock
 
       - name: Write signing certificate
         shell: pwsh
@@ -242,7 +337,7 @@ jobs:
         run: powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File packaging/test_upgrade.ps1
 
       - name: Upload Windows package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: netbuilder-windows-package
           path: |
@@ -258,9 +353,9 @@ jobs:
     name: sidecar pytest (ubuntu)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
           cache: pip
@@ -268,34 +363,77 @@ jobs:
       - name: Install engine dependencies
         run: |
           python -m pip install --upgrade pip
-          # sidecar/requirements.txt is what the PyInstaller bundle ships;
-          # install from it so CI tests the pinned stack, not latest.
-          pip install -r sidecar/requirements.txt pytest pip-audit
+          # requirements.lock is what the installer freezes into the bundle:
+          # the direct pins of sidecar/requirements.txt plus every transitive
+          # package, one hash per artifact. CI tests that exact stack.
+          pip install --require-hashes -r sidecar/requirements.lock
+          # Test and audit tools sit outside the bundle's lock on purpose.
+          # ruff is pinned: the rule set in ruff.toml is clean today, and a
+          # newer ruff can read a rule differently.
+          pip install pytest pip-audit coverage "ruff==0.17.8"
 
-      # pip-audit fails the job when a pinned package has an advisory
-      # with a published fix, so a known-bad pin cannot ship quietly.
+      # pip-audit fails the job when a pinned package has a known advisory,
+      # so a vulnerable pin cannot ship quietly.
+      #
+      # GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940, published 2026-12-22) covers
+      # every Pillow release up to and including 13.0.0, which is also the
+      # newest release, so no upgrade can clear it yet. The flaw is in
+      # PIL.ImageMath, which the engine never imports: it uses Pillow only to
+      # open, crop, resize and diff screenshots. Drop this ignore as soon as
+      # requirements.lock carries a Pillow release above 13.0.0.
       - name: Audit pinned engine dependencies
-        run: pip-audit -r sidecar/requirements.txt
+        run: >
+          pip-audit -r sidecar/requirements.txt
+          --ignore-vuln GHSA-rr9w-vmjp-9cg9
+
+      # A bumped pin that never reached the lock would let CI and the bundle
+      # ship different stacks. The lock is generated, so the check is cheap:
+      # every direct pin must appear in it unchanged.
+      # The rule set lives in ruff.toml: undefined names, redefinitions and
+      # syntax errors, all clean, so this fails only on a new mistake.
+      - run: ruff check sidecar tool pilot
+
+      - name: Sidecar lock matches requirements
+        run: python tool/check_sidecar_lock.py
+
+      # The tool/ scripts have their own pytest suites. Nothing ran them
+      # before this step, so they only passed when someone remembered to.
+      - name: Tool tests
+        run: python -m pytest -q tool
 
       # The suite is file-isolated through sidecar/conftest.py, so a shared
       # working tree is safe. Some tests are platform-dependent (the Windows
       # autopilot and the OCR golden), so deselect nothing here and let the
       # markers do the work - a failure to import or collect is what this job
       # exists to catch.
+      #
+      # It runs under coverage only to measure the modules that draw the
+      # engine's security boundaries (the list lives in
+      # tool/coverage-sidecar-security.ini, so the measurement can be
+      # reproduced locally). tool/coverage_floor.json holds their floors; the
+      # Dart side of the same file is checked in the analyze job.
       - name: Test suite
         working-directory: sidecar
-        run: python -m pytest -q
+        run: |
+          python -m coverage run --rcfile=../tool/coverage-sidecar-security.ini -m pytest -q
+          mkdir -p ../build
+          python -m coverage json -o ../build/sidecar-coverage.json --quiet
+
+      - name: Coverage floor (security boundaries)
+        run: python tool/check_coverage_floor.py build/sidecar-coverage.json
 
   sidecar-windows:
     name: sidecar pytest (windows)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
           cache: pip
+          # The cache follows the lock, which is what the install reads.
+          cache-dependency-path: sidecar/requirements.lock
 
       - name: Log tool versions
         run: python --version
@@ -303,8 +441,9 @@ jobs:
       - name: Install engine dependencies
         run: |
           python -m pip install --upgrade pip
-          # Same pinned stack as the bundle (see sidecar/requirements.txt).
-          pip install -r sidecar/requirements.txt pytest
+          # Same locked stack as the bundle and as the Linux job.
+          pip install --require-hashes -r sidecar/requirements.lock
+          pip install pytest
 
       - name: Test suite
         working-directory: sidecar
@@ -317,14 +456,14 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
@@ -337,7 +476,7 @@ jobs:
         run: flutter build apk --debug
 
       - name: Upload debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: netbuilder-debug-apk
           path: build/app/outputs/flutter-apk/app-debug.apk
@@ -349,14 +488,14 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
@@ -381,6 +520,10 @@ jobs:
             echo "::error::Release keystore alias/passwords are not configured."
             exit 1
           fi
+          # The keystore goes where Gradle resolves `storeFile`: against the
+          # app module (android/app), not the project root. v1.2.0 had this
+          # right; a later edit moved it up a directory, and no tag has run
+          # with secrets since to notice.
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
           {
             echo "storePassword=$ANDROID_KEYSTORE_PASSWORD"
@@ -410,7 +553,7 @@ jobs:
           done
 
       - name: Upload release APKs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: netbuilder-release-apk
           path: build/app/outputs/flutter-apk/app-*-release.apk

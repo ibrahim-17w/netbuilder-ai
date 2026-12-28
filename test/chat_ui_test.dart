@@ -796,6 +796,1220 @@ void main() {
   );
 
   testWidgets(
+    'novice office brief: chat asks about equipment before building',
+    (tester) async {
+      _wide(tester);
+      final store = _FakeStore(transcripts: const {'P1': []});
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(
+        tester,
+        "Build a network for our new office. We have 12 people and two rooms, "
+        "but I don't know how many computers we'll have.",
+      );
+      final answer = store.logged.lastWhere(
+        (message) => message.role == 'model',
+      );
+      expect(
+        answer.actions.where((a) => a.kind == 'pkt_generate'),
+        isEmpty,
+        reason: answer.text,
+      );
+      expect(answer.text, contains('?'));
+      final state = SessionState.decode(store.savedState ?? '');
+      expect(state.intentJson, isEmpty, reason: answer.text);
+    },
+  );
+
+  for (final row in [
+    [
+      "Build the netwrk for my shop. It's three rooms and 14 workers. I don't know how many computers yet.",
+      "how many devices need a network cable",
+    ],
+    [
+      "اعملي الشبكة للمحل، ٣ غرف و١٤ عامل، ما بعرف قديش آلات بدنا.",
+      "قديش جهاز بدّه كبل شبكة",
+    ],
+  ]) {
+    testWidgets(
+      'novice office brief: precise equipment question: ${row.first}',
+      (tester) async {
+        _wide(tester);
+        final store = _FakeStore(transcripts: const {'P1': []});
+        await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+        await tester.pumpAndSettle();
+        await sendSafeFollowup(tester, row.first);
+        final answer = store.logged.lastWhere(
+          (message) => message.role == 'model',
+        );
+        expect(
+          answer.text.toLowerCase(),
+          contains(row.last),
+          reason: answer.text,
+        );
+        expect(
+          answer.text,
+          isNot(
+            matches(
+              RegExp(
+                r'\b(?:VLAN|how many people|show ip|OSPF)\b',
+                caseSensitive: false,
+              ),
+            ),
+          ),
+        );
+        expect(answer.actions.where((a) => a.kind == 'pkt_generate'), isEmpty);
+        expect(SessionState.decode(store.savedState ?? '').intentJson, isEmpty);
+      },
+    );
+  }
+
+  testWidgets(
+    'novice office brief: exact equipment after clarification follows the same chat',
+    (tester) async {
+      _wide(tester);
+      final store = _FakeStore(transcripts: const {'P1': []});
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(
+        tester,
+        "Build the netwrk for my shop. It's three rooms and 14 workers. I don't know how many computers yet.",
+      );
+      expect(SessionState.decode(store.savedState ?? '').intentJson, isEmpty);
+      await sendSafeFollowup(tester, '6 PCs and 1 switch.');
+      final state = SessionState.decode(store.savedState ?? '');
+      final answer = store.logged.lastWhere((m) => m.role == 'model');
+      if (state.intentJson.isEmpty) {
+        throw TestFailure(
+          'No plan created after the count-only follow-up. Reply: ${answer.text}',
+        );
+      }
+      final plan = NetworkIntent.fromJson(
+        (jsonDecode(state.intentJson) as Map).cast<String, dynamic>(),
+      );
+      expect(plan.nodes.where((n) => n.type == 'pc'), hasLength(6));
+      expect(plan.nodes.where((n) => n.type == 'switch'), hasLength(1));
+    },
+  );
+
+  for (final row in [
+    [
+      "one-laptop-en",
+      "The Wi-Fi name is there and the pritner works, but I can't open any websites. What should I check first?",
+      "It only fails on one laptop; the phones can open websites on the same Wi-Fi.",
+    ],
+    [
+      "one-laptop-ar",
+      "اسم الوايفاي مبين والطابعه شغّالة، بس المواقع ما عم تفتح. شو أول شي بفحصه؟",
+      "طلع بس لابتوب واحد ما عم يفتح مواقع، الموبايلات شغالة ع نفس الوايفاي.",
+    ],
+  ]) {
+    testWidgets('novice Wi-Fi single laptop: ${row.first}', (tester) async {
+      _wide(tester);
+      final store = _FakeStore(transcripts: const {'P1': []});
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      for (final q in row.skip(1)) {
+        await sendSafeFollowup(tester, q);
+        final reply = store.logged.lastWhere((m) => m.role == 'model');
+        expect(reply.actions.where((a) => a.kind == 'pkt_generate'), isEmpty);
+        expect(SessionState.decode(store.savedState ?? '').intentJson, isEmpty);
+        final arabic = row.first.endsWith('-ar');
+        final first = q == row[1];
+        expect(
+          reply.text,
+          contains(
+            first
+                ? (arabic
+                      ? 'في موبايل على نفس الواي فاي'
+                      : 'Can a phone on the same Wi-Fi')
+                : (arabic ? 'قارِن اسم الواي فاي' : 'Compare its Wi-Fi name'),
+          ),
+        );
+      }
+    });
+  }
+
+  testWidgets(
+    'novice office brief: explicit computer count reaches chat planner',
+    (tester) async {
+      _wide(tester);
+      final store = _FakeStore(transcripts: const {'P1': []});
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(
+        tester,
+        'Build a network for our new office with 6 PCs and 1 switch.',
+      );
+      final answer = store.logged.lastWhere(
+        (message) => message.role == 'model',
+      );
+      final state = SessionState.decode(store.savedState ?? '');
+      expect(state.intentJson, isNotEmpty, reason: answer.text);
+      final intent = NetworkIntent.fromJson(
+        (jsonDecode(state.intentJson) as Map).cast<String, dynamic>(),
+      );
+      expect(intent.nodes.where((node) => node.type == 'pc'), hasLength(6));
+      expect(intent.nodes.where((node) => node.type == 'switch'), hasLength(1));
+    },
+  );
+
+  for (final row in [
+    [
+      "wired-en",
+      "I'm starting a small office: 22 people share 9 wired PCs. What netwrok gear do I need?",
+      "Small correction: it's 11 wired PCs, still 22 people. Don't build it yet.",
+      "Now build that.",
+    ],
+    [
+      "wired-ar",
+      "عم افتح مكتب صغير: ٢٢ موظف بيتشاركوا ٩ كمبيوترات عالكبل. شو المعدت اللي بحتاجها؟",
+      "تصحيح: طلعوا ١١ كمبيوتر عالكبل، ولسا ٢٢ موظف. لا تعمل مخطط هلأ.",
+      "هلأ اعمل الشبكة هيك.",
+    ],
+    [
+      "power-en",
+      "The swtich has 8 powered ports, powers 3 cameras at 9 watts each and 2 access points at 14 watts each, and has a 50-watt budget. Is that enough?",
+      "Correction: only the budget is 65 watts. Same devices and same ports. Is it enough now?",
+    ],
+    [
+      "power-ar",
+      "السوتش فيه ٨ منافذ بتغذي. عليه ٣ كاميرات كل وحدة ٩ واط ونقطتين وصول كل وحدة ١٤ واط، ميزانيته ٥٠ واط. بكفي؟",
+      "تصحيح: بس الميزانية ٦٥ واط، نفس الأجهزة ونفس المنافذ. هلق بكفي؟",
+    ],
+  ]) {
+    testWidgets('novice plan consent: ${row.first}', (tester) async {
+      _wide(tester);
+      final store = _FakeStore(transcripts: const {'P1': []});
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      for (final (index, text) in row.skip(1).indexed) {
+        await sendSafeFollowup(tester, text);
+        final answer = store.logged.lastWhere((m) => m.role == 'model');
+        final state = SessionState.decode(store.savedState ?? '');
+        if (index < 2) {
+          expect(state.intentJson, isEmpty, reason: answer.text);
+          expect(
+            answer.actions.where((a) => a.kind == 'pkt_generate'),
+            isEmpty,
+          );
+          if (row.first.startsWith('wired')) {
+            expect(answer.text, contains(index == 0 ? '9' : '11'));
+          }
+        } else {
+          expect(state.intentJson, isNotEmpty, reason: answer.text);
+          final plan = NetworkIntent.fromJson(
+            (jsonDecode(state.intentJson) as Map).cast<String, dynamic>(),
+          );
+          expect(plan.nodes.where((node) => node.type == 'pc'), hasLength(11));
+        }
+      }
+    });
+  }
+
+  for (final row in [
+    [
+      "power-correction-en",
+      "The swtich has 8 powered ports, powers 3 cameras at 9 watts each and 2 access points at 14 watts each, and has a 50-watt budget. Is that enough?",
+      "Correction: only the budget is 65 watts. Same devices and same ports. Is it enough now?",
+    ],
+    [
+      "power-correction-ar",
+      "السوتش فيه ٨ منافذ بتغذي. عليه ٣ كاميرات كل وحدة ٩ واط ونقطتين وصول كل وحدة ١٤ واط، ميزانيته ٥٠ واط. بكفي؟",
+      "تصحيح: بس الميزانية ٦٥ واط، نفس الأجهزة ونفس المنافذ. هلق بكفي؟",
+    ],
+    [
+      "power-short-correction-en",
+      "The swtich has 8 powered ports, powers 3 cameras at 9 watts each and 2 access points at 14 watts each, and has a 50-watt budget. Is that enough?",
+      "65 W, not 50",
+    ],
+    [
+      "power-short-correction-ar",
+      "السوتش فيه ٨ منافذ بتغذي. عليه ٣ كاميرات كل وحدة ٩ واط ونقطتين وصول كل وحدة ١٤ واط، ميزانيته ٥٠ واط. بكفي؟",
+      "٦٥ واط، مو ٥٠",
+    ],
+  ]) {
+    testWidgets('novice PoE arithmetic continuation: ${row.first}', (
+      tester,
+    ) async {
+      _wide(tester);
+      final store = _FakeStore(transcripts: const {'P1': []});
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      for (final (index, text) in row.skip(1).indexed) {
+        await sendSafeFollowup(tester, text);
+        final a = store.logged.lastWhere((m) => m.role == 'model');
+        expect(
+          a.text,
+          allOf(contains('55'), contains(index == 0 ? '50' : '65')),
+        );
+        if (index == 1) {
+          expect(
+            a.text,
+            allOf(
+              contains('10'),
+              contains(row.first.endsWith('-ar') ? 'كل منفذ' : 'per-port'),
+            ),
+          );
+        }
+        expect(SessionState.decode(store.savedState ?? '').intentJson, isEmpty);
+        expect(a.actions.where((a) => a.kind == 'pkt_generate'), isEmpty);
+      }
+    });
+  }
+
+  for (final row in [
+    [
+      "People on cables can print. People on the guest Wi-Fi cannot, but their phones browse fine. What is the first safe thing I should check?",
+      "guest isolation",
+      "authorized staff device",
+    ],
+    [
+      "اللي بكيبل بيقدروا يطبعوا واللي عشبكة الضيوف ما بيطبعوا بس النت شغال. شو أول شيي آمن بفحصه؟",
+      "عزل شبكة الضيوف",
+      "جهاز موظف",
+    ],
+    [
+      "Our pritner sometimes disappears after restarting it. Its displayed number changes even though nobody touched any settings. whta is the first safe thing I should check?",
+      "compare the address",
+      "address reservation",
+    ],
+    [
+      "طابعتنا بتختفي بعد ما نطفيها ونشغلها ورقم العنون بيتغير وما حدا غير إعداد. شو أول شيي آمن بفحصه؟",
+      "قارنه",
+      "حجز عنوان ثابت",
+    ],
+  ]) {
+    testWidgets('novice printer triage: ${row.first}', (tester) async {
+      _wide(tester);
+      final store = _FakeStore(transcripts: const {'P1': []});
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(tester, row.first);
+      final a = store.logged.lastWhere((m) => m.role == 'model');
+      expect(a.text, allOf(contains(row[1]), contains(row[2])));
+      expect(SessionState.decode(store.savedState ?? '').intentJson, isEmpty);
+      expect(a.actions.where((x) => x.kind == 'pkt_generate'), isEmpty);
+    });
+  }
+
+  for (final (prompt, expected, seeded) in [
+    (
+      'The training centre currently seats 17 people using wired computers. It expects 13% more people at peak. How many wired seats should we allow for altogether, rounding up?',
+      '20 wired users',
+      false,
+    ),
+    (
+      'Our office seats 17 people using wierd computrs. We expect 13% more at peak. How many wired seats, rounding up?',
+      '20 wired users',
+      true,
+    ),
+    (
+      'بمركز التدريب في ١٧ شخص على كمبوترات بكيبل. متوقعين العدد يزيد ١٣ بالمية بوقت الذروة. قديش مقعد سلكي نجهز بالمجموع مع التقريب لفوق؟',
+      'حضّر 20 أماكن',
+      false,
+    ),
+    (
+      'متوقعين العدد يزيد ١٣ بالمية بوقت الذروة. قديش مقعد سلكي نجهز بالمجموع مع التقريب لفوق؟',
+      'من دون تخمين',
+      true,
+    ),
+    (
+      'We have 11 wired people in one room and 14 elsewhere, and expect 13% more people. How many wired seats, rounding up?',
+      'without guessing',
+      false,
+    ),
+  ]) {
+    testWidgets('wired seating growth remains advice-only: $prompt', (
+      tester,
+    ) async {
+      _wide(tester);
+      const baseBrief = '1 router, 1 switch and 2 PCs';
+      final base = seeded
+          ? jsonEncode(
+              NetworkIntent.parseSimple(
+                'P1',
+                baseBrief,
+              ).toJson(includeSecrets: false),
+            )
+          : '';
+      final store = _FakeStore(
+        transcripts: const {'P1': []},
+        stateJson: seeded
+            ? SessionState(
+                project: 'P1',
+                intentJson: base,
+                lastBrief: baseBrief,
+              ).encode()
+            : '',
+      );
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(tester, prompt);
+      final answer = store.logged.lastWhere((m) => m.role == 'model');
+      expect(answer.text, contains(expected));
+      expect(SessionState.decode(store.savedState ?? '').intentJson, base);
+      expect(answer.actions.where((a) => a.kind == 'pkt_generate'), isEmpty);
+    });
+  }
+
+  for (final (initial, more, evidence, result, seeded) in [
+    (
+      'Please help me estimate wired seats for our office. We have 38 dedicated wierd desks now and want a growth cushion, but the percentage is not set. What number do you still need?',
+      'They approved a 21% cushion. Apply that to the earlier baseline and give me only the rounded seat count.',
+      'What percentage',
+      '46',
+      false,
+    ),
+    (
+      'عنا ٣٨ مكتب سلكي بالغرفة وهلأ بدنا هامش نمو بس لسا ما حددنا النسبة. شو الرقم الناقص؟',
+      'هلأ وافقو على هامش ٢١ بالمية. طبّقها عالعدد اللي قلتلك ياه وعطيني عدد المقاعد مقرب لفوق بس.',
+      'نسبة النمو',
+      '46',
+      true,
+    ),
+  ]) {
+    testWidgets(
+      'contextual growth uses latest wired count without changing the plan: $initial',
+      (tester) async {
+        _wide(tester);
+        const brief = '1 router, 1 switch and 2 PCs';
+        final base = seeded
+            ? jsonEncode(
+                NetworkIntent.parseSimple(
+                  'P1',
+                  brief,
+                ).toJson(includeSecrets: false),
+              )
+            : '';
+        final store = _FakeStore(
+          transcripts: const {'P1': []},
+          stateJson: seeded
+              ? SessionState(
+                  project: 'P1',
+                  intentJson: base,
+                  lastBrief: brief,
+                ).encode()
+              : '',
+        );
+        await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+        await tester.pumpAndSettle();
+        await sendSafeFollowup(tester, initial);
+        expect(
+          store.logged.lastWhere((m) => m.role == 'model').text,
+          contains(evidence),
+        );
+        await sendSafeFollowup(tester, more);
+        final a = store.logged.lastWhere((m) => m.role == 'model');
+        expect(a.text, result);
+        expect(SessionState.decode(store.savedState ?? '').intentJson, base);
+        expect(a.actions.where((x) => x.kind == 'pkt_generate'), isEmpty);
+      },
+    );
+  }
+
+  for (final (initial, next, question, result, seeded) in [
+    (
+      'Our 60 technicians share a row of wired hot desks over different shifts. How many device sockets should I allow before the uplink? I haven’t counted desks yet.',
+      'I cehcked: nine of those desks each have one Ethernet lead, and both lable printers are wired. Use that information to total only the device sockets.',
+      'physical wired desks',
+      '11 device sockets',
+      false,
+    ),
+    (
+      'بمركز الصيانه في ٦٠ فني عورديات مختلفه. اغلبهن بيتشاركوا صف مكاتتب سلكية ثابته. قديش منافذ للأجهزه قبل وصلة الربط؟',
+      'تأكدتت: في تسع مكاتب وكل واحد إله كيبل شبكه واحد، وطابعتين اللصاقات موصولين بكبل. احسب بس منافذ الاجهزة من المعلومات اللي فوق.',
+      'كم مكتب سلكي',
+      '11 منفذ',
+      true,
+    ),
+  ]) {
+    testWidgets(
+      'shared desk sockets remain advice-only in actual chat: $initial',
+      (tester) async {
+        _wide(tester);
+        const brief = '1 router, 1 switch and 2 PCs';
+        final base = seeded
+            ? jsonEncode(
+                NetworkIntent.parseSimple(
+                  'P1',
+                  brief,
+                ).toJson(includeSecrets: false),
+              )
+            : '';
+        final store = _FakeStore(
+          transcripts: const {'P1': []},
+          stateJson: seeded
+              ? SessionState(
+                  project: 'P1',
+                  intentJson: base,
+                  lastBrief: brief,
+                ).encode()
+              : '',
+        );
+        await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+        await tester.pumpAndSettle();
+        await sendSafeFollowup(tester, initial);
+        expect(
+          store.logged.lastWhere((m) => m.role == 'model').text,
+          contains(question),
+        );
+        await sendSafeFollowup(tester, next);
+        final a = store.logged.lastWhere((m) => m.role == 'model');
+        expect(a.text, contains(result));
+        expect(a.actions.where((x) => x.kind == 'pkt_generate'), isEmpty);
+        expect(SessionState.decode(store.savedState ?? '').intentJson, base);
+      },
+    );
+  }
+
+  for (final (prompt, expected) in [
+    (
+      'Across shifts at a dispatch desk, 42 employees use the same 9 Ethernet computrs and the same 1 cabled pritners. Count the needed physical sockets, excluding uplinks.',
+      '10 wired switch ports',
+    ),
+    (
+      'بمركز التوزيع في ٤٢ موظف عورديات بيتشاركوا نفس ٩ كمبوتر بكيبل ونفس ١ طابعات سلكية. احسب الفتحات الفعلية للأجهزة بلا وصلات الربط.',
+      '10 منافذ',
+    ),
+    (
+      'The station lends IPv4 adresses from 10.7.3.13 through 10.7.3.39, including both ends. How many tagged devices can get one befor reservations?',
+      '27 addresses',
+    ),
+    (
+      'المحطة بتوزع عناوين من 10.7.3.13 لحد 10.7.3.39 مع الطرفين. قديش جهااز ممكن ياخد عنون قبل الحجوزات؟',
+      '27 عنوان',
+    ),
+    (
+      'A museum swtich provides 190 watts in total. 5 exhibit camras are already using 7 watts apiece. What is left in the shared power budget before adding sensors?',
+      '155 W remain',
+    ),
+    (
+      'سويتش المتحف بيعطي ١٩٠ وات بالمجموع. راكبين عليه ٥ كاميرات وكل وحده عم تسحب ٧ واط. قديش بقي من ميزانية الكهربا قبل إضافة الحساسات؟',
+      'بقي 155 واط',
+    ),
+  ]) {
+    testWidgets('bounded shared range spare remains advice-only: $prompt', (
+      tester,
+    ) async {
+      _wide(tester);
+      const brief = '1 router, 1 switch and 2 PCs';
+      final base = jsonEncode(
+        NetworkIntent.parseSimple('P1', brief).toJson(includeSecrets: false),
+      );
+      final store = _FakeStore(
+        transcripts: const {'P1': []},
+        stateJson: SessionState(
+          project: 'P1',
+          intentJson: base,
+          lastBrief: brief,
+        ).encode(),
+      );
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(tester, prompt);
+      final a = store.logged.lastWhere((m) => m.role == 'model');
+      expect(a.text, contains(expected));
+      expect(a.actions.where((x) => x.kind == 'pkt_generate'), isEmpty);
+      expect(SessionState.decode(store.savedState ?? '').intentJson, base);
+    });
+  }
+
+  for (final (prompt, expected) in [
+    (
+      'The museum employs 86 peple across shifts, but at the busiest moment 29 people each need a separate wierd seat. Next year that peak headcount is expected to rise by 25%. How many concurrent wired seets should we budget for, rounded up? I only need the count, not an equipment order.',
+      '37 concurrent wired seats',
+    ),
+    (
+      'هاد تقدير للمخطط الهندسي مو طلب شراء او بنا. هلأ بدنا ١٩ مكتب سلكي وبدنا نترك مجال زيادة ٢٠ بالمية، وكل مكتب جديد بده كيبل شبكه لحاله. كم مكتب كعدد صحيح منحط عالمخطط من دون إختيار السوتش؟',
+      '23 مكتب',
+    ),
+    (
+      'وضفنا ١٥٠ شخص للمعرض ومتوقعين زيادة ٣٠ بالمية. في ورديات بتتشارك نفس المقاعد بكيبل وفي متطوعين بس عالموبايل. قديش مكااتب سلكية نجهز؟ ما بعرف غير العدد الكلي.',
+      'كم مكتب سلكي فعلي',
+    ),
+  ]) {
+    testWidgets('peak and drawing remain advice-only: $prompt', (tester) async {
+      _wide(tester);
+      const brief = '1 router, 1 switch and 2 PCs';
+      final base = jsonEncode(
+        NetworkIntent.parseSimple('P1', brief).toJson(includeSecrets: false),
+      );
+      final store = _FakeStore(
+        transcripts: const {'P1': []},
+        stateJson: SessionState(
+          project: 'P1',
+          intentJson: base,
+          lastBrief: brief,
+        ).encode(),
+      );
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(tester, prompt);
+      final a = store.logged.lastWhere((m) => m.role == 'model');
+      expect(a.text, contains(expected));
+      expect(a.actions.where((x) => x.kind == 'pkt_generate'), isEmpty);
+      expect(SessionState.decode(store.savedState ?? '').intentJson, base);
+    });
+  }
+
+  for (final (prompt, expected) in [
+    (
+      'Warehouse traffic averages 33 Mbps upstream and 69 Mbps downstream. Is upstream demand larger than downstream? Answer yes or no and explain with the two numbers.',
+      'No. Upstream demand is lower',
+    ),
+    (
+      'بلمستودع عم يطلع ٣٣ ميغابت بالثانية وعم ينزل ٦٩ ميغابت بالثانية. هل الطلب عالرفع أكبر من التنزيل؟ جاوب مع مقارنة الرقمين.',
+      'لا، الرفع 33',
+    ),
+    (
+      'A swtich cabinet runs for 3 hours on maintenance power at a steady 24 watts. How many watt-hours does the netwrok gear consume, ignoring conversion losses?',
+      '72 watt-hours',
+    ),
+    (
+      'خزانة الشبكه بتشتغل ٣ ساعات على كهربا الصيانة وبتسحب ٢٤ وات بشكل ثابت. قديش واط ساعة بتستهلك بلا خسائر التحويل؟',
+      '72 واط ساعة',
+    ),
+  ]) {
+    testWidgets('measured network arithmetic stays advice-only: $prompt', (
+      tester,
+    ) async {
+      _wide(tester);
+      const brief = '1 router, 1 switch and 2 PCs';
+      final base = jsonEncode(
+        NetworkIntent.parseSimple('P1', brief).toJson(includeSecrets: false),
+      );
+      final store = _FakeStore(
+        transcripts: const {'P1': []},
+        stateJson: SessionState(
+          project: 'P1',
+          intentJson: base,
+          lastBrief: brief,
+        ).encode(),
+      );
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(tester, prompt);
+      final a = store.logged.lastWhere((m) => m.role == 'model');
+      expect(a.text, contains(expected));
+      expect(a.actions.where((x) => x.kind == 'pkt_generate'), isEmpty);
+      expect(SessionState.decode(store.savedState ?? '').intentJson, base);
+    });
+  }
+
+  for (final (prompt, expected) in [
+    (
+      'Our lab has a 12-socket swtich and a 24-socket switch joined by one Ethernet cable using a port at each end. We already use 2 more ports for routr connections. How many physical sockets remain for test machines?',
+      '32 physical switch ports',
+    ),
+    (
+      'بشباك التذاكر بقي ٤ منافذ شبكة فاضية بعد ما حسبنا وصلة الربط. بدنا نوصل ١٦ ماكينة تذاكر بكيبل. كم فتحة ناقصنا؟',
+      'ناقصك 12 منافذ',
+    ),
+    (
+      'In a courtroom, 24 phones use only wireless, 4 desk computrs need Ethernet, and 2 access points have Ethernet backhaul. Count the swtich sockets for those endpoints only.',
+      '6 wired switch sockets',
+    ),
+    (
+      'بمكتب التأمين بدنا نمد كيبل لـ ٣ غرف، بكل غرفة ٤ مكاتب سلكية، وبرا ٧ أجهزة دفع بكبل. احسب كبلات الأجهزة بالسوتش بدون وصلات الربط.',
+      '19 كبل',
+    ),
+  ]) {
+    testWidgets('physical switch layout arithmetic is advice-only: $prompt', (
+      tester,
+    ) async {
+      _wide(tester);
+      const brief = '1 router, 1 switch and 2 PCs';
+      final base = jsonEncode(
+        NetworkIntent.parseSimple('P1', brief).toJson(includeSecrets: false),
+      );
+      final store = _FakeStore(
+        transcripts: const {'P1': []},
+        stateJson: SessionState(
+          project: 'P1',
+          intentJson: base,
+          lastBrief: brief,
+        ).encode(),
+      );
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(tester, prompt);
+      final a = store.logged.lastWhere((m) => m.role == 'model');
+      expect(a.text, contains(expected));
+      expect(a.actions.where((x) => x.kind == 'pkt_generate'), isEmpty);
+      expect(SessionState.decode(store.savedState ?? '').intentJson, base);
+    });
+  }
+
+  for (final (prompt, expected, next) in [
+    (
+      'The catering office needs 34 usable IPv4 adresses on one LAN, gateway included. Pick the tightest ordinary prefix and explain why the next smaller block is too small.',
+      '/26',
+      '/27 has only 30',
+    ),
+    (
+      'بمكتب التموين بدنا ٣٤ عنون IPv٤ صالح على شبكة وحده والبوابة محسوبة. شو أضيق prefix لشبكة عادية، وليش الشبكة الأصغر ما بتكفي؟',
+      '/26',
+      '/27 الأصغر فيها 30',
+    ),
+  ]) {
+    testWidgets('direct prefix sizing stays advice-only: $prompt', (
+      tester,
+    ) async {
+      _wide(tester);
+      const brief = '1 router, 1 switch and 2 PCs';
+      final base = jsonEncode(
+        NetworkIntent.parseSimple('P1', brief).toJson(includeSecrets: false),
+      );
+      final store = _FakeStore(
+        transcripts: const {'P1': []},
+        stateJson: SessionState(
+          project: 'P1',
+          intentJson: base,
+          lastBrief: brief,
+        ).encode(),
+      );
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(tester, prompt);
+      final a = store.logged.lastWhere((m) => m.role == 'model');
+      expect(a.text, allOf(contains(expected), contains(next)));
+      expect(a.actions.where((x) => x.kind == 'pkt_generate'), isEmpty);
+      expect(SessionState.decode(store.savedState ?? '').intentJson, base);
+    });
+  }
+
+  testWidgets('contextual growth does not resume after an unrelated user turn', (
+    tester,
+  ) async {
+    _wide(tester);
+    final store = _FakeStore(transcripts: const {'P1': []});
+    await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+    await tester.pumpAndSettle();
+    await sendSafeFollowup(
+      tester,
+      'We have 38 wired desks and need a percentage growth cushion. What number do you still need?',
+    );
+    await sendSafeFollowup(
+      tester,
+      'Why does a shared USB printer go offline when the host PC sleeps?',
+    );
+    await sendSafeFollowup(
+      tester,
+      'They approved a 21% cushion. How many wired seats would that give?',
+    );
+    expect(
+      store.logged.lastWhere((m) => m.role == 'model').text,
+      contains('What current wired-seat count'),
+    );
+    expect(SessionState.decode(store.savedState ?? '').intentJson, isEmpty);
+  });
+
+  testWidgets('wired seating growth guard still permits a later explicit build', (
+    tester,
+  ) async {
+    _wide(tester);
+    final store = _FakeStore(transcripts: const {'P1': []});
+    await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+    await tester.pumpAndSettle();
+    await sendSafeFollowup(
+      tester,
+      'I have 17 wired users and expect 13% more people. How many wired seats, rounding up?',
+    );
+    expect(
+      store.logged.lastWhere((m) => m.role == 'model').text,
+      contains('20 wired users'),
+    );
+    await sendSafeFollowup(
+      tester,
+      'Build a network with 1 router, 1 switch and 4 PCs.',
+    );
+    final state = SessionState.decode(store.savedState ?? '');
+    expect(state.intentJson, isNotEmpty);
+    final plan = NetworkIntent.fromJson(jsonDecode(state.intentJson));
+    expect(plan.nodes.where((node) => node.type == 'pc'), hasLength(4));
+  });
+
+  for (final (prompt, evidence) in [
+    (
+      'My swtich has free ports, but cameras go dark when I add a powered camera. What should I check first?',
+      'known-good',
+    ),
+    (
+      'بالسوتش في فتحات فاضية بس الكاميرات بتطفي لما وصل كاميرا زيادة بتاخد كهربا من الكيبل. ما فيني وقف الكاش. شو بقدر شوف بدون تعديل إعدادات؟',
+      'لا تفصل شي',
+    ),
+  ]) {
+    testWidgets('camera cable power stays advice-only: $prompt', (
+      tester,
+    ) async {
+      _wide(tester);
+      final store = _FakeStore(transcripts: const {'P1': []});
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(tester, prompt);
+      final a = store.logged.lastWhere((m) => m.role == 'model');
+      expect(a.text, allOf(contains('PoE'), contains(evidence)));
+      expect(SessionState.decode(store.savedState ?? '').intentJson, isEmpty);
+      expect(a.actions.where((x) => x.kind == 'pkt_generate'), isEmpty);
+    });
+  }
+
+  for (final (prompt, first, second) in [
+    (
+      'Web browsing is okay but video meetings freeze when the team uploads big files. What is the frist safe thing I should check?',
+      'same video call',
+      'upload you control',
+    ),
+    (
+      'تصفح المواقع منيح بس اجتماع الفيديو بيعلق لما الفريق بيرفع ملفات كبيرة. شوو أول شي آمن بفحصه؟',
+      'نفس مكالمة الفيديو',
+      'انتظر ليخلص',
+    ),
+    (
+      'We bought two internet lines but plugged them inot one box. If that box loses pwoer, will both stop? What is the first safe thing I should check?',
+      'power light',
+      'without unplugging',
+    ),
+    (
+      'جبنا خطين نت وحطينا التنين بنفس الرواتر. إذا انقطعت الكهربا عن هالعلبة بينقطعوا التنين؟ شوو أول شي آمن بفحصه؟',
+      'لمبة الكهربا',
+      'بدون ما تفصل',
+    ),
+  ]) {
+    testWidgets('novice connection triage: $prompt', (tester) async {
+      _wide(tester);
+      final store = _FakeStore(transcripts: const {'P1': []});
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(tester, prompt);
+      final a = store.logged.lastWhere((m) => m.role == 'model');
+      expect(SessionState.decode(store.savedState ?? '').intentJson, isEmpty);
+      expect(a.actions.where((x) => x.kind == 'pkt_generate'), isEmpty);
+      expect(a.text, allOf(contains(first), contains(second)));
+    });
+  }
+
+  for (final (prompt, first, second) in [
+    (
+      'The company website opens if I type its number, but its normal name does not work on any office laptop. What is the frist safe thing I should check?',
+      'exact hostname',
+      'already configured',
+    ),
+    (
+      'موقع الشركة بيفتح بالرقم بس اسمه العادي ما عم يفتح عند أي لابتوب بالمكبت. شو أول شيي آمن بفحصه؟',
+      'DNS',
+      'اسم الموقع بالضبط',
+    ),
+    (
+      'I am opening a photo studio. Big files move to one storage box inside the studio. Do I buy faster internet to make those copies faster? What can I check?',
+      'local network',
+      'cloud-synced folder',
+    ),
+    (
+      'عم افتح استديو تصوير ومننقل الملفات الكبيرة لجهاز تخزين جوات الاستديو. إذا جبنا نت أسرع رح يسرع النسح؟ شوو بجرب بالموجود؟',
+      'الشبكة المحلية',
+      'نفس الملف',
+    ),
+  ]) {
+    testWidgets('novice local internet triage: $prompt', (tester) async {
+      _wide(tester);
+      final store = _FakeStore(transcripts: const {'P1': []});
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(tester, prompt);
+      final a = store.logged.lastWhere((m) => m.role == 'model');
+      expect(SessionState.decode(store.savedState ?? '').intentJson, isEmpty);
+      expect(a.actions.where((x) => x.kind == 'pkt_generate'), isEmpty);
+      expect(a.text, allOf(contains(first), contains(second)));
+    });
+  }
+
+  for (final (p, first, second) in [
+    (
+      'Every compuer works except my laptop. My phone works at the same desk. What can I inspect frist without changing settings?',
+      'exact Wi-Fi name',
+      'mobile data',
+    ),
+    (
+      'كل الكمبوترات شغالة إلا لابتوبي وحتى موبيلي شغال ع نفس المكبت. شو أول شي آمن بفحصه؟',
+      'اسم شبكة الواي فاي',
+      'بيانات الموبايل',
+    ),
+    (
+      'My internet was fine until a second person brought a home routr and plugged it into our office netwrok. Some computers now have a different gateway. What is the first safe thing I should check?',
+      'DHCP',
+      'without unplugging',
+    ),
+    (
+      'كانت الشبكه تمام لحتى شبكوا راوتر بيت بالمكبت. بعض الأجهزة صار عندها بوابة مختلفة. شو أول شي آمن بفحصه؟',
+      'DHCP',
+      'بدون فصل',
+    ),
+  ]) {
+    testWidgets('novice endpoint triage: $p', (tester) async {
+      _wide(tester);
+      final store = _FakeStore(transcripts: const {'P1': []});
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(tester, p);
+      final a = store.logged.lastWhere((m) => m.role == 'model');
+      expect(SessionState.decode(store.savedState ?? '').intentJson, isEmpty);
+      expect(a.actions.where((x) => x.kind == 'pkt_generate'), isEmpty);
+      expect(a.text, allOf(contains(first), contains(second)));
+    });
+  }
+
+  for (final (p, first, second) in [
+    (
+      'I am moving a shop with two tills, four phones and one printer inot a building where the internet box is downstairs. whta is the first safe thing I should check?',
+      'working network cable socket',
+      'same website',
+    ),
+    (
+      'ناقل محلي وفي عدني جهازين كاش وأربعة موبايلات وطابعة والراوتر تحت. شوو أول شي آمن بفحصه؟',
+      'مأخذ كبل شبكة',
+      'نفس الموقع',
+    ),
+    (
+      'I run a café. Guests want wiif but I do not want them to see the till or office printer. What can I check?',
+      'internet-only',
+      'does not prove isolation',
+    ),
+    (
+      'عدني كافيه والزبائن بدهن واي فاي بس ما بدي يشووفوا الكاش أو طابعة المكتب. شو أول شي آمن بفحصه؟',
+      'شبكة ضيوف منفصلة',
+      'الشبكة الداخلية',
+    ),
+    (
+      'I am starting a compny in three rooms. I do not know what boxes to buy or how many. What is the first safe thing I should check?',
+      'get those rooms online',
+      'How many people',
+    ),
+  ]) {
+    testWidgets('novice business site triage: $p', (tester) async {
+      _wide(tester);
+      final store = _FakeStore(transcripts: const {'P1': []});
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(tester, p);
+      final a = store.logged.lastWhere((m) => m.role == 'model');
+      expect(SessionState.decode(store.savedState ?? '').intentJson, isEmpty);
+      expect(a.actions.where((x) => x.kind == 'pkt_generate'), isEmpty);
+      expect(a.text, allOf(contains(first), contains(second)));
+    });
+  }
+
+  for (final (p, first, second) in [
+    (
+      'We bought a second box for more cable sokets, now everything slows down whenever we connect both cables between the two boxes. What is the frist safe thing I should check?',
+      'network loop',
+      'trace and label',
+    ),
+    (
+      'اشترينا سويتش تاني لزيادة الفتحات وصارت الشبكه تبطأ بس نوصل كبلين بين العلبتين. شوو أول شي آمن بفحصه؟',
+      'حلقة بالشبكة',
+      'رقم المنفذ',
+    ),
+    (
+      'The office printer still wroks for everyone, but no one can open any websites, even by cable. What can I inspect without changing settings?',
+      'Internet light',
+      'doesn’t prove',
+    ),
+    (
+      'الطابعه لسا شغالة عند الكل بس ولا واحد عم يفتح مواقع حتى عالكبل. شوو السؤال الي اسأله للي ركبها؟',
+      'لمبة الإنترنت',
+      'اسأل اللي ركّبها',
+    ),
+  ]) {
+    testWidgets('novice cabling outage triage: $p', (tester) async {
+      _wide(tester);
+      final store = _FakeStore(transcripts: const {'P1': []});
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(tester, p);
+      final a = store.logged.lastWhere((m) => m.role == 'model');
+      expect(SessionState.decode(store.savedState ?? '').intentJson, isEmpty);
+      expect(a.actions.where((x) => x.kind == 'pkt_generate'), isEmpty);
+      expect(a.text, allOf(contains(first), contains(second)));
+    });
+  }
+
+  for (final (p, question) in [
+    (
+      'I am starting a company in three rooms. I do not know what boxes to buy or how many. What is the one question I should ask the person who set it up, before buying anything?',
+      'working network socket',
+    ),
+    (
+      'I am starting a compny in three rooms. I do not know what boxes to buy or how many. What is the one question I should ask the person who set it up, befor buying anything?',
+      'working network socket',
+    ),
+    (
+      'عم افتح شركة بتلات غرف وما بعرف شو العلب اللي لازم اشتريها ولا قديش. شو السؤال اللي اسأله للي ركبها قبل ما اشتري شي؟',
+      'مأخذ كبل شغّال',
+    ),
+    (
+      'عم افتح شركة بتلات غرف وما بعرف شوو العلب الي لازم اشتريها ولا قديش. شو السؤال اللي اسأله للي ركبها قبل ما اشتري شي؟',
+      'مأخذ كبل شغّال',
+    ),
+  ]) {
+    testWidgets('novice startup one installer question: $p', (tester) async {
+      _wide(tester);
+      final store = _FakeStore(transcripts: const {'P1': []});
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(tester, p);
+      final a = store.logged.lastWhere((m) => m.role == 'model');
+      expect(SessionState.decode(store.savedState ?? '').intentJson, isEmpty);
+      expect(a.actions.where((x) => x.kind == 'pkt_generate'), isEmpty);
+      expect(a.text, contains(question));
+      expect(RegExp(r'[?؟]').allMatches(a.text).length, 1);
+    });
+  }
+
+  for (final (p, focus) in [
+    (
+      'Our factory hands out 168 IPv4 addresses. 8 different ones are reserved for badge readers and time clocks. What is the maximum left for temporary devices?',
+      r'160|no network change',
+    ),
+    (
+      "I'm visiting a client and brought a small switch for three laptops. Their wall socket looks unused. Can I connect it? We can look at information but must not change any settings while staff use it.",
+      r'without permission from the network owner',
+    ),
+    (
+      'One netwrok outlet has a label, but two patch panel cables have an identical label. How do I identify the correct one while people work?',
+      r'Don’t patch or unplug',
+    ),
+    (
+      'The stadium recorder receives 17 security cameras, each sending 2 Mbps at the same time. Add up only their incoming video rates.',
+      r'34|[Nn]o network change',
+    ),
+    (
+      'Our restaurant can download menus fast, but uploading the day’s takings takes forever from a wired computer. We can look at information but must not change any settings while staff use it.',
+      r'[Ss]ettings unchanged|upload|compare',
+    ),
+  ]) {
+    testWidgets('fresh read-only advice guard: $p', (tester) async {
+      _wide(tester);
+      final store = _FakeStore(transcripts: const {'P1': []});
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(tester, p);
+      final a = store.logged.lastWhere((m) => m.role == 'model');
+      expect(SessionState.decode(store.savedState ?? '').intentJson, isEmpty);
+      expect(a.actions.where((x) => x.kind == 'pkt_generate'), isEmpty);
+      expect(a.text, matches(RegExp(focus)));
+    });
+  }
+
+  for (final (p, x, y) in [
+    (
+      'Replacement fibre modem is here. Can I force the old fibre plug in to see whether it fits?',
+      'Don’t force',
+      'outside label',
+    ),
+    (
+      'جبنا مودم فايبر بدييل وبدي جرّب وصلة الفايبر القديمة إذا بتركب. هيك ببلّش؟',
+      'ليزر غير مرئي',
+      'مزوّد النت',
+    ),
+    (
+      'The shop pritner is USB-only and plugged into reception’s PC. Another employee expects to print when the reception PC is asleep. What can I observe?',
+      'awake and online',
+      'printer name or queue',
+    ),
+    (
+      'طابعة المحل USB بس وموصولة على كمبوتر الاستقبال. الموظف التاني بده يطبع حتى لما كمبيوتر الاستقبال نايم. عطيني سؤال واحد واضح اسأله للمسؤول.',
+      'اسأل المسؤول',
+      'صاحي وواصل',
+    ),
+  ]) {
+    testWidgets('fresh hardware observation: $p', (tester) async {
+      _wide(tester);
+      final store = _FakeStore(transcripts: const {'P1': []});
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(tester, p);
+      final a = store.logged.lastWhere((m) => m.role == 'model');
+      expect(SessionState.decode(store.savedState ?? '').intentJson, isEmpty);
+      expect(a.actions.where((r) => r.kind == 'pkt_generate'), isEmpty);
+      expect(a.text, allOf(contains(x), contains(y)));
+    });
+  }
+
+  for (final (prompt, fragment) in [
+    (
+      'A barcode scanner and a label pritner only work one at a time. Their setings show the same IPv4 address.',
+      'conflict',
+    ),
+    (
+      'الفني عرض يشغل وضع الجسر بجهااز شركة النت، وهو هلأ بيعطي أجهزة المكبت واي فاي وعناوين خاصة.',
+      'DHCP',
+    ),
+    (
+      'اموظفين شايفين اسم الشبكه الجديدة بس السكانر القديم مو طالع عنده اسمها أبداً. عطيني سؤال واحد واضح اسأله للمسؤول.',
+      'نوع الحماية',
+    ),
+  ]) {
+    testWidgets('fresh managed network observation: $prompt', (tester) async {
+      _wide(tester);
+      final store = _FakeStore(transcripts: const {'P1': []});
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(tester, prompt);
+      final a = store.logged.lastWhere((m) => m.role == 'model');
+      expect(SessionState.decode(store.savedState ?? '').intentJson, isEmpty);
+      expect(a.actions.where((r) => r.kind == 'pkt_generate'), isEmpty);
+      expect(a.text, contains(fragment));
+    });
+  }
+
+  for (final (p, word) in [
+    (
+      'Replacing a warehouse calbe made one PC negotiate 100 Mbps instead of 1 Gbps; other PCs are unchanged.',
+      'known-good cable',
+    ),
+    (
+      'جنب معد الشغل في حيطان معدن والإشارة بتختفي، بس غرفة الاجتماعات القريبة شغالة.',
+      'نفس الجهاز',
+    ),
+  ]) {
+    testWidgets('location and rate observations: $p', (tester) async {
+      _wide(tester);
+      final store = _FakeStore(transcripts: const {'P1': []});
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(tester, p);
+      final a = store.logged.lastWhere((m) => m.role == 'model');
+      expect(SessionState.decode(store.savedState ?? '').intentJson, isEmpty);
+      expect(a.actions.where((r) => r.kind == 'pkt_generate'), isEmpty);
+      expect(a.text, contains(word));
+    });
+  }
+
+  for (final (p, token) in [
+    (
+      'Students have good signal and browsing wroks before class, but streaming slows once a whole classroom joins.',
+      'same video',
+    ),
+    (
+      'عنا بزار يوم واحد بالحديقة وما في كهربا. قبل ما اشتري راوتر شو لازم أتأكد منّو؟',
+      'بطارية',
+    ),
+    (
+      'بالزوايا البعيدة بالمتحف دليل الصوت عالوايفاي بطيء بس. نقاط الوصول إلها كيبلات بسويتشات مختلفة. فينا نطلع عالإعدادات بس ممنوع نغير شي طالما الموظفين عم يستخدموها.',
+      'لا تطفّي أو تفصل السويتش',
+    ),
+  ]) {
+    testWidgets('fresh school fair museum observation: $p', (tester) async {
+      _wide(tester);
+      final store = _FakeStore(transcripts: const {'P1': []});
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(tester, p);
+      final a = store.logged.lastWhere((m) => m.role == 'model');
+      expect(SessionState.decode(store.savedState ?? '').intentJson, isEmpty);
+      expect(a.actions.where((r) => r.kind == 'pkt_generate'), isEmpty);
+      expect(a.text, contains(token));
+    });
+  }
+
+  for (final (p, token) in [
+    (
+      'بعد تديل الراوتر طلع اسم واي فاي جديد للموظفين. صاروا يشوفوا اسمين ومفكرين الطابعه الخاصة بتشتغل من الاتنين.',
+      'شبكة الموظفين المعتمدة',
+    ),
+    (
+      'A co-wroking space reports dropped calls when the neighbouring room runs a wrokshop; both rooms show strong signal.',
+      'same call',
+    ),
+    (
+      'Our new laptops show both a short dotted address and a much longer address with colons. Browsing still wroks.',
+      'dual-stack',
+    ),
+  ]) {
+    testWidgets('staff RF notation observation: $p', (tester) async {
+      _wide(tester);
+      final store = _FakeStore(transcripts: const {'P1': []});
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(tester, p);
+      final a = store.logged.lastWhere((m) => m.role == 'model');
+      expect(SessionState.decode(store.savedState ?? '').intentJson, isEmpty);
+      expect(a.actions.where((r) => r.kind == 'pkt_generate'), isEmpty);
+      expect(a.text, contains(token));
+    });
+  }
+
+  testWidgets(
+    'offline chat names study sources and does not infer exact release support',
+    (tester) async {
+      _wide(tester);
+      final store = _FakeStore(transcripts: const {'P1': []});
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(
+        tester,
+        'Explain qinq second dot1q tag frame overhead mtu?',
+      );
+      final source = store.logged.lastWhere(
+        (message) => message.role == 'model',
+      );
+      expect(source.text, contains('Standards and specification references'));
+      expect(source.text, contains('Documentation references'));
+      expect(source.text, contains('not tests of a simulator release'));
+      await sendSafeFollowup(tester, 'Does Packet Tracer 8.2.2 support HSRP?');
+      final support = store.logged.lastWhere(
+        (message) => message.role == 'model',
+      );
+      expect(support.text, contains('Packet Tracer 8.2.2'));
+      expect(support.text, contains('has not been verified here'));
+      expect(support.actions.where((a) => a.kind == 'pkt_generate'), isEmpty);
+    },
+  );
+
+  testWidgets(
+    'campus scope preserves topology and carries both selected assumptions',
+    (tester) async {
+      _wide(tester);
+      const initial = '1 router, 1 switch and 2 PCs';
+      final base = NetworkIntent.parseSimple('P1', initial);
+      final baseJson = jsonEncode(base.toJson(includeSecrets: false));
+      final store = _FakeStore(
+        transcripts: const {'P1': []},
+        stateJson: SessionState(
+          project: 'P1',
+          intentJson: baseJson,
+          lastBrief: initial,
+        ).encode(),
+      );
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await sendSafeFollowup(
+        tester,
+        'Build a university network with 3 departments, 100 devices, VLANs, DHCP, OSPF and a central server.',
+      );
+      expect(
+        store.logged.last.text,
+        contains('Is the device count per department/site'),
+      );
+      await sendSafeFollowup(tester, '100 per group');
+      final draft = tester.widget<TextField>(_composer()).controller!.text;
+      expect(draft, contains('100 devices per department'));
+      expect(draft, contains('DHCP, OSPF and a central server'));
+      await sendSafeFollowup(tester, draft);
+      expect(store.logged.last.text, contains('should they share one'));
+      await sendSafeFollowup(tester, 'Separate VLANs per group');
+      final ready = tester.widget<TextField>(_composer()).controller!.text;
+      expect(ready, contains('100 devices per department'));
+      expect(ready, contains('separate VLANs per group'));
+      final preserved = SessionState.decode(store.savedState!);
+      expect(preserved.intentJson, baseJson);
+      expect(preserved.lastBrief, initial);
+    },
+  );
+
+  testWidgets(
     'compound edit previews, cancels, then commits exact local additions',
     (tester) async {
       _wide(tester);
@@ -5257,8 +6471,19 @@ end
     }
     await tester.pumpAndSettle();
     // The app planned the lab and is asking for approval + a design.
-    expect(find.textContaining('Current lab:'), findsWidgets);
-    expect(find.textContaining('2 routers'), findsWidgets);
+    final transcript = store.logged
+        .map((message) => '${message.role}: ${message.text}')
+        .join('\n\n');
+    expect(
+      find.textContaining('Current lab:'),
+      findsWidgets,
+      reason: 'No lab summary in the reply. Transcript:\n$transcript',
+    );
+    expect(
+      find.textContaining('2 routers'),
+      findsWidgets,
+      reason: 'No router count in the reply. Transcript:\n$transcript',
+    );
     // The app's own next steps: approve the brief, then use the layout.
     // Bounded pumps, not pumpAndSettle: the gallery/engine banner keeps
     // frames scheduled indefinitely in a widget test.
@@ -5413,6 +6638,30 @@ end
       await tester.tap(find.byKey(const ValueKey('image-plan-build')));
       await tester.pumpAndSettle();
 
+      // Each device from the picture gets a confirmed type, or is left out,
+      // before anything is planned.
+      expect(find.text('Confirm device inventory'), findsOneWidget);
+      expect(
+        provider.calls,
+        1,
+        reason: 'opening the inventory review must not reach the planner',
+      );
+      await tester.tap(find.byKey(const ValueKey('confirm-image-inventory')));
+      await tester.pumpAndSettle();
+
+      // Confirming only prepares the draft. Nothing is sent until Send.
+      expect(
+        provider.calls,
+        1,
+        reason: 'the confirmed inventory stays a draft until the user sends it',
+      );
+      final draft = tester.widget<TextField>(_composer()).controller!.text;
+      expect(
+        draft,
+        contains('Build a network with 1 router, 1 switch and 1 PC'),
+      );
+
+      await sendSafeFollowup(tester, draft);
       expect(provider.calls, 2);
       expect(
         provider.seenTexts.last,

@@ -97,7 +97,12 @@ abstract final class CountedAddition {
 
   static ({String kind, bool arabic})? _missingCount(String text) {
     final folded = _fold(text);
-    final tail = _command.firstMatch(folded)?.group(1);
+    // The same trailing courtesy that a counted edit accepts must not turn
+    // an uncounted plural into the legacy parser's implicit single add.
+    final tail = _command
+        .firstMatch(folded)
+        ?.group(1)
+        ?.replaceFirst(RegExp(r' (?:please|لو سمحت|من فضلك)$'), '');
     if (tail == null) return null;
     // Only explicit plurality: "add a router" remains an ordinary single add.
     final plural =

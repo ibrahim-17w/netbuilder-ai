@@ -375,14 +375,14 @@ void main() {
       );
     });
 
-    test('English falls back to the system language', () {
+    test('English does not silently listen in a different language', () {
       expect(
         SpeechService.chooseSpeechLocale(
           arabic: false,
           availableLocales: const ['fr_FR'],
           systemLocale: 'de_DE',
         ),
-        'de_DE',
+        isNull,
       );
     });
 

@@ -7,6 +7,7 @@ ChatComposer _composer({
   bool voiceAvailable = false,
   bool listening = false,
   VoidCallback? onToggleVoice,
+  VoidCallback? onChooseVoiceLanguage,
   TextEditingController? input,
   FocusNode? focus,
 }) {
@@ -22,6 +23,7 @@ ChatComposer _composer({
     voiceAvailable: voiceAvailable,
     listening: listening,
     onToggleVoice: onToggleVoice,
+    onChooseVoiceLanguage: onChooseVoiceLanguage,
     onSend: () {},
     onCancelGeneration: () {},
     onOpenTools: () {},
@@ -36,6 +38,36 @@ ChatComposer _composer({
 }
 
 void main() {
+  test('prefers Syrian Arabic and preserves the installed locale spelling', () {
+    expect(
+      SpeechService.chooseSpeechLocale(
+        arabic: true,
+        availableLocales: ['ar_EG', 'ar_SY'],
+        systemLocale: 'en_US',
+      ),
+      'ar_SY',
+    );
+  });
+  test('spoken IPs and VLANs are normalized conservatively', () {
+    expect(
+      SpeechService.networkDictation(
+        'ping 192 dot 168 dot 13 dot 1 on vee lan 30',
+      ),
+      'ping 192.168.13.1 on VLAN 30',
+    );
+    expect(
+      SpeechService.networkDictation('بينغ ١٩٢ نقطة ١٦٨ نقطة ١٣ نقطة ١'),
+      'بينغ 192.168.13.1',
+    );
+    expect(
+      SpeechService.networkDictation('1 dot 2 dot 3 dot 4 dot 5'),
+      '1 dot 2 dot 3 dot 4 dot 5',
+    );
+    expect(
+      SpeechService.networkDictation('256 dot 0 dot 0 dot 1'),
+      '256 dot 0 dot 0 dot 1',
+    );
+  });
   group('SpeechService.cleanForSpeech', () {
     test('removes markdown markers but keeps the words and commands', () {
       const raw =
@@ -120,6 +152,27 @@ void main() {
       expect(taps, 1);
     });
 
+    testWidgets('holding mic chooses language without opening microphone', (
+      tester,
+    ) async {
+      var starts = 0;
+      var choices = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: _composer(
+              voiceAvailable: true,
+              onToggleVoice: () => starts++,
+              onChooseVoiceLanguage: () => choices++,
+            ),
+          ),
+        ),
+      );
+      await tester.longPress(find.byIcon(Icons.mic_none_outlined));
+      await tester.pump();
+      expect(choices, 1);
+      expect(starts, 0);
+    });
     testWidgets('shows the active mic while listening', (tester) async {
       await tester.pumpWidget(
         MaterialApp(

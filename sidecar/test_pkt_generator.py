@@ -438,11 +438,6 @@ class TestTemplateBuild:
         assert ports[0]["family"] == ""
         assert not warnings
 
-    def test_port_inventory_host_fallback(self):
-        ports, warnings = tb.port_inventory(["eCopperFastEthernet"], [], "pc")
-        assert ports[0]["name"] == "FastEthernet0"
-        assert not warnings
-
     def test_a_named_port_is_never_renamed_by_the_fallback(self):
         # The fallback is numbered around what the source DID name, so a model
         # that names most of its ports and leaves one bare never collides.

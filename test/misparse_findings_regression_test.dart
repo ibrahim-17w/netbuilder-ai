@@ -76,8 +76,13 @@ void main() {
   test('mined fixtures from a real export keep misparsing', () {
     final fixture = File('test/fixtures/misparse_findings.json');
     if (!fixture.existsSync()) {
-      // No export mined yet: generate with
-      // `python tool/findings_to_fixtures.py <export.json>`.
+      // No export has been mined yet, so there is nothing to gate. Reported
+      // as a skip, not a pass: a plain return here read as "verified" in
+      // every run while no real user wording had ever been checked.
+      markTestSkipped(
+        'No mined misparse fixture: generate with '
+        '`python tool/findings_to_fixtures.py <export.json>`.',
+      );
       return;
     }
     final decoded = jsonDecode(fixture.readAsStringSync());

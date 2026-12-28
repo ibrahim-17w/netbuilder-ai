@@ -1,3 +1,5 @@
+import 'support/multi_site_serial_briefs.dart';
+import 'package:net_builder/services/dhcp_pool_plan.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -216,54 +218,84 @@ void main() {
     return memory!;
   }
 
+  /// One store read in real time, taken in bounded slices.
+  ///
+  /// The screen's own writes run on the fake clock, and a transaction it has
+  /// open (the session-state save, for one) only advances while frames are
+  /// pumped. A read issued inside `runAsync` while such a transaction holds
+  /// the store lock waits for a pump that cannot come - `runAsync` has
+  /// frozen the fake clock - so it waits until the 10-minute widget timeout,
+  /// and every later `runAsync` in the test is then refused as reentrant.
+  /// On a loaded machine that interleaving does happen: the same 60 files
+  /// that pass in four minutes on an idle one have lost half an hour to it.
+  /// Each attempt gives the read a short slice of real time; when the store
+  /// has not answered, a frame is pumped so the open transaction can finish,
+  /// and the read is repeated. Reads only - a write that times out may still
+  /// land later and must not be repeated.
+  Future<T> storeRead<T>(
+    WidgetTester tester,
+    Future<T> Function() read, {
+    int attempts = 600,
+  }) async {
+    for (var i = 0; i < attempts; i++) {
+      T? value;
+      Object? error;
+      StackTrace? errorStack;
+      var answered = false;
+      await tester.runAsync(() async {
+        try {
+          value = await read().timeout(const Duration(milliseconds: 100));
+          answered = true;
+        } on TimeoutException {
+          // The store is still busy: give the fake clock a frame below.
+        } catch (e, s) {
+          error = e;
+          errorStack = s;
+        }
+      });
+      if (answered) return value as T;
+      if (error != null) Error.throwWithStackTrace(error!, errorStack!);
+      await tester.pump(const Duration(milliseconds: 25));
+    }
+    throw StateError('The store did not answer a read in $attempts attempts.');
+  }
+
   Future<NetworkIntent?> recordedPlan(
     WidgetTester tester,
     MemoryService memory,
-  ) async {
-    NetworkIntent? out;
-    await tester.runAsync(() async {
-      final meta = await memory.conversationMeta('default');
-      final raw = (meta?['stateJson'] ?? '').toString();
-      if (raw.isEmpty) return;
-      final state = jsonDecode(raw) as Map<dynamic, dynamic>;
-      final intentJson = (state['intentJson'] ?? '').toString();
-      if (intentJson.isEmpty) return;
-      out = NetworkIntent.fromJson(
-        Map<String, dynamic>.from(jsonDecode(intentJson) as Map),
-      );
-    });
-    return out;
-  }
+  ) => storeRead(tester, () async {
+    final meta = await memory.conversationMeta('default');
+    final raw = (meta?['stateJson'] ?? '').toString();
+    if (raw.isEmpty) return null;
+    final state = jsonDecode(raw) as Map<dynamic, dynamic>;
+    final intentJson = (state['intentJson'] ?? '').toString();
+    if (intentJson.isEmpty) return null;
+    return NetworkIntent.fromJson(
+      Map<String, dynamic>.from(jsonDecode(intentJson) as Map),
+    );
+  });
 
   Future<RequestOutcome?> recordedOutcome(
     WidgetTester tester,
     MemoryService memory,
-  ) async {
-    RequestOutcome? out;
-    await tester.runAsync(() async {
-      final meta = await memory.conversationMeta('default');
-      final raw = (meta?['stateJson'] ?? '').toString();
-      if (raw.isEmpty) return;
-      final state = jsonDecode(raw) as Map<dynamic, dynamic>;
-      final outcomeJson = (state['requestOutcomeJson'] ?? '').toString();
-      if (outcomeJson.isEmpty) return;
-      out = RequestOutcome.fromJson(jsonDecode(outcomeJson));
-    });
-    return out;
-  }
+  ) => storeRead(tester, () async {
+    final meta = await memory.conversationMeta('default');
+    final raw = (meta?['stateJson'] ?? '').toString();
+    if (raw.isEmpty) return null;
+    final state = jsonDecode(raw) as Map<dynamic, dynamic>;
+    final outcomeJson = (state['requestOutcomeJson'] ?? '').toString();
+    if (outcomeJson.isEmpty) return null;
+    return RequestOutcome.fromJson(jsonDecode(outcomeJson));
+  });
 
   Future<SessionState?> recordedState(
     WidgetTester tester,
     MemoryService memory,
-  ) async {
-    SessionState? out;
-    await tester.runAsync(() async {
-      final meta = await memory.conversationMeta('default');
-      final raw = (meta?['stateJson'] ?? '').toString();
-      if (raw.isNotEmpty) out = SessionState.decode(raw);
-    });
-    return out;
-  }
+  ) => storeRead(tester, () async {
+    final meta = await memory.conversationMeta('default');
+    final raw = (meta?['stateJson'] ?? '').toString();
+    return raw.isNotEmpty ? SessionState.decode(raw) : null;
+  });
 
   /// The stream's `onDone` saves the transcript, the profile and then renames
   /// the conversation, and none of that is awaited by the send gesture. A
@@ -277,12 +309,11 @@ void main() {
     MemoryService memory,
   ) async {
     for (var i = 0; i < 400; i++) {
-      String? title;
-      await tester.runAsync(() async {
-        title = (await memory.conversationMeta(
-          'default',
-        ))?['title']?.toString();
-      });
+      final title = await storeRead(
+        tester,
+        () async =>
+            (await memory.conversationMeta('default'))?['title']?.toString(),
+      );
       if ((title ?? '').trim().isNotEmpty) {
         // One more real turn for the refresh that follows the rename.
         await tester.pump(const Duration(milliseconds: 20));
@@ -312,6 +343,348 @@ void main() {
     await waitForAutoTitle(tester, memory);
   }
 
+  const beginnerConversations = <(String, List<(String, String, String)>)>[
+    (
+      'company from scratch',
+      [
+        ("I'm starting a company, what stuff do I need?", 'router', 'empty'),
+        ('12', '12 staff', 'empty'),
+        ('We have 12 employees.', '12', 'empty'),
+        ('Everyone works in one office.', 'one', 'empty'),
+        ('Yes', 'no network or file was created', 'empty'),
+        ('Yes, build the starter plan.', '12', 'twelve'),
+      ],
+    ),
+    (
+      'café guest privacy',
+      [
+        (
+          "I'm opening a café. What networking gear should I start with?",
+          'wi-fi',
+          'empty',
+        ),
+        ('Around 25 guests in one café.', '25', 'empty'),
+        (
+          'Customers need Wi-Fi but the till should stay private.',
+          'guest',
+          'empty',
+        ),
+        ('Show me the starter design.', 'guest', 'empty'),
+      ],
+    ),
+    (
+      'small retail, advice only',
+      [
+        (
+          "I'm setting up a small shop. What do I need to get online?",
+          'internet',
+          'empty',
+        ),
+        ('We have 4 employees and no Wi-Fi needed.', '4', 'empty'),
+        ("Let's keep it as advice for now.", 'advice', 'empty'),
+        ('Okay, thanks.', '', 'empty'),
+      ],
+    ),
+    (
+      'multi-office needs a split before design',
+      [
+        (
+          "I'm starting a business. What network equipment do I need?",
+          'switch',
+          'empty',
+        ),
+        ('12 people split between two offices.', 'office', 'empty'),
+        ('15 at each office.', 'office', 'empty'),
+        ('Build the starter plan.', 'office', 'empty'),
+      ],
+    ),
+    (
+      'advice for a new office cannot replace the old lab',
+      [
+        (
+          'Build 1 router, 1 switch and 3 PCs on LAN 10.28.5.0/29.',
+          '',
+          'three',
+        ),
+        (
+          "I'm opening an office. What equipment do I need?",
+          'router',
+          'unchanged',
+        ),
+        ('8 staff in one room.', '8', 'unchanged'),
+        ('Build a starter plan.', 'existing', 'unchanged'),
+      ],
+    ),
+  ];
+  for (final scenario in beginnerConversations) {
+    testWidgets('beginner conversation: ${scenario.$1}', (tester) async {
+      final memory = await freshMemory(tester);
+      await tester.pumpWidget(chatApp(memory, providerEnabled: false));
+      await settle(tester);
+      final errors = <String>[];
+      Map<String, dynamic>? previous;
+      for (final turn in scenario.$2) {
+        await send(tester, turn.$1, memory);
+        final plan = await recordedPlan(tester, memory);
+        final messages = await storeRead(
+          tester,
+          () => memory.recentChat(conversation: 'default'),
+        );
+        final response =
+            messages.where((m) => !m.isUser).lastOrNull?.text.toLowerCase() ??
+            '';
+        if (turn.$2.isNotEmpty && !response.contains(turn.$2)) {
+          errors.add('"${turn.$1}" expected "${turn.$2}"; got "$response"');
+        }
+        final pcs = plan?.nodes.where((n) => n.type == 'pc').length;
+        final ok = switch (turn.$3) {
+          'empty' => plan == null,
+          'three' => pcs == 3,
+          'twelve' => pcs == 12,
+          _ => jsonEncode(plan?.toJson()) == jsonEncode(previous),
+        };
+        if (!ok) {
+          errors.add(
+            '"${turn.$1}" expected plan state ${turn.$3}; got ${plan?.nodes.length} devices, $pcs PCs',
+          );
+        }
+        if (plan != null && turn.$3 == 'three') previous = plan.toJson();
+        expect(response, isNot(contains('.pkt saved')));
+        final state = await recordedState(tester, memory);
+        expect(
+          state?.knownArtifacts,
+          isEmpty,
+          reason: 'No turn requested file export: ${turn.$1}',
+        );
+      }
+      expect(errors, isEmpty, reason: errors.join('\n\n'));
+    });
+  }
+
+  const hardChats = <(String, List<(String, int?, int?)>)>[
+    (
+      'corrected headcount retains three floors',
+      [
+        (
+          "We're setting up a company. Which equipment should we buy first?",
+          null,
+          null,
+        ),
+        (
+          '18 employees in one physical location, spread across 3 floors.',
+          null,
+          null,
+        ),
+        ('Actually 14 employees, not 18.', null, null),
+        ('Create the starter plan.', 14, 3),
+      ],
+    ),
+    (
+      'visitor wireless approval still needs policy',
+      [
+        ("I'm opening a clinic. What gear would we need?", null, null),
+        ('Our 7 staff share one clinic.', null, null),
+        ('Visitors need their own Wi-Fi, off the staff network.', null, null),
+        ('Build the starter lab.', null, null),
+      ],
+    ),
+    (
+      'cancelled additions cannot be exported by a question',
+      [
+        ('Set up 1 router, 1 switch and 4 PCs on LAN 192.168.67.40/29.', 4, 0),
+        ('Add more computers please.', 4, 0),
+        ('Cancel addition.', 4, 0),
+        ('Could you export the file once I finish checking it?', 4, 0),
+      ],
+    ),
+  ];
+  for (final scenario in hardChats) {
+    testWidgets('held-out multi-turn planning: ${scenario.$1}', (tester) async {
+      final memory = await freshMemory(tester);
+      await tester.pumpWidget(chatApp(memory, providerEnabled: false));
+      await settle(tester);
+      NetworkIntent? old;
+      final issues = <String>[];
+      for (final turn in scenario.$2) {
+        await send(tester, turn.$1, memory);
+        final current = await recordedPlan(tester, memory);
+        final pc = current?.nodes.where((n) => n.type == 'pc').length;
+        final aps = current?.nodes.where((n) => n.type == 'wireless').length;
+        if (pc != turn.$2 || aps != turn.$3) {
+          issues.add(
+            '${turn.$1}: expected PCs/APs ${turn.$2}/${turn.$3}, got $pc/$aps',
+          );
+        }
+        if (scenario.$1.startsWith('cancelled') &&
+            old != null &&
+            jsonEncode(old.toJson()) != jsonEncode(current?.toJson())) {
+          issues.add('${turn.$1}: altered the already-saved lab');
+        }
+        old = current;
+        final stored = await recordedState(tester, memory);
+        if (stored?.knownArtifacts.isNotEmpty ?? false) {
+          issues.add('${turn.$1}: produced a file without consent');
+        }
+      }
+      expect(issues, isEmpty, reason: issues.join('\n'));
+    });
+  }
+
+  for (final scenario in [
+    (
+      'catalog model plus a quantity of them',
+      'Build a lab with Catalyst 2960 switches, 3 of them and 6 PCs.',
+      'switch',
+      3,
+    ),
+    (
+      'wide subnet belongs to the only router link',
+      'Build 2 routers on 10.0.0.0/8.',
+      'router',
+      2,
+    ),
+  ]) {
+    testWidgets('model-count real chat: ${scenario.$1}', (tester) async {
+      final memory = await freshMemory(tester);
+      await tester.pumpWidget(chatApp(memory, providerEnabled: false));
+      await settle(tester);
+      await send(tester, scenario.$2, memory);
+      final plan = await recordedPlan(tester, memory);
+      final messages = await storeRead(
+        tester,
+        () => memory.recentChat(conversation: 'default'),
+      );
+      final reply = messages.where((m) => !m.isUser).lastOrNull?.text;
+      expect(plan, isNotNull, reason: reply);
+      expect(
+        plan!.nodes.where((d) => d.type == scenario.$3),
+        hasLength(scenario.$4),
+        reason: reply,
+      );
+      if (scenario.$3 == 'switch') {
+        expect(plan.nodes.where((d) => d.type == 'pc'), hasLength(6));
+      } else {
+        expect(plan.addressing.map((a) => a.ipCidr).toSet(), {
+          '10.0.0.1/8',
+          '10.0.0.2/8',
+        });
+      }
+      final state = await recordedState(tester, memory);
+      expect(state?.knownArtifacts, isEmpty);
+    });
+  }
+
+  testWidgets(
+    'study DHCP reservation reaches real chat and persisted build plan',
+    (tester) async {
+      final memory = await freshMemory(tester);
+      await tester.pumpWidget(chatApp(memory, providerEnabled: false));
+      await settle(tester);
+      await send(
+        tester,
+        'Build 1 router, 1 switch, 1 PC and 1 server on LAN '
+        '192.168.8.0/24. SRV1: DHCP and DNS. Exclude 192.168.8.100 through '
+        '192.168.8.200 from DHCP.',
+        memory,
+      );
+      await settle(tester);
+      final plan = await recordedPlan(tester, memory);
+      expect(plan, isNotNull);
+      final cfg = DhcpPoolPlan.configFor(plan!, 'SRV1')!;
+      expect(
+        cfg['designEvidence'],
+        contains('op-edge-dhcp-pool-explicit-static-spacing'),
+      );
+      final pool = (cfg['pools'] as List).single as Map;
+      expect(
+        int.parse((pool['endIp'] as String).split('.').last),
+        lessThan(100),
+      );
+    },
+  );
+
+  testWidgets(
+    'an explicit switch-placement edit cannot recable the saved plan',
+    (tester) async {
+      final memory = await freshMemory(tester);
+      await tester.pumpWidget(chatApp(memory, providerEnabled: false));
+      await settle(tester);
+      await send(
+        tester,
+        'Build 2 routers, 2 switches, 4 PCs and 1 server.',
+        memory,
+      );
+      final original = await recordedPlan(tester, memory);
+      expect(original, isNotNull);
+      await send(tester, 'Add 1 PC to SW2', memory);
+      final after = await recordedPlan(tester, memory);
+      expect(after, isNotNull);
+      expect(after!.nodes, hasLength(original!.nodes.length + 1));
+      expect(
+        after.links.take(original.links.length).map((link) => link.toJson()),
+        original.links.map((link) => link.toJson()),
+      );
+      expect(
+        after.addressing
+            .take(original.addressing.length)
+            .map((row) => row.toJson()),
+        original.addressing.map((row) => row.toJson()),
+      );
+      expect(after.links.last.a, 'SW2');
+      expect(after.links.last.b, 'PC5');
+      expect(after.links.last.exactPorts, isTrue);
+      final conversation = await storeRead(
+        tester,
+        () => memory.recentChat(conversation: 'default'),
+      );
+      final reply = conversation.where((m) => !m.isUser).last.text;
+      expect(reply.toLowerCase(), contains('added 1 pc to sw2'));
+      expect(
+        reply.toLowerCase(),
+        contains('existing links and addresses were not changed'),
+      );
+      expect(reply.toLowerCase(), contains('no file was exported'));
+    },
+  );
+
+  for (final entry in [
+    ('full', multiCampusFull),
+    ('short', multiCampusShort),
+  ]) {
+    testWidgets('serial campus inventory review: ${entry.$1} real chat', (
+      tester,
+    ) async {
+      final memory = await freshMemory(tester);
+      await tester.pumpWidget(chatApp(memory, providerEnabled: false));
+      await settle(tester);
+      await send(tester, entry.$2, memory);
+      await settle(tester);
+      final messages = await storeRead(
+        tester,
+        () => memory.recentChat(conversation: 'default'),
+      );
+      final reply = messages.where((m) => !m.isUser).last.text;
+      final plan = await recordedPlan(tester, memory);
+      expect(
+        reply,
+        contains('HQ: 120 PCs, 6 switches, 2 routers, 4 servers'),
+        reason: 'Reply: $reply; saved plan: ${plan?.nodes.length} devices',
+      );
+      expect(
+        reply,
+        contains('North Campus: 90 PCs, 4 switches, 2 routers, 0 servers'),
+      );
+      expect(
+        reply,
+        contains('South Campus: 90 PCs, 4 switches, 2 routers, 1 server'),
+      );
+      expect(reply, contains('325 devices'));
+      expect(reply, contains('serial ring'));
+      expect(plan, isNull, reason: 'Must not commit a partial/incorrect plan.');
+      expect(reply, isNot(contains('no network plan to rearrange')));
+    });
+  }
+
   testWidgets('exact export campus briefs never replace the existing draft', (
     tester,
   ) async {
@@ -335,9 +708,9 @@ void main() {
     await send(tester, _exportCampus0, memory);
     await settle(tester);
     expect((await recordedPlan(tester, memory))?.revision, baseline.revision);
-    List<ChatMessage> chat = [];
-    await tester.runAsync(
-      () async => chat = await memory.recentChat(conversation: 'default'),
+    final chat = await storeRead(
+      tester,
+      () => memory.recentChat(conversation: 'default'),
     );
     final result = chat.where((m) => !m.isUser).map((m) => m.text).join('\n');
     expect(result, contains('192.168.10.0/26'));
@@ -431,6 +804,73 @@ void main() {
     expect(outcome!.candidatePlan?.revision, recorded.revision);
   });
 
+  testWidgets(
+    'brief card previews and cancels without mutation, then applies routing',
+    (tester) async {
+      tester.view.physicalSize = const Size(1500, 950);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final memory = await freshMemory(tester);
+      await tester.pumpWidget(chatApp(memory, providerEnabled: false));
+      await settle(tester);
+      await send(tester, '2 routers and 4 switches', memory);
+      final before = await recordedPlan(tester, memory);
+      expect(before, isNotNull);
+      Future<void> preview() async {
+        await tester.tap(
+          find.byTooltip('Tools: run, capture, and integrations'),
+        );
+        await settle(tester);
+        final edit = find.text('Edit current design brief');
+        await tester.ensureVisible(edit);
+        await tester.tap(edit);
+        await settle(tester);
+        await tester.tap(find.textContaining('routing:').last);
+        await settle(tester);
+        await tester.enterText(find.byType(TextField).last, 'OSPF');
+        await tester.tap(find.text('Preview'));
+        await settle(tester);
+        expect(find.text('Review brief change'), findsOneWidget);
+        expect(find.textContaining('Devices: 6 -> 6'), findsOneWidget);
+      }
+
+      await preview();
+      await tester.tap(find.text('Cancel'));
+      await settle(tester);
+      expect((await recordedPlan(tester, memory))!.revision, before!.revision);
+      await preview();
+      await tester.tap(find.text('Apply to this lab'));
+      await settle(tester);
+      final after = await recordedPlan(tester, memory);
+      expect(after!.routing, 'ospf');
+      expect(after.nodes.map((n) => n.name), before.nodes.map((n) => n.name));
+      await tester.tap(find.byTooltip('Tools: run, capture, and integrations'));
+      await settle(tester);
+      await tester.tap(find.text('Edit current design brief'));
+      await settle(tester);
+      await tester.tap(find.textContaining('venue:').last);
+      await settle(tester);
+      await tester.enterText(find.byType(TextField).last, 'Campus');
+      await tester.tap(find.text('Preview'));
+      await settle(tester);
+      expect(
+        find.textContaining('The two versions carry the same network.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Apply to this lab'));
+      await settle(tester);
+      final siteState = await recordedState(tester, memory);
+      expect(
+        DesignBrief.fromJson(
+          jsonDecode(siteState!.briefJson),
+        ).fact(DesignBrief.venue)?.value,
+        'campus',
+      );
+      expect((await recordedPlan(tester, memory))!.revision, after.revision);
+    },
+  );
+
   testWidgets('A38 reopened pending state retains the OSPF answer only', (
     tester,
   ) async {
@@ -496,7 +936,7 @@ void main() {
       answeredOutcome!.interpretation.toJson(),
     );
     expect(
-      await tester.runAsync(memory.clarificationAnswers),
+      await storeRead(tester, memory.clarificationAnswers),
       isEmpty,
       reason: 'one local answer must not become a global preference',
     );
@@ -520,9 +960,8 @@ void main() {
     // The ledger API the Memory screen and the findings export read: the
     // scale answer and the routing answer each corrected the standing
     // parse, so each left a row - previously only tap-to-fix chips did.
-    final entries = await tester.runAsync(memory.misparseLedger);
-    expect(entries, isNotNull);
-    final slots = entries!.map((e) => e.slot).toList();
+    final entries = await storeRead(tester, memory.misparseLedger);
+    final slots = entries.map((e) => e.slot).toList();
     expect(slots, containsAll(<String>['count:pc', 'routing']));
 
     final scaleEntry = entries.firstWhere((e) => e.slot == 'count:pc');
@@ -571,8 +1010,8 @@ void main() {
       expect(plan.nodes.where((n) => n.type == 'router'), hasLength(3));
       expect(plan.nodes.where((n) => n.type == 'switch'), hasLength(2));
 
-      final entries = await tester.runAsync(memory.misparseLedger);
-      final routingEntry = entries!.firstWhere((e) => e.slot == 'routing');
+      final entries = await storeRead(tester, memory.misparseLedger);
+      final routingEntry = entries.firstWhere((e) => e.slot == 'routing');
       expect(routingEntry.corrected, contains('routing ospf'));
       expect(routingEntry.corrected, contains('20 PCs'));
       expect(routingEntry.corrected, isNot(routingEntry.understood));
@@ -609,8 +1048,8 @@ void main() {
     expect(plan.nodes.where((n) => n.type == 'switch'), hasLength(2));
     expect(plan.routing, 'ospf');
 
-    final entries = await tester.runAsync(memory.misparseLedger);
-    final scaleEntry = entries!.firstWhere((e) => e.slot == 'count:pc');
+    final entries = await storeRead(tester, memory.misparseLedger);
+    final scaleEntry = entries.firstWhere((e) => e.slot == 'count:pc');
     expect(scaleEntry.original, contains('3 routers 2 switches 20 PCs'));
     expect(scaleEntry.understood, contains('20 PCs'));
     expect(scaleEntry.corrected, contains('35 PCs'));

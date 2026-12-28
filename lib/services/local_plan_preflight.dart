@@ -21,6 +21,53 @@ List<LocalHardwareFinding> localHardwarePreflight(NetworkIntent plan) {
     for (final n in plan.nodes)
       if (names[n.name] == 1) n.name: n,
   };
+  final connected = <String>{
+    for (final w in plan.links)
+      if (w.a != w.b && known.containsKey(w.a) && known.containsKey(w.b)) ...[
+        w.a,
+        w.b,
+      ],
+  };
+  for (final entry in names.entries) {
+    if (entry.value > 1) {
+      add('${entry.key}: duplicate device name; references are ambiguous.');
+    } else if (!connected.contains(entry.key) && plan.nodes.length > 1) {
+      add(
+        '${entry.key}: no cable to another identified device. This may be intentional or wireless; no repair is implied.',
+        (device: entry.key, port: null),
+      );
+    }
+  }
+  final memberships = <(String, String), Set<int>>{};
+  for (final cfg in plan.interfaces) {
+    if (!known.containsKey(cfg.device)) {
+      add(
+        '${cfg.device} ${cfg.iface}: interface configuration references a missing or ambiguous device.',
+      );
+      continue;
+    }
+    if (cfg.mode?.toLowerCase() == 'access' && cfg.accessVlan != null) {
+      (memberships[(cfg.device, ptPortName(cfg.iface))] ??= <int>{}).add(
+        cfg.accessVlan!,
+      );
+    }
+  }
+  for (final entry in memberships.entries) {
+    if (entry.value.length < 2) continue;
+    final (device, port) = entry.key;
+    final ids = entry.value.toList()..sort();
+    add(
+      '$device $port: conflicting access VLANs: ${ids.join(', ')}. Review intended membership before changing this port.',
+      (device: device, port: port),
+    );
+  }
+  for (final address in plan.addressing) {
+    if (!known.containsKey(address.node)) {
+      add(
+        '${address.node} ${address.iface}: address references a missing or ambiguous device.',
+      );
+    }
+  }
   final variants = {
     for (final n in known.values) n.name: PtHardwareCheck.variantsForNode(n),
   };

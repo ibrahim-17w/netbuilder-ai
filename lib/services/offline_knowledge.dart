@@ -1,3 +1,5 @@
+import 'net_design_knowledge.dart';
+import 'net_design_registry.dart';
 import 'casual_english.dart';
 import 'network_math.dart';
 import 'network_tools.dart';
@@ -103,6 +105,9 @@ class OfflineKnowledge {
         RegExp(r'^(how|what|why|when|which|where)\b').hasMatch(t) ||
         RegExp(r'\bhow\s+(do|to|can|should|i)\b').hasMatch(t);
     if (!questionShaped && _buildAsk.hasMatch(t)) return null;
+    final designAnswer =
+        NetDesignRegistry.answer(text) ?? NetDesignKnowledge.answer(text);
+    if (designAnswer != null) return designAnswer;
     // The senior layer answers what this table does not: computed route
     // selection and VLSM, technology comparisons, and the deeper corpus.
     // It runs after the two guards above so a build brief still reaches the

@@ -5,6 +5,9 @@ import 'dart:io' show File;
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../widgets/export_confidence_dialog.dart';
+import '../widgets/save_expected_checks_button.dart';
+import '../services/pkt/pkt_native_export_parity.dart';
 import '../models/build_record.dart';
 import '../models/pkt_verification.dart';
 import '../models/network_intent.dart';
@@ -17,6 +20,8 @@ import '../services/layout_preference_service.dart';
 import '../services/pkt/on_device_pkt_builder.dart';
 import '../services/pkt_build_job_service.dart';
 import '../services/pkt/pkt_export_service.dart';
+import '../services/pkt/pkt_route_evidence.dart';
+import '../services/pkt_analysis_chat.dart';
 import '../services/planner_suggestions_service.dart';
 import '../services/settings_service.dart';
 import '../services/plan_version_service.dart';
@@ -33,6 +38,7 @@ import '../widgets/app_dialogs.dart';
 import '../widgets/pkt_verification_status.dart';
 import 'builder_detail_screen.dart';
 import 'layout_gallery_screen.dart';
+import 'plan_engineering_review.dart';
 
 enum WorkspacePhase { thinking, execution }
 
@@ -177,6 +183,25 @@ class _BuildWorkspaceScreenState extends State<BuildWorkspaceScreen> {
             ),
           ),
           const SizedBox(width: AppTheme.s12),
+          IconButton(
+            key: const Key('open-plan-engineering-review'),
+            tooltip: 'Engineering review',
+            icon: const Icon(Icons.fact_check_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => PlanEngineeringReview(
+                  target: widget.record.target,
+                  plan: _intent,
+                  brief: widget.brief.trim().isEmpty
+                      ? widget.record.instruction
+                      : widget.brief,
+                  style: _hasChosenDesign
+                      ? _chosenLayoutStyle(_intent)
+                      : 'tree',
+                ),
+              ),
+            ),
+          ),
           // The three phases are a sequence, not three tabs of equal weight:
           // reading the plan, then building it, then talking about it.
           SegmentedButton<WorkspacePhase>(
@@ -542,6 +567,48 @@ class _PhoneBuildPanelState extends State<_PhoneBuildPanel> {
       audit: evidence.audit,
       jobId: jobId,
     );
+    if (!mounted) return;
+    final arabic = Localizations.localeOf(context).languageCode == 'ar';
+    final exportedPositions = plan['layout'] is Map
+        ? (plan['layout'] as Map)['positions']
+        : null;
+    final parity = await NativeExportParity.inspect(
+      built.file,
+      intent,
+      evidence.audit,
+      exportedPositions is Map ? exportedPositions : {},
+    );
+    if (!current()) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
+    // `current()` already requires it; spelled out because of the await
+    // before the dialog below.
+    if (!mounted) return;
+    final reviewFindings = [
+      ...parity,
+      ...evidence.findings,
+      ...PktRouteEvidence.warnings(
+        PktAnalysisChat.snapshot(
+          evidence.audit,
+          path: '',
+          name: 'local lab',
+          forPing: true,
+        ),
+        arabic: arabic,
+      ),
+    ];
+    final confirmed = await showExportConfidenceDialog(
+      context,
+      arabic: arabic,
+      isBound: evidence.isBound,
+      verified: evidence.verified,
+      reviewFindings: reviewFindings,
+    );
+    if (!current() || confirmed != true) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
     final exported = await PktExportService.saveToChosenFolder(
       built.file,
       suggestedName: built.file.uri.pathSegments.last,
@@ -567,6 +634,24 @@ class _PhoneBuildPanelState extends State<_PhoneBuildPanel> {
       context,
       title: saved ? 'The .pkt is saved' : 'The .pkt is ready',
       subtitle: exported.message,
+      actions: [
+        if (evidence.isBound && evidence.artifactHash.isNotEmpty)
+          SaveExpectedChecksButton(
+            checks: buildExpectedChecks(
+              hash: evidence.artifactHash,
+              audit: evidence.audit,
+              endpointNames: intent.nodes
+                  .where(
+                    (node) => {
+                      'pc',
+                      'laptop',
+                      'server',
+                    }.contains(node.type.toLowerCase()),
+                  )
+                  .map((node) => node.name),
+            ),
+          ),
+      ],
       contentHeader: PktVerificationStatus(
         verification: jobs.history
             .where((entry) => entry.id == jobId)

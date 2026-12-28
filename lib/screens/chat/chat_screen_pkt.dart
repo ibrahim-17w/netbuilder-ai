@@ -330,7 +330,10 @@ extension _ChatScreenPkt on _ChatScreenState {
   /// Both ways to act on a finished plan: read the steps, or compile the file.
   List<ChatAction> _planActions(NetworkIntent plan, {String mode = 'new'}) => [
     _guideCardFor(plan),
-    _buildCardFor(plan, mode: mode),
+    if (!ReadOnlyNetworkAdvice.defersExport(
+      _messages.where((m) => m.isUser).lastOrNull?.text ?? '',
+    ))
+      _buildCardFor(plan, mode: mode),
   ];
 
   /// Why this build card must not run right now, or null when it can.
@@ -730,6 +733,11 @@ extension _ChatScreenPkt on _ChatScreenState {
         if (!n.toLowerCase().startsWith('layout:')) n,
     ];
     _lastIntent = intent.copyWith(
+      // "Use this layout" means the drawing becomes this one. Every saved
+      // coordinate goes: the app has no notion of a pinned device, so a
+      // coordinate kept here would be one the chosen style never gets to
+      // arrange, and on a plan with a full saved drawing the gallery would
+      // change nothing but a note.
       layout: const <String, Offset?>{},
       notes: <String>[
         ...cleaned,
@@ -1956,7 +1964,12 @@ extension _ChatScreenPkt on _ChatScreenState {
           ChatAction(
             kind: 'pkt_scan',
             summary: 'Analyze the generated file',
-            payload: {'path': path, 'name': path.split(RegExp(r'[\\/]')).last},
+            payload: {
+              'path': path,
+              if (evidence.artifactHash.isNotEmpty)
+                'generatedSha256': evidence.artifactHash,
+              'name': path.split(RegExp(r'[\\/]')).last,
+            },
           ),
         ],
       );
@@ -2269,7 +2282,12 @@ extension _ChatScreenPkt on _ChatScreenState {
           ChatAction(
             kind: 'pkt_scan',
             summary: 'Analyze the generated file',
-            payload: {'path': path, 'name': filename},
+            payload: {
+              'path': path,
+              if (evidence.artifactHash.isNotEmpty)
+                'generatedSha256': evidence.artifactHash,
+              'name': filename,
+            },
           ),
           if (folder.dir == null)
             ChatAction(
@@ -2953,6 +2971,9 @@ extension _ChatScreenPkt on _ChatScreenState {
     if (!mounted || !sameSelection()) {
       return 'Import stopped because the selected project changed.';
     }
+    // `sameSelection()` already requires it; spelled out because of the
+    // awaits before the review dialog.
+    if (!mounted) return 'Import stopped because the chat closed.';
     final approved = await showPktConversionReview(
       context,
       imported: imported,

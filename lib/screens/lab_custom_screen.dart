@@ -20,8 +20,9 @@ import '../widgets/author_accessibility.dart';
 /// into a rubric that would silently ignore it.
 class LabCustomScreen extends StatefulWidget {
   final bool arabic;
+  final GradedLab? sourceLab;
 
-  const LabCustomScreen({super.key, this.arabic = false});
+  const LabCustomScreen({super.key, this.arabic = false, this.sourceLab});
 
   @override
   State<LabCustomScreen> createState() => _LabCustomScreenState();
@@ -42,6 +43,30 @@ class _LabCustomScreenState extends State<LabCustomScreen> {
   bool get _ar => widget.arabic;
 
   String _t(String en, String ar) => _ar ? ar : en;
+
+  @override
+  void initState() {
+    super.initState();
+    final saved = widget.sourceLab;
+    if (saved == null) return;
+    _brief.text = _t(saved.briefEn, saved.briefAr);
+    _title.text = _t(saved.title, saved.titleAr);
+    _practiceCheckpoints.text = saved.practiceCheckpoints.join('\n');
+    _inputRtl = widget.arabic;
+    _rows = [
+      for (final objective in saved.objectives) _EditableObjective(objective),
+    ];
+    _draft = CustomLabDraft(
+      sourceText: _brief.text,
+      arabic: widget.arabic,
+      title: _title.text,
+      titleAr: _title.text,
+      objectives: saved.objectives,
+      notes: const [
+        'Rubric copy: assessed failures and missing decoded evidence are distinct. Prior grades are not regraded.',
+      ],
+    );
+  }
 
   @override
   void dispose() {

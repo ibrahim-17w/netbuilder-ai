@@ -132,6 +132,7 @@ SRV1 connects to SW1 FastEthernet0/2. SRV1 is the DHCP and DNS server.''';
         'gateway': '192.168.10.1',
         'dnsServer': '192.168.10.10', // serves its own DNS
         'startIp': '192.168.10.100',
+        'endIp': '192.168.10.199',
         'mask': '255.255.255.0',
         'maxUsers': '100',
       },

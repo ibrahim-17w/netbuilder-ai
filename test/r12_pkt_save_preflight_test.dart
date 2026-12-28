@@ -34,6 +34,47 @@ void main() {
     },
   );
 
+  testWidgets('unresolved brief can cancel or explicitly save draft', (
+    tester,
+  ) async {
+    const scope = 'project:unresolved';
+    var saves = 0;
+    await tester.binding.setSurfaceSize(const Size(1000, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await TopologyDraftStore().write(
+      scope,
+      _base.buildRevision,
+      _incompatible.copyWith(questions: ['Which department should own PC1?']),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TopologyPreviewScreen(
+          intent: _base,
+          projectStorageId: scope,
+          projectDraftBase: _base.buildRevision,
+          onIntentSaved: (_) async {
+            saves++;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Recover local draft'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Recover draft'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.save_outlined));
+    await tester.pumpAndSettle();
+    expect(find.text('Which department should own PC1?'), findsOneWidget);
+    await tester.tap(find.text('Keep editing').last);
+    await tester.pumpAndSettle();
+    expect(saves, 0);
+    await tester.tap(find.byIcon(Icons.save_outlined));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save with open questions'));
+    await tester.pumpAndSettle();
+    expect(saves, 1);
+  });
   for (final target in <String?>['packet-tracer', null]) {
     testWidgets('draft save scopes .pkt review: $target', (tester) async {
       const scope = 'project:preflight-fixture';

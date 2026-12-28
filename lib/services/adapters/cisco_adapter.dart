@@ -910,18 +910,32 @@ class CiscoAdapter {
       (a) => a.node == device.name && _isDot1qAddress(intent, a),
     )) {
       final dot = a.iface.indexOf('.');
-      trunks.add(a.iface.substring(0, dot));
+      final physical = a.iface.substring(0, dot);
+      trunks.add(physical);
       final vlan = int.parse(a.iface.substring(dot + 1));
+      final parentConfig = intent.interfaceConfigFor(device.name, physical);
+      final subConfig = intent.interfaceConfigFor(device.name, a.iface);
+      // An explicit trunk carries its explicit native choice (including none).
+      // Older intents lack that typed trunk and retain their legacy default.
+      final selectedNative = parentConfig?.mode == 'trunk'
+          ? parentConfig?.nativeVlan
+          : nativeVlan;
       sb.writeln('interface ${a.iface}');
       sb.writeln(
-        ' encapsulation dot1Q $vlan${vlan == nativeVlan ? ' native' : ''}',
+        ' encapsulation dot1Q $vlan${vlan == selectedNative ? ' native' : ''}',
       );
       final ip = a.ipCidr.split('/').first;
       final prefix = int.tryParse(a.ipCidr.split('/').last) ?? 24;
       if (ip != '0.0.0.0') {
         sb.writeln(' ip address $ip ${_mask(prefix)}');
       }
-      sb.writeln(' no shutdown');
+      if (subConfig?.aclIn != null) {
+        sb.writeln(' ip access-group ${subConfig!.aclIn} in');
+      }
+      if (subConfig?.aclOut != null) {
+        sb.writeln(' ip access-group ${subConfig!.aclOut} out');
+      }
+      sb.writeln(subConfig?.shutdown == true ? ' shutdown' : ' no shutdown');
       sb.writeln('exit');
     }
     for (final trunk in trunks) {
@@ -1030,7 +1044,26 @@ class CiscoAdapter {
     final routerDhcp = device.serviceRules['dhcp'];
     final localDhcp = routerDhcp is Map && routerDhcp['mode'] == 'server';
     if (!localDhcp && dhcpIp != null && lan.isNotEmpty) {
+      final serverAddress = intent.addressing
+          .where(
+            (a) => a.node == 'DHCP1' && a.ipCidr.split('/').first == dhcpIp,
+          )
+          .firstOrNull;
+      final serverRules = intent.nodes
+          .where((n) => n.name == 'DHCP1')
+          .firstOrNull
+          ?.serviceRules['dhcp'];
+      final remoteOnly =
+          serverRules is Map && serverRules['relayScope'] == 'remote-only';
       for (final a in lan) {
+        final physical = a.iface.split('.').first;
+        final typedTrunk =
+            intent.interfaceConfigFor(device.name, physical)?.mode == 'trunk';
+        if ((typedTrunk || remoteOnly) &&
+            serverAddress != null &&
+            NetworkTools.sameSubnet(a.ipCidr, serverAddress.ipCidr)) {
+          continue;
+        }
         sb.writeln('interface ${a.iface}');
         sb.writeln(' ip helper-address $dhcpIp');
         sb.writeln('exit');

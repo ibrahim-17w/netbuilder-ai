@@ -5,6 +5,7 @@ import 'equipment_planning_screen.dart';
 import 'interface_address_coverage_screen.dart';
 import '../widgets/topology_scope_dialog.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/network_intent.dart';
 import 'brief_evidence_screen.dart';
@@ -28,6 +29,84 @@ class _TopologyOutlineScreenState extends State<TopologyOutlineScreen> {
   late final Map<String, List<InterfaceAddr>> _addresses;
   late final Map<String, List<NetLink>> _links;
   final _search = TextEditingController();
+
+  Future<void> _browseResults(List<NetNode> nodes) async {
+    if (nodes.isEmpty) return;
+    var current = 0;
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) => StatefulBuilder(
+        builder: (context, change) {
+          final node = nodes[current];
+          final addresses = _addresses[node.name] ?? const <InterfaceAddr>[];
+          final links = _links[node.name] ?? const <NetLink>[];
+          void move(int delta) => change(() {
+            current = (current + delta).clamp(0, nodes.length - 1);
+          });
+          return CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+                  move(-1),
+              const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+                  move(1),
+              const SingleActivator(LogicalKeyboardKey.home): () =>
+                  change(() => current = 0),
+              const SingleActivator(LogicalKeyboardKey.end): () =>
+                  change(() => current = nodes.length - 1),
+            },
+            child: Focus(
+              autofocus: true,
+              child: AlertDialog(
+                scrollable: true,
+                title: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    '${node.name} (${current + 1} of ${nodes.length})',
+                  ),
+                ),
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Left and Right move through results. Home or End jumps to the first or last device. Tab reaches the actions.',
+                    ),
+                    Text(node.type),
+                    for (final a in addresses)
+                      Text('${a.iface}: ${a.ipCidr} ${a.ip6Cidr ?? ""}'),
+                    if (addresses.isEmpty) const Text('No saved address rows.'),
+                    for (final l in links)
+                      Text(
+                        l.a == node.name
+                            ? '${l.aIf} connects to ${l.b} ${l.bIf}'
+                            : '${l.bIf} connects to ${l.a} ${l.aIf}',
+                      ),
+                    if (links.isEmpty) const Text('No saved cable peers.'),
+                  ],
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: current > 0 ? () => move(-1) : null,
+                    child: const Text('Previous device'),
+                  ),
+                  TextButton(
+                    onPressed: current < nodes.length - 1
+                        ? () => move(1)
+                        : null,
+                    child: const Text('Next device'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(dialog),
+                    child: const Text('Close device browser'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -97,6 +176,11 @@ class _TopologyOutlineScreenState extends State<TopologyOutlineScreen> {
       appBar: AppBar(
         title: Text(_t(context, 'Topology outline', 'قائمة المخطط الشبكي')),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.keyboard),
+            tooltip: 'Browse matching devices with keyboard',
+            onPressed: nodes.isEmpty ? null : () => _browseResults(nodes),
+          ),
           PopupMenuButton<String>(
             tooltip: _t(context, 'Inventory and printing', 'الجرد والطباعة'),
             icon: const Icon(Icons.inventory_2_outlined),

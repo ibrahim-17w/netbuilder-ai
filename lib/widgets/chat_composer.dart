@@ -72,6 +72,7 @@ class ChatComposer extends StatelessWidget {
   final bool voiceAvailable;
   final bool listening;
   final VoidCallback? onToggleVoice;
+  final VoidCallback? onChooseVoiceLanguage;
   final double accessoryHeight;
   final bool canCancelWhileBusy;
   final bool editing;
@@ -122,6 +123,7 @@ class ChatComposer extends StatelessWidget {
     this.voiceAvailable = false,
     this.listening = false,
     this.onToggleVoice,
+    this.onChooseVoiceLanguage,
     this.compact = false,
     this.accessoryHeight = 210,
   });

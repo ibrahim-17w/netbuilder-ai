@@ -114,8 +114,15 @@ try:
     import pkt_builder
     import pkt_template_build
     import pt_verify
+    # The .pkt endpoints catch pkt_codec.PktFormatError. The module was never
+    # imported here, so that except clause raised NameError while Python was
+    # evaluating it - and a corrupt save came back as a dropped connection or
+    # a 500 "name 'pkt_codec' is not defined" instead of the 400 with the
+    # reason. PktFormatError IS a ValueError subclass, so the handlers read
+    # correctly once the name exists.
+    import pkt_codec
 except ImportError:  # pragma: no cover - package import fallback
-    from . import pkt_builder, pkt_template_build, pt_verify
+    from . import pkt_builder, pkt_template_build, pt_verify, pkt_codec
 
 try:
     import pkt_learning
@@ -935,24 +942,42 @@ CAL_GEOM: dict = {}
 # Last measured geometry, so a remembered device spot carries its provenance
 # without every caller having to thread the window rect through.
 LAST_GEOM: dict = {}
-try:
-    if os.path.exists(CAL_FILE):
-        with open(CAL_FILE) as f:
-            saved = json.load(f)
-        for k, v in saved.items():
-            if k in CAL_DEFAULTS:
-                CAL[k] = tuple(v) if isinstance(v, list) else v
-        if isinstance(saved.get("geom"), dict):
-            CAL_GEOM.update(saved["geom"])
-        # migrate stale pre-fix model_row (clicked dead space above models)
-        if isinstance(CAL.get("model_row"), float) and CAL["model_row"] < 0.88:
-            print(f"migrating stale model_row {CAL['model_row']} -> "
-                  f"{CAL_DEFAULTS['model_row']}")
-            CAL["model_row"] = CAL_DEFAULTS["model_row"]
-            CAL["model_col_step"] = CAL_DEFAULTS["model_col_step"]
-            save_cal()
-except Exception as e:
-    print(f"cal.json load failed: {e}")
+
+
+def _load_cal() -> bool:
+    """Read cal.json into CAL. True when a stale value was repaired in
+    memory, which the caller then writes with save_cal.
+
+    A function so the migration can be tested. This used to be bare module
+    code that called save_cal from inside itself, before save_cal was
+    defined: every start that found a stale value raised NameError, printed
+    "cal.json load failed" and left the file stale, so the migration ran on
+    every launch and never stuck.
+    """
+    repaired = False
+    try:
+        if os.path.exists(CAL_FILE):
+            with open(CAL_FILE) as f:
+                saved = json.load(f)
+            for k, v in saved.items():
+                if k in CAL_DEFAULTS:
+                    CAL[k] = tuple(v) if isinstance(v, list) else v
+            if isinstance(saved.get("geom"), dict):
+                CAL_GEOM.update(saved["geom"])
+            # migrate stale pre-fix model_row (clicked dead space above models)
+            if (isinstance(CAL.get("model_row"), float)
+                    and CAL["model_row"] < 0.88):
+                print(f"migrating stale model_row {CAL['model_row']} -> "
+                      f"{CAL_DEFAULTS['model_row']}")
+                CAL["model_row"] = CAL_DEFAULTS["model_row"]
+                CAL["model_col_step"] = CAL_DEFAULTS["model_col_step"]
+                repaired = True
+    except Exception as e:
+        print(f"cal.json load failed: {e}")
+    return repaired
+
+
+_CAL_REPAIRED = _load_cal()
 
 
 def save_cal():
@@ -964,7 +989,17 @@ def save_cal():
         with path_guard.open_state(CAL_FILE, "w") as f:
             json.dump(out, f, indent=2)
     except Exception as e:
-        log(f"cal save failed: {e}")
+        # ``log`` is defined further down this file, and save_cal also runs
+        # at import (see _CAL_REPAIRED). Reporting a failed save must never
+        # be what stops the engine from loading.
+        reporter = globals().get("log")
+        (reporter if callable(reporter) else print)(f"cal save failed: {e}")
+
+
+# The repair is applied in memory by _load_cal and written here, once
+# save_cal exists.
+if _CAL_REPAIRED:
+    save_cal()
 
 
 def teach_key(key: str, delay_s: float = 3.0) -> dict:
@@ -6076,12 +6111,29 @@ def ocr_image_data(image_b64: str) -> tuple[str, str]:
         from PIL import Image
         raw = base64.b64decode(image_b64 or "", validate=False)
         img = Image.open(io.BytesIO(raw))
-        img.load()
+        if img.width * img.height > 24_000_000:
+            return "", "image too large; crop the relevant area first"
+        from PIL import ImageOps
+        img = ImageOps.exif_transpose(img)
+        if img.mode in ("RGBA", "LA", "P"):
+            rgba = img.convert("RGBA")
+            bg = Image.new("RGBA", rgba.size, "white")
+            bg.alpha_composite(rgba)
+            img = bg.convert("RGB")
+        img = ImageOps.autocontrast(img.convert("L"))
+        if img.resize((1, 1)).getpixel((0, 0)) < 100:
+            img = ImageOps.invert(img)
+        if max(img.size) <= 1600:
+            img = img.resize((img.width * 2, img.height * 2), Image.Resampling.LANCZOS)
     except Exception as exc:  # noqa: BLE001 - a bad upload is a reply, not a crash
         return "", f"unreadable image: {exc}"
     # psm 6 (uniform block): a screenshot of a terminal or a device panel is
     # exactly that shape; the live reader's second pass buys little here.
-    return _tesseract_run(img, 6), ""
+    block = _tesseract_run(img, 6)
+    if not block.strip():
+        # Isolated device labels are sparse rather than a paragraph.
+        block = _tesseract_run(img, 11)
+    return block, ""
 
 
 def _ocr_region(win, fy0: float = 0.40, fy1: float = 0.94,
@@ -15087,7 +15139,7 @@ def _auto_repair_pass(rect, steps: list, slot_of: dict, type_of: dict,
                  expected="each failed action re-attempted with learned "
                           "fallbacks",
                  observed=("all actions verified" if not still else
-                           f"still failing: " +
+                           "still failing: " +
                            ", ".join(f"{a}:{d}" for a, d in still[:6])),
                  attempt=passes_done + 1)
     if still:
@@ -15300,9 +15352,9 @@ def run_plan(plan: dict):
                                  expected="all planned devices verified",
                                  observed=f"canvas diff {score} after 3 attempts",
                                  attempt=attempt)
-                    log(f"PLACEMENT FAILED three times - NOT cabling an empty "
-                        f"canvas. Fix: Detail -> Teach Model (hover the "
-                        f"exact model thumbnail), then retry.")
+                    log("PLACEMENT FAILED three times - NOT cabling an empty "
+                        "canvas. Fix: Detail -> Teach Model (hover the "
+                        "exact model thumbnail), then retry.")
                     shot("after.png")
                     RUN["ok"] = False
                     return
@@ -15977,6 +16029,22 @@ class H(BaseHTTPRequestHandler):
         if self.headers.get("Origin") is not None:
             self._json({"ok": False,
                         "error": "Cross-origin requests are not accepted."},
+                       403)
+            return False
+        # Origin is not the whole story. A page can send a GET without one -
+        # an image tag, a script tag, a ``no-cors`` fetch - and a GET is all
+        # that /srv/probe, /inspect and /shot need. With the engine started by
+        # hand there is no token either, so such a request reached the
+        # handlers. Every request a browser makes does carry where it came
+        # from, though: Sec-Fetch-Site. The app's own client sends none of the
+        # Sec-Fetch-* headers, so anything that does is a browser, and
+        # anything a browser labels as other than this origin is refused.
+        # "same-site" is refused too: another port on 127.0.0.1 is the same
+        # site and still another page.
+        fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if fetch_site and fetch_site not in ("same-origin", "none"):
+            self._json({"ok": False,
+                        "error": "Cross-site requests are not accepted."},
                        403)
             return False
         host = self.headers.get("Host")

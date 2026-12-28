@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:crypto/crypto.dart' as digest;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import '../services/request_understanding/campus_scope_clarifier.dart';
@@ -59,6 +60,24 @@ import '../widgets/pkt_build_review.dart';
 import '../services/build_request_reader.dart';
 import '../services/casual_english.dart';
 import '../services/chat_turn_continuity.dart';
+import '../services/beginner_network_advice.dart';
+import '../services/read_only_network_advice.dart';
+import '../services/routed_draft_followup.dart';
+import '../services/student_ethernet_ring.dart';
+import '../services/tagged_services_lab.dart';
+import '../services/two_building_campus_lab.dart';
+import '../services/routed_branch_vlan_lab.dart';
+import '../services/small_ospf_triangle_lab.dart';
+import '../services/contextual_quantitative.dart';
+import '../services/camera_poe_triage.dart';
+import '../services/beginner_rate_budget.dart';
+import '../services/wired_growth_context.dart';
+import '../services/shared_desk_ports.dart';
+import '../services/physical_port_layouts.dart';
+import '../services/peak_wired_seats.dart';
+import '../services/measured_network_math.dart';
+import '../services/beginner_remaining_budget.dart';
+import '../services/starter_business_conversation.dart';
 import '../services/counted_addition.dart';
 import '../services/config_drift_service.dart';
 import '../services/config_explainer.dart';
@@ -401,6 +420,13 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// Voice input is listening to the microphone right now.
   bool _listening = false;
+  int _voiceSession = 0;
+  bool? _voiceArabicOverride;
+  void _syncVoiceState() {
+    if (mounted && _listening != SpeechService.instance.listening.value) {
+      setState(() => _listening = SpeechService.instance.listening.value);
+    }
+  }
 
   /// The text of the answer that is being read aloud, or ''.
   String _speakingKey = '';
@@ -683,6 +709,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _scroll.addListener(_onScroll);
     _input.addListener(_onComposerChanged);
     _input.addListener(_rememberDraft);
+    SpeechService.instance.listening.addListener(_syncVoiceState);
     // The constructor may have put a prefill in the box before the listener
     // existed; keep it with this conversation too.
     _rememberDraft();
@@ -842,6 +869,7 @@ class _ChatScreenState extends State<ChatScreen> {
     // Nothing this screen started may keep running after it is gone.
     _artifactWatch?.cancel();
     _generation.cancel();
+    SpeechService.instance.listening.removeListener(_syncVoiceState);
     unawaited(SpeechService.instance.stopListening());
     unawaited(SpeechService.instance.stopSpeaking());
     _settings?.removeListener(_onSettingsChanged);

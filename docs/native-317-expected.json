@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "fixture": "Isolated campus benchmark 317",
+  "devices": 317,
+  "links": 315,
+  "nativeStatus": "unobserved",
+  "orderedChecks": [
+    {"id":"a-positive","source":"PC1_1","destination":"PC1_160","destinationIp":"192.168.1.160","expectedReachable":true},
+    {"id":"b-positive","source":"PC2_1","destination":"PC2_140","destinationIp":"192.168.2.140","expectedReachable":true},
+    {"id":"a-to-b-isolated","source":"PC1_1","destination":"PC2_140","destinationIp":"192.168.2.140","expectedReachable":false},
+    {"id":"b-to-a-isolated","source":"PC2_140","destination":"PC1_1","destinationIp":"192.168.1.1","expectedReachable":false}
+  ],
+  "attachToResult": ["artifactSha256","simulatorBuild","nativeOpen","nativeSaveAs","nativeReopen","observedReplyCounts"]
+}

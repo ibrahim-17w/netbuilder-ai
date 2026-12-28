@@ -97,6 +97,7 @@ void main() {
       await tester.pumpAndSettle();
       final enter = find.text('Expansion branch');
       await tester.ensureVisible(enter);
+      await tester.pumpAndSettle();
       await tester.tap(enter);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).first, 'Arts');
@@ -118,6 +119,7 @@ void main() {
       await tester.pumpAndSettle();
       final move = find.text('Room-move checklist');
       await tester.ensureVisible(move);
+      await tester.pumpAndSettle();
       await tester.tap(move);
       await tester.pumpAndSettle();
       await tester.tap(find.byType(DropdownButtonFormField<String>).first);

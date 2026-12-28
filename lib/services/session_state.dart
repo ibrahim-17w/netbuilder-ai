@@ -114,6 +114,9 @@ class SessionState {
   /// [TroubleshootFlowEngine].
   Map<String, dynamic> flowState;
 
+  /// Explicit lab preview awaiting a nearby reply in this conversation.
+  Map<String, dynamic> routedDraftState;
+
   /// The read-only checks already performed in a troubleshooting case (see
   /// [DiagnosisCase]), as JSON. Kept beside [flowState] rather than inside it
   /// because a case is evidence, not a guided-flow step: a populated value
@@ -209,6 +212,7 @@ class SessionState {
     List<Map<String, String>>? artifacts,
     this.intentJson = '',
     Map<String, dynamic>? flowState,
+    Map<String, dynamic>? routedDraftState,
     this.diagnosisCaseJson = '',
     this.briefJson = '',
     List<String>? pendingQuestionIds,
@@ -236,6 +240,7 @@ class SessionState {
        proposedChanges = proposedChanges ?? <Map<String, dynamic>>[],
        artifacts = artifacts ?? <Map<String, String>>[],
        flowState = flowState ?? <String, dynamic>{},
+       routedDraftState = routedDraftState ?? <String, dynamic>{},
        pendingQuestionIds = pendingQuestionIds ?? <String>[],
        pendingQuestionContexts =
            pendingQuestionContexts ?? <PendingQuestionContext>[];
@@ -925,6 +930,7 @@ class SessionState {
           .map((context) => context.toJson())
           .toList(),
     if (flowState.isNotEmpty) 'flowState': flowState,
+    if (routedDraftState.isNotEmpty) 'routedDraftState': routedDraftState,
     if (diagnosisCaseJson.isNotEmpty) 'diagnosisCaseJson': diagnosisCaseJson,
     if (capturePath.isNotEmpty) 'capturePath': capturePath,
     if (captureName.isNotEmpty) 'captureName': captureName,
@@ -990,6 +996,9 @@ class SessionState {
       ),
       flowState: j['flowState'] is Map
           ? Map<String, dynamic>.from(j['flowState'] as Map)
+          : <String, dynamic>{},
+      routedDraftState: j['routedDraftState'] is Map
+          ? Map<String, dynamic>.from(j['routedDraftState'] as Map)
           : <String, dynamic>{},
       diagnosisCaseJson: (j['diagnosisCaseJson'] ?? '').toString(),
       capturePath: (j['capturePath'] ?? '').toString(),

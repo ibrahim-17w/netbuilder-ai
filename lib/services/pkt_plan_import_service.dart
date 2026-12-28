@@ -10,6 +10,7 @@ import 'package:xml/xml.dart';
 
 import '../models/network_intent.dart';
 import '../models/request_requirement.dart';
+import 'pkt/pkt_config_preservation.dart';
 import 'network_math.dart';
 import 'network_tools.dart';
 import 'packet_tracer/catalog.dart';
@@ -384,6 +385,11 @@ class PktPlanImportService {
       vlans: vlans.toList()..sort(),
       routing: routing,
       layout: layout,
+      importedConfigDigests: {
+        for (final e in configByName.entries)
+          if (e.value.isNotEmpty)
+            e.key: PktConfigPreservation.fingerprint(e.value),
+      },
       planningSource: 'packet-tracer-import',
       confidence: 0.8,
       assumptions: const [

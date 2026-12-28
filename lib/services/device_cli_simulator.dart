@@ -8925,10 +8925,27 @@ class DeviceCliSession {
     return lines;
   }
 
+  /// The honest reply to a DHCP show on a device with no planned pool. A
+  /// device without the DHCP service must not be told it merely has no pool:
+  /// that reads as though the service were on. Both DHCP shows say the same
+  /// thing about the same device.
+  List<String> _noPlannedDhcp() {
+    final servesDhcp =
+        _deviceNode?.services.any(
+          (s) => s.trim().toLowerCase() == 'dhcp',
+        ) ??
+        false;
+    return [
+      servesDhcp
+          ? '% No DHCP pool on this device'
+          : '% DHCP service is not enabled on this device',
+    ];
+  }
+
   List<String> _showDhcpBinding() {
     final local = _canonicalDevice.toLowerCase();
     if (!_plannedDhcpPools().any((p) => p.server.toLowerCase() == local)) {
-      return const ['% DHCP service is not enabled on this device'];
+      return _noPlannedDhcp();
     }
     final active =
         _leases.entries

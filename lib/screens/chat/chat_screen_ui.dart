@@ -960,6 +960,19 @@ extension _ChatScreenUi on _ChatScreenState {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (_lastIntent != null)
+                ListTile(
+                  leading: const Icon(Icons.edit_note),
+                  title: const Text('Edit current design brief'),
+                  subtitle: const Text(
+                    'Review site, device count, routing and segmentation before applying.',
+                  ),
+                  enabled: !_busy,
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    _editCurrentBrief();
+                  },
+                ),
               _sheetHeader(theme, 'Capture'),
               ListTile(
                 key: const ValueKey('open-design-comparison'),
@@ -1436,7 +1449,8 @@ extension _ChatScreenUi on _ChatScreenState {
                                     // control: tap opens Packet Tracer when
                                     // this machine has it, the built-in
                                     // viewer when it does not.
-                                    onFilePathTap: _onPktPathTap,
+                                    onFilePathTap: (path) =>
+                                        _onPktPathTap(path, message),
                                   ),
                                 ),
                               ),
@@ -1468,18 +1482,45 @@ extension _ChatScreenUi on _ChatScreenState {
                                   key: ValueKey('image-plan-card-$index-$i'),
                                   payload: message.actions[i].payload,
                                   done: message.executed.contains(i.toString()),
-                                  onBuild: () {
-                                    final brief =
-                                        '${message.actions[i].payload['brief'] ?? ''}'
-                                            .trim();
-                                    if (brief.isEmpty) return;
-                                    _markActionExecuted(index, i);
-                                    _sendQuickReply(brief);
-                                  },
+                                  onInventoryConfirmed: _busy
+                                      ? null
+                                      : (brief) {
+                                          // Only prepare a draft. The image is not attached
+                                          // or sent, and another explicit Send starts planning.
+                                          if (!mounted ||
+                                              _busy ||
+                                              _pending.isNotEmpty ||
+                                              _input.text.trim().isNotEmpty) {
+                                            if (mounted) {
+                                              _setState(
+                                                () => _status =
+                                                    'Keep or clear your current draft before loading this inventory.',
+                                              );
+                                            }
+                                            return;
+                                          }
+                                          _input.text = brief;
+                                          _input.selection =
+                                              TextSelection.collapsed(
+                                                offset: brief.length,
+                                              );
+                                        },
                                 )
                               else if (message.actions[i].kind == 'brief_card')
                                 BriefCardWidget(
                                   key: ValueKey('brief-card-$index-$i'),
+                                  onEdit:
+                                      !_busy &&
+                                          _lastIntent != null &&
+                                          !_messages
+                                              .skip(index + 1)
+                                              .any(
+                                                (m) => m.actions.any(
+                                                  (a) => a.kind == 'brief_card',
+                                                ),
+                                              )
+                                      ? _editCurrentBrief
+                                      : null,
                                   brief: _briefFromPayload(
                                     message.actions[i].payload,
                                   ),
@@ -1617,8 +1658,111 @@ extension _ChatScreenUi on _ChatScreenState {
   /// The tap on a `.pkt` path inside an answer. Busy-guarded like every
   /// other chat control, and the outcome is said in a snackbar - a tap that
   /// opened something must say what it did.
-  Future<void> _onPktPathTap(String path) async {
+  Future<void> _onPktPathTap(String path, ChatMessage message) async {
     if (_busy) return;
+    final convo = _conversation;
+    final store = _memory;
+    final hashes = message.actions
+        .where((a) => a.kind == 'pkt_scan' && a.payload['path'] == path)
+        .map((a) => a.payload['generatedSha256']?.toString() ?? '')
+        .where((h) => RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(h))
+        .toSet();
+    bool current() =>
+        mounted && _conversation == convo && _messages.contains(message);
+    if (hashes.length == 1 &&
+        message.id != null &&
+        store != null &&
+        store.ready) {
+      final expected = hashes.single.toLowerCase();
+      Future<bool> matches(String candidate) async {
+        try {
+          return candidate.toLowerCase().endsWith('.pkt') &&
+              (await digest.sha256.bind(File(candidate).openRead()).first)
+                      .toString() ==
+                  expected;
+        } on FileSystemException {
+          return false;
+        }
+      }
+
+      if (!await matches(path)) {
+        if (!mounted || !current()) return;
+        final choose = await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: const Text('Locate original lab file'),
+            content: const Text(
+              'This file is missing or its contents changed. Choose the original .pkt in its new location. Only an exact copy will be linked.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(c, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(c, true),
+                child: const Text('Locate file'),
+              ),
+            ],
+          ),
+        );
+        if (choose != true || !current()) return;
+        try {
+          final picked = await FileDialogs.instance.pickFile(
+            type: FileType.custom,
+            allowedExtensions: ['pkt'],
+          );
+          final replacement = picked?.path;
+          if (replacement == null || replacement.isEmpty || !current()) return;
+          if (!await matches(replacement)) {
+            if (mounted && current()) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Not the same lab file. Link unchanged.'),
+                ),
+              );
+            }
+            return;
+          }
+          if (!mounted || !current()) return;
+          final updated = message.copyWith(
+            text: message.text.replaceAll(path, replacement),
+            actions: [
+              for (final a in message.actions)
+                if (a.payload['path'] == path &&
+                    {'pkt_scan', 'pkt_open', 'pkt_export'}.contains(a.kind))
+                  ChatAction(
+                    kind: a.kind,
+                    summary: a.summary,
+                    payload: {
+                      ...a.payload,
+                      'path': replacement,
+                      'name': File(replacement).uri.pathSegments.last,
+                    },
+                  )
+                else
+                  a,
+            ],
+          );
+          await store.updateChat(message.id!, updated);
+          if (!mounted || !current()) return;
+          _setState(() => _messages[_messages.indexOf(message)] = updated);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Verified file linked. Tap its name to open.'),
+            ),
+          );
+        } catch (_) {
+          if (mounted && current()) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Could not relink this file.')),
+            );
+          }
+        }
+        return;
+      }
+      if (!mounted || !current()) return;
+    }
     final result = await _openPktArtifact(path);
     if (!mounted || result.message.isEmpty) return;
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
@@ -2674,6 +2818,7 @@ extension _ChatScreenUi on _ChatScreenState {
       voiceAvailable: SpeechService.speechSupported,
       listening: _listening,
       onToggleVoice: _toggleVoiceInput,
+      onChooseVoiceLanguage: _chooseVoiceLanguage,
       onSend: _send,
       onCancelGeneration: _cancelGeneration,
       onOpenTools: _openTools,

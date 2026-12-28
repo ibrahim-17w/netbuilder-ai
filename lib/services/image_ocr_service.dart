@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
@@ -49,7 +50,15 @@ class ImageOcrService {
       final result = await recognizer.processImage(
         InputImage.fromFilePath(file.path),
       );
-      return result.text;
+      if (result.text.trim().isNotEmpty) return result.text;
+      // Preserve successful native reads. Only retry empty compact images,
+      // using local pixels and the same recognizer; no provider fallback.
+      final retry = await prepareLocalRetry(bytes);
+      if (retry == null) return '';
+      await file.writeAsBytes(retry, flush: true);
+      return (await recognizer.processImage(
+        InputImage.fromFilePath(file.path),
+      )).text;
     } finally {
       try {
         await recognizer.close();
@@ -61,6 +70,45 @@ class ImageOcrService {
       } catch (_) {
         // A leftover temp image is harmless; the read already finished.
       }
+    }
+  }
+
+  /// Twofold bounded local upscale for tiny labels. Inspect the header first;
+  /// never allocate a giant decoded image for an optional OCR retry.
+  static Future<Uint8List?> prepareLocalRetry(Uint8List bytes) async {
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    try {
+      final descriptor = await ui.ImageDescriptor.encoded(buffer);
+      try {
+        final w = descriptor.width, h = descriptor.height;
+        if (w <= 0 || h <= 0 || w > 1600 || h > 1600 || w * h > 1250000) {
+          return null;
+        }
+        final codec = await descriptor.instantiateCodec(
+          targetWidth: w * 2,
+          targetHeight: h * 2,
+        );
+        try {
+          final frame = await codec.getNextFrame();
+          try {
+            final data = await frame.image.toByteData(
+              format: ui.ImageByteFormat.png,
+            );
+            return data?.buffer.asUint8List(
+              data.offsetInBytes,
+              data.lengthInBytes,
+            );
+          } finally {
+            frame.image.dispose();
+          }
+        } finally {
+          codec.dispose();
+        }
+      } finally {
+        descriptor.dispose();
+      }
+    } finally {
+      buffer.dispose();
     }
   }
 

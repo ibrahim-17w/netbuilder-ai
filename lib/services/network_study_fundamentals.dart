@@ -174,9 +174,9 @@ const List<NetworkStudyEntry> networkStudyFundamentals = [
       "إعادة استخدام عناوين rfc1918",
     ],
     english:
-        "RFC 1918 reserves 10/8, 172.16/12 and 192.168/16 for private use. Different organizations may reuse them, so joining their networks can cause overlap. The address class is not a firewall, and internal routing and policy are still separate decisions.",
+        "RFC 1918 reserves 10/8, 172.16/12 and 192.168/16 for private use. Private IPv4 addresses are not routed on the public Internet; multiple office devices can commonly share a public IPv4 address through the edge router's NAT. Different organizations may reuse private addresses, so joining networks can cause overlap. Private addressing alone is not a firewall.",
     arabic:
-        "يخصص RFC 1918 النطاقات 10/8 و172.16/12 و192.168/16 للاستخدام الخاص. قد تعيد مؤسسات مختلفة استخدام النطاق نفسه، فينشأ تضارب عند الربط بينها. العناوين الخاصة ليست جدار حماية، والتوجيه الداخلي والسياسات قرارات مستقلة.",
+        "يخصص RFC 1918 النطاقات 10/8 و172.16/12 و192.168/16 للاستخدام الخاص. لا تُوجّه عناوين IPv4 الخاصة على الإنترنت العام، ويمكن عادة لعدة أجهزة مشاركة عنوان IPv4 عام واحد باستخدام NAT عند الراوتر. قد تكرر مؤسسات مختلفة العناوين الخاصة، فيحدث تداخل عند ربطها. العنونة الخاصة ليست جداراً نارياً.",
     sourceLabel: "RFC 1918 §§2–3",
   ),
   NetworkStudyEntry(

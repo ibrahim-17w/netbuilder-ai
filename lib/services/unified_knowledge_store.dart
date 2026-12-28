@@ -5,6 +5,8 @@ import 'package:crypto/crypto.dart';
 import 'package:sqflite/sqflite.dart';
 
 import 'advisor_service.dart';
+import 'net_design_knowledge.dart';
+import 'net_design_registry.dart';
 import 'concept_knowledge.dart';
 import 'diagnostic_playbooks.dart';
 import 'networking_catalog.dart';
@@ -338,6 +340,31 @@ class UnifiedKnowledgeIndex {
 
   static List<UnifiedKnowledgeDoc> _buildStaticDocs() {
     final docs = <UnifiedKnowledgeDoc>[];
+    for (final l in NetDesignKnowledge.lessons) {
+      docs.add(
+        UnifiedKnowledgeDoc(
+          docId: 'design:${l.id}',
+          kind: 'design_lesson',
+          title: l.title,
+          aliases: '${l.titleAr} ${l.aliases}',
+          body: '${l.advice}\n${l.adviceAr}',
+          source: l.source,
+        ),
+      );
+    }
+    for (final r in NetDesignRegistry.entries) {
+      final family = NetDesignRegistry.families[r.family]!;
+      docs.add(
+        UnifiedKnowledgeDoc(
+          docId: r.id,
+          kind: 'assigned_number',
+          title: r.title,
+          aliases: '${family.$2} ${r.code}',
+          body: '${r.meaning} ${family.$4} ${family.$5}',
+          source: r.source,
+        ),
+      );
+    }
     for (final tech in networkCatalog) {
       docs.add(
         UnifiedKnowledgeDoc(
@@ -415,15 +442,13 @@ class UnifiedKnowledgeIndex {
   }
 
   static String _computeCorpusHash(List<UnifiedKnowledgeDoc> docs) {
+    // Equal-length edits to advice, translations, names or aliases must
+    // invalidate the persistent FTS snapshot just as additions do.
     final sb = StringBuffer();
     for (final d in docs) {
-      sb
-        ..write(d.docId)
-        ..write('|')
-        ..write(d.title.length)
-        ..write('|')
-        ..write(d.body.length)
-        ..write(';');
+      sb.writeln(
+        jsonEncode([d.docId, d.kind, d.title, d.aliases, d.body, d.source]),
+      );
     }
     return sha256
         .convert(utf8.encode(sb.toString()))
@@ -524,7 +549,8 @@ CREATE TABLE IF NOT EXISTS knowledge_fts_meta(
       final batch = db.batch();
       batch.delete(
         'knowledge_fts',
-        where: "kind IN ('topic','playbook','fact','offline_kb','advisor')",
+        where:
+            "kind IN ('topic','playbook','fact','offline_kb','advisor','design_lesson','assigned_number')",
       );
       for (final d in UnifiedKnowledgeIndex.staticDocs) {
         batch.insert('knowledge_fts', {

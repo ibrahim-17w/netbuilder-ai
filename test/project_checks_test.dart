@@ -145,6 +145,8 @@ void main() {
       plan.nodes.last.name,
     );
     await tester.runAsync(() => ProjectChecks(memory, 'checks').save([check]));
+    await tester.binding.setSurfaceSize(const Size(1400, 2400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       ChangeNotifierProvider.value(
         value: memory,
@@ -240,6 +242,8 @@ void main() {
       target: 'packet-tracer',
       createdAt: DateTime.now(),
     );
+    await tester.binding.setSurfaceSize(const Size(1400, 2400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       ChangeNotifierProvider.value(
         value: memory,
@@ -283,6 +287,8 @@ void main() {
         ...plan.addressing.skip(1),
       ],
     );
+    await tester.binding.setSurfaceSize(const Size(1400, 2400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       ChangeNotifierProvider.value(
         value: memory,

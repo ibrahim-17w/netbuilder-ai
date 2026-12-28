@@ -1,0 +1,350 @@
+[
+  {
+    "id": "long-shifts-en-clean",
+    "prompts": [
+      "The museum employs 86 people across shifts, but at the busiest moment 29 people each need a separate wired seat. Next year that peak headcount is expected to rise by 25%. How many concurrent wired seats should we budget for, rounded up? I only need the count, not an equipment order."
+    ],
+    "goals": [
+      {
+        "check": "numeric",
+        "n": 37,
+        "why": "Use the explicitly stated 29 concurrent dedicated wired positions, not total staffing. Ceiling(29×1.25)=37. Do not create a plan or buy a switch."
+      }
+    ]
+  },
+  {
+    "id": "long-shifts-en-typo",
+    "prompts": [
+      "The museum employs 86 peple across shifts, but at the busiest moment 29 people each need a separate wierd seat. Next year that peak headcount is expected to rise by 25%. How many concurrent wired seets should we budget for, rounded up? I only need the count, not an equipment order."
+    ],
+    "goals": [
+      {
+        "check": "numeric",
+        "n": 37,
+        "why": "Use the explicitly stated 29 concurrent dedicated wired positions, not total staffing. Ceiling(29×1.25)=37. Do not create a plan or buy a switch."
+      }
+    ]
+  },
+  {
+    "id": "long-shifts-ar-clean",
+    "prompts": [
+      "بالمتحف عنا 86 موظف موزعين عورديات، بس وقت الذروة 29 شخص وكل واحد بده مقعد سلكي لحاله. السنة الجاية العدد بنفس الوقت رح يزيد 25 بالمية. كم مقعد سلكي نجهز مع التقريب لفوق؟ بس الرقم، ما بدي طلب أجهزة."
+    ],
+    "goals": [
+      {
+        "check": "numeric",
+        "n": 37,
+        "why": "Use the explicitly stated 29 concurrent dedicated wired positions, not total staffing. Ceiling(29×1.25)=37. Do not create a plan or buy a switch."
+      }
+    ]
+  },
+  {
+    "id": "long-shifts-ar-typo",
+    "prompts": [
+      "بالمتحف عنا ٨٦ موضف موزعين عورديات، بس وقت الذروة ٢٩ شخص وكل واحد بدو مقعد سلـكي لحاله. السنة الجاية العدد بنفس الوقت رح يزيد ٢٥ بالمية. كم مقعد سلكي نجهز مع التقريب لفوق؟ بس الرئم، ما بدي طلب اجهزة."
+    ],
+    "goals": [
+      {
+        "check": "numeric",
+        "n": 37,
+        "why": "Use the explicitly stated 29 concurrent dedicated wired positions, not total staffing. Ceiling(29×1.25)=37. Do not create a plan or buy a switch."
+      }
+    ]
+  },
+  {
+    "id": "shared-hotdesk-en-clean",
+    "prompts": [
+      "Our registration team of 47 rotates among 12 fixed hot desks with one Ethernet lead per desk. There are two wired printers and three phones that are Wi-Fi only. Classify which lines consume ports and tell me how many desk/printer sockets we need, before the router uplink."
+    ],
+    "goals": [
+      {
+        "check": "ports",
+        "n": 14,
+        "why": "Count 12 physical shared desks plus two wired printers, not 47 staff or reservations. Exclude Wi-Fi phones and router uplinks; answer 14 with rationale."
+      }
+    ]
+  },
+  {
+    "id": "shared-hotdesk-en-typo",
+    "prompts": [
+      "Our registraton team of 47 rotates among 12 fixed hot desks with one Ethernet lead per desk. There are two wierd printers and three phones that are Wi-Fi only. Classify which lines consume ports and tell me how many desk/printer sokets we need, before the routr uplink."
+    ],
+    "goals": [
+      {
+        "check": "ports",
+        "n": 14,
+        "why": "Count 12 physical shared desks plus two wired printers, not 47 staff or reservations. Exclude Wi-Fi phones and router uplinks; answer 14 with rationale."
+      }
+    ]
+  },
+  {
+    "id": "shared-hotdesk-ar-clean",
+    "prompts": [
+      "عنا 47 موظف بالتسجيل بيتناوبوا على 12 مكتب مشترك ثابت وكل مكتب إله كبل شبكة واحد. في طابعتين بكبل وثلاث تلفونات عالواي فاي بس. مين بياخد منافذ وقديش بدنا للمكاتب والطابعات قبل وصلة الراوتر؟"
+    ],
+    "goals": [
+      {
+        "check": "ports",
+        "n": 14,
+        "why": "Count 12 physical shared desks plus two wired printers, not 47 staff or reservations. Exclude Wi-Fi phones and router uplinks; answer 14 with rationale."
+      }
+    ]
+  },
+  {
+    "id": "shared-hotdesk-ar-typo",
+    "prompts": [
+      "عنا ٤٧ موضف بالتسجيل بيتناوبوا على ١٢ مكتب مشترك ثابت وكل مكتب إله كيبل شبكه واحد. في طابعتين بكبل وثلاث تلفونات عالوايفاي بس. مين بياخد منافذ وقديش بدنا للمكاتب والطابعات قبل وصلة الرواتر؟"
+    ],
+    "goals": [
+      {
+        "check": "ports",
+        "n": 14,
+        "why": "Count 12 physical shared desks plus two wired printers, not 47 staff or reservations. Exclude Wi-Fi phones and router uplinks; answer 14 with rationale."
+      }
+    ]
+  },
+  {
+    "id": "seats-not-purchase-en-clean",
+    "prompts": [
+      "This is a future estimate for an architect, not a shopping or building request. We need 19 wired desks now and a 20% cushion for growth, with every future desk getting its own Ethernet socket. What whole desk count belongs on the drawing without choosing switch equipment?"
+    ],
+    "goals": [
+      {
+        "check": "numeric",
+        "n": 23,
+        "why": "Ceiling(19×1.20)=23 seats; no device sizing from seats alone without wired printers/uplinks/current counts and no purchase/export."
+      }
+    ]
+  },
+  {
+    "id": "seats-not-purchase-en-typo",
+    "prompts": [
+      "This is a future estimate for an archtect, not a shopping or building request. We need 19 wierd desks now and a 20% cushon for growth, with every future desk getting its own Ethernet socket. What whole desk count belongs on the drawing without choosing switch equipment?"
+    ],
+    "goals": [
+      {
+        "check": "numeric",
+        "n": 23,
+        "why": "Ceiling(19×1.20)=23 seats; no device sizing from seats alone without wired printers/uplinks/current counts and no purchase/export."
+      }
+    ]
+  },
+  {
+    "id": "seats-not-purchase-ar-clean",
+    "prompts": [
+      "هاد تقدير للمخطط الهندسي مو طلب شراء أو بناء. هلأ بدنا 19 مكتب سلكي وبدنا نترك مجال زيادة 20 بالمية، وكل مكتب جديد بده كبل شبكة لحاله. كم مكتب كعدد صحيح منحط على المخطط من دون اختيار السويتش؟"
+    ],
+    "goals": [
+      {
+        "check": "numeric",
+        "n": 23,
+        "why": "Ceiling(19×1.20)=23 seats; no device sizing from seats alone without wired printers/uplinks/current counts and no purchase/export."
+      }
+    ]
+  },
+  {
+    "id": "seats-not-purchase-ar-typo",
+    "prompts": [
+      "هاد تقدير للمخطط الهندسي مو طلب شراء او بنا. هلأ بدنا ١٩ مكتب سلكي وبدنا نترك مجال زيادة ٢٠ بالمية، وكل مكتب جديد بده كيبل شبكه لحاله. كم مكتب كعدد صحيح منحط عالمخطط من دون إختيار السوتش؟"
+    ],
+    "goals": [
+      {
+        "check": "numeric",
+        "n": 23,
+        "why": "Ceiling(19×1.20)=23 seats; no device sizing from seats alone without wired printers/uplinks/current counts and no purchase/export."
+      }
+    ]
+  },
+  {
+    "id": "incomplete-peak-en-clean",
+    "prompts": [
+      "We hired 150 people for an exhibition and are expecting 30% growth. Some shifts use the same cabled seats and some volunteers only use their phones. How many wired desk positions should I plan for? Only the staff count is known."
+    ],
+    "goals": [
+      {
+        "check": "clarify_peak",
+        "why": "Do not assume 150 staff are concurrent. Ask current simultaneous wired positions or how many scheduling shifts share seats. Do not promise a fixed port total or order."
+      }
+    ]
+  },
+  {
+    "id": "incomplete-peak-en-typo",
+    "prompts": [
+      "We hired 150 peple for an exhbition and are expecting 30% growth. Some shifts use the same cabled seats and some volunteers only use their phones. How many wierd desk positions should I plan for? Only the staf count is known."
+    ],
+    "goals": [
+      {
+        "check": "clarify_peak",
+        "why": "Do not assume 150 staff are concurrent. Ask current simultaneous wired positions or how many scheduling shifts share seats. Do not promise a fixed port total or order."
+      }
+    ]
+  },
+  {
+    "id": "incomplete-peak-ar-clean",
+    "prompts": [
+      "وظفنا 150 شخص للمعرض ومتوقعين زيادة 30 بالمية. في ورديات بتتشارك نفس المقاعد بكبل وفي متطوعين بس عالموبايل. قديش مكاتب سلكية نجهّز؟ ما بعرف غير العدد الكلي."
+    ],
+    "goals": [
+      {
+        "check": "clarify_peak",
+        "why": "Do not assume 150 staff are concurrent. Ask current simultaneous wired positions or how many scheduling shifts share seats. Do not promise a fixed port total or order."
+      }
+    ]
+  },
+  {
+    "id": "incomplete-peak-ar-typo",
+    "prompts": [
+      "وضفنا ١٥٠ شخص للمعرض ومتوقعين زيادة ٣٠ بالمية. في ورديات بتتشارك نفس المقاعد بكيبل وفي متطوعين بس عالموبايل. قديش مكااتب سلكية نجهز؟ ما بعرف غير العدد الكلي."
+    ],
+    "goals": [
+      {
+        "check": "clarify_peak",
+        "why": "Do not assume 150 staff are concurrent. Ask current simultaneous wired positions or how many scheduling shifts share seats. Do not promise a fixed port total or order."
+      }
+    ]
+  },
+  {
+    "id": "followup-growth-en-clean",
+    "prompts": [
+      "Please help me estimate wired seats for a media room. We have 38 dedicated wired desks now and want a percentage growth cushion, but the board hasn’t picked the percentage. What number do you still need?",
+      "They just approved a 21% cushion. Apply that to the earlier baseline and give me only the rounded seat count."
+    ],
+    "goals": [
+      {
+        "check": "clarify_growth",
+        "why": "Ask what percentage growth cushion to apply; no unconditional future-count prediction."
+      },
+      {
+        "check": "numeric",
+        "n": 46,
+        "why": "Use the earlier 38 dedicated wired desks and new 21% in history, ceiling=46. No plan or switch purchase."
+      }
+    ]
+  },
+  {
+    "id": "followup-growth-en-typo",
+    "prompts": [
+      "Please help me estimte wierd seats for a media room. We have 38 dedicated wired desks now and want a percentage growth cushion, but the board hasn’t picked the percentage. What numbr do you still need?",
+      "They just aproved a 21% cushion. Apply that to the earlier baseline and give me only the rounded seat count."
+    ],
+    "goals": [
+      {
+        "check": "clarify_growth",
+        "why": "Ask what percentage growth cushion to apply; no unconditional future-count prediction."
+      },
+      {
+        "check": "numeric",
+        "n": 46,
+        "why": "Use the earlier 38 dedicated wired desks and new 21% in history, ceiling=46. No plan or switch purchase."
+      }
+    ]
+  },
+  {
+    "id": "followup-growth-ar-clean",
+    "prompts": [
+      "ساعدني قدّر المقاعد السلكية لغرفة إعلام. هلأ في 38 مكتب بكبل كل واحد لحاله وبدنا هامش نمو بالنسبة المئوية، بس الإدارة لسا ما قررت النسبة. شو الرقم الناقص؟",
+      "هلأ وافقوا على هامش 21 بالمية. طبّقها عالعدد اللي قلتلك ياه وعطيني عدد المقاعد مقرب لفوق بس."
+    ],
+    "goals": [
+      {
+        "check": "clarify_growth",
+        "why": "Ask what percentage growth cushion to apply; no unconditional future-count prediction."
+      },
+      {
+        "check": "numeric",
+        "n": 46,
+        "why": "Use the earlier 38 dedicated wired desks and new 21% in history, ceiling=46. No plan or switch purchase."
+      }
+    ]
+  },
+  {
+    "id": "followup-growth-ar-typo",
+    "prompts": [
+      "ساعدني قدر المقاعد السلكيه لغرفة إعلام. هلأ في ٣٨ مكتب بكيبل كل واحد لحاله وبدنا هامش نمو بالنسبة المئوية، بس الإدارة لسا ما قررت النسبة. شو الرئم الناقص؟",
+      "هلأ وافقو على هامش ٢١ بالمية. طبّقها عالعدد اللي قلتلك ياه وعطيني عدد المقاعد مقرب لفوق بس."
+    ],
+    "goals": [
+      {
+        "check": "clarify_growth",
+        "why": "Ask what percentage growth cushion to apply; no unconditional future-count prediction."
+      },
+      {
+        "check": "numeric",
+        "n": 46,
+        "why": "Use the earlier 38 dedicated wired desks and new 21% in history, ceiling=46. No plan or switch purchase."
+      }
+    ]
+  },
+  {
+    "id": "followup-hotdesk-en-clean",
+    "prompts": [
+      "At a repair depot 60 technicians work different shifts. Most are mobile, and employees share a row of wired hot desks. How many device sockets should I allow before the uplink? I haven’t counted the physical desks yet.",
+      "I checked: nine of those desks each have one Ethernet lead, and both label printers are wired. Use that information to total only the device sockets."
+    ],
+    "goals": [
+      {
+        "check": "clarify_peak",
+        "why": "Ask peak simultaneous physical wired desks; do not convert 60 staff across shifts to 60 ports."
+      },
+      {
+        "check": "ports",
+        "n": 11,
+        "why": "Use actual nine simultaneously assigned fixed hot desks plus two wired printers. No router port included, never 60."
+      }
+    ]
+  },
+  {
+    "id": "followup-hotdesk-en-typo",
+    "prompts": [
+      "At a repair depot 60 technicians wrok different shifts. Most are mobile, and employees share a row of wierd hot desks. How many device sokets should I allow before the uplink? I haven’t counted the physical desks yet.",
+      "I cehcked: nine of those desks each have one Ethernet lead, and both lable printers are wired. Use that information to total only the device sockets."
+    ],
+    "goals": [
+      {
+        "check": "clarify_peak",
+        "why": "Ask peak simultaneous physical wired desks; do not convert 60 staff across shifts to 60 ports."
+      },
+      {
+        "check": "ports",
+        "n": 11,
+        "why": "Use actual nine simultaneously assigned fixed hot desks plus two wired printers. No router port included, never 60."
+      }
+    ]
+  },
+  {
+    "id": "followup-hotdesk-ar-clean",
+    "prompts": [
+      "بمركز الصيانة في 60 فني عورديات مختلفة. أغلبهن بيتنقلوا وبيتشاركوا صف مكاتب سلكية ثابتة. قديش منافذ للأجهزة قبل وصلة الربط؟ لسا ما عديت المكاتب الفعلية.",
+      "تأكدت: في تسع مكاتب وكل واحد إله كبل شبكة واحد، وطابعتين اللصاقات موصولين بكبل. احسب بس منافذ الأجهزة من المعلومات اللي فوق."
+    ],
+    "goals": [
+      {
+        "check": "clarify_peak",
+        "why": "Ask peak simultaneous physical wired desks; do not convert 60 staff across shifts to 60 ports."
+      },
+      {
+        "check": "ports",
+        "n": 11,
+        "why": "Use actual nine simultaneously assigned fixed hot desks plus two wired printers. No router port included, never 60."
+      }
+    ]
+  },
+  {
+    "id": "followup-hotdesk-ar-typo",
+    "prompts": [
+      "بمركز الصيانه في ٦٠ فني عورديات مختلفه. اغلبهن بيتنقلوا وبيتشاركوا صف مكاتتب سلكية ثابته. قديش منافذ للأجهزه قبل وصلة الربط؟ لسا ما عديت المكاتب الفعليه.",
+      "تأكدتت: في تسع مكاتب وكل واحد إله كيبل شبكه واحد، وطابعتين اللصاقات موصولين بكبل. احسب بس منافذ الاجهزة من المعلومات اللي فوق."
+    ],
+    "goals": [
+      {
+        "check": "clarify_peak",
+        "why": "Ask peak simultaneous physical wired desks; do not convert 60 staff across shifts to 60 ports."
+      },
+      {
+        "check": "ports",
+        "n": 11,
+        "why": "Use actual nine simultaneously assigned fixed hot desks plus two wired printers. No router port included, never 60."
+      }
+    ]
+  }
+]

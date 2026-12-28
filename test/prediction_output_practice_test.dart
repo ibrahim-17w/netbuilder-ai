@@ -34,6 +34,9 @@ void main() {
 
   Future<void> tap(WidgetTester tester, Finder finder) async {
     await tester.ensureVisible(finder);
+    // A frame between scrolling and tapping: the tap lands where the widget
+    // is drawn after the scroll, as it would for a person.
+    await tester.pump();
     await tester.tap(finder);
     await tester.pumpAndSettle();
   }

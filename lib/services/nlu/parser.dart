@@ -4,6 +4,7 @@ import '../../models/network_intent.dart';
 import '../../models/normalized_message.dart';
 import '../casual_english.dart';
 import '../network_math.dart';
+import '../study_dhcp_reservations.dart';
 import 'lexicon.dart';
 import '../packet_tracer/brief_reader.dart';
 import 'package:flutter/foundation.dart' show compute;
@@ -1826,12 +1827,16 @@ String? explicitProjectName(String text) {
 /// The learned-phrasing hop, run once at the top of every parse.
 NetworkIntent parseBrief(String projectName, String rawText) {
   projectName = explicitProjectName(rawText) ?? projectName;
-  final request = PtBriefRequest.read(rawText);
-  return request.apply(
-    _parseGeneralBrief(
-      projectName,
-      request.plannerText,
-      request.routerModelHint,
+  final exclusions = StudyDhcpReservations.read(rawText);
+  final request = PtBriefRequest.read(exclusions.remaining);
+  return exclusions.apply(
+    request.apply(
+      _parseGeneralBrief(
+        projectName,
+        request.plannerText,
+        request.routerModelHint,
+        request.switchModelHint,
+      ),
     ),
   );
 }
@@ -1924,6 +1929,7 @@ NetworkIntent _parseGeneralBrief(
   String projectName,
   String rawText,
   String? routerModelHint,
+  String? switchModelHint,
 ) {
   final bridged = _serviceSafePlannerText(rawText);
   // Learned phrasing: when this exact wording was clarified before, the
@@ -1982,5 +1988,6 @@ NetworkIntent _parseGeneralBrief(
     bridged,
     rawText,
     routerModelHint,
+    switchModelHint,
   );
 }

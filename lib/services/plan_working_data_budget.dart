@@ -6,6 +6,8 @@ abstract final class PlanWorkingDataBudget {
   static const projectedBytesPerDevice = 384;
 
   static bool fits(BigInt devices, {int existingBytes = 0}) =>
+      existingBytes >= 0 &&
+      existingBytes <= maxBytes &&
       devices >= BigInt.zero &&
       BigInt.from(existingBytes) +
               devices * BigInt.from(projectedBytesPerDevice) <=

@@ -1,0 +1,24 @@
+# Git stores text as LF and checks it out as LF on every platform, so a
+# script, a fixture or a lockfile cannot change bytes because of the machine
+# that cloned the repository. Before this file, core.autocrlf decided per
+# machine (and warned on every diff).
+* text=auto eol=lf
+
+# The Windows interpreters that read their scripts line by line.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.sln text eol=crlf
+
+# Packet Tracer saves and other binary fixtures must never go through
+# line-ending conversion. Git's content heuristic already calls them binary;
+# these lines make that a rule instead of a guess.
+*.pkt binary
+*.png binary
+*.ico binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.onnx binary
+*.jks binary
+*.keystore binary
+*.pfx binary

@@ -1,0 +1,31 @@
+# Ruff - the Python linter. Run from the repository root:
+#
+#     ruff check sidecar tool pilot
+#
+# The rule set starts small ON PURPOSE. Each rule here is one that has
+# already caught a real defect in this repository, and the whole set is
+# clean, so the check in CI fails only on a new mistake - never on a
+# baseline nobody has time to pay down. Widen it one rule at a time, and
+# only when the rule is clean the day it is added.
+#
+# Not selected yet, and why:
+#   F401 (unused imports) and F841 (unused variables): the existing code has
+#     about 60 of these. The unused-variable hits were reviewed and are
+#     leftover locals, not missing checks. Pay them down, then add the rules.
+#   RUF100 (unused noqa): the `# noqa: BLE001` comments in pt_autopilot.py
+#     belong to rules that are not enabled, so RUF100 would flag all of them.
+
+[lint]
+select = [
+    "F821", # undefined name: `except (ValueError, pkt_codec.PktFormatError)`
+            # named a module that was never imported, which turned a readable
+            # 400 on a corrupt .pkt into a dropped connection.
+    "F811", # redefinition: a test function defined twice in one file, so the
+            # first copy never ran.
+    "F541", # f-string with nothing to format.
+    "E9",   # syntax errors.
+    "B006", # a mutable object as a default argument.
+    "B008", # a function call in a default argument.
+    "B018", # a statement that computes a value and throws it away.
+    "PLE",  # pylint error class.
+]

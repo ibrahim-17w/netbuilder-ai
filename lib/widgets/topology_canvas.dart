@@ -1,5 +1,6 @@
 import 'dart:math' as math;
-import 'dart:ui' as ui show PointMode;
+import 'dart:ui' as ui show PictureRecorder, ImageByteFormat, PointMode;
+import '../services/file_dialogs.dart';
 
 import 'package:flutter/foundation.dart'
     show ValueListenable, listEquals, mapEquals, setEquals;
@@ -13,6 +14,7 @@ import '../services/human_language.dart';
 import '../services/packet_tracer/catalog.dart';
 import '../services/protocol_state.dart';
 import '../services/topology_layout_tools.dart';
+import '../services/compact_triangle_png_layout.dart';
 import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
 
@@ -39,12 +41,16 @@ class TopoNode {
 /// Plan-supplied positions (intent.layout[name]) win over computed ones.
 Map<String, Offset> layoutPlan(NetworkIntent intent, Size canvasSize) {
   final drawing = PacketTracerAdapter.intentLayoutFromNotes(intent);
-  if (drawing.isNotEmpty || intent.layout.isNotEmpty) {
-    final resolved = PacketTracerAdapter.resolveLayoutForEngine(
-      intent,
-      drawing,
-    );
-    final spots = resolved['positions'] as Map? ?? const {};
+  final explicit = drawing.isNotEmpty || intent.layout.isNotEmpty;
+  final spots = explicit
+      ? (PacketTracerAdapter.resolveLayoutForEngine(
+                  intent,
+                  drawing,
+                )['positions']
+                as Map?) ??
+            const {}
+      : PacketTracerAdapter.automaticCampusPositions(intent);
+  if (explicit || spots.isNotEmpty) {
     return {
       for (final entry in spots.entries)
         '${entry.key}': Offset(
@@ -1585,7 +1591,10 @@ class TopologyCanvas extends StatefulWidget {
   final void Function(String name, Offset globalPosition)? onNodeSecondaryTap;
   final ValueChanged<Map<String, Offset>>? onWorkspacePositions;
 
+  final bool allowPngDownload;
+
   const TopologyCanvas({
+    this.allowPngDownload = false,
     super.key,
     required this.intent,
     this.layout,
@@ -2279,6 +2288,17 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                   ),
                 ),
               ),
+              if (widget.allowPngDownload && displayed.isNotEmpty)
+                Positioned(
+                  right: 8,
+                  bottom: 54,
+                  child: _DiagramDownloadButton(
+                    intent: intent,
+                    positions: displayed,
+                    notes: shiftedNotes,
+                    rects: shiftedRects,
+                  ),
+                ),
               if (widget.marqueeSelection)
                 Positioned.fill(
                   child: Listener(
@@ -3027,6 +3047,7 @@ class TopologyDiagramPainter extends CustomPainter {
   final Rect? visibleRect;
   final bool showLabels;
   final bool showGrid;
+  final Map<(String, String), Offset> portLabelPositions;
 
   /// On-screen scale of the scene (1 = scene units are screen pixels).
   /// Below ~0.55 the 8px interface labels render as an unreadable smear
@@ -3094,6 +3115,7 @@ class TopologyDiagramPainter extends CustomPainter {
     this.visibleRect,
     this.showLabels = true,
     this.showGrid = true,
+    this.portLabelPositions = const {},
     this.viewScale = 1.0,
   });
 
@@ -3404,27 +3426,66 @@ class TopologyDiagramPainter extends CustomPainter {
           linkStates.stateFor(link, false),
         );
       }
-      if (showLabels && length > 125 && viewScale >= 0.55) {
+      final overrideA = portLabelPositions[(link.a, link.aIf)];
+      final overrideB = portLabelPositions[(link.b, link.bIf)];
+      final exactPorts = identical(focusedCable, link);
+      final nearSelected =
+          selected == link.a ||
+          selected == link.b ||
+          selectedNodes.contains(link.a) ||
+          selectedNodes.contains(link.b);
+      final showStandardPorts =
+          showLabels &&
+          (exactPorts ||
+              (length > 125 &&
+                  viewScale >= 0.55 &&
+                  (nearSelected ||
+                      (focusedCable == null && intent.nodes.length <= 80))));
+      if (showLabels &&
+          (showStandardPorts || overrideA != null || overrideB != null)) {
         final total = _pathLength(points);
         if (total > 40) {
           final inset = math.min(30.0, total * 0.3);
           final atA = _pointAlongPath(points, inset);
           final atB = _pointAlongPath(points, total - inset);
-          drawHaloText(
-            canvas,
+          void endpointLabel(
+            String name,
+            Offset anchor,
+            Offset fallback,
+            Offset? override,
+          ) {
+            if (override != null) {
+              canvas.drawLine(
+                anchor,
+                override,
+                Paint()
+                  ..color = kWorkspaceLabel.withAlpha(165)
+                  ..strokeWidth = 0.9,
+              );
+            }
+            if (override != null || showStandardPorts) {
+              drawHaloText(
+                canvas,
+                name,
+                override ?? fallback,
+                8,
+                kWorkspaceLabel,
+                maxWidth: override == null ? 64 : 112,
+              );
+            }
+          }
+
+          endpointLabel(
             link.aIf,
+            atA.point,
             atA.point + Offset(-atA.unit.dy, atA.unit.dx) * 9,
-            8,
-            kWorkspaceLabel,
-            maxWidth: 64,
+            overrideA,
           );
-          drawHaloText(
-            canvas,
+          endpointLabel(
             link.bIf,
+            atB.point,
             atB.point + Offset(-atB.unit.dy, atB.unit.dx) * 9,
-            8,
-            kWorkspaceLabel,
-            maxWidth: 64,
+            overrideB,
           );
         }
       }
@@ -3829,6 +3890,7 @@ class TopologyDiagramPainter extends CustomPainter {
           !mapEquals(old.stpRoles, stpRoles)) ||
       (!identical(old.ospfAdjacency, ospfAdjacency) &&
           !mapEquals(old.ospfAdjacency, ospfAdjacency)) ||
+      !mapEquals(old.portLabelPositions, portLabelPositions) ||
       old.intent != intent ||
       old.dragging != dragging ||
       old.selected != selected ||
@@ -4093,6 +4155,194 @@ class _LayoutToolsBar extends StatelessWidget {
                   ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _DiagramDownloadButton extends StatefulWidget {
+  const _DiagramDownloadButton({
+    required this.intent,
+    required this.positions,
+    required this.notes,
+    required this.rects,
+  });
+  final NetworkIntent intent;
+  final Map<String, Offset> positions;
+  final List<({String text, Offset pos})> notes;
+  final List<({Rect rect, String label})> rects;
+  @override
+  State<_DiagramDownloadButton> createState() => _DownloadState();
+}
+
+class _DownloadState extends State<_DiagramDownloadButton> {
+  bool busy = false;
+  Map<String, Offset>? _compactPositions() {
+    if (widget.notes.isNotEmpty ||
+        widget.rects.isNotEmpty ||
+        PacketTracerAdapter.intentLayoutFromNotes(widget.intent).isNotEmpty) {
+      return null;
+    }
+    return compactTriangleSitePositions(widget.intent);
+  }
+
+  Future<void> save([String? site, bool compact = false]) async {
+    if (busy) return;
+    final compactPositions = compact ? _compactPositions() : null;
+    if (compact && compactPositions == null) return;
+    setState(() => busy = true);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      final positions = site == null
+          ? (compactPositions ?? widget.positions)
+          : {
+              for (final node in widget.intent.nodes)
+                if (node.siteId?.trim() == site &&
+                    widget.positions[node.name] != null)
+                  node.name: widget.positions[node.name]!,
+            };
+      final notes = site == null
+          ? widget.notes
+          : const <({String text, Offset pos})>[];
+      final rects = site == null
+          ? widget.rects
+          : const <({Rect rect, String label})>[];
+      final bounds = TopologyFrame.fromPositions(positions, extraMargin: 48);
+      var rect = bounds.origin & bounds.size;
+      for (final note in notes) {
+        rect = rect.expandToInclude(
+          Rect.fromCenter(center: note.pos, width: 500, height: 120),
+        );
+      }
+      for (final box in rects) {
+        rect = rect.expandToInclude(box.rect.inflate(32));
+      }
+      // Repaint vector glyphs and text at up to 3x; never resample the viewport.
+      // Bound raster memory for older Android devices.
+      final scale = math.min(
+        3.0,
+        math.min(
+          8192 / rect.longestSide,
+          math.sqrt(12000000 / (rect.width * rect.height)),
+        ),
+      );
+      if (!scale.isFinite || scale <= 0) {
+        throw StateError('Invalid diagram size');
+      }
+      final w = math.max(1, (rect.width * scale).floor());
+      final h = math.max(1, (rect.height * scale).floor());
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder)..scale(scale);
+      TopologyDiagramPainter(
+        intent: widget.intent,
+        positions: {
+          for (final e in positions.entries) e.key: e.value - rect.topLeft,
+        },
+        canvasNotes: [
+          for (final n in notes) (text: n.text, pos: n.pos - rect.topLeft),
+        ],
+        canvasRects: [
+          for (final b in rects)
+            (label: b.label, rect: b.rect.shift(-rect.topLeft)),
+        ],
+        portLabelPositions: compactPositions == null
+            ? const {}
+            : {
+                for (final e in compactTriangleUplinkLabelPositions(
+                  widget.intent,
+                  compactPositions,
+                ).entries)
+                  e.key: e.value - rect.topLeft,
+              },
+        showGrid: false,
+      ).paint(canvas, rect.size);
+      final picture = recorder.endRecording();
+      final name =
+          (site == null
+                  ? (compact
+                        ? '${widget.intent.projectName} - compact sites'
+                        : widget.intent.projectName)
+                  : '${widget.intent.projectName} - $site')
+              .replaceAll(RegExp(r'[^\w؀-ۿ .-]'), '_')
+              .trim();
+      try {
+        final image = await picture.toImage(w, h);
+        try {
+          final data = await image.toByteData(format: ui.ImageByteFormat.png);
+          if (data == null) throw StateError('PNG encoding failed');
+          if (!mounted) return;
+          final saved = await FileDialogs.instance.saveFile(
+            fileName: '${name.isEmpty ? "network" : name}.png',
+            bytes: data.buffer.asUint8List(
+              data.offsetInBytes,
+              data.lengthInBytes,
+            ),
+            dialogTitle: 'Download network image',
+            mimeType: 'image/png',
+          );
+          if (saved != null && mounted) {
+            messenger?.showSnackBar(
+              const SnackBar(content: Text('Network image saved.')),
+            );
+          }
+        } finally {
+          image.dispose();
+        }
+      } finally {
+        picture.dispose();
+      }
+    } catch (error) {
+      debugPrint("Network PNG export failed: $error");
+      if (mounted) {
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: Text('Could not save the network image. Try again.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sites = {
+      for (final node in widget.intent.nodes)
+        if (node.siteId?.trim().isNotEmpty ?? false) node.siteId!.trim(),
+    }.toList()..sort();
+    if (sites.length >= 2) {
+      return Material(
+        color: kWorkspaceBackground,
+        borderRadius: BorderRadius.circular(4),
+        child: PopupMenuButton<int>(
+          tooltip: 'Download network image (PNG)',
+          enabled: !busy,
+          icon: const Icon(Icons.download_outlined),
+          onSelected: (index) async =>
+              save(index <= 0 ? null : sites[index - 1], index == -1),
+          itemBuilder: (_) => [
+            const PopupMenuItem(value: 0, child: Text('Full network PNG')),
+            if (_compactPositions() != null)
+              const PopupMenuItem(value: -1, child: Text('Compact sites PNG')),
+            for (var i = 0; i < sites.length; i++)
+              PopupMenuItem(
+                value: i + 1,
+                child: Text('${sites[i]} only · internal links'),
+              ),
+          ],
+        ),
+      );
+    }
+    return Material(
+      color: kWorkspaceBackground,
+      borderRadius: BorderRadius.circular(4),
+      child: IconButton(
+        tooltip: 'Download network image (PNG)',
+        icon: const Icon(Icons.download_outlined),
+        color: kWorkspaceLabel,
+        visualDensity: VisualDensity.compact,
+        onPressed: busy ? null : save,
       ),
     );
   }

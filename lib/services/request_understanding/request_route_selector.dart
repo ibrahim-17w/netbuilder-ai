@@ -245,6 +245,9 @@ class RequestRouteSelector {
       turnId: 'route',
     ).isNotEmpty;
     if (hasRequestedAction) return false;
+    if (_poweredPortCheck.hasMatch(text) || _powerCheckArabic.hasMatch(text)) {
+      return true;
+    }
     // A fault statement ("the link between the switches is down") and a
     // follow-up ("and the timers?") are help as well. Read as a brief, the
     // first was planned into a default lab it never described and the second
@@ -261,6 +264,17 @@ class RequestRouteSelector {
           NetworkIntent.classifyBrief(CasualEnglish.normalize(routed)),
         );
   }
+
+  static final _poweredPortCheck = RegExp(
+    r'\b(?:powered\s+ports?|poe|power over ethernet|budget)\b'
+    r'.{0,200}\bwatts?\b.{0,70}\b(?:is|would)\s+(?:that|it|this)\s+(?:be\s+)?enough(?:\s+now)?\s*\?\s*$',
+    caseSensitive: false,
+    dotAll: true,
+  );
+  static final _powerCheckArabic = RegExp(
+    r'(?:بتغذي|بتغذّي|تغذية|ميزاني(?:ة|ته)|الميزانية).{0,180}(?:واط|وات).{0,70}(?:بكفي|بيكفي|يكفي)\s*[؟?]\s*$',
+    dotAll: true,
+  );
 
   static final RegExp _arabicScript = RegExp(r'[\u0600-\u06FF]');
 

@@ -552,7 +552,7 @@ const List<NetworkStudyEntry> networkStudyValidation = [
       "قفزة صامتة في التتبع مع وصول الوجهة",
     ],
     english:
-        "An intermediate device can forward traffic without producing a visible trace reply. Delivered destination evidence is stronger for that test flow than silence at an intermediate position.",
+        "A silent intermediate hop or timeout can still forward traffic without producing a visible trace reply. Delivered destination evidence is stronger for that test flow than silence at an intermediate position.",
     arabic:
         "قد يمرر جهاز وسيط الحركة دون أن يظهر رد منه في التتبع. ثبوت وصول التدفق إلى الوجهة أقوى من غياب رد من عقدة وسيطة لهذا الاختبار.",
     sourceLabel:

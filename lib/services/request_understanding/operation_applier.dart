@@ -12,6 +12,7 @@ import '../packet_tracer/catalog.dart';
 import '../plan_working_data_budget.dart';
 import '../topology_edit_service.dart';
 import '../validator_service.dart';
+import 'named_switch_pc_placement.dart';
 
 /// A candidate is exposed for review even when it is held. Only [candidate]
 /// and [changeSet] are committable; [heldCandidate] is diagnostic state.
@@ -503,6 +504,25 @@ class OperationApplier {
       return name;
     }
 
+    final selectedSwitch = operation.payload['switchName'] as String?;
+    if (selectedSwitch != null &&
+        !ValidatorService.isPacketTracerTarget(target)) {
+      throw const _OperationProblem(
+        RequestIssueKind.unsupported,
+        'named_switch_target_unsupported',
+        'Named switch placement requires the local Packet Tracer hardware catalog. The existing network was not changed.',
+      );
+    }
+    final switchSite = selectedSwitch == null
+        ? null
+        : intent.nodes
+              .where(
+                (n) =>
+                    n.type == 'switch' &&
+                    n.name.toLowerCase() == selectedSwitch.toLowerCase(),
+              )
+              .firstOrNull
+              ?.siteId;
     final added = <NetNode>[];
     for (var index = 0; index < delta; index++) {
       final name = requestedNames.isEmpty ? nextName() : requestedNames[index];
@@ -524,15 +544,37 @@ class OperationApplier {
         NetNode(
           name: name,
           type: type,
-          model: template?.model,
+          model: template?.model ?? (selectedSwitch == null ? null : 'PC-PT'),
           exactModel: template?.exactModel ?? false,
           modules: template?.modules ?? const [],
-          variantKey: template?.variantKey,
-          siteId: siteId,
+          // PC-PT also has wireless-only variants. Pin its verified wired
+          // template for this explicitly cabled edit, not a union of ports.
+          variantKey:
+              template?.variantKey ??
+              (selectedSwitch != null &&
+                      ptIdentity(template?.model ?? 'PC-PT') == 'pcpt' &&
+                      (template?.modules.isEmpty ?? true)
+                  ? 'PC-PT+PT-HOST-NM-1CFE'
+                  : null),
+          siteId: selectedSwitch == null ? siteId : switchSite,
         ),
       );
     }
     var candidate = intent.copyWith(nodes: [...intent.nodes, ...added]);
+    if (selectedSwitch != null) {
+      final placement = NamedSwitchPcPlacement.plan(
+        intent,
+        selectedSwitch,
+        added,
+      );
+      candidate = candidate.copyWith(
+        links: [...intent.links, ...placement.links],
+        addressing: [...intent.addressing, ...placement.addresses],
+      );
+      incidental.add(
+        'Connected the new PCs to the named switch ${placement.switchName} on its existing static IPv4 LAN.',
+      );
+    }
     if (siteScoped) {
       for (final device in added) {
         candidate = _attachSitePc(

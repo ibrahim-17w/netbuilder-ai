@@ -96,6 +96,35 @@ class BriefEvidenceReview {
   }
 
   static BriefEvidenceRow? _explicit(NetworkIntent plan, String line) {
+    // A receipt must show the binding that made a stated interface address
+    // true/false. Missing or ambiguous bindings are not a runtime failure.
+    final binding = RegExp(
+      r'^(?:interface\s+)?(\S+)\s+(\S+)\s+(?:uses|has|=)\s+(\d{1,3}(?:\.\d{1,3}){3}/\d{1,2})\.?$',
+      caseSensitive: false,
+    ).firstMatch(line);
+    if (binding != null) {
+      final ip = binding[3]!.split('/');
+      if (ip.first.split('.').any((v) => int.parse(v) > 255) ||
+          int.parse(ip.last) > 32) {
+        return BriefEvidenceRow(line, BriefEvidenceState.unproven);
+      }
+      final rows = plan.addressing
+          .where(
+            (a) =>
+                a.node.toLowerCase() == binding[1]!.toLowerCase() &&
+                a.iface.toLowerCase() == binding[2]!.toLowerCase(),
+          )
+          .toList();
+      return BriefEvidenceRow(
+        line,
+        rows.length != 1
+            ? BriefEvidenceState.unproven
+            : rows.single.ipCidr == binding[3]
+            ? BriefEvidenceState.modeled
+            : BriefEvidenceState.mismatch,
+        [for (final a in rows) '${a.node} · ${a.iface} · ${a.ipCidr}'],
+      );
+    }
     final vlan = RegExp(
       r'^(?:department|site)\s+(.+?)\s+(?:uses|on)\s+VLAN\s+(\d+)\.?$',
       caseSensitive: false,

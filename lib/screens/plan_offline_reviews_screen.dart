@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/network_intent.dart';
 import '../services/department_handout.dart';
 import '../services/outage_impact.dart';
+import 'local_change_impact_views.dart';
 
 DropdownMenuItem<T> _choice<T>(T value, String label) => DropdownMenuItem<T>(
   value: value,
@@ -65,6 +66,18 @@ class _OutageImpactScreenState extends State<OutageImpactScreen> {
       textDirection: widget.arabic ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
         appBar: AppBar(
+          actions: [
+            IconButton(
+              tooltip: 'Primary and backup uplinks',
+              icon: const Icon(Icons.alt_route),
+              onPressed: () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => BackupOutageScreen(plan: widget.plan),
+                ),
+              ),
+            ),
+          ],
           title: Text(t('Offline outage impact', 'أثر الانقطاع في النموذج')),
         ),
         body: SafeArea(

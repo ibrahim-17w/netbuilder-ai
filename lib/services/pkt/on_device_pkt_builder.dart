@@ -217,6 +217,15 @@ class OnDevicePktBuilder {
     }
   }
 
+  // One bounded, process-local checkpoint of a fully completed compiler stage.
+  // It never represents a saved file and is never serialized to disk.
+  static ({
+    PktTemplateLibrary library,
+    String input,
+    Map<String, dynamic> response,
+  })?
+  _compileCheckpoint;
+
   static Future<Map<String, dynamic>> _compileInIsolate(
     Map<String, dynamic> request,
   ) async {
@@ -477,17 +486,50 @@ class OnDevicePktBuilder {
     onProgress?.call('Loading Packet Tracer device library', 0.08);
     final library = await PktTemplateLibrary.loadBundled();
     _throwIfCancelled(isCancelled);
-    onProgress?.call('Compiling devices, cables, and configurations', null);
-    final neededFiles = _neededTemplateFiles(library, plan);
-    final librarySnapshot = await library.prepareSnapshot(
-      onlyFiles: neededFiles,
-    );
-    _throwIfCancelled(isCancelled);
-    final response = await _compileInIsolate({
-      'plan': plan,
-      'project': project,
-      'library': librarySnapshot,
-    });
+    final input = jsonEncode([project, plan]);
+    final checkpoint = _compileCheckpoint;
+    late final Map<String, dynamic> response;
+    if (checkpoint != null &&
+        identical(checkpoint.library, library) &&
+        checkpoint.input == input) {
+      onProgress?.call(
+        'Reusing completed compilation; rechecking export',
+        0.90,
+      );
+      response = checkpoint.response;
+    } else {
+      _compileCheckpoint = null;
+      onProgress?.call('Compiling devices, cables, and configurations', null);
+      final neededFiles = _neededTemplateFiles(library, plan);
+      final librarySnapshot = await library.prepareSnapshot(
+        onlyFiles: neededFiles,
+      );
+      _throwIfCancelled(isCancelled);
+      response = await _compileInIsolate({
+        'plan': plan,
+        'project': project,
+        'library': librarySnapshot,
+      });
+      // A transferable can only be materialized once. Keep reusable bytes
+      // only after the worker returns a complete response.
+      final raw = response['bytes'];
+      if (raw is TransferableTypedData) {
+        response['bytes'] = raw.materialize().asUint8List();
+      }
+      final bytes = response['bytes'];
+      final xml = response['xml'];
+      if (response['complete'] != false &&
+          response['status'] != 'EXPORT_INCOMPLETE' &&
+          bytes is Uint8List &&
+          xml is String &&
+          bytes.length + (xml.length + input.length) * 2 <= 8 * 1024 * 1024) {
+        _compileCheckpoint = (
+          library: library,
+          input: input,
+          response: response,
+        );
+      }
+    }
     _throwIfCancelled(isCancelled);
     onProgress?.call('Writing the .pkt and build report', 0.92);
     List<Map<String, dynamic>> mapList(Object? raw) => [
@@ -596,6 +638,9 @@ class OnDevicePktBuilder {
       rethrow;
     }
 
+    if (identical(_compileCheckpoint?.response, response)) {
+      _compileCheckpoint = null;
+    }
     return OnDeviceBuild(
       file: file,
       xml: built.xml,

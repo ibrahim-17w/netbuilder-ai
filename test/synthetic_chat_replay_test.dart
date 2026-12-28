@@ -76,6 +76,20 @@ String? _reply(String text, {String question = '', String answer = ''}) =>
     );
 
 void main() {
+  test(
+    'synthetic English and mixed-script additions preserve the original revision',
+    () {
+      final base = _base();
+      final original = _snapshot(base);
+      for (final text in ['add 1 PC', '\u0636\u064a\u0641 1 PC']) {
+        final normalized = ChatTurnContinuity.editText(text, hasPlan: true);
+        final changed = _accept(base, normalized, pcs: 5, servers: 1);
+        expect(changed.nodes.length, base.nodes.length + 1);
+        expect(_snapshot(base), original);
+      }
+    },
+  );
+
   test('typo plus mixed digits: two additive turns keep the first edit', () {
     final one = ChatTurnContinuity.editText('ad ٣ PCs', hasPlan: true);
     expect(one, 'add 3 pc');

@@ -788,7 +788,7 @@ const List<NetworkStudyEntry> networkStudyObservability = [
       "لماذا يعطل المحاكي إجراء تصميم لجهاز واحد؟",
     ],
     english:
-        "Check required model, mode and evidence support separately. Use the documented alternative within the simulator if available. If the state is unsupported, label it unknown rather than forcing the action or claiming that it failed in real hardware.",
+        "Check required model, mode and evidence support separately. Use the documented alternative within the simulator if available. If the state or error counter is unavailable, label it unknown rather than reading a missing counter as zero or claiming real hardware failure.",
     arabic:
         "تحقق من الطراز والوضع ومتطلبات الأدلة كلًا على حدة. استخدم بديل المحاكي الموثق إذا وجد. إذا كانت الحالة غير مدعومة فصنفها غير معروفة بدل فرض الإجراء أو ادعاء فشله على عتاد فعلي.",
     sourceLabel: "GNS3 Documentation: Emulation and Simulation",

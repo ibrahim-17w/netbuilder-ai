@@ -317,6 +317,7 @@ def test_failed_run_is_not_saved(monkeypatch):
         pt.RUN = saved
 
 
+@pytest.mark.skipif(not pt.HAS_RPA, reason="the artifact step needs the RPA stack")
 def test_a_save_problem_never_fails_a_good_build(monkeypatch):
     """The artifact step is best-effort: it records, it does not raise."""
     events = []

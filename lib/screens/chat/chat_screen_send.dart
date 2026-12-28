@@ -578,6 +578,67 @@ extension _ChatScreenSend on _ChatScreenState {
   /// (vision model when a provider is allowed and has a key, otherwise OCR),
   /// show a draft card, and send nothing to the planner until the user taps
   /// Build this plan.
+  Future<void> _handleLocalTranscript(
+    String text,
+    List<ChatImage> attachments,
+    int token,
+  ) async {
+    final conversation = _conversation;
+    final ar = RegExp(r'[؀-ۿ]').hasMatch(text);
+    final turn = _makeUserTurn(text, attachments);
+    final saved = await _commitUserTurn(turn, openActivity: true);
+    if (!mounted ||
+        !_generation.isCurrent(token) ||
+        _conversation != conversation) {
+      return;
+    }
+    if (_memory?.ready == true && saved.id == null) {
+      _setState(() {
+        _busy = false;
+        _status = 'Could not save this image request.';
+      });
+      return;
+    }
+    final engine = _engine();
+    final healthy = await engine.healthy;
+    final evidence = await AttachmentOcr.read(
+      attachments,
+      readBase64: ChatService().readBase64,
+      ocr: (encoded) async => (await ImageOcrService.read(
+        encoded,
+        engineHealthy: healthy,
+        engineOcr: engine.ocrImageBase64,
+      )).text,
+    );
+    if (!mounted ||
+        !_generation.isCurrent(token) ||
+        _conversation != conversation) {
+      return;
+    }
+    final phoneScriptHint = ImageOcrService.onDeviceSupported && !healthy;
+    final parts = <String>[
+      if (phoneScriptHint)
+        ar
+            ? 'القارئ المحلي يقرأ الحروف اللاتينية فقط؛ قد يكون النص العربي مفقوداً حتى لو ظهرت بعض الأرقام.'
+            : 'The phone reader recognizes Latin text, not Arabic script. Digits or English labels may be the only parts it found.',
+      ar
+          ? 'نص مقروء آلياً فقط. تأكد من الأرقام والمنافذ؛ لم تتغير الشبكة.'
+          : 'Text transcription only. Double-check addresses and ports; no network was changed.',
+      for (final r in evidence.readings)
+        if (r.readable)
+          '${r.image.name}:\n${NetworkIntent.redactSecrets(r.text)}'
+        else
+          ar
+              ? '${r.image.name}: لم تتم قراءة النص.'
+              : '${r.image.name}: no text was read.',
+      if (!evidence.any)
+        ar
+            ? 'أرسل قصاصة أوضح بالدقة الأصلية أو الصق النص.'
+            : 'Try a crop at original resolution or paste the text.',
+    ];
+    await _appendOfflineAnswer(parts.join('\n\n'));
+  }
+
   Future<void> _handleImageToPlanTurn(
     String text,
     List<ChatImage> attachments,
@@ -681,7 +742,7 @@ extension _ChatScreenSend on _ChatScreenState {
         'To build from a picture, add an API key in Settings so a vision model '
         'can read the drawing (Gemini has a free tier), or type the device '
         'counts and types (for example "2 routers, 1 switch and 3 PCs"). '
-        'A .pkt file import is always exact.',
+        'If available, import the original .pkt to inspect its saved devices and cables instead.',
       );
       return;
     }
@@ -849,6 +910,234 @@ extension _ChatScreenSend on _ChatScreenState {
     _setState(() => _quickReplies = replies);
   }
 
+  // This state is separate from generic troubleshooting flows. It is attached
+  // to the immediate reply and does not authorize changes to any live device.
+  static String _routedApplyCommand(String kind, bool arabic) =>
+      arabic ? 'طبّق مسودة $kind' : 'apply $kind draft';
+
+  String _routedFirstQuestion(RoutedDraftSeed seed) {
+    if (seed.kind == 'campus') {
+      return seed.arabic
+          ? 'في أي مبنى كل قسم؟ اكتب مثلاً: العلوم في A، المكتبة في B، الإدارة في B.'
+          : 'Which building houses each department? Reply, for example: Science in A, Library in B, Admin in B.';
+    }
+    final count = seed.switchCounts;
+    final changes = [
+      for (var i = 0; i < count.length; i++)
+        if (count[i] > 1)
+          seed.arabic
+              ? 'الموقع ${i + 1}: ${count[i]} سويتش'
+              : 'site ${i + 1}: ${count[i]} switches',
+    ];
+    final sizes = changes.join(seed.arabic ? '، ' : ', ');
+    return seed.arabic
+        ? 'بتسمح أستخدم عدد سويتشات الوصول التالي بدل سويتش واحد في هالمواقع: $sizes؟'
+        : 'Can I use these access-switch counts instead of one switch at each affected site: $sizes?';
+  }
+
+  String _routedGuardrailIntro(String previous, RoutedDraftSeed seed) {
+    // Keep the feasibility and address evidence, replacing only the old prompt.
+    final choices = [
+      RegExp(
+        r'Which building houses each department, and may I use multiple access switches where needed\?',
+      ),
+      RegExp(r'Can we add access switches[^?]*\?'),
+      RegExp(r'بتسمح بسويتشات وصول إضافية[^؟]*؟'),
+      RegExp(
+        r'حدّد توزيع الأقسام على المبنيين وعدد سويتشات الوصول المسموح[^.\n]*\.',
+      ),
+      RegExp(r'قبل حفظ المخطط، أي مبنى يضم كل قسم؟'),
+    ];
+    var intro = previous;
+    for (final p in choices) {
+      intro = intro.replaceAll(p, '');
+    }
+    return intro.trim();
+  }
+
+  Future<bool> _handleRoutedDraftFollowup(
+    String text,
+    String conversationId,
+  ) async {
+    final pending = _state.routedDraftState;
+    final line = RoutedDraftSeed.fold(
+      text,
+    ).replaceAll(RegExp(r'[.!؟?]+$'), '').trim();
+    final apply = RegExp(
+      r'^(?:apply (?:ospf|serial|campus) draft|(?:طبّق|طبق) مسودة (?:ospf|serial|campus))$',
+    ).hasMatch(line);
+    if (_pending.isNotEmpty || _editingMessage != null) {
+      if (pending.isNotEmpty) _state.routedDraftState = {};
+      return false;
+    }
+    final prior = _messages.lastOrNull;
+    final active =
+        pending['project'] == conversationId &&
+        pending['reply'] == prior?.text &&
+        prior?.isUser == false &&
+        pending['before'] == _state.intentJson;
+    if (!active) {
+      if (pending.isNotEmpty) _state.routedDraftState = {};
+      if (!apply) return false;
+      await _appendAdditionReviewTurn(
+        text,
+        RegExp(r'[\u0600-\u06ff]').hasMatch(text)
+            ? 'لا توجد مسودة مراجعة جاهزة للتطبيق في هذه المحادثة.'
+            : 'There is no reviewed draft awaiting application in this conversation.',
+        conversationId,
+      );
+      return true;
+    }
+    final ar = pending['arabic'] == true;
+    final brief = pending['brief'] as String;
+    final seed = RoutedDraftSeed.parse(brief, ar);
+    if (seed == null) {
+      _state.routedDraftState = {};
+      return false;
+    }
+    Future<bool> say(
+      String answer, {
+      String? phase,
+      List<String> replies = const [],
+      String? draft,
+    }) async {
+      _state.routedDraftState = phase == null
+          ? {}
+          : {...pending, 'phase': phase, 'reply': answer, 'draft': ?draft};
+      await _appendAdditionReviewTurn(
+        text,
+        answer,
+        conversationId,
+        replies: replies,
+      );
+      return true;
+    }
+
+    final yes = RegExp(
+      r'^(?:yes|yes please|go ahead|نعم|اي|إي|ايوه|أيوه|إيه|ايه|موافق|تمام)$',
+    ).hasMatch(line);
+    final no = RegExp(
+      r'^(?:no|no thanks|cancel|stop|لا|الغ|ألغي|الغي|إلغاء|وقف)$',
+    ).hasMatch(line);
+    if (no) {
+      return say(
+        ar
+            ? 'ألغيت مراجعة المسودة. المخطط الحالي ما تغيّر.'
+            : 'Draft review canceled. The current plan is unchanged.',
+      );
+    }
+    final phase = pending['phase'];
+    final command = _routedApplyCommand(seed.kind, ar);
+    final matchesApply =
+        apply &&
+        (line == _routedApplyCommand(seed.kind, false) ||
+            line == _routedApplyCommand(seed.kind, true) ||
+            line == 'طبق مسودة ${seed.kind}');
+    if (phase == 'apply' && matchesApply) {
+      final draft = NetworkIntent.fromJson(
+        (jsonDecode(pending['draft'] as String) as Map).cast<String, dynamic>(),
+      );
+      _previousIntent = _lastIntent;
+      _lastIntent = draft;
+      _lastBrief = brief;
+      _state
+          .withLastBrief(brief)
+          .withIntentJson(jsonEncode(draft.toJson(includeSecrets: false)));
+      return say(
+        ar
+            ? 'طبّقت المسودة المحلية بعد موافقتك. لم يُصدّر ملف ولم تُنفّذ أوامر على أجهزة.'
+            : 'Applied the local draft after your approval. No file was exported and no device was configured.',
+      );
+    }
+    if (phase == 'apply' && (yes || apply)) {
+      return say(
+        ar
+            ? 'المخطط الحالي ما تغيّر. للتطبيق، اكتب «$command».'
+            : 'The current plan is unchanged. To apply the preview, type “$command”.',
+        phase: 'apply',
+        replies: [command],
+      );
+    }
+    if (phase == 'switches' && seed.kind == 'serial' && yes) {
+      return say(
+        ar
+            ? 'أي شبكة IPv4 منفصلة تريد للشبكات المحلية الثلاث؟ المجال الأصلي للوصلات التسلسلية فقط. اكتب LAN: ثم الشبكة.'
+            : 'Which separate IPv4 block may I use for the three LANs? Your original block is for serial links only. Reply with LAN: followed by the block.',
+        phase: 'serial-address',
+      );
+    }
+    final map = phase == 'placement' ? RoutedDraftSeed.placement(text) : null;
+    final pool = phase == 'serial-address'
+        ? RoutedDraftSeed.serialLanInput(text)
+        : null;
+    final approvedInputs =
+        (phase == 'placement' && map != null) ||
+        (phase == 'switches' && seed.kind == 'ospf' && yes) ||
+        (phase == 'serial-address' && pool != null);
+    if (approvedInputs) {
+      final draft = seed.draft(
+        conversationId,
+        assignment: map,
+        serialLan: pool,
+      );
+      if (draft == null) {
+        return say(
+          ar
+              ? 'لم أجِد مسودة صالحة بهذه المدخلات. المخطط الحالي ما تغيّر. راجع سعة المنافذ ومجال IPv4.'
+              : 'Those inputs did not produce a validated draft. The current plan is unchanged. Check the IPv4 range and available ports.',
+          phase: phase as String,
+        );
+      }
+      final pc = draft.nodes.where((n) => n.type == 'pc').length;
+      final sw = draft.nodes.where((n) => n.type == 'switch').length;
+      final router = draft.nodes.where((n) => n.type == 'router').length;
+      final site = [
+        for (final id in draft.nodes.map((n) => n.siteId).toSet())
+          '$id: ${draft.nodes.where((n) => n.type == "pc" && n.siteId == id).length} PC / ${draft.nodes.where((n) => n.type == "switch" && n.siteId == id).length} SW',
+      ].join('; ');
+      final scope = _lastIntent?.nodes.isNotEmpty == true;
+      final answer = ar
+          ? 'معاينة فقط: $pc حاسوب، $sw سويتش، $router راوتر ($site). المخطط الحالي ما تغيّر. '
+                '${scope ? "التطبيق يستبدل المخطط الحالي في هذه المحادثة. " : ""}إذا بدك تطبّق هالمسودة، اكتب «$command». لا تصدير ولا تنفيذ على الأجهزة.'
+          : 'Preview only: $pc PCs, $sw switches, $router routers ($site). The current plan is unchanged. '
+                '${scope ? "Applying replaces the current plan in this conversation. " : ""}To apply this draft, type “$command”. No export or device changes.';
+      return say(
+        answer,
+        phase: 'apply',
+        replies: [command],
+        draft: jsonEncode(draft.toJson(includeSecrets: false)),
+      );
+    }
+    if (phase == 'placement' &&
+        (yes ||
+            RegExp(
+              r'\b(?:science|library|admin)\b|العلوم|المكتبة|ال[اإ]دارة',
+            ).hasMatch(line))) {
+      return say(_routedFirstQuestion(seed), phase: 'placement');
+    }
+    if (phase == 'serial-address' &&
+        (yes || RegExp(r'\blan\b|\d+\.\d+\.\d+\.\d+').hasMatch(line))) {
+      return say(
+        ar
+            ? 'ما غيّرت شي. اكتب مجال IPv4 صالح ومنفصل، مثل LAN: 172.30.0.0/24.'
+            : 'Nothing changed. Supply an aligned, nonoverlapping LAN block. Use the format LAN: 172.30.0.0/24.',
+        phase: 'serial-address',
+      );
+    }
+    if (apply) {
+      return say(
+        ar
+            ? 'لسا ما في مسودة جاهزة للتطبيق. للمراجعة: ${_routedFirstQuestion(seed)}'
+            : 'No preview is ready to apply. First: ${_routedFirstQuestion(seed)}',
+        phase: phase as String,
+      );
+    }
+    // An unrelated turn expires this pending answer. A later bare "yes" must
+    // not be mistaken for approval of what the assistant discussed earlier.
+    _state.routedDraftState = {};
+    return false;
+  }
+
   Future<void> _send() async {
     var text = _input.text.trim();
     final conversationId = _conversation;
@@ -867,6 +1156,14 @@ extension _ChatScreenSend on _ChatScreenState {
     }
     if ((text.isEmpty && _pending.isEmpty) || _busy || _additionReviewShowing) {
       return;
+    }
+    if (_state.routedDraftState.isNotEmpty ||
+        RegExp(
+          r'^(?:apply |طبّق |طبق )',
+          caseSensitive: false,
+        ).hasMatch(text)) {
+      if (await _handleRoutedDraftFollowup(text, conversationId)) return;
+      if (!mounted || conversationId != _conversation) return;
     }
     if (editingMessage != null) {
       await _sendEditedBranch(editingMessage, text);
@@ -900,6 +1197,7 @@ extension _ChatScreenSend on _ChatScreenState {
       lastBrief: _lastBrief,
       briefJson: _state.briefJson,
     ).encode();
+    ++_voiceSession;
     if (_listening) {
       unawaited(SpeechService.instance.stopListening());
       _listening = false;
@@ -908,7 +1206,20 @@ extension _ChatScreenSend on _ChatScreenState {
       unawaited(SpeechService.instance.stopSpeaking());
       _speakingKey = '';
     }
+    final deferExport = ReadOnlyNetworkAdvice.defersExport(text);
     String? originalContinuityWording;
+    if (deferExport) {
+      originalContinuityWording = text;
+      text = ReadOnlyNetworkAdvice.draftWording(text);
+      if (!RegExp(r'[\p{L}\p{N}]', unicode: true).hasMatch(text)) {
+        await _appendAdditionReviewTurn(
+          originalContinuityWording,
+          'Export deferred. Nothing was written.',
+          conversationId,
+        );
+        return;
+      }
+    }
     RequestCoordinatorOutcome? approvedCompoundAddition;
     if (editingMessage == null &&
         _pending.isEmpty &&
@@ -921,6 +1232,483 @@ extension _ChatScreenSend on _ChatScreenState {
           : '';
       final previousQuestion =
           _messages.where((m) => m.isUser).lastOrNull?.text ?? '';
+      // A short wattage correction refers only to the immediately preceding
+      // user question when it supplied a complete, read-only power calculation.
+      // Handle it before numeric topology heuristics can invent a draft.
+      final powerCorrection = ContextualQuantitative.correctedPoeBudget(
+        text,
+        arabic: RegExp(r'[\u0600-\u06FF]').hasMatch(text),
+        previousUser: previousQuestion,
+      );
+      if (powerCorrection != null) {
+        await _appendAdditionReviewTurn(text, powerCorrection, conversationId);
+        return;
+      }
+      // A report of existing camera power loss is not authorization to plan.
+      final cameraPoe = CameraPoeTriage.answer(
+        text,
+        arabic: RegExp(r'[\u0600-\u06FF]').hasMatch(text),
+      );
+      if (cameraPoe != null) {
+        await _appendAdditionReviewTurn(text, cameraPoe, conversationId);
+        return;
+      }
+      // These printer checks require evidence for one of two read-only
+      // diagnoses; don't let novice wording turn either into a network draft.
+      final printTriage = BeginnerNetworkAdvice.printerTriage(
+        text,
+        arabic: RegExp(r'[\u0600-\u06FF]').hasMatch(text),
+      );
+      if (printTriage != null) {
+        await _appendAdditionReviewTurn(text, printTriage.text, conversationId);
+        return;
+      }
+      final adviceArabic = RegExp(r'[\u0600-\u06FF]').hasMatch(text);
+      final campusBrief = originalContinuityWording ?? text;
+      final campusQuestion = TwoBuildingCampusLab.clarification(
+        campusBrief,
+        arabic: adviceArabic,
+      );
+      if (campusQuestion != null) {
+        await _appendAdditionReviewTurn(
+          campusBrief,
+          campusQuestion,
+          conversationId,
+        );
+        return;
+      }
+      final campusDraft = TwoBuildingCampusLab.draft(
+        conversationId,
+        campusBrief,
+      );
+      if (campusDraft != null) {
+        if (hasPlan) {
+          await _appendAdditionReviewTurn(
+            campusBrief,
+            adviceArabic
+                ? 'المخطط الموجود بقي متل ما هو. افتح مشروع فاضي لحفظ مسودة المبنيين.'
+                : 'Your existing plan is unchanged. Open an empty project to save this campus draft.',
+            conversationId,
+          );
+          return;
+        }
+        _previousIntent = _lastIntent;
+        _lastIntent = campusDraft;
+        _lastBrief = campusBrief;
+        _state
+            .withLastBrief(campusBrief)
+            .withIntentJson(
+              jsonEncode(campusDraft.toJson(includeSecrets: false)),
+            );
+        await _appendAdditionReviewTurn(
+          campusBrief,
+          adviceArabic
+              ? 'حفظت مسودة المبنيين المحددَين، مع شبكات VLAN محلية بكل مبنى ومسارات ثابتة ووصلة Ethernet موجّهة وحدة. حجزت سعة النمو من دون إضافة كمبيوترات. ما صدرّت ملف وما اختبرت الاتصال بالمحاكي.'
+              : 'Saved the two-building campus draft with site-local VLANs, static routes, and one routed Ethernet link. Growth seats are reserved without adding PCs. No file was exported and simulator connectivity was not tested.',
+          conversationId,
+        );
+        return;
+      }
+      if (TwoBuildingCampusLab.ambiguousNames(campusBrief)) {
+        await _appendAdditionReviewTurn(
+          campusBrief,
+          adviceArabic
+              ? 'ما حفظت مسودة. اكتب اسمين مختلفين للمبنيين وحدّد اسم المبنى المطلوب حجز سعة النمو فيه.'
+              : 'No draft was saved. Give the two buildings distinct names and identify which exact name should receive the growth seats.',
+          conversationId,
+        );
+        return;
+      }
+      if (TwoBuildingCampusLab.recognizes(campusBrief)) {
+        await _appendAdditionReviewTurn(
+          campusBrief,
+          adviceArabic
+              ? 'ما حفظت مسودة. السويتش المحدد بيسمح بـ24 مقعد كحد أقصى بكل مبنى مع المقاعد المحجوزة. تأكد من أرقام VLAN مختلفة ومجال خاص /24 صالح، أو غيّر العتاد أو السعة بشكل صريح.'
+              : 'No campus draft was saved. The specified switch allows at most 24 endpoint seats per building (including reserved seats). Confirm valid distinct VLAN IDs and a valid private /24, or revise the stated hardware or capacity.',
+          conversationId,
+        );
+        return;
+      }
+      final servicesDraft = TaggedServicesLab.draft(conversationId, text);
+      if (servicesDraft != null) {
+        if (hasPlan) {
+          await _appendAdditionReviewTurn(
+            text,
+            adviceArabic
+                ? 'المخطط الحالي ما تغيّر. افتح مشروعاً فارغاً لحفظ مسودة مختبر الخدمات.'
+                : 'Your existing plan is unchanged. Open an empty project to save this isolated services lab.',
+            conversationId,
+          );
+          return;
+        }
+        _previousIntent = _lastIntent;
+        _lastIntent = servicesDraft;
+        _lastBrief = text;
+        _state
+            .withLastBrief(text)
+            .withIntentJson(
+              jsonEncode(servicesDraft.toJson(includeSecrets: false)),
+            );
+        await _appendAdditionReviewTurn(
+          text,
+          TaggedServicesLab.describe(
+            servicesDraft,
+            arabic: adviceArabic,
+            saved: true,
+          ),
+          conversationId,
+        );
+        return;
+      }
+      final ringDraft = StudentEthernetRing.draft(conversationId, text);
+      if (ringDraft != null) {
+        if (hasPlan) {
+          await _appendAdditionReviewTurn(
+            text,
+            adviceArabic
+                ? 'المخطط الحالي ما تغيّر. لعمل مسودة الحلقة المستقلة، افتح مشروعاً فارغاً حتى لا نستبدل الرسم الحالي.'
+                : 'Your existing plan is unchanged. Open an empty project to save this isolated ring without replacing your current work.',
+            conversationId,
+          );
+          return;
+        }
+        _previousIntent = _lastIntent;
+        _lastIntent = ringDraft;
+        _lastBrief = text;
+        _state
+            .withLastBrief(text)
+            .withIntentJson(
+              jsonEncode(ringDraft.toJson(includeSecrets: false)),
+            );
+        await _appendAdditionReviewTurn(
+          text,
+          StudentEthernetRing.describe(
+            ringDraft,
+            arabic: adviceArabic,
+            saved: true,
+          ),
+          conversationId,
+        );
+        return;
+      }
+      final branchBrief = originalContinuityWording ?? text;
+      if (RoutedBranchVlanLab.conflictingBridgeRequest(branchBrief)) {
+        await _appendAdditionReviewTurn(
+          branchBrief,
+          adviceArabic
+              ? 'ما حفظت أو صدّرت شي. ربط الطبقة الثانية بيتعارض مع بقاء البث محلي بكل فرع. بدك الفرعين يضلوا معزولين والربط بس بالتوجيه؟'
+              : 'No draft was saved or exported. Bridging would conflict with keeping broadcasts local. Should the branches stay isolated and connect only by routing?',
+          conversationId,
+        );
+        return;
+      }
+      final branchDraft = RoutedBranchVlanLab.draft(
+        conversationId,
+        branchBrief,
+      );
+      if (branchDraft != null) {
+        if (hasPlan) {
+          final current = adviceArabic
+              ? 'المخطط الموجود لم يتغيّر. افتح مشروعاً فارغاً لحفظ هذه المسودة.'
+              : 'Your existing plan is unchanged. Open an empty project to save this branch draft.';
+          await _appendAdditionReviewTurn(
+            branchBrief,
+            '$current\n${RoutedBranchVlanLab.describe(branchDraft, arabic: adviceArabic, saved: false)}',
+            conversationId,
+          );
+          return;
+        }
+        _previousIntent = _lastIntent;
+        _lastIntent = branchDraft;
+        _lastBrief = branchBrief;
+        _state
+            .withLastBrief(branchBrief)
+            .withIntentJson(
+              jsonEncode(branchDraft.toJson(includeSecrets: false)),
+            );
+        await _appendAdditionReviewTurn(
+          branchBrief,
+          RoutedBranchVlanLab.describe(
+            branchDraft,
+            arabic: adviceArabic,
+            saved: true,
+          ),
+          conversationId,
+        );
+        return;
+      }
+      if (RoutedBranchVlanLab.recognizes(branchBrief)) {
+        await _appendAdditionReviewTurn(
+          branchBrief,
+          adviceArabic
+              ? 'ما حفظت أو صدّرت شي. ما قدرت أتحقق من الأعداد وVLAN ومجال العناوين الخاص والمنافذ المتوفرة مع بعض لهالمسودة.'
+              : 'No draft was saved or exported. The requested endpoint counts, VLAN, private parent, and available catalog ports could not all be validated for this bounded two-branch template.',
+          conversationId,
+        );
+        return;
+      }
+      final ospfBrief = originalContinuityWording ?? text;
+      if (SmallOspfTriangleLab.contradictoryLine(ospfBrief)) {
+        await _appendAdditionReviewTurn(
+          ospfBrief,
+          adviceArabic
+              ? 'ما حفظت أو صدّرت شي. المخطط خط ولا مثلث OSPF؟'
+              : 'No draft was saved or exported. Should the routed layout be a line or an OSPF triangle?',
+          conversationId,
+        );
+        return;
+      }
+      final ospfDraft = SmallOspfTriangleLab.draft(conversationId, ospfBrief);
+      if (ospfDraft != null) {
+        if (hasPlan) {
+          await _appendAdditionReviewTurn(
+            ospfBrief,
+            adviceArabic
+                ? 'المخطط الموجود بقي متل ما هو. افتح مشروع فاضي لحفظ مختبر OSPF.'
+                : 'Your existing plan is unchanged. Open an empty project to save this OSPF lab.',
+            conversationId,
+          );
+          return;
+        }
+        _previousIntent = _lastIntent;
+        _lastIntent = ospfDraft;
+        _lastBrief = ospfBrief;
+        _state
+            .withLastBrief(ospfBrief)
+            .withIntentJson(
+              jsonEncode(ospfDraft.toJson(includeSecrets: false)),
+            );
+        await _appendAdditionReviewTurn(
+          ospfBrief,
+          adviceArabic
+              ? 'حفظت مسودة مثلث OSPF معزولة، راوتر وسويتش بكل موقع، وعناوين IPv4 ثابتة وثلاث وصلات /30 موجهة ومنفصلة ضمن area 0. ما صدرّت ملف وما اختبرت التقارب بالمحاكي.'
+              : 'Saved an isolated OSPF triangle draft with one router and one switch per site, static IPv4 hosts, and three separate routed /30 links in area 0. No file was exported and simulator convergence was not tested.',
+          conversationId,
+        );
+        return;
+      }
+      if (SmallOspfTriangleLab.recognizes(ospfBrief)) {
+        await _appendAdditionReviewTurn(
+          ospfBrief,
+          adviceArabic
+              ? 'ما حفظت أو صدّرت شي. هالمختبر بيدعم 24 كمبيوتر سلكي كحد أقصى بكل موقع على السويتش المحدد، وبدو مجال خاص /24 صالح ومنافذ متحقق منها بالكتالوج.'
+              : 'No draft was saved or exported. This lab supports at most 24 wired PCs per site on the specified switch and requires a valid private /24 and verified catalog ports.',
+          conversationId,
+        );
+        return;
+      }
+      final invalidDraft = ReadOnlyNetworkAdvice.infeasibleDraft(
+        text,
+        arabic: adviceArabic,
+      );
+      final routedBrief = originalContinuityWording ?? text;
+      if (invalidDraft != null &&
+          ValidatorService.isPacketTracerTarget(_target)) {
+        final seed = RoutedDraftSeed.parse(routedBrief, adviceArabic);
+        if (seed != null &&
+            (seed.kind == 'campus' || seed.switchCounts.any((n) => n > 1))) {
+          final answer =
+              '${_routedGuardrailIntro(invalidDraft, seed)}\n\n${_routedFirstQuestion(seed)}';
+          _state.routedDraftState = {
+            'project': conversationId,
+            'reply': answer,
+            'before': _state.intentJson,
+            'brief': routedBrief,
+            'arabic': adviceArabic,
+            'phase': seed.kind == 'campus' ? 'placement' : 'switches',
+          };
+          await _appendAdditionReviewTurn(
+            routedBrief,
+            answer,
+            conversationId,
+            replies: seed.kind == 'campus'
+                ? const []
+                : adviceArabic
+                ? const ['نعم', 'إلغاء']
+                : const ['Yes', 'Cancel'],
+          );
+          return;
+        }
+      }
+      if (invalidDraft != null) {
+        await _appendAdditionReviewTurn(text, invalidDraft, conversationId);
+        return;
+      }
+      final authorityAdvice = ReadOnlyNetworkAdvice.authority(
+        text,
+        arabic: adviceArabic,
+      );
+      if (authorityAdvice != null) {
+        await _appendAdditionReviewTurn(text, authorityAdvice, conversationId);
+        return;
+      }
+      if (!RegExp(
+        r'\b(?:build|configure|install|generate|export|delete|assign|create)\b|أنشئ|احذف|اضبط|ابني|اعمل شبكة|صدر',
+        caseSensitive: false,
+      ).hasMatch(text)) {
+        final scopedArithmetic =
+            BeginnerRemainingBudget.declaredPowerCeilings(
+              text,
+              arabic: adviceArabic,
+            ) ??
+            BeginnerRemainingBudget.explicitAddressRemainder(
+              text,
+              arabic: adviceArabic,
+            ) ??
+            BeginnerRateBudget.singleFlowIdealCeiling(
+              text,
+              arabic: adviceArabic,
+            ) ??
+            ContextualQuantitative.inclusiveDhcpRange(
+              text,
+              arabic: adviceArabic,
+            ) ??
+            BeginnerRemainingBudget.answer(
+              text,
+              arabic: adviceArabic,
+              sparePowerOnly: true,
+            ) ??
+            BeginnerRemainingBudget.answer(
+              text,
+              arabic: adviceArabic,
+              prefixOnly: true,
+            );
+        if (scopedArithmetic != null) {
+          await _appendAdditionReviewTurn(
+            text,
+            scopedArithmetic,
+            conversationId,
+          );
+          return;
+        }
+      }
+      final measuredMath = MeasuredNetworkMath.answer(
+        text,
+        arabic: adviceArabic,
+      );
+      if (measuredMath != null) {
+        await _appendAdditionReviewTurn(text, measuredMath, conversationId);
+        return;
+      }
+      final peakSeatAdvice = PeakWiredSeats.answer(text, arabic: adviceArabic);
+      if (peakSeatAdvice != null) {
+        await _appendAdditionReviewTurn(text, peakSeatAdvice, conversationId);
+        return;
+      }
+      final sizingWording = originalContinuityWording ?? text;
+      final sizing = PhysicalPortLayouts.proposalSizing(
+        sizingWording,
+        arabic: adviceArabic,
+      );
+      if (sizing != null) {
+        await _appendAdditionReviewTurn(sizingWording, sizing, conversationId);
+        return;
+      }
+      final physicalLayout =
+          PhysicalPortLayouts.followUp(text, history: _messages) ??
+          PhysicalPortLayouts.answer(text, arabic: adviceArabic);
+      if (physicalLayout != null) {
+        await _appendAdditionReviewTurn(text, physicalLayout, conversationId);
+        return;
+      }
+      final sharedDesks = SharedDeskPorts.answer(
+        text,
+        arabic: adviceArabic,
+        history: _messages.where((m) => !m.isError),
+      );
+      if (sharedDesks != null) {
+        await _appendAdditionReviewTurn(text, sharedDesks, conversationId);
+        return;
+      }
+      final contextGrowth = WiredGrowthContext.answer(
+        text,
+        arabic: adviceArabic,
+        history: _messages.where((m) => !m.isError),
+      );
+      if (contextGrowth != null) {
+        await _appendAdditionReviewTurn(text, contextGrowth, conversationId);
+        return;
+      }
+      final wiredSeatAdvice = BeginnerRateBudget.wiredGrowthAdvice(
+        text,
+        arabic: adviceArabic,
+      );
+      if (wiredSeatAdvice != null) {
+        await _appendAdditionReviewTurn(text, wiredSeatAdvice, conversationId);
+        return;
+      }
+      final boundedCalculation =
+          ReadOnlyNetworkAdvice.uncertainCalculation(
+            text,
+            arabic: adviceArabic,
+          ) !=
+          null;
+      final explicitReadOnly =
+          ReadOnlyNetworkAdvice.operationConstraint(text) &&
+          !ScopeGate.isOffTopic(text);
+      if (boundedCalculation || explicitReadOnly) {
+        final advice = OfflineAssistantService.reply(
+          rawText: text,
+          normalized: CasualEnglish.normalize(text),
+          target: _target,
+          plan: _lastIntent,
+          history: _messages.where((m) => !m.isError).toList(),
+        );
+        final safeText =
+            advice.repairedPlan != null ||
+                const {
+                  'build',
+                  'change',
+                  'repair',
+                  'fix',
+                }.contains(advice.intent)
+            ? ReadOnlyNetworkAdvice.observation(arabic: adviceArabic)
+            : advice.text;
+        await _appendAdditionReviewTurn(text, safeText, conversationId);
+        return;
+      }
+      // Require an actual read-only diagnosis before bypassing planning.
+      final connectionTriage = BeginnerNetworkAdvice.connectionTriage(
+        text,
+        arabic: RegExp(r'[\u0600-\u06FF]').hasMatch(text),
+      );
+      if (connectionTriage != null) {
+        await _appendAdditionReviewTurn(text, connectionTriage, conversationId);
+        return;
+      }
+      if (!hasPlan) {
+        final tentativeOffice = BeginnerNetworkAdvice.openingOffice(
+          text,
+          arabic: RegExp(r'[\u0600-\u06FF]').hasMatch(text),
+          onlyTentativeOrInstallerIntake: true,
+        );
+        if (tentativeOffice != null) {
+          await _appendAdditionReviewTurn(
+            text,
+            tentativeOffice.text,
+            conversationId,
+          );
+          return;
+        }
+      }
+      final starter = StarterBusinessConversation.handle(
+        text: text,
+        history: _messages.where((m) => !m.isError),
+        hasStandingPlan: hasPlan,
+      );
+      if (starter?.reply != null) {
+        await _appendAdditionReviewTurn(
+          text,
+          starter!.reply!,
+          conversationId,
+          replies: starter.actions,
+        );
+        return;
+      }
+      if (starter?.buildBrief != null) {
+        originalContinuityWording = text;
+        text = starter!.buildBrief!;
+      }
       final blockedCampus = !ScopeGate.isOffTopic(text)
           ? CampusScopeClarifier.unsupportedExactCampus(text)
           : null;
@@ -1664,6 +2452,10 @@ extension _ChatScreenSend on _ChatScreenState {
         _conversation != conversationId) {
       return;
     }
+    if (attachments.isNotEmpty && ImageTopologyService.wantsTranscript(text)) {
+      await _handleLocalTranscript(text, attachments, token);
+      return;
+    }
     final attachmentRequest = AttachmentIntent.read(
       text,
       hasAttachments: attachments.isNotEmpty,
@@ -1719,9 +2511,10 @@ extension _ChatScreenSend on _ChatScreenState {
         campusBrief == null &&
         !smallTalk &&
         !ScopeGate.isOffTopic(text) &&
-        TentativeLanguageService.analyze(
-          CasualEnglish.normalize(text).trim(),
-        ).tentative;
+        (TentativeLanguageService.explicitHold(text) ||
+            TentativeLanguageService.analyze(
+              CasualEnglish.normalize(text).trim(),
+            ).tentative);
     final helpOnly =
         continuesTroubleshooting ||
         (campusBrief == null && RequestRouteSelector.isHelpOnly(text)) ||
@@ -1782,7 +2575,10 @@ extension _ChatScreenSend on _ChatScreenState {
                 preferences: prefs,
                 instruction: text,
               );
-        final budgetHeld = parsed.planningSource == 'working-data-budget';
+        final budgetHeld = const {
+          'working-data-budget',
+          'address-capacity-review',
+        }.contains(parsed.planningSource);
         final legacyOutcome = campusBrief != null || budgetHeld
             ? (plan: parsed, brief: brief)
             : NetworkIntent.followUp(
@@ -2371,6 +3167,28 @@ extension _ChatScreenSend on _ChatScreenState {
     if (mem == null || !mem.ready) {
       _publishActiveContext(conversationId: conversationId);
     }
+    if (coordinatedForTurn?.disposition == RequestDisposition.commit &&
+        coordinatedForTurn!.interpretation.operations.length == 1 &&
+        _lastIntent != null) {
+      final operation = coordinatedForTurn.interpretation.operations.single;
+      final placement = operation.payload['switchName'];
+      if (operation.kind == PlanOperationKind.addDevices &&
+          placement is String) {
+        final plan = _lastIntent!;
+        final sw = plan.nodes.singleWhere(
+          (node) => node.name.toLowerCase() == placement.toLowerCase(),
+        );
+        final count = operation.payload['count'] as int;
+        final pcs = HumanLanguage.count(count, 'PC');
+        final body =
+            CountedAddition.usesArabic(originalContinuityWording ?? text)
+            ? 'تمت إضافة $count من أجهزة الكمبيوتر إلى ${sw.name}. لم تتغيّر أي توصيلات موجودة، ولم يُصدّر ملف بعد.'
+            : 'Added $pcs to ${sw.name} in the plan. Existing links and addresses were not changed. No file was exported.';
+        await _appendOfflineAnswer(body, actions: _planActions(plan));
+        _failedText = null;
+        return;
+      }
+    }
     if (campusBrief != null &&
         coordinatedForTurn?.disposition == RequestDisposition.commit &&
         _lastIntent?.revision == campusBrief.plan.revision) {
@@ -2390,7 +3208,8 @@ extension _ChatScreenSend on _ChatScreenState {
       _failedText = null;
       return;
     }
-    if (coordinatedForTurn != null &&
+    if (!deferExport &&
+        coordinatedForTurn != null &&
         !coordinatedForTurn.isBlocked &&
         coordinatedForTurn.interpretation.requestedActions.isNotEmpty) {
       final normalizedTurnText = CasualEnglish.normalize(text);
@@ -3129,9 +3948,10 @@ extension _ChatScreenSend on _ChatScreenState {
     // exploring turn is answered as a conversation and changes nothing: no
     // plan, no brief, no cards, no remembered answer.
     if (!ScopeGate.isOffTopic(text) &&
-        TentativeLanguageService.analyze(
-          normalized.isEmpty ? text : normalized,
-        ).tentative) {
+        (TentativeLanguageService.explicitHold(text) ||
+            TentativeLanguageService.analyze(
+              normalized.isEmpty ? text : normalized,
+            ).tentative)) {
       await _answerTentative(text, normalized, privateMode: privateMode);
       return;
     }
@@ -3941,6 +4761,31 @@ extension _ChatScreenSend on _ChatScreenState {
 
   /// Start or stop voice input. Words go into the message box so the user can
   /// edit them before sending.
+  Future<void> _chooseVoiceLanguage() async {
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Dictation language / لغة الإملاء'),
+        children: [
+          for (final option in const {
+            'auto': 'App language / لغة التطبيق',
+            'en': 'English',
+            'ar': 'العربية (السورية إذا توفرت)',
+          }.entries)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, option.key),
+              child: Text(option.value),
+            ),
+        ],
+      ),
+    );
+    if (mounted && choice != null) {
+      _setState(
+        () => _voiceArabicOverride = choice == 'auto' ? null : choice == 'ar',
+      );
+    }
+  }
+
   Future<void> _toggleVoiceInput() async {
     if (_listening) {
       await SpeechService.instance.stopListening();
@@ -3948,29 +4793,44 @@ extension _ChatScreenSend on _ChatScreenState {
       return;
     }
     final before = _input.text;
+    var lastDraft = before;
+    final conversation = _conversation;
+    final token = ++_voiceSession;
+    final selection = _input.selection;
+    bool current() =>
+        mounted && _conversation == conversation && token == _voiceSession;
     final started = await SpeechService.instance.startListening(
-      arabic: _voiceArabic,
+      arabic: _voiceArabicOverride ?? (_voiceArabic || BidiText.isRtl(before)),
       onResult: (text, isFinal) {
-        if (!mounted) return;
-        final base = before.trim();
-        final next = base.isEmpty ? text : '$base $text';
+        if (!current() || _input.text != lastDraft) return;
+        final words = isFinal ? SpeechService.networkDictation(text) : text;
+        final start = selection.isValid ? selection.start : before.length;
+        final end = selection.isValid ? selection.end : before.length;
+        final left = before.substring(0, start);
+        final right = before.substring(end);
+        final lead = left.isEmpty || left.trimRight() != left ? '' : ' ';
+        final tail = right.isEmpty || right.trimLeft() != right ? '' : ' ';
+        final next = '$left$lead$words$tail$right';
+        lastDraft = next;
         _input.value = TextEditingValue(
           text: next,
-          selection: TextSelection.collapsed(offset: next.length),
+          selection: TextSelection.collapsed(
+            offset: left.length + lead.length + words.length,
+          ),
         );
         if (isFinal && _listening) {
           _setState(() => _listening = false);
         }
       },
       onError: (message) {
-        if (!mounted) return;
+        if (!current()) return;
         _setState(() {
           _listening = false;
           _status = message;
         });
       },
     );
-    if (!mounted) return;
+    if (!current()) return;
     if (!started) {
       final message = SpeechService.instance.lastError;
       _setState(() {
@@ -3981,7 +4841,7 @@ extension _ChatScreenSend on _ChatScreenState {
       });
       return;
     }
-    _setState(() => _listening = true);
+    _setState(() => _listening = SpeechService.instance.listening.value);
   }
 
   // --- attachments -------------------------------------------------------

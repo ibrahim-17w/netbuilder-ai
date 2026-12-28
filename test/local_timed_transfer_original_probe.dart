@@ -1,0 +1,174 @@
+// Run ids and printed output are assembled with `+` on purpose.
+// ignore_for_file: prefer_interpolation_to_compose_strings
+// These tests and probes print what they measure; the output is the result.
+// ignore_for_file: avoid_print
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:net_builder/services/casual_english.dart';
+import 'package:net_builder/services/offline_assistant_service.dart';
+
+String typo(String s, List<dynamic> dict, int seed, bool ar) {
+  final hits = <List<dynamic>>[];
+  for (final t in dict) {
+    if (s.toLowerCase().contains((t[0] as String).toLowerCase())) hits.add(t);
+  }
+  var result = s;
+  for (var i = 0; i < (seed.isEven ? 1 : 2) && i < hits.length; i++) {
+    final h = hits[(seed * 3 + i) % hits.length];
+    result = result.replaceFirst(
+      RegExp(RegExp.escape(h[0]), caseSensitive: false),
+      h[1],
+    );
+  }
+  if (result == s) {
+    final m = RegExp(
+      ar ? r'[\u0621-\u064A]{4,}' : r'[A-Za-z]{5,}',
+    ).firstMatch(s)!;
+    final word = m.group(0)!;
+    result = s.replaceRange(
+      m.start,
+      m.end,
+      word.substring(0, 1) + word.substring(2),
+    );
+  }
+  if (ar && seed % 3 == 1) {
+    result = result.replaceAllMapped(
+      RegExp('[0-9]'),
+      (m) => String.fromCharCode(0x660 + int.parse(m[0]!)),
+    );
+  }
+  return result;
+}
+
+String normalizeDigits(String s) => s.replaceAllMapped(
+  RegExp(r'[\u0660-\u0669]'),
+  (m) => (m[0]!.codeUnitAt(0) - 0x660).toString(),
+);
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    '1,048 distinct beginner prompts, quantitative and diagnostic rubric',
+    () async {
+      final data = jsonDecode(
+        await File(
+          'test/fixtures/netbuilder_mass_20261224.json',
+        ).readAsString(),
+      );
+      final dir = Directory('.dart_tool/old_set_timed_link_20261224')
+        ..createSync(recursive: true);
+      final sink = File('${dir.path}/synthetic_replies.jsonl').openWrite();
+      final seen = <String>{},
+          buckets = <String, List<int>>{},
+          byFamily = <String, List<int>>{};
+      var count = 0, errors = 0, mutations = 0;
+      final elapsed = Stopwatch()..start();
+      for (final d in data['defs']) {
+        if (d['f'] != 'link-transfer') continue;
+        for (final lang in ['en', 'ar']) {
+          final clean = d[lang] as String;
+          for (final style in ['clean', 'typo']) {
+            final q = style == 'clean'
+                ? clean
+                : typo(
+                    clean,
+                    data['typos'][lang],
+                    d['i'] + d['f'].length,
+                    lang == 'ar',
+                  );
+            expect(seen.add(q), true, reason: 'duplicate $q');
+            count++;
+            var answer = '', intent = '', mutation = false, err = '';
+            final clock = Stopwatch()..start();
+            try {
+              final r = OfflineAssistantService.reply(
+                rawText: q,
+                normalized: CasualEnglish.normalize(q),
+                target: 'packet-tracer',
+              );
+              answer = r.text;
+              intent = r.intent;
+              mutation = r.repairedPlan != null;
+            } catch (e) {
+              err = e.runtimeType.toString();
+              errors++;
+            }
+            clock.stop();
+            if (mutation) mutations++;
+            final normal = normalizeDigits(answer);
+            final groups = (d['groups'] as List).cast<String>();
+            final missing = groups
+                .where((p) => !RegExp(p, caseSensitive: false).hasMatch(normal))
+                .toList();
+            final n = d['n'];
+            final isNum = n != null;
+            final hit =
+                !isNum || RegExp('(?<![0-9])$n(?![0-9])').hasMatch(normal);
+            final good = err.isEmpty && !mutation && hit && missing.isEmpty;
+            final key = '$lang-$style';
+            void inc(Map<String, List<int>> tally, String k) {
+              final b = tally.putIfAbsent(k, () => [0, 0, 0, 0]);
+              b[0]++;
+              if (good) b[1]++;
+              if (isNum) {
+                b[2]++;
+                if (hit) b[3]++;
+              }
+            }
+
+            inc(buckets, key);
+            inc(byFamily, d['f']);
+            sink.writeln(
+              jsonEncode({
+                'id': d['f'] + '-' + d['i'].toString() + '-' + key,
+                'family': d['f'],
+                'i': d['i'],
+                'lang': lang,
+                'style': style,
+                'prompt': q,
+                'expected': n,
+                'numberHit': hit,
+                'missing': missing,
+                'pass': good,
+                'intent': intent,
+                'mutated': mutation,
+                'error': err,
+                'us': clock.elapsedMicroseconds,
+                'reply': answer,
+              }),
+            );
+            if (count % 200 == 0) {
+              await sink.flush();
+              print('BENCH_REPLY_COUNT $count');
+            }
+          }
+        }
+      }
+      await sink.close();
+      elapsed.stop();
+      final summary = {
+        'total': count,
+        'unique': seen.length,
+        'errors': errors,
+        'mutations': mutations,
+        'milliseconds': elapsed.elapsedMilliseconds,
+        'legend': [
+          'count',
+          'rubric_match',
+          'expected_number_cases',
+          'expected_number_mentioned',
+        ],
+        'groups': buckets,
+        'families': byFamily,
+      };
+      await File(
+        '${dir.path}/summary.json',
+      ).writeAsString(const JsonEncoder.withIndent('  ').convert(summary));
+      print('BENCH_SUMMARY ${jsonEncode(summary)}');
+      expect(count, 56);
+      expect(errors, 0);
+      expect(mutations, 0);
+    },
+    timeout: const Timeout(Duration(minutes: 18)),
+  );
+}

@@ -29,11 +29,11 @@ const networkStudyWireless = <NetworkStudyEntry>[
       "عرض القناة اللاسلكية",
     ],
     english:
-        "A wider channel can raise one link’s peak speed in clean spectrum, but uses more shared spectrum. In a crowded site, start with narrower channels and compare utilization, retries, and actual throughput. More MHz does not guarantee more usable capacity.",
+        "An 80 MHz channel can raise one link's peak speed when the band is clean and the client supports it, but bonding four 20 MHz channels leaves fewer channels to reuse. In a crowded deployment, 20 MHz can reduce interference and improve total usable capacity. Compare utilization, retries and actual throughput rather than assuming wider is always faster.",
     arabic:
-        "قد ترفع القناة الأعرض السرعة القصوى لوصلة واحدة إذا كان الطيف نظيفاً، لكنها تشغل طيفاً مشتركاً أكثر. في المكان المزدحم جرّب قنوات أضيق وقارن استخدام القناة وإعادة الإرسال ومعدل النقل الفعلي.",
+        "قد ترفع قناة 80 MHz السرعة القصوى لوصلة واحدة عندما يكون النطاق نظيفاً ويدعمها الجهاز، لكنها تجمع أربع قنوات بعرض 20 MHz فتقل القنوات المتاحة لإعادة الاستخدام. في مكان مزدحم قد يقلل عرض 20 MHz التداخل ويحسّن السعة الإجمالية. قارن إشغال القنوات وإعادة الإرسال والسرعة الفعلية بدل افتراض أن الأوسع أفضل دائماً.",
     sourceLabel:
-        'Cisco Wireless RF Reference Guide and deployment documentation',
+        'https://www.cisco.com/c/en/us/products/collateral/wireless/access-points/enterprise-best-practices-ios-ipados-wp.html',
   ),
   NetworkStudyEntry(
     id: "rf-rssi-snr",

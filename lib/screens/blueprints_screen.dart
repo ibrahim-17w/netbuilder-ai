@@ -4,6 +4,7 @@ import '../models/build_record.dart';
 import '../models/network_intent.dart';
 import '../services/memory_service.dart';
 import '../services/user_blueprints.dart';
+import '../widgets/blueprint_fork_sheet.dart';
 
 class BlueprintsScreen extends StatefulWidget {
   final ValueChanged<BuildRecord> onOpen;
@@ -122,6 +123,16 @@ class _BlueprintsScreenState extends State<BlueprintsScreen> {
       } else if (action == 'delete') {
         await service.remove(row['id']);
       } else {
+        var fork = row;
+        if (action == 'swap' || action == 'department') {
+          final plan = await previewBlueprintFork(
+            context,
+            NetworkIntent.fromJson(Map<String, dynamic>.from(row['plan'])),
+            department: action == 'department',
+          );
+          if (plan == null || !mounted) return;
+          fork = {...row, 'plan': plan.toPlannerJson()};
+        }
         final name = TextEditingController(text: row['name']);
         final accepted = await showDialog<bool>(
           context: context,
@@ -148,7 +159,7 @@ class _BlueprintsScreenState extends State<BlueprintsScreen> {
         final text = name.text;
         name.dispose();
         if (accepted != true || !mounted) return;
-        final record = await service.instantiate(row, text);
+        final record = await service.instantiate(fork, text);
         if (!mounted) return;
         Navigator.pop(context);
         widget.onOpen(record);
@@ -193,6 +204,14 @@ class _BlueprintsScreenState extends State<BlueprintsScreen> {
                 onSelected: (v) => _action(row, v),
                 itemBuilder: (_) => const [
                   PopupMenuItem(value: 'use', child: Text('Create project')),
+                  PopupMenuItem(
+                    value: 'swap',
+                    child: Text('Replace device in new project'),
+                  ),
+                  PopupMenuItem(
+                    value: 'department',
+                    child: Text('Reuse department in new project'),
+                  ),
                   PopupMenuItem(value: 'edit', child: Text('Edit blueprint')),
                   PopupMenuItem(
                     value: 'delete',

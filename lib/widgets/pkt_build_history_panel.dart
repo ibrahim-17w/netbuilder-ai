@@ -195,7 +195,12 @@ class _PktBuildHistoryPanelState extends State<PktBuildHistoryPanel> {
                         ),
                       ),
                       icon: const Icon(Icons.account_tree_outlined, size: 17),
-                      label: const Text('Open plan'),
+                      label: Text(
+                        entry.status == PktBuildJobStatus.failed ||
+                                entry.status == PktBuildJobStatus.cancelled
+                            ? 'Resume from plan (restart export)'
+                            : 'Open plan',
+                      ),
                     ),
                   if (exists &&
                       entry.planJson.isNotEmpty &&

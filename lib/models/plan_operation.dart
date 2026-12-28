@@ -155,6 +155,15 @@ class PlanOperation {
         _readPayloadString('kind');
         _readPayloadInt('count', minimum: 1);
         _readPayloadStringList('names', optional: true);
+        if (payload.containsKey('switchName')) {
+          _readPayloadString('switchName');
+          if (payload['kind'] != 'pc' ||
+              scope.kind != RequirementScopeKind.project) {
+            throw const FormatException(
+              'Named placement requires a project PC addition.',
+            );
+          }
+        }
         if (scope.kind != RequirementScopeKind.project &&
             scope.kind != RequirementScopeKind.site) {
           throw const FormatException(
@@ -264,7 +273,10 @@ class PlanOperation {
 
   static (Set<String>, Set<String>) _payloadFields(PlanOperationKind kind) =>
       switch (kind) {
-        PlanOperationKind.addDevices => ({'kind', 'count'}, {'names'}),
+        PlanOperationKind.addDevices => (
+          {'kind', 'count'},
+          {'names', 'switchName'},
+        ),
         PlanOperationKind.setDeviceCount => (
           {'kind', 'total'},
           const <String>{},

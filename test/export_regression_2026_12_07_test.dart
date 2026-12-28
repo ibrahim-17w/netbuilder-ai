@@ -215,6 +215,12 @@ void main() {
     };
     final check = PktAnalysisChat.designChecks(analysis).join('\n');
     expect(check, contains('no access port uses them'));
-    expect(check, contains('only the native VLAN is routed'));
+    // This save carries no router port configuration, so the review asks for
+    // it. It used to claim "only the native VLAN is routed", which the file
+    // does not show either way.
+    expect(
+      check,
+      contains('does not show the router port and its VLAN configuration'),
+    );
   });
 }

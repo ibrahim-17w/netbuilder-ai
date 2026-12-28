@@ -1504,13 +1504,10 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen>
   }
 
   Future<void> _pushGns3() async {
+    final endpoint = context.read<SettingsService>().gns3Endpoint;
     if (!await _executionPreflight('gns3')) return;
     if (!mounted) return;
-    if (!await confirmGns3Cabling(
-          context,
-          widget.intent,
-          context.read<SettingsService>().gns3Endpoint,
-        ) ||
+    if (!await confirmGns3Cabling(context, widget.intent, endpoint) ||
         !mounted) {
       return;
     }

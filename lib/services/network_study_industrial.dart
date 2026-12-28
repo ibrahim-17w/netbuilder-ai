@@ -213,7 +213,7 @@ const networkStudyIndustrial = <NetworkStudyEntry>[
       "اعتماد مشترك لمصدرَي UPS في خزانة",
     ],
     english:
-        "Trace power from each network device to its ultimate distribution boundary, including upstream panels. Two differently labelled UPS units may still depend on the same room or feeder.",
+        "Trace power from each network device through its power strip and other dependencies to the upstream distribution panel. Two differently labelled UPS units may still depend on the same room or feeder.",
     arabic:
         "تتبّع تغذية كل جهاز حتى نقطة التوزيع النهائية بما في ذلك اللوحات العليا. قد تشترك وحدتا UPS مختلفتا الاسم في الغرفة أو خط التغذية نفسه.",
     sourceLabel: "NIST SP 800-82 Rev. 3: Physical and Environmental Protection",

@@ -45,3 +45,23 @@ The original question probe found incomplete or unrelated replies as well as
 missing subjects. The twelve original English and Arabic phrasings are now
 kept as a regression through the actual offline reply engine. The total is a
 content count, not a guarantee for arbitrary questions.
+
+## Comparing the count across releases
+
+The release's 1,733 figure combined 545 legacy ranked records and 1,188 Study
+lessons. A Study page count is narrower than that release total; compare
+combined against combined, or Study against Study. No original Study module or
+legacy ranked record was removed by the subsequent catalog extensions.
+
+After the 107 design lessons and the 20 Packet Tracer planning lessons, the
+Study catalog held 1,315 topics, or 1,860 records on the original combined
+basis. The 18 additional export-evidence and modern networking lessons bring
+those figures to 1,333 Study topics and 1,878 combined records. Translations
+and aliases do not count as separate records. The 590 IANA assigned-number
+references are searchable but excluded from the authored-total comparison.
+
+Use the structural audit for the 545 legacy count, and
+test/net_design_catalog_round_test.dart for the current composed Study and
+unified-search counts. Dedicated regressions verify bilingual retrieval and
+capability boundaries; a lesson, a decoded file and observed simulator
+behavior are three different forms of evidence.

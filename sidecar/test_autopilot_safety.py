@@ -551,6 +551,8 @@ def check_ocr_upscale_and_fallback():
         pt._uia_texts = original_uia
 
 
+@pytest.mark.skipif(not hasattr(pt, "pyautogui"),
+                    reason="needs the pyautogui stack (not importable headless)")
 def test_ocr_read_strategy_upscales_and_falls_back():
     """The pinned OCR read strategy must hold in the pytest suite too.
 
@@ -704,6 +706,8 @@ def test_cli_transition_guard_fails_closed_outside_submode():
         pt.RUN = original_run
 
 
+@pytest.mark.skipif(not hasattr(pt, "Desktop"),
+                    reason="needs the pywinauto stack (Windows only)")
 def test_cli_tab_selection_verifies_the_active_parent_tab():
     """A successful UIA click is not enough unless Packet Tracer is on CLI."""
     active = {"name": "Config"}
@@ -761,6 +765,8 @@ def test_cli_tab_selection_verifies_the_active_parent_tab():
         pt._interruptible_sleep = original_sleep
 
 
+@pytest.mark.skipif(sys.platform != "win32",
+                    reason="drives ctypes.windll (Windows only)")
 def test_maximize_activation_never_restores_normal_window():
     """Maximizing must not issue SW_RESTORE to an already normal window."""
     class NativeWindow:
