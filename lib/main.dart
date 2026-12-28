@@ -45,6 +45,7 @@ import 'services/pkt/pkt_export_service.dart';
 import 'services/pkt_build_job_service.dart';
 import 'services/settings_service.dart';
 import 'services/startup_service.dart';
+import 'services/last_workspace.dart';
 import 'theme/app_palette.dart';
 import 'theme/app_theme.dart';
 import 'widgets/app_sidebar.dart';
@@ -99,7 +100,7 @@ void main() {
         Provider<AutopilotService>.value(value: autopilot),
         ChangeNotifierProvider.value(value: startup),
       ],
-      child: NetBuilderApp(startup: startup),
+      child: NetBuilderApp(startup: startup, restoreLastWorkspace: true),
     ),
   );
   unawaited(
@@ -134,6 +135,7 @@ class NetBuilderApp extends StatefulWidget {
   /// Optional platform bridge override for tests exercising Android "Open with"
   /// `.pkt` delivery on non-Android hosts.
   final IncomingPktService? incomingPktService;
+  final bool restoreLastWorkspace;
 
   const NetBuilderApp({
     super.key,
@@ -141,6 +143,7 @@ class NetBuilderApp extends StatefulWidget {
     this.storeError,
     this.startup,
     this.incomingPktService,
+    this.restoreLastWorkspace = false,
   });
   @override
   State<NetBuilderApp> createState() => _NetBuilderAppState();
@@ -160,6 +163,7 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
   // the hub button, or Ctrl+K - and deep links still work, because this is
   // just the initial destination.
   AppDestination _destination = AppDestination.chat;
+  late bool _workspaceKnown;
   BuildRecord? _openRecord;
   NetworkIntent? _openIntent;
   String _openConfig = '';
@@ -196,6 +200,8 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
   void initState() {
     super.initState();
     _storeError = widget.storeError;
+    _workspaceKnown = !widget.restoreLastWorkspace;
+    if (!_workspaceKnown) unawaited(_restoreWorkspace());
     widget.startup?.addListener(_onStartupChanged);
     if (_incomingPkt.isEnabled) {
       _incomingPktSub = _incomingPkt.files.listen(_openIncomingPkt);
@@ -378,14 +384,33 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
     await FirstRunTour(settings: settings, onFinish: _showHub).show(ctx);
   }
 
+  Future<void> _restoreWorkspace() async {
+    final saved = await LastWorkspace.load().timeout(
+      const Duration(milliseconds: 650),
+      onTimeout: () => AppDestination.chat,
+    );
+    if (!mounted || _workspaceKnown) return;
+    setState(() {
+      _workspaceKnown = true;
+      // An explicit action or a deep-linked plan always wins over preferences.
+      if (_destination == AppDestination.chat && !_openedIncomingPkt) {
+        _destination = saved;
+      }
+    });
+  }
+
   void _go(AppDestination destination) {
-    if (!mounted || _destination == destination) return;
+    if (!mounted || (_workspaceKnown && _destination == destination)) return;
     // Local-only navigation instrumentation. This is deliberately a log line,
     // not an analytics call: before changing the nine-destination shell we
     // need to know which destinations first-run users actually find, and the
     // tester diagnostics archive is the only place that data may go.
     unawaited(AppDiagnostics.instance.record('nav', destination.name));
-    setState(() => _destination = destination);
+    setState(() {
+      _workspaceKnown = true;
+      _destination = destination;
+    });
+    if (widget.restoreLastWorkspace) unawaited(LastWorkspace.save(destination));
   }
 
   void _push(Widget screen) {
@@ -396,6 +421,10 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
   }
 
   void _openChat({required String project, String prefill = ''}) {
+    _workspaceKnown = true;
+    if (widget.restoreLastWorkspace) {
+      unawaited(LastWorkspace.save(AppDestination.chat));
+    }
     setState(() {
       final name = project.trim().isEmpty ? 'default' : project.trim();
       final conversation = name == _activeProject && _chatContext != null
@@ -726,7 +755,15 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
           child: child,
         ),
       ),
-      child: KeyedSubtree(key: ValueKey(_destination), child: _screen()),
+      child: _workspaceKnown
+          ? KeyedSubtree(key: ValueKey(_destination), child: _screen())
+          : const Center(
+              key: ValueKey('workspace-startup'),
+              child: SizedBox.square(
+                dimension: 24,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
     );
   }
 

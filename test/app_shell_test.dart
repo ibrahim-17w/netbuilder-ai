@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/main.dart';
+import 'package:net_builder/services/last_workspace.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:net_builder/services/memory_service.dart';
 import 'package:net_builder/services/settings_service.dart';
 import 'package:provider/provider.dart';
@@ -44,6 +46,35 @@ Future<void> _desktop(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('startup restores Saved Networks without opening Chat first', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      LastWorkspace.preferenceKey: 'history',
+    });
+    addTearDown(() => SharedPreferences.setMockInitialValues({}));
+    tester.view.physicalSize = const Size(1600, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<SettingsService>(
+            create: (_) => SettingsService(),
+          ),
+          ChangeNotifierProvider<MemoryService>(create: (_) => MemoryService()),
+        ],
+        child: const NetBuilderApp(restoreLastWorkspace: true),
+      ),
+    );
+    expect(find.byType(ChatScreen), findsNothing);
+    await tester.pumpAndSettle();
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(find.byType(ChatScreen), findsNothing);
+  });
+
   testWidgets('the desktop rail offers every workspace without a build form', (
     tester,
   ) async {

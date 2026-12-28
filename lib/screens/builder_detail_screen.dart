@@ -1,6 +1,8 @@
 import '../widgets/gns3_cabling_preview.dart';
 import 'gns3_snapshot_compare_screen.dart';
 import 'dart:async';
+
+import '../services/foreground_status_poller.dart';
 import 'dart:convert';
 import 'dart:io' show File;
 import 'package:flutter/material.dart';
@@ -68,7 +70,8 @@ class BuilderDetailScreen extends StatefulWidget {
   State<BuilderDetailScreen> createState() => _BuilderDetailScreenState();
 }
 
-class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
+class _BuilderDetailScreenState extends State<BuilderDetailScreen>
+    with WidgetsBindingObserver {
   _BuilderDetailTab _tab = _BuilderDetailTab.build;
   final _fix = TextEditingController();
   String _log = '';
@@ -78,7 +81,14 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
   bool _pausePending = false;
   bool _sidecarIsPaused = false;
   bool _statusRefreshInFlight = false;
-  Timer? _statusTimer;
+  late final ForegroundStatusPoller _statusPoller;
+  var _statusPollDelay = const Duration(seconds: 8);
+
+  bool get _appForeground {
+    final state = WidgetsBinding.instance.lifecycleState;
+    return state == null || state == AppLifecycleState.resumed;
+  }
+
   String _sidecarState = 'Checking live sidecar status...';
   String _searchPreview = '';
   double _gridX0 = 0.35;
@@ -131,6 +141,9 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
   @override
   void didUpdateWidget(covariant BuilderDetailScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.monitorSidecar != widget.monitorSidecar) {
+      _statusPoller.setActive(widget.monitorSidecar && _appForeground);
+    }
     if (oldWidget.intent.buildRevision != widget.intent.buildRevision ||
         oldWidget.record.intentJson != widget.record.intentJson ||
         oldWidget.target != widget.target) {
@@ -146,22 +159,28 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
   void initState() {
     super.initState();
     unawaited(PktBuildJobService.instance.loadHistory());
-    if (!widget.monitorSidecar) return;
-    // A previous error message is local Flutter state, not proof that the
-    // sidecar is still busy. Refresh immediately and keep the status chip in
-    // sync when Stop is pressed outside this screen.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_refreshSidecarState());
+    _statusPoller = ForegroundStatusPoller(() async {
+      if (!mounted ||
+          !_appForeground ||
+          !(ModalRoute.of(context)?.isCurrent ?? true)) {
+        return const Duration(seconds: 8);
+      }
+      await _refreshSidecarState();
+      return _statusPollDelay;
     });
-    _statusTimer = Timer.periodic(const Duration(seconds: 2), (_) {
-      // A covered route (a pushed detail, a dialog) stays mounted but is not
-      // being looked at, and polling it every two seconds is a request nobody
-      // reads. The first tick after the route is current again catches up well
-      // inside the chip's own freshness.
-      if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) {
-        unawaited(_refreshSidecarState());
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _statusPoller.setActive(widget.monitorSidecar && _appForeground);
       }
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _statusPoller.setActive(
+      widget.monitorSidecar && state == AppLifecycleState.resumed,
+    );
   }
 
   /// Refresh the stale/rejected/pending correction badges.  Throttled to
@@ -293,7 +312,8 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
     if (verificationService != null && _verificationRunId.isNotEmpty) {
       unawaited(_stopVerificationRun(verificationService, _verificationRunId));
     }
-    _statusTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _statusPoller.dispose();
     _fix.dispose();
     for (final ctrls in _pcFixFields.values) {
       for (final c in ctrls) {
@@ -330,6 +350,9 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
       final status = await AutopilotService.of(context).statusDetails();
       if (!mounted) return;
       final state = _describeSidecarState(status);
+      _statusPollDelay = status['running'] == true
+          ? const Duration(seconds: 2)
+          : const Duration(seconds: 8);
       setState(() {
         _sidecarState = state;
         _sidecarIsPaused = _sidecarPaused(status);
@@ -340,11 +363,12 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
           _log = 'Live sidecar status: $state';
         }
       });
-      unawaited(_refreshCorrections());
+      if (_appForeground) unawaited(_refreshCorrections());
     } catch (e) {
       if (!mounted) return;
       final message = e.toString().replaceFirst('Exception: ', '');
       setState(() {
+        _statusPollDelay = const Duration(seconds: 20);
         _sidecarState = 'Unavailable - $message';
         if (showInLog || _log.trim().isEmpty) _log = message;
       });
@@ -359,6 +383,9 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
       final status = await AutopilotService.of(context).statusDetails();
       if (!mounted) return;
       final state = _describeSidecarState(status);
+      _statusPollDelay = status['running'] == true
+          ? const Duration(seconds: 2)
+          : const Duration(seconds: 8);
       setState(() {
         _sidecarState = state;
         _log = '$message\nLive sidecar status: $state';
@@ -1567,6 +1594,9 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen> {
           : 'Global Esc stop is off: ${esc?['error'] ?? 'not enabled on the sidecar'}. '
                 'Use the Stop button here, or POST /stop to the engine.';
       final state = _describeSidecarState(status);
+      _statusPollDelay = status['running'] == true
+          ? const Duration(seconds: 2)
+          : const Duration(seconds: 8);
       setState(() {
         _sidecarState = state;
         _log =

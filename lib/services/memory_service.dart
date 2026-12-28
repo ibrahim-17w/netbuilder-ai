@@ -34,6 +34,7 @@ class MemoryService extends ChangeNotifier {
   Database? _db;
   final Database? injected; // for tests
   Future<void>? _knowledgeSyncFuture;
+  bool _requestedStaticKnowledge = false;
   MemoryService({this.injected});
 
   /// How many chat turns are kept. Older turns are pruned on insert so a
@@ -48,7 +49,17 @@ class MemoryService extends ChangeNotifier {
   Database? get _active => injected ?? _db;
 
   /// Active SQLite executor for local knowledge/RAG queries.
-  DatabaseExecutor? get knowledgeDb => _active;
+  DatabaseExecutor? get knowledgeDb {
+    final db = _active;
+    if (db != null && !_requestedStaticKnowledge) {
+      _requestedStaticKnowledge = true;
+      // Static text isn't needed to open Files, Projects, or Labs. Queue its
+      // index only when retrieval is actually requested; the in-memory
+      // built-ins remain available and direct FTS searches join this work.
+      unawaited(Future<void>(() => UnifiedKnowledgeStore.syncStaticCorpus(db)));
+    }
+    return db;
+  }
 
   /// The live store, for tests that assert on rows behind the service.
   @visibleForTesting
@@ -80,10 +91,10 @@ class MemoryService extends ChangeNotifier {
           'Check secure storage and restart the app to finish protecting history.';
     }
     await _refreshPhrasingIndex();
-    // Notify before static FTS5 backfill so the first UI frame paints fast on
-    // budget devices while corpus sync completes asynchronously.
+    // Learned phrases are still hydrated for offline chat. The built-in
+    // corpus is much larger and is indexed on first retrieval, not at boot.
     notifyListeners();
-    final syncFuture = _syncDynamicKnowledge(includeStatic: true);
+    final syncFuture = _syncDynamicKnowledge();
     _knowledgeSyncFuture = syncFuture;
     unawaited(
       syncFuture.whenComplete(() {
@@ -345,8 +356,8 @@ CREATE TABLE IF NOT EXISTS builds(
         await _createHotIndexes(db);
       }
       if (oldVersion < 15) {
+        // Migrate the table shape, not the derived built-in search cache.
         await UnifiedKnowledgeStore.ensureFts5(db);
-        await UnifiedKnowledgeStore.syncStaticCorpus(db);
       }
       if (oldVersion < 16) {
         // No schema change: two more hot-query indexes (attempts by build,
@@ -2368,6 +2379,8 @@ CREATE TABLE IF NOT EXISTS clarification_answer(
     final inFlight = _knowledgeSyncFuture;
     if (inFlight != null) {
       await inFlight;
+      final db = _active;
+      if (db != null) await UnifiedKnowledgeStore.syncStaticCorpus(db);
       return;
     }
     await _syncDynamicKnowledge(includeStatic: true);

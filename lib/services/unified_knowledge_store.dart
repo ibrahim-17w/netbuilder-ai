@@ -494,7 +494,19 @@ CREATE TABLE IF NOT EXISTS knowledge_fts_meta(
     }
   }
 
-  static Future<void> syncStaticCorpus(DatabaseExecutor db) async {
+  static final _corpusSyncs = Expando<Future<void>>('fts_static_in_flight');
+
+  static Future<void> syncStaticCorpus(DatabaseExecutor db) {
+    final existing = _corpusSyncs[db];
+    if (existing != null) return existing;
+    final pending = _syncStaticCorpus(db).whenComplete(() {
+      _corpusSyncs[db] = null;
+    });
+    _corpusSyncs[db] = pending;
+    return pending;
+  }
+
+  static Future<void> _syncStaticCorpus(DatabaseExecutor db) async {
     final currentHash = UnifiedKnowledgeIndex.staticCorpusHash;
     if (_syncedHashCache[db] == currentHash) return;
     if (!await ensureFts5(db)) return;
