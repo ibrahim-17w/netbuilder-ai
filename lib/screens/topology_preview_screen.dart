@@ -3646,6 +3646,12 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     if (chosen != null && mounted) await _editDevice(chosen);
   }
 
+  Widget _canvasFindButton() => IconButton(
+    tooltip: _draftText('Find on canvas', 'بحث في المخطط'),
+    onPressed: _saving ? null : _findPlannedDevice,
+    icon: const Icon(Icons.search),
+  );
+
   @override
   Widget build(BuildContext context) {
     _ensureDerivedPlanCaches();
@@ -3716,11 +3722,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                 overflow: TextOverflow.ellipsis,
               ),
               actions: [
-                IconButton(
-                  tooltip: _draftText('Find on canvas', 'بحث في المخطط'),
-                  onPressed: _saving ? null : _findPlannedDevice,
-                  icon: const Icon(Icons.search),
-                ),
+                if (!compactToolbar || _immersive) _canvasFindButton(),
                 if (_recoveryCandidate != null && !_dirty)
                   TextButton(
                     onPressed: _recoverDraft,
@@ -4202,6 +4204,9 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ),
+                        // Leave Edit, Save and More on the top bar. On compact
+                        // widths, Find stays one tap away beside the board.
+                        if (compactToolbar) _canvasFindButton(),
                       ],
                     ),
                   ),
