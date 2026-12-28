@@ -8,6 +8,7 @@ import 'package:net_builder/services/device_cli_simulator.dart';
 import 'package:net_builder/services/labs/build_recipe_catalog.dart';
 import 'package:net_builder/services/labs/graded_lab_catalog.dart';
 import 'package:net_builder/services/labs/lab_file_tools.dart';
+import 'package:net_builder/services/modeled_route_decision.dart';
 import 'package:net_builder/services/packet_tracer/hardware_check.dart';
 import 'package:net_builder/services/topology_reasoner.dart';
 import 'package:net_builder/services/wired_preflight.dart';
@@ -30,10 +31,10 @@ String output(DeviceCliSession cli, String command) =>
 
 void main() {
   test(
-    'eighteen distinct bilingual recipes match catalog ports and honest file labels',
+    'twenty-three distinct bilingual recipes match catalog ports and honest file labels',
     () {
       final catalog = BuildRecipeCatalog.all;
-      expect(catalog, hasLength(18));
+      expect(catalog, hasLength(23));
       expect(
         catalog.map((recipe) => recipe.id).toSet(),
         hasLength(catalog.length),
@@ -498,6 +499,103 @@ void main() {
       expect(overlap.nodes, {'R1'});
       expect(overlap.reason, contains('192.168.98.1/24'));
       expect(overlap.reason, contains('192.168.98.129/25'));
+    },
+  );
+
+  test(
+    'a later broad permit cannot override an earlier matching ICMP deny',
+    () {
+      final plan = recipe('acl-first-match').plan;
+      final wrong = between(plan, 'PC1', 'PC2');
+      expect(wrong.reachable, isFalse);
+      expect(wrong.ladder.last.check, 'ACL');
+      expect(wrong.ladder.last.detail, contains('LAB-ICMP'));
+      final acl = plan.accessLists.single;
+      final reordered = plan.copyWith(
+        accessLists: [acl.copyWith(rules: acl.rules.reversed.toList())],
+      );
+      expect(between(reordered, 'PC1', 'PC2').reachable, isTrue);
+    },
+  );
+
+  test(
+    'the switch triangle reports an alternate while the hosts remain reachable',
+    () {
+      final lab = recipe('stp-alternate');
+      final root = cli(lab, 'SW1', privileged: true),
+          peer = cli(lab, 'SW2', privileged: true);
+      expect(
+        output(root, 'show spanning-tree'),
+        contains('This bridge is the root'),
+      );
+      final alt = output(peer, 'show spanning-tree');
+      expect(alt, matches(RegExp(r'g0/2[^\n]*Altr\s+BLK')));
+      expect(between(lab.plan, 'PC1', 'PC2').reachable, isTrue);
+    },
+  );
+
+  test('substituting fiber fails the copper endpoint media check', () {
+    final plan = recipe('copper-versus-fiber').plan;
+    final good = plan.links.single;
+    expect(PtHardwareCheck.inspect(plan).where((f) => f.blocking), isEmpty);
+    final broken = plan.copyWith(
+      links: [
+        NetLink(
+          a: good.a,
+          aIf: good.aIf,
+          b: good.b,
+          bIf: good.bIf,
+          exactPorts: true,
+          cable: 'fiber',
+        ),
+      ],
+    );
+    final findings = PtHardwareCheck.inspect(
+      broken,
+    ).where((f) => f.blocking).map((f) => f.message.toLowerCase());
+    expect(findings, anyElement(contains('fiber')));
+  });
+
+  test('an exact base 2911 pin cannot provide Serial0/0/0', () {
+    final plan = recipe('serial-module-required').plan;
+    expect(PtHardwareCheck.inspect(plan).where((f) => f.blocking), isEmpty);
+    final withoutModule = plan.copyWith(
+      nodes: [
+        for (final n in plan.nodes)
+          if (n.name == 'R1')
+            const NetNode(
+              name: 'R1',
+              model: '2911',
+              type: 'router',
+              exactModel: true,
+              variantKey: '2911',
+            )
+          else
+            n,
+      ],
+    );
+    final findings = PtHardwareCheck.inspect(
+      withoutModule,
+    ).where((f) => f.blocking).map((f) => f.message);
+    expect(findings, anyElement(contains('R1: pinned variant "2911"')));
+  });
+
+  test(
+    'a more specific installed static route wins before default route distance',
+    () {
+      final lab = recipe('longest-prefix-default');
+      final specific = ModeledRouteDecision.explain(
+        lab.plan,
+        'R2',
+        '192.0.2.7',
+      );
+      final otherwise = ModeledRouteDecision.explain(
+        lab.plan,
+        'R2',
+        '203.0.113.7',
+      );
+      expect(specific.egress, 'gigabitethernet0/0');
+      expect(otherwise.egress, 'gigabitethernet0/1');
     },
   );
   testWidgets(

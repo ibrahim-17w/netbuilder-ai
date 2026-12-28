@@ -7,6 +7,7 @@ import '../validator_service.dart';
 part 'build_recipe_catalog_next.dart';
 part 'build_recipe_catalog_recovery.dart';
 part 'build_recipe_catalog_diagnostic.dart';
+part 'build_recipe_catalog_fundamentals.dart';
 
 enum RecipeFileSupport { workedExample, designOnly, simulatorOnly }
 
@@ -539,5 +540,6 @@ abstract final class BuildRecipeCatalog {
     ..._MoreBuildRecipes.all,
     ..._RecoveryBuildRecipes.all,
     ..._DiagnosticBuildRecipes.all,
+    ..._FundamentalBuildRecipes.all,
   ]);
 }
