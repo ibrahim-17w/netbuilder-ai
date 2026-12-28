@@ -114,6 +114,7 @@ abstract final class BeginnerRateBudget {
     String raw, {
     required bool arabic,
     bool wiredGrowthOnly = false,
+    bool transferOnly = false,
   }) {
     if (raw.length > 340 || _incompatibleByteRate.hasMatch(raw)) return null;
     final t = raw
@@ -155,6 +156,7 @@ abstract final class BeginnerRateBudget {
         RegExp(r'\bmegabytes?\b', caseSensitive: false).hasMatch(raw) ||
         RegExp(r'\bMB\b').hasMatch(raw);
     final transfer = question && byteOutput ? _transfer(t, arabic) : null;
+    if (transferOnly) return transfer;
     final candidates = <String>[
       if (_streams(t, arabic) case final String result) result,
       if (transfer case final String result) result,

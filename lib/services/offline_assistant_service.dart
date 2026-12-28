@@ -626,6 +626,13 @@ class OfflineAssistantService {
         clarifyingQuestions.isEmpty &&
         !responsePreferences.configurationOnly) {
       final explicitCalculation =
+          // An explicitly requested payload amount must not be mistaken for
+          // a rate question just because the premise mentions transfer rate.
+          BeginnerRateBudget.answer(
+            originalText,
+            arabic: arabic,
+            transferOnly: true,
+          ) ??
           ExplicitTransferMeasurements.answer(originalText, arabic: arabic) ??
           ExplicitEquipmentCapacity.answer(originalText, arabic: arabic) ??
           ExplicitNetworkObservations.answer(originalText, arabic: arabic) ??
