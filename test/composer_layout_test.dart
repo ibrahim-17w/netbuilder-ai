@@ -174,6 +174,18 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(tester.getBottomRight(_composer()).dy, lessThanOrEqualTo(255));
       expect(find.byTooltip('Send').hitTestable(), findsOneWidget);
+      final box = tester.getRect(_composer());
+      final send = tester.getRect(find.byTooltip('Send'));
+      expect(box.width, greaterThanOrEqualTo(285));
+      expect(send.top, greaterThanOrEqualTo(box.bottom));
+      final draft = tester.widget<TextField>(_composer()).controller!.text;
+      tester.view.viewInsets = const FakeViewPadding();
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(_composer()).controller!.text, draft);
+      expect(
+        find.byKey(const ValueKey('phone-composer-actions')),
+        findsOneWidget,
+      );
     },
   );
 }

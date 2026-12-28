@@ -114,6 +114,9 @@ extension _ChatScreenUi on _ChatScreenState {
   /// The conversation itself: header, transcript, status, composer.
   Widget _chatColumn(bool roomForSidebar, double height) {
     final compact = height < 340;
+    final phoneTyping =
+        SettingsService.isMobile &&
+        (View.maybeOf(context)?.viewInsets.bottom ?? 0) > 0;
     final empty = _messages.isEmpty;
     final settings = _settings;
     final showReadiness =
@@ -127,7 +130,8 @@ extension _ChatScreenUi on _ChatScreenState {
         !_activityDismissed && (_waiting || _activity.isNotEmpty);
     return Column(
       children: [
-        if (height >= 150) _conversationHeader(roomForSidebar),
+        if (height >= (phoneTyping ? 285 : 150))
+          _conversationHeader(roomForSidebar),
         if (!compact) _reviewedFileBar(),
         if (showReadiness && !compact)
           ReadinessPanel(
@@ -174,7 +178,7 @@ extension _ChatScreenUi on _ChatScreenState {
                   ],
                 ),
         ),
-        if (_status.isNotEmpty && height >= 135)
+        if (_status.isNotEmpty && height >= (phoneTyping ? 290 : 135))
           Container(
             width: double.infinity,
             color: AppPalette.panelAlt(Theme.of(context).colorScheme),
@@ -204,7 +208,7 @@ extension _ChatScreenUi on _ChatScreenState {
         // a permanent strip of it between the transcript and the box made the
         // chat look like a developer console. Its full report is still one
         // tap away in the tools sheet.
-        _contextWindowNotice(),
+        if (!phoneTyping || !compact) _contextWindowNotice(),
         _composer(compact: compact, height: height),
       ],
     );

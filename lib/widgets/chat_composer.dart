@@ -88,11 +88,20 @@ class ChatComposer extends StatelessWidget {
     // On a phone the keyboard can take half the screen. While it is open the
     // suggestions are hidden: they were pushing the field up and leaving the
     // person typing into a box with almost no room left.
-    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    // Scaffold consumes the inset before it passes MediaQuery to its body.
+    // Read from the view as well; the resized chat layout rebuilds on IME changes.
+    final keyboardOpen =
+        MediaQuery.viewInsetsOf(context).bottom > 0 ||
+        (View.maybeOf(context)?.viewInsets.bottom ?? 0) > 0;
+    final phoneComposer = mobile && narrow;
     // A landscape phone leaves the opening screen about a hundred pixels for
     // the box. Suggestion chips there cost more than they give: the welcome
     // screen above already carries them and scrolls.
     final shortScreen = compact || MediaQuery.sizeOf(context).height < 420;
+    final maxAccessories =
+        phoneComposer && keyboardOpen && skillMenu == null && planPrompt == null
+        ? accessoryHeight.clamp(0.0, 52.0).toDouble()
+        : accessoryHeight;
     return SafeArea(
       top: false,
       child: Padding(
@@ -112,7 +121,7 @@ class ChatComposer extends StatelessWidget {
                 pending.isNotEmpty ||
                 standing.isNotEmpty)
               ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: accessoryHeight),
+                constraints: BoxConstraints(maxHeight: maxAccessories),
                 child: SingleChildScrollView(
                   primary: false,
                   child: Column(
@@ -212,25 +221,30 @@ class ChatComposer extends StatelessWidget {
                       if (pending.isNotEmpty)
                         Padding(
                           key: const ValueKey('pending-chips'),
-                          padding: const EdgeInsets.only(bottom: 6),
-                          child: Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: [
-                              for (final image in pending)
-                                InputChip(
-                                  avatar: const Icon(
-                                    Icons.image_outlined,
-                                    size: 16,
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: phoneComposer
+                              ? SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  child: Row(
+                                    children: [
+                                      for (final image in pending)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            right: 6,
+                                          ),
+                                          child: _attachmentChip(image),
+                                        ),
+                                    ],
                                   ),
-                                  label: Text(
-                                    image.name,
-                                    style: const TextStyle(fontSize: 12),
-                                  ),
-                                  onDeleted: () => onRemovePending(image),
+                                )
+                              : Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    for (final image in pending)
+                                      _attachmentChip(image),
+                                  ],
                                 ),
-                            ],
-                          ),
                         ),
                       // WHAT THE CONVERSATION IS STANDING ON. One muted line, not a
                       // card: the lab is context for the sentence being typed, and a
@@ -275,6 +289,216 @@ class ChatComposer extends StatelessWidget {
               animation: focusNode,
               builder: (context, _) {
                 final focused = focusNode.hasFocus;
+                final attach = PopupMenuButton<String>(
+                  tooltip: 'Attach',
+                  icon: const Icon(Icons.add_circle_outline),
+                  onSelected: (value) {
+                    if (value == 'image') {
+                      onPickImage();
+                    } else if (value == 'screenshot') {
+                      onAttachScreenshot();
+                    } else if (value == 'pkt') {
+                      onPickPkt();
+                    } else if (value == 'paste') {
+                      onPaste();
+                    }
+                  },
+                  itemBuilder: (context) => const [
+                    PopupMenuItem(
+                      value: 'image',
+                      child: ListTile(
+                        dense: true,
+                        leading: Icon(Icons.add_photo_alternate_outlined),
+                        title: Text('Photo or image file'),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'screenshot',
+                      child: ListTile(
+                        dense: true,
+                        leading: Icon(Icons.photo_library_outlined),
+                        title: Text('Screenshot from the run'),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'pkt',
+                      child: ListTile(
+                        dense: true,
+                        leading: Icon(Icons.router_outlined),
+                        title: Text('Packet Tracer save (.pkt)'),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'paste',
+                      child: ListTile(
+                        dense: true,
+                        leading: Icon(Icons.content_paste),
+                        title: Text('Paste clipboard text'),
+                      ),
+                    ),
+                  ],
+                );
+                final field = ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: input,
+                  // The app's chrome stays LTR; the field follows the
+                  // sentence being typed, so an Arabic brief gets a
+                  // right-aligned caret and an English one stays LTR.
+                  builder: (context, value, child) => Directionality(
+                    textDirection: BidiText.isRtl(value.text)
+                        ? TextDirection.rtl
+                        : TextDirection.ltr,
+                    child: child!,
+                  ),
+                  child: CallbackShortcuts(
+                    bindings: <ShortcutActivator, VoidCallback>{
+                      const SingleActivator(LogicalKeyboardKey.enter): onSend,
+                      const SingleActivator(LogicalKeyboardKey.numpadEnter):
+                          onSend,
+                    },
+                    child: TextField(
+                      controller: input,
+                      focusNode: focusNode,
+                      // NEVER DISABLED WHILE THE ASSISTANT ANSWERS. The box
+                      // used to lock the moment a turn started, so a thought
+                      // that arrived mid-answer had to be remembered by the
+                      // user instead of written down. A disabled field also
+                      // swallows the caret and the Android keyboard, which
+                      // reads as "the app is broken" rather than "busy".
+                      autofocus: !mobile,
+                      minLines: 1,
+                      // A phone gets fewer visible lines: six rows plus
+                      // the chips and the keyboard left the transcript
+                      // with almost nothing. A landscape phone gets two:
+                      // a long restored draft otherwise grew the box
+                      // until the opening screen overflowed. The text
+                      // still scrolls inside the field.
+                      maxLines: shortScreen
+                          ? 2
+                          : narrow
+                          ? 4
+                          : 6,
+                      // On a touch platform the IME action key inserts a
+                      // newline: Android used to replace Return with Send,
+                      // so a multi-line brief could not be written. A
+                      // desktop keyboard keeps Send, because there Enter
+                      // is the shortcut above and the action only backs
+                      // the synthetic submit path.
+                      textInputAction: mobile
+                          ? TextInputAction.newline
+                          : TextInputAction.send,
+                      // Keep the caret clear of the keyboard when the
+                      // field scrolls into view.
+                      scrollPadding: EdgeInsets.fromLTRB(
+                        20,
+                        20,
+                        20,
+                        phoneComposer ? 16 : (mobile ? 96 : 20),
+                      ),
+                      decoration: InputDecoration(
+                        // labelText gives the field a real accessible
+                        // name; the hint teaches the shortcuts.
+                        labelText: 'Message',
+                        contentPadding: phoneComposer
+                            ? const EdgeInsets.fromLTRB(12, 8, 12, 5)
+                            : null,
+                        // An invitation, not a manual: the old hint
+                        // described the box's mechanics. This one says
+                        // what the app is for and what it will do with
+                        // the sentence.
+                        hintText: narrow || mobile
+                            ? 'Ask about a lab'
+                            : 'Describe the lab you want, or ask me anything '
+                                  '(Enter sends - Shift+Enter = new line)',
+                        // The capsule IS the field's surface: the fill and
+                        // outline are removed so the input melts into it.
+                        filled: false,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                      ),
+                      // An explicit submit action still sends: some IMEs
+                      // ignore the configured newline action, and the
+                      // test harness delivers one. A real Android Return
+                      // key sends newline (above), so this never turns
+                      // "skip line" back into "send".
+                      onSubmitted: (_) => onSend(),
+                    ),
+                  ),
+                );
+                final tools = IconButton(
+                  tooltip: 'Tools: run, capture, and integrations',
+                  icon: const Icon(Icons.tune),
+                  onPressed: busy ? null : onOpenTools,
+                );
+                final voice = voiceAvailable && onToggleVoice != null
+                    ? IconButton(
+                        tooltip: listening
+                            ? 'Stop voice input'
+                            : 'Speak your message',
+                        icon: Icon(
+                          listening ? Icons.mic : Icons.mic_none_outlined,
+                        ),
+                        color: listening ? scheme.primary : null,
+                        onPressed: busy ? null : onToggleVoice,
+                      )
+                    : null;
+                final submit = ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: input,
+                  builder: (context, value, _) {
+                    final hasText = value.text.trim().isNotEmpty;
+                    return AnimatedContainer(
+                      duration: AppTheme.motionFast,
+                      curve: Curves.easeOut,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: busy || hasText
+                            ? scheme.primary
+                            : scheme.surfaceContainerHighest,
+                        boxShadow: busy || hasText
+                            ? [
+                                BoxShadow(
+                                  color: scheme.primary.withValues(alpha: 0.30),
+                                  blurRadius: 8,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ]
+                            : null,
+                      ),
+                      child: IconButton.filled(
+                        tooltip: busy
+                            ? canCancelWhileBusy
+                                  ? 'Stop generating'
+                                  : 'Saving requested change'
+                            : editing
+                            ? 'Update message'
+                            : 'Send',
+                        style: IconButton.styleFrom(
+                          backgroundColor: Colors.transparent,
+                          foregroundColor: busy || hasText
+                              ? scheme.onPrimary
+                              : scheme.onSurfaceVariant,
+                          elevation: 0,
+                        ),
+                        icon: busy
+                            ? canCancelWhileBusy
+                                  ? const Icon(Icons.stop)
+                                  : const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                            : const Icon(Icons.send),
+                        onPressed: busy
+                            ? canCancelWhileBusy
+                                  ? onCancelGeneration
+                                  : null
+                            : (input.text.trim().isEmpty ? null : onSend),
+                      ),
+                    );
+                  },
+                );
                 return AnimatedContainer(
                   key: const ValueKey('composer-capsule'),
                   duration: AppTheme.motionFast,
@@ -282,7 +506,9 @@ class ChatComposer extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(4, 4, 6, 4),
                   decoration: BoxDecoration(
                     color: AppPalette.raised(scheme),
-                    borderRadius: BorderRadius.circular(28),
+                    borderRadius: BorderRadius.circular(
+                      phoneComposer ? 22 : 28,
+                    ),
                     border: Border.all(
                       color: focused
                           ? scheme.primary.withValues(alpha: 0.55)
@@ -298,241 +524,35 @@ class ChatComposer extends StatelessWidget {
                           ]
                         : null,
                   ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      // One media picker, the way a chat app has one: every way
-                      // of attaching something lives behind it, and the chat keeps
-                      // its space.
-                      PopupMenuButton<String>(
-                        tooltip: 'Attach',
-                        icon: const Icon(Icons.add_circle_outline),
-                        onSelected: (value) {
-                          if (value == 'image') {
-                            onPickImage();
-                          } else if (value == 'screenshot') {
-                            onAttachScreenshot();
-                          } else if (value == 'pkt') {
-                            onPickPkt();
-                          } else if (value == 'paste') {
-                            onPaste();
-                          }
-                        },
-                        itemBuilder: (context) => const [
-                          PopupMenuItem(
-                            value: 'image',
-                            child: ListTile(
-                              dense: true,
-                              leading: Icon(Icons.add_photo_alternate_outlined),
-                              title: Text('Photo or image file'),
+                  child: phoneComposer
+                      ? Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            field,
+                            Row(
+                              key: const ValueKey('phone-composer-actions'),
+                              children: [
+                                attach,
+                                tools,
+                                if (voice != null) voice,
+                                const Spacer(),
+                                submit,
+                              ],
                             ),
-                          ),
-                          PopupMenuItem(
-                            value: 'screenshot',
-                            child: ListTile(
-                              dense: true,
-                              leading: Icon(Icons.photo_library_outlined),
-                              title: Text('Screenshot from the run'),
-                            ),
-                          ),
-                          PopupMenuItem(
-                            value: 'pkt',
-                            child: ListTile(
-                              dense: true,
-                              leading: Icon(Icons.router_outlined),
-                              title: Text('Packet Tracer save (.pkt)'),
-                            ),
-                          ),
-                          PopupMenuItem(
-                            value: 'paste',
-                            child: ListTile(
-                              dense: true,
-                              leading: Icon(Icons.content_paste),
-                              title: Text('Paste clipboard text'),
-                            ),
-                          ),
-                        ],
-                      ),
-                      Expanded(
-                        // A HARDWARE ENTER SENDS; SHIFT+ENTER ADDS A LINE.
-                        // CallbackShortcuts sits closer to the field than the
-                        // app-wide text-editing shortcuts, so it wins for a
-                        // bare Enter while Shift+Enter falls through to the
-                        // default newline. The IME action is a newline (see
-                        // below), because on Android it used to replace the
-                        // Return key with Send - so a multi-line brief could
-                        // not be written on a phone at all.
-                        child: ValueListenableBuilder<TextEditingValue>(
-                          valueListenable: input,
-                          // The app's chrome stays LTR; the field follows the
-                          // sentence being typed, so an Arabic brief gets a
-                          // right-aligned caret and an English one stays LTR.
-                          builder: (context, value, child) => Directionality(
-                            textDirection: BidiText.isRtl(value.text)
-                                ? TextDirection.rtl
-                                : TextDirection.ltr,
-                            child: child!,
-                          ),
-                          child: CallbackShortcuts(
-                            bindings: <ShortcutActivator, VoidCallback>{
-                              const SingleActivator(LogicalKeyboardKey.enter):
-                                  onSend,
-                              const SingleActivator(
-                                LogicalKeyboardKey.numpadEnter,
-                              ): onSend,
-                            },
-                            child: TextField(
-                              controller: input,
-                              focusNode: focusNode,
-                              // NEVER DISABLED WHILE THE ASSISTANT ANSWERS. The box
-                              // used to lock the moment a turn started, so a thought
-                              // that arrived mid-answer had to be remembered by the
-                              // user instead of written down. A disabled field also
-                              // swallows the caret and the Android keyboard, which
-                              // reads as "the app is broken" rather than "busy".
-                              autofocus: !mobile,
-                              minLines: 1,
-                              // A phone gets fewer visible lines: six rows plus
-                              // the chips and the keyboard left the transcript
-                              // with almost nothing. A landscape phone gets two:
-                              // a long restored draft otherwise grew the box
-                              // until the opening screen overflowed. The text
-                              // still scrolls inside the field.
-                              maxLines: shortScreen
-                                  ? 2
-                                  : narrow
-                                  ? 4
-                                  : 6,
-                              // On a touch platform the IME action key inserts a
-                              // newline: Android used to replace Return with Send,
-                              // so a multi-line brief could not be written. A
-                              // desktop keyboard keeps Send, because there Enter
-                              // is the shortcut above and the action only backs
-                              // the synthetic submit path.
-                              textInputAction: mobile
-                                  ? TextInputAction.newline
-                                  : TextInputAction.send,
-                              // Keep the caret clear of the keyboard when the
-                              // field scrolls into view.
-                              scrollPadding: EdgeInsets.fromLTRB(
-                                20,
-                                20,
-                                20,
-                                mobile ? 96 : 20,
-                              ),
-                              decoration: InputDecoration(
-                                // labelText gives the field a real accessible
-                                // name; the hint teaches the shortcuts.
-                                labelText: 'Message',
-                                // An invitation, not a manual: the old hint
-                                // described the box's mechanics. This one says
-                                // what the app is for and what it will do with
-                                // the sentence.
-                                hintText: narrow || mobile
-                                    ? 'Ask about a lab'
-                                    : 'Describe the lab you want, or ask me anything '
-                                          '(Enter sends - Shift+Enter = new line)',
-                                // The capsule IS the field's surface: the fill and
-                                // outline are removed so the input melts into it.
-                                filled: false,
-                                border: InputBorder.none,
-                                enabledBorder: InputBorder.none,
-                                focusedBorder: InputBorder.none,
-                              ),
-                              // An explicit submit action still sends: some IMEs
-                              // ignore the configured newline action, and the
-                              // test harness delivers one. A real Android Return
-                              // key sends newline (above), so this never turns
-                              // "skip line" back into "send".
-                              onSubmitted: (_) => onSend(),
-                            ),
-                          ),
+                          ],
+                        )
+                      : Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            attach,
+                            Expanded(child: field),
+                            tools,
+                            if (voice != null) voice,
+                            const SizedBox(width: 2),
+                            submit,
+                          ],
                         ),
-                      ),
-                      // Everything else the app can do, labelled, in one sheet.
-                      IconButton(
-                        tooltip: 'Tools: run, capture, and integrations',
-                        icon: const Icon(Icons.tune),
-                        onPressed: busy ? null : onOpenTools,
-                      ),
-                      if (voiceAvailable && onToggleVoice != null)
-                        IconButton(
-                          tooltip: listening
-                              ? 'Stop voice input'
-                              : 'Speak your message',
-                          icon: Icon(
-                            listening ? Icons.mic : Icons.mic_none_outlined,
-                          ),
-                          color: listening ? scheme.primary : null,
-                          onPressed: busy ? null : onToggleVoice,
-                        ),
-                      const SizedBox(width: 2),
-                      // The send button answers the composer: an empty box gets
-                      // a quiet button, a written message gets the filled,
-                      // glowing one. Driven by the controller, so only the
-                      // button rebuilds on each keystroke - never the
-                      // transcript.
-                      ValueListenableBuilder<TextEditingValue>(
-                        valueListenable: input,
-                        builder: (context, value, _) {
-                          final hasText = value.text.trim().isNotEmpty;
-                          return AnimatedContainer(
-                            duration: AppTheme.motionFast,
-                            curve: Curves.easeOut,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: busy || hasText
-                                  ? scheme.primary
-                                  : scheme.surfaceContainerHighest,
-                              boxShadow: busy || hasText
-                                  ? [
-                                      BoxShadow(
-                                        color: scheme.primary.withValues(
-                                          alpha: 0.30,
-                                        ),
-                                        blurRadius: 8,
-                                        offset: const Offset(0, 2),
-                                      ),
-                                    ]
-                                  : null,
-                            ),
-                            child: IconButton.filled(
-                              tooltip: busy
-                                  ? canCancelWhileBusy
-                                        ? 'Stop generating'
-                                        : 'Saving requested change'
-                                  : editing
-                                  ? 'Update message'
-                                  : 'Send',
-                              style: IconButton.styleFrom(
-                                backgroundColor: Colors.transparent,
-                                foregroundColor: busy || hasText
-                                    ? scheme.onPrimary
-                                    : scheme.onSurfaceVariant,
-                                elevation: 0,
-                              ),
-                              icon: busy
-                                  ? canCancelWhileBusy
-                                        ? const Icon(Icons.stop)
-                                        : const SizedBox(
-                                            width: 18,
-                                            height: 18,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2,
-                                            ),
-                                          )
-                                  : const Icon(Icons.send),
-                              onPressed: busy
-                                  ? canCancelWhileBusy
-                                        ? onCancelGeneration
-                                        : null
-                                  : (input.text.trim().isEmpty ? null : onSend),
-                            ),
-                          );
-                        },
-                      ),
-                    ],
-                  ),
                 );
               },
             ),
@@ -541,4 +561,18 @@ class ChatComposer extends StatelessWidget {
       ),
     );
   }
+
+  Widget _attachmentChip(ChatImage image) => InputChip(
+    avatar: const Icon(Icons.image_outlined, size: 16),
+    label: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 172),
+      child: Text(
+        image.name,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 12),
+      ),
+    ),
+    onDeleted: () => onRemovePending(image),
+  );
 }
