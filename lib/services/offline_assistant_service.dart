@@ -610,7 +610,9 @@ class OfflineAssistantService {
             reportedSymptoms.any(
               (c) =>
                   c.id.startsWith('wired-case-ipv6-') ||
-                  c.id == 'wired-case-dns-different-response-codes',
+                  c.id == 'wired-case-dns-different-response-codes' ||
+                  c.id == 'wired-case-tcp-refused-versus-timeout' ||
+                  c.id == 'wired-case-arp-resolves-icmp-fails',
             )) &&
         (plan == null ||
             ReachabilityQuestion.parseQuestion(t, plan).question == null) &&

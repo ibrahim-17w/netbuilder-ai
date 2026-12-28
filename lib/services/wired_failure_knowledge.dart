@@ -14,6 +14,7 @@ class WiredFailureCase {
     required this.id,
     required this.title,
     required this.signals,
+    this.requiredSignalGroups = const [],
     required this.symptom,
     required this.lookalikes,
     required this.observe,
@@ -32,6 +33,10 @@ class WiredFailureCase {
       fix,
       verify;
   final List<String> signals;
+
+  /// Alternative symptom wording. One phrase in every group must be present.
+  /// Keep groups narrow enough to distinguish a symptom from a topic.
+  final List<List<String>> requiredSignalGroups;
 
   String _words(WiredFailureText t, bool arabic) => arabic ? t.ar : t.en;
   String get indexTitle => '${title.en} | ${title.ar}';
@@ -95,7 +100,12 @@ class WiredFailureKnowledge {
     if (t.isEmpty || _differentTask.hasMatch(t)) return const [];
     return [
       for (final c in cases)
-        if (c.signals.any((p) => PhraseMatch.has(t, _norm(p)))) c,
+        if (c.signals.any((p) => PhraseMatch.has(t, _norm(p))) ||
+            (c.requiredSignalGroups.isNotEmpty &&
+                c.requiredSignalGroups.every(
+                  (group) => group.any((p) => PhraseMatch.has(t, _norm(p))),
+                )))
+          c,
     ];
   }
 

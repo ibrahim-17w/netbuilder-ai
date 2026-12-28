@@ -77,4 +77,84 @@ final _operationsFailureCases = <WiredFailureCase>[
     source:
         'https://www.cisco.com/c/en/us/td/docs/routers/ios-xe/application-services/application-services/m_ce-multichass-lacp.html',
   ),
+  WiredFailureCase(
+    id: 'wired-case-tcp-refused-versus-timeout',
+    title: _l(
+      'TCP connection refused is different from a connection timeout',
+      'رفض اتصال TCP ليس مثل انتهاء مهلة الاتصال',
+    ),
+    signals: [
+      'tcp connection refused from one client but times out from another',
+      'tcp is refused from one client and times out from another',
+      'اتصال tcp مرفوض من عميل وتنتهي مهلته من عميل آخر',
+    ],
+    requiredSignalGroups: [
+      ['tcp'],
+      ['connection refused', 'الاتصال مرفوض'],
+      ['times out', 'timeout', 'تنتهي المهلة'],
+      ['another client', 'second client', 'عميل آخر'],
+    ],
+    symptom: _l(
+      'Two clients can fail for different reasons. A reset during the SYN exchange can cause an immediate refusal; a timeout means the client did not complete the exchange before its deadline.',
+      'قد يفشل عميلان لأسباب مختلفة. قد يؤدي رد RST أثناء تبادل SYN إلى رفض فوري؛ وتعني المهلة أن العميل لم يستكمل التبادل في الوقت المحدد.',
+    ),
+    lookalikes: _l(
+      'A reset does not prove that the server itself sent it. A timeout alone does not distinguish loss, a silent policy drop, a reverse-path problem, or a server that never replied.',
+      'رد RST لا يثبت أن الخادم نفسه أرسله. والمهلة وحدها لا تميز بين فقد الحزم أو إسقاطها بصمت بسبب السياسة أو مشكلة في مسار العودة أو عدم رد الخادم.',
+    ),
+    observe: _l(
+      'Compare the exact destination IP and TCP port from both authorized clients. In a capture of that known connection, match SYN, SYN-ACK and RST to the same flow and compare what the client sees with what arrives at the server. On the Linux server, `ss -ltn` shows which local addresses and ports have TCP listeners.',
+      'قارن عنوان الوجهة ومنفذ TCP نفسيهما من العميلين المصرح لهما. في التقاط لهذا الاتصال المعروف، اربط SYN وSYN-ACK وRST بالتدفق نفسه وقارن ما يراه العميل بما يصل إلى الخادم. على خادم Linux يعرض `ss -ltn` العناوين والمنافذ المحلية التي تستمع لاتصالات TCP.',
+    ),
+    example: _l(
+      'A server-side capture sees a SYN and the server returns RST for one client, while no SYN reaches that server from the second client. Check the listener and local policy for the first; trace permitted forwarding for the second.',
+      'يصل SYN من العميل الأول ويرد الخادم بـ RST، بينما لا يصل SYN من العميل الثاني. افحص الاستماع والسياسة المحلية للأول، وتتبع تمرير الاتصال المسموح للثاني.',
+    ),
+    fix: _l(
+      'Restore the intended listener or correct the specific approved policy or path only after locating the failure. Do not open unrelated ports based on a timeout.',
+      'أعد المستمع المطلوب أو صحح السياسة المعتمدة أو المسار المحدد بعد تحديد موضع الفشل. لا تفتح منافذ أخرى لمجرد انتهاء المهلة.',
+    ),
+    verify: _l(
+      'Repeat the same authorized connection from each client and confirm both the TCP handshake and the expected application response.',
+      'أعد الاتصال المصرح به نفسه من كل عميل وتحقق من مصافحة TCP ورد التطبيق المتوقع.',
+    ),
+    source: 'https://www.rfc-editor.org/rfc/rfc9293.html',
+  ),
+  WiredFailureCase(
+    id: 'wired-case-arp-resolves-icmp-fails',
+    title: _l(
+      'The gateway resolves in ARP but does not reply to ping',
+      'تظهر البوابة في ARP لكنها لا ترد على Ping',
+    ),
+    signals: [
+      'arp resolves the gateway but ping fails',
+      'arp resolves but the gateway does not reply to ping',
+      'يظهر عنوان البوابة في arp لكنها لا ترد على ping',
+    ],
+    symptom: _l(
+      'An ARP mapping gives an IPv4-to-link-layer association. It does not establish that the gateway responds to ICMP Echo or can forward off-subnet traffic.',
+      'يعطي ARP اقتراناً بين عنوان IPv4 وعنوان طبقة الربط، لكنه لا يثبت أن البوابة ترد على ICMP Echo أو تمرر البيانات خارج الشبكة الفرعية.',
+    ),
+    lookalikes: _l(
+      'An old or static entry need not reflect a fresh ARP reply. A fresh reply with the expected MAC is useful local evidence; missing Echo replies can still reflect local policy, loss, or a return-path problem.',
+      'قد لا يعكس الإدخال القديم أو الثابت رد ARP حديثاً. الرد الحديث بعنوان MAC المتوقع دليل محلي مفيد؛ وغياب Echo Reply قد يرجع إلى السياسة المحلية أو الفقد أو مشكلة في مسار العودة.',
+    ),
+    observe: _l(
+      'Use `arp -a` on Windows or `ip neigh show` on Linux and check the gateway entry on the affected interface. In an authorized capture compare the ARP reply MAC with the expected gateway MAC, then check whether the Echo Request reaches the gateway and whether an Echo Reply returns.',
+      'استخدم `arp -a` على Windows أو `ip neigh show` على Linux وافحص إدخال البوابة على الواجهة المتأثرة. في التقاط مصرح به قارن MAC في رد ARP بعنوان البوابة المتوقع، ثم افحص وصول Echo Request وعودة Echo Reply.',
+    ),
+    example: _l(
+      'The expected gateway answers ARP and sees the Echo Request. A known permitted off-subnet service still works. That points to an Echo-specific problem, not proof that gateway forwarding is down.',
+      'ترد البوابة المتوقعة على ARP وتستقبل Echo Request، وتعمل خدمة مسموحة خارج الشبكة الفرعية. يشير ذلك إلى مشكلة خاصة بـ Echo ولا يثبت توقف التمرير عبر البوابة.',
+    ),
+    fix: _l(
+      'Validate the gateway identity and review the intended ICMP policy. If forwarding works and ping is intentionally restricted, do not change the gateway or policy just to make ping succeed.',
+      'تحقق من هوية البوابة وراجع سياسة ICMP المطلوبة. إذا كان التمرير يعمل وPing مقيداً عمداً، فلا تغيّر البوابة أو السياسة لمجرد إنجاح Ping.',
+    ),
+    verify: _l(
+      'Confirm the expected local mapping and test a known permitted service separately from ICMP Echo.',
+      'تحقق من الاقتران المحلي المتوقع واختبر خدمة معروفة ومسموحة بصورة منفصلة عن ICMP Echo.',
+    ),
+    source: 'https://www.rfc-editor.org/rfc/rfc826.html',
+  ),
 ];

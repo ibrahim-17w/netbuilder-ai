@@ -82,9 +82,39 @@ const trials = <Trial>[
     'show etherchannel summary',
     'show lacp neighbor',
   ),
+  (
+    'tcp-refused-versus-timeout',
+    'TCP connection refused from one client but times out from another.',
+    'اتصال TCP مرفوض من عميل وتنتهي مهلته من عميل آخر. ماذا أفحص؟',
+    'ss -ltn',
+    'RST',
+  ),
+  (
+    'arp-resolves-icmp-fails',
+    'ARP resolves the gateway but ping fails. What evidence should I check?',
+    'يظهر عنوان البوابة في ARP لكنها لا ترد على Ping. ماذا أفحص؟',
+    'ip neigh show',
+    'Echo Request',
+  ),
 ];
 
 void main() {
+  test('TCP symptom facts can arrive in a different order without guessing', () {
+    expect(
+      WiredFailureKnowledge.find(
+        'Another client gets a timeout; the first reports connection refused on the same TCP port.',
+      )?.id,
+      'wired-case-tcp-refused-versus-timeout',
+    );
+    for (final prompt in [
+      'TCP connection refused on one client',
+      'Another client reaches a TCP timeout',
+      'What is the difference between TCP connection refused and timeout on another client?',
+    ]) {
+      expect(WiredFailureKnowledge.find(prompt), isNull, reason: prompt);
+    }
+  });
+
   test(
     'multiple symptoms keep their checks separate without proposing changes',
     () {
@@ -205,7 +235,7 @@ void main() {
         WiredFailureKnowledge.find("Only VLAN 204 doesn't cross the trunk")?.id,
         'wired-case-trunk-one-vlan',
       );
-      expect(WiredFailureKnowledge.cases, hasLength(10));
+      expect(WiredFailureKnowledge.cases, hasLength(12));
     },
   );
 
