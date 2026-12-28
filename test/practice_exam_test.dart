@@ -171,6 +171,30 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'completed Field report opens a short drill on the missed decision',
+    (tester) async {
+      final form = PracticeExam.byId(PracticeExam.fieldRetakeId)!;
+      final wrong = form.questions.singleWhere(
+        (q) => q.id == 'b-ospf-two-paths',
+      );
+      final attempt = PracticeExamAttempt.start(_start, form: form)
+          .answer(wrong, (wrong.answer + 1) % wrong.choices.length, _start)
+          .finish(_start.add(const Duration(minutes: 3)));
+      final drill = PracticeExam.drillSkill(attempt, 'ospf', limit: 3);
+      await tester.runAsync(() => store.save(attempt));
+      await _pumpExam(tester, memory);
+
+      final action = find.text('Try a short practice drill');
+      await tester.ensureVisible(action);
+      expect(find.text('Next decision to practice'), findsOneWidget);
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      expect(find.text(drill.first.prompt), findsOneWidget);
+      expect(find.text(wrong.prompt), findsNothing);
+    },
+  );
+
   test('the exam uses 12 CCNA questions and two different practical tasks', () {
     expect(PracticeExam.questions, hasLength(12));
     expect(PracticeExam.questions.map((q) => q.id).toSet(), hasLength(12));
