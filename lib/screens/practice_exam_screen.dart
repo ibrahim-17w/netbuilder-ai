@@ -176,7 +176,7 @@ class _PracticeExamScreenState extends State<PracticeExamScreen> {
     if (_attempt?.finished == false) return;
     final form = _attempt == null
         ? _selectedForm ?? PracticeExam.forms.first
-        : await _chooseForm();
+        : await _chooseForm(previous: _attempt!.form);
     if (form == null) return;
     if (!mounted) return;
     await _perform(() async {
@@ -188,19 +188,42 @@ class _PracticeExamScreenState extends State<PracticeExamScreen> {
     if (mounted) _refreshTimer();
   }
 
-  Future<PracticeExamForm?> _chooseForm() => showDialog<PracticeExamForm>(
-    context: context,
-    builder: (dialog) => SimpleDialog(
-      title: Text(_t('Choose exam form', 'اختر نموذج الاختبار')),
-      children: [
-        for (final form in PracticeExam.forms)
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(dialog, form),
-            child: Text('${_formTitle(form)} · ${form.blueprint}'),
-          ),
-      ],
-    ),
-  );
+  Future<PracticeExamForm?> _chooseForm({PracticeExamForm? previous}) {
+    final alternate = previous == null
+        ? null
+        : PracticeExam.alternateFieldForm(previous.id);
+    return showDialog<PracticeExamForm>(
+      context: context,
+      builder: (dialog) => SimpleDialog(
+        title: Text(_t('Choose exam form', 'اختر نموذج الاختبار')),
+        children: [
+          if (alternate != null)
+            SimpleDialogOption(
+              key: const ValueKey('recommended-field-retake'),
+              onPressed: () => Navigator.pop(dialog, alternate),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(_formTitle(alternate)),
+                  Text(
+                    _t(
+                      'Suggested retake: 10 different cases, same time and labs.',
+                      'إعادة مقترحة: 10 حالات مختلفة، مع الوقت والمختبرات نفسها.',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          for (final form in PracticeExam.forms)
+            if (form != alternate)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(dialog, form),
+                child: Text('${_formTitle(form)} · ${form.blueprint}'),
+              ),
+        ],
+      ),
+    );
+  }
 
   String _formTitle(PracticeExamForm form) => _ar ? form.titleAr : form.title;
 

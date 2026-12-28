@@ -39,6 +39,65 @@ PracticeExamAttempt _answer(PracticeExamForm form, int count) {
 
 void main() {
   test(
+    'retake changes ten cases while preserving domain counts, labs and timing',
+    () {
+      final a = PracticeExam.byId(PracticeExam.fieldId)!;
+      final b = PracticeExam.alternateFieldForm(a.id)!;
+      expect(PracticeExam.alternateFieldForm(b.id), same(a));
+      expect(PracticeExam.alternateFieldForm(PracticeExam.version), isNull);
+      Map<String, int> topics(PracticeExamForm form) {
+        final counts = <String, int>{};
+        for (final q in form.questions) {
+          counts.update(q.topic, (value) => value + 1, ifAbsent: () => 1);
+        }
+        return counts;
+      }
+
+      expect(topics(b), topics(a));
+      expect(b.questions.map((q) => q.id).toSet(), hasLength(20));
+      final prior = a.questions.map((q) => q.id).toSet();
+      final newCases = b.questions.where((q) => !prior.contains(q.id)).toList();
+      expect(newCases, hasLength(10));
+      expect(b.duration, a.duration);
+      expect(b.minimumCorrect, 16);
+      expect(b.labs.map((lab) => lab.id), a.labs.map((lab) => lab.id));
+      for (final q in newCases) {
+        expect(q.choices.toSet(), hasLength(4), reason: q.id);
+        expect(q.choicesAr.toSet(), hasLength(4), reason: q.id);
+        expect(q.answer, inInclusiveRange(0, 3));
+        expect(q.evidenceAr, contains(RegExp(r'[\u0600-\u06ff]')));
+        expect(q.explanationAr, contains(RegExp(r'[\u0600-\u06ff]')));
+        expect(Uri.tryParse(q.referenceUrl)?.scheme, 'https');
+      }
+    },
+  );
+
+  test('saved original and retake answers still belong to their own forms', () {
+    final a = PracticeExam.byId(PracticeExam.fieldId)!;
+    final b = PracticeExam.byId(PracticeExam.fieldRetakeId)!;
+    final newCase = b.questions.firstWhere(
+      (question) => question.id.startsWith('b-'),
+    );
+    final original = _answer(a, 16);
+    final retake = _answer(b, 16);
+    final restoredA = PracticeExamAttempt.fromJson(original.toJson());
+    final restoredB = PracticeExamAttempt.fromJson(retake.toJson());
+    expect(restoredA.form.id, a.id);
+    expect(restoredB.form.id, b.id);
+    expect(restoredA.correct, 16);
+    expect(restoredB.correct, 16);
+    expect(restoredA.answer(newCase, newCase.answer, _start), same(restoredA));
+    expect(restoredB.answers, retake.answers);
+
+    final completedAt = _start.add(const Duration(minutes: 61));
+    var submitted = restoredB;
+    for (final lab in b.labs) {
+      submitted = submitted.submit(_grade(lab), completedAt);
+    }
+    expect(submitted.finish(completedAt).practicePass, isTrue);
+  });
+
+  test(
     'field assessment bank has complete bilingual cases with four unique answers',
     () {
       final form = PracticeExam.byId(PracticeExam.fieldId)!;

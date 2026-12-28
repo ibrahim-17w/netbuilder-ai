@@ -6,6 +6,7 @@ import 'graded_lab_catalog.dart';
 import 'lab_compatibility.dart';
 import 'lab_grading.dart';
 import 'operations_assessment_bank.dart';
+import 'retake_assessment_bank.dart';
 import 'routing_assessment_bank.dart';
 import 'study_pack.dart';
 
@@ -14,6 +15,7 @@ class PracticeExam {
   static const version = 'ccna-network-foundations-1';
   static const duration = Duration(minutes: 45);
   static const fieldId = 'netbuilder-field-assessment-1';
+  static const fieldRetakeId = 'netbuilder-field-assessment-2';
   static const fieldLabId = 'labs-netbuilder-field-recovery';
   static const _questionIds = [
     'subnet-hosts-27',
@@ -170,7 +172,27 @@ class PracticeExam {
         GradedLabCatalog.byId('labs-ospf-repair')!,
       ],
     ),
+    PracticeExamForm.field(
+      id: fieldRetakeId,
+      title: 'NetBuilder Field Assessment: Form B',
+      titleAr: 'تقييم NetBuilder العملي للشبكات: النموذج ب',
+      duration: const Duration(minutes: 65),
+      questions: _fieldCases().map((question) {
+        final replacement = retakeAssessmentBank[question.id];
+        return replacement == null ? question : _fieldQuestion(replacement);
+      }),
+      labs: [
+        GradedLabCatalog.byId(fieldLabId)!,
+        GradedLabCatalog.byId('labs-ospf-repair')!,
+      ],
+    ),
   ]);
+
+  static PracticeExamForm? alternateFieldForm(String id) => switch (id) {
+    fieldId => byId(fieldRetakeId),
+    fieldRetakeId => byId(fieldId),
+    _ => null,
+  };
 
   static PracticeExamForm? byId(String id) =>
       forms.where((form) => form.id == id).firstOrNull;
