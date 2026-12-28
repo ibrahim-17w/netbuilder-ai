@@ -31,10 +31,10 @@ String output(DeviceCliSession cli, String command) =>
 
 void main() {
   test(
-    'twenty-three distinct bilingual recipes match catalog ports and honest file labels',
+    'thirty distinct bilingual recipes match catalog ports and honest file labels',
     () {
       final catalog = BuildRecipeCatalog.all;
-      expect(catalog, hasLength(23));
+      expect(catalog, hasLength(30));
       expect(
         catalog.map((recipe) => recipe.id).toSet(),
         hasLength(catalog.length),
@@ -598,6 +598,157 @@ void main() {
       expect(otherwise.egress, 'gigabitethernet0/1');
     },
   );
+
+  test(
+    'a client rejects two ambiguous pools and receives a lease with one matching server',
+    () {
+      final lab = recipe('dhcp-competing-scopes');
+      expect(
+        output(cli(lab, 'PC1'), 'ipconfig /renew'),
+        contains('Multiple DHCP pools'),
+      );
+      final repaired = lab.plan.copyWith(
+        nodes: [
+          for (final n in lab.plan.nodes)
+            if (n.name == 'DHCP-B')
+              NetNode(
+                name: n.name,
+                type: n.type,
+                model: n.model,
+                exactModel: n.exactModel,
+              )
+            else
+              n,
+        ],
+      );
+      final pc = DeviceCliSession(intent: repaired, deviceName: 'PC1');
+      expect(output(pc, 'ipconfig /renew'), isEmpty);
+      expect(output(pc, 'ipconfig /all'), contains('192.168.95.50'));
+    },
+  );
+
+  test(
+    'an invalid static next hop stays in config but never reaches the route table',
+    () {
+      final r2 = cli(recipe('invalid-static-next-hop'), 'R2', privileged: true);
+      expect(
+        output(r2, 'show running-config'),
+        contains('ip route 198.51.100.0 255.255.255.0 10.1.99.1'),
+      );
+      expect(
+        output(r2, 'show ip route static'),
+        isNot(contains('198.51.100.0')),
+      );
+      for (final command in [
+        'configure terminal',
+        'no ip route 198.51.100.0 255.255.255.0 10.1.99.1',
+        'ip route 198.51.100.0 255.255.255.0 10.0.23.2',
+        'end',
+      ]) {
+        r2.handle(command);
+      }
+      expect(output(r2, 'show ip route static'), contains('198.51.100.0'));
+    },
+  );
+
+  test(
+    'a local peer remains reachable while a wrong-subnet gateway blocks remote traffic',
+    () {
+      final plan = recipe('gateway-versus-same-lan').plan;
+      expect(between(plan, 'PC1', 'PC3').reachable, isTrue);
+      final v = between(plan, 'PC1', 'PC2');
+      expect(v.reachable, isFalse);
+      expect(v.ladder.last.check, 'Gateway');
+      expect(v.ladder.last.detail, contains('192.168.199.1'));
+    },
+  );
+
+  test('a copied cable cannot occupy another port that is already in use', () {
+    final plan = recipe('port-occupancy').plan;
+    final broken = plan.copyWith(
+      links: [
+        for (final link in plan.links)
+          if (link.b == 'PC3')
+            const NetLink(
+              a: 'SW1',
+              aIf: 'f0/2',
+              b: 'PC3',
+              bIf: 'f0',
+              exactPorts: true,
+            )
+          else
+            link,
+      ],
+    );
+    final blockers = PtHardwareCheck.inspect(
+      broken,
+    ).where((b) => b.blocking).map((b) => b.message);
+    expect(
+      blockers,
+      anyElement(contains('SW1 f0/2 already carries another cable')),
+    );
+    expect(PtHardwareCheck.inspect(plan).where((b) => b.blocking), isEmpty);
+  });
+
+  test(
+    'HSRP participants share the expected gateway without claiming an elected active router',
+    () {
+      final lab = recipe('hsrp-address-vs-physical');
+      final routes = between(lab.plan, 'PC1', 'PC2');
+      expect(
+        routes.ladder.firstWhere((s) => s.check == 'Gateway').detail,
+        contains('192.168.81.1'),
+      );
+      for (final (router, priority) in [('R1', 110), ('R3', 100)]) {
+        final report = output(
+          cli(lab, router, privileged: true),
+          'show standby',
+        );
+        expect(report, contains('Virtual IP address is 192.168.81.1'));
+        expect(report, contains('Priority $priority'));
+        expect(report, isNot(contains('State is Active')));
+      }
+    },
+  );
+
+  test(
+    'filtering the MAC table by VLAN 20 only returns those physical ports',
+    () {
+      final sw = cli(recipe('mac-vlan-scope'), 'SW1', privileged: true);
+      final rows = output(
+        sw,
+        'show mac address-table vlan 20',
+      ).split('\n').where((l) => l.contains('DYNAMIC')).toList();
+      expect(rows, hasLength(2));
+      expect(rows.every((l) => l.trimLeft().startsWith('20')), isTrue);
+      final text = rows.join('\n').toLowerCase();
+      expect(text, matches(RegExp(r'fa?0/2\b')));
+      expect(text, matches(RegExp(r'fa?0/4\b')));
+      expect(text, isNot(matches(RegExp(r'fa?0/[13]\b'))));
+    },
+  );
+
+  test('reload drops the unsaved name but restores the startup name', () {
+    final sw = cli(recipe('startup-restore'), 'SW1', privileged: true);
+    expect(output(sw, 'show startup-config'), contains('not present'));
+    for (final command in [
+      'configure terminal',
+      'hostname LAB-SAVED',
+      'end',
+      'copy running-config startup-config',
+      'configure terminal',
+      'hostname LAB-TEMP',
+      'end',
+    ]) {
+      sw.handle(command);
+    }
+    expect(output(sw, 'show running-config'), contains('LAB-TEMP'));
+    expect(output(sw, 'show startup-config'), contains('LAB-SAVED'));
+    expect(output(sw, 'reload'), contains('Reload simulated'));
+    sw.handle('enable');
+    expect(output(sw, 'show running-config'), contains('LAB-SAVED'));
+    expect(output(sw, 'show running-config'), isNot(contains('LAB-TEMP')));
+  });
   testWidgets(
     'phone-sized EN and Arabic catalogs list exact scope and open recipe details',
     (tester) async {

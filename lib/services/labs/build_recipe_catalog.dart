@@ -8,6 +8,7 @@ part 'build_recipe_catalog_next.dart';
 part 'build_recipe_catalog_recovery.dart';
 part 'build_recipe_catalog_diagnostic.dart';
 part 'build_recipe_catalog_fundamentals.dart';
+part 'build_recipe_catalog_boundaries.dart';
 
 enum RecipeFileSupport { workedExample, designOnly, simulatorOnly }
 
@@ -541,5 +542,6 @@ abstract final class BuildRecipeCatalog {
     ..._RecoveryBuildRecipes.all,
     ..._DiagnosticBuildRecipes.all,
     ..._FundamentalBuildRecipes.all,
+    ..._BoundaryBuildRecipes.all,
   ]);
 }
