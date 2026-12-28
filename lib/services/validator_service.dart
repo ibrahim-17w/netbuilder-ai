@@ -3,6 +3,8 @@ import 'nlu/lexicon.dart';
 import 'human_language.dart';
 import 'wired_preflight.dart';
 import 'packet_tracer/hardware_check.dart';
+import 'packet_tracer/catalog.dart';
+import 'packet_tracer/switch_ports.dart';
 
 /// Pure-Dart pre-deploy validator. No plugins, fully unit-testable.
 class ValidationIssue {
@@ -61,9 +63,6 @@ class ValidatorService {
         _genericPortPattern.hasMatch(name);
   }
 
-  /// FastEthernet and above on a switch: `f0/1`, `fa0/1`, `gi0/1`. Used to
-  /// count how many distinct switch ports a plan cables.
-  static final _switchPortPattern = RegExp(r'^f[a-z]*0?/\d+$');
   static final _serviceNames = <String>{
     'dhcp',
     'dns',
@@ -450,39 +449,81 @@ class ValidatorService {
       }
     }
 
-    // PORT CAPACITY: a switch cannot hold more cables than it has ports. 30
-    // PCs plus a server plus a router uplink on a 24-port 2960 planned ports
-    // f0/25..f0/32, which the device does not have - and nothing in the build
-    // path objects, so the .pkt was quietly written with dangling cables.
+    // Count separate Ethernet families: spare FastEthernet ports cannot
+    // stand in for missing GigabitEthernet uplinks on a fixed switch model.
     final usedPorts = <String, Set<String>>{};
-    for (final l in intent.links) {
-      for (final endpoint in [MapEntry(l.a, l.aIf), MapEntry(l.b, l.bIf)]) {
-        if (!_switchPortPattern.hasMatch(endpoint.value.toLowerCase())) {
-          continue;
-        }
-        (usedPorts[endpoint.key] ??= <String>{}).add(
-          endpoint.value.toLowerCase(),
-        );
+    final exactPorts = <String, Set<String>>{};
+    for (final link in intent.links) {
+      for (final endpoint in [
+        MapEntry(link.a, link.aIf),
+        MapEntry(link.b, link.bIf),
+      ]) {
+        if (SwitchPorts.family(endpoint.value) == null) continue;
+        final port = ptPortName(endpoint.value);
+        (usedPorts[endpoint.key] ??= {}).add(port);
+        if (link.exactPorts) (exactPorts[endpoint.key] ??= {}).add(port);
       }
     }
     for (final node in intent.nodes) {
-      if (node.type != 'switch') continue;
+      if (node.type.toLowerCase() != 'switch') continue;
       final used = usedPorts[node.name] ?? const <String>{};
       if (used.isEmpty) continue;
-      final capacity = NetworkIntent.switchPortCapacity(node.model);
-      if (used.length <= capacity) continue;
-      final over = used.length - capacity;
-      issues.add(
-        ValidationIssue(
-          'error',
-          '${node.name} is cabled to ${used.length} devices but a Packet '
-              'Tracer ${node.model ?? '2960'} has only $capacity ports; '
-              '${HumanLanguage.count(over, 'cable')} '
-              '${over == 1 ? 'lands' : 'land'} on interfaces the switch does not have. '
-              'Remedy: add another switch, or use a model with more ports '
-              '(a 3560 has 24 FastEthernet plus 4 GigabitEthernet).',
-        ),
-      );
+      final inventory = SwitchPorts.inventory(node);
+      if (inventory.isNotEmpty) {
+        final missing = (exactPorts[node.name] ?? const <String>{}).difference(
+          inventory,
+        );
+        if (missing.isNotEmpty) {
+          issues.add(
+            ValidationIssue(
+              'error',
+              '${node.name} (${node.model}) has no physical port '
+                  'named ${missing.join(', ')}. Choose an available port.',
+              devices: {node.name},
+            ),
+          );
+        }
+      }
+      final usedByFamily = <String, int>{};
+      final availableByFamily = <String, int>{};
+      for (final port in used) {
+        final family = SwitchPorts.family(port)!;
+        usedByFamily.update(family, (count) => count + 1, ifAbsent: () => 1);
+      }
+      for (final port in inventory) {
+        final family = SwitchPorts.family(port)!;
+        availableByFamily.update(
+          family,
+          (count) => count + 1,
+          ifAbsent: () => 1,
+        );
+      }
+      // Keep the FastEthernet estimate for legacy plans without a known switch.
+      if (inventory.isEmpty) {
+        usedByFamily.removeWhere((family, _) => family != 'fastethernet');
+        availableByFamily['fastethernet'] = NetworkIntent.switchPortCapacity(
+          node.model,
+        );
+      }
+      for (final entry in usedByFamily.entries) {
+        final capacity = availableByFamily[entry.key] ?? 0;
+        if (entry.value <= capacity) continue;
+        final family = switch (entry.key) {
+          'fastethernet' => 'FastEthernet',
+          'gigabitethernet' => 'GigabitEthernet',
+          'tengigabitethernet' => 'TenGigabitEthernet',
+          _ => 'Ethernet',
+        };
+        issues.add(
+          ValidationIssue(
+            'error',
+            '${node.name} uses ${entry.value} $family interfaces, but a '
+                '${node.model ?? '2960'} has only $capacity ports of that type. '
+                'Add another switch or use a model with more $family ports.',
+            devices: {node.name},
+          ),
+        );
+      }
     }
 
     // Services are only executable on Server-PT nodes. Unknown roles are

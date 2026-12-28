@@ -167,11 +167,8 @@ void main() {
       final report = DesignQualityService.analyze(_linePlan());
 
       final sw1 = _capacityFor(report, 'SW1');
-      expect(
-        sw1.utilization,
-        closeTo(2 / NetworkIntent.switchPortCapacity('2960-24TT'), 1e-9),
-      );
-      expect(sw1.detail, contains('24'));
+      expect(sw1.utilization, closeTo(2 / 26, 1e-9));
+      expect(sw1.detail, contains('2 of 26 ports used'));
 
       final r1 = _capacityFor(report, 'R1');
       expect(

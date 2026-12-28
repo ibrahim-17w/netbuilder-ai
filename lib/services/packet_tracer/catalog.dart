@@ -19,6 +19,7 @@ String ptPortName(String value) {
     'fe': 'fastethernet',
     'g': 'gigabitethernet',
     'gi': 'gigabitethernet',
+    'gig': 'gigabitethernet',
     'ge': 'gigabitethernet',
     'e': 'ethernet',
     'eth': 'ethernet',

@@ -1,3 +1,4 @@
+import 'packet_tracer/switch_ports.dart';
 // Design-quality analysis over a [NetworkIntent]'s cable graph.
 //
 // This is deliberately a pure, read-only analysis: it turns the plan's
@@ -397,13 +398,8 @@ class DesignQualityService {
   ) {
     final lines = <CapacityLine>[];
 
-    // Port utilisation: every link endpoint counts (a self-loop uses two
-    // of the device's own ports). Capacities come from the same public
-    // helpers the rest of the app uses - NetworkIntent.switchPortCapacity
-    // (the "-NN" of e.g. 2960-24TT, defaulting to 24) and
-    // NetworkIntent.routerPortCapacity (copper ports in the bundled PT
-    // catalogue, defaulting to 4) - so this report can never disagree
-    // with the validator about how many ports a model has.
+    // Count each endpoint; known switch capacities use catalogue inventory,
+    // including uplinks, just like the validator.
     final usedPorts = <String, int>{};
     for (final link in intent.links) {
       usedPorts[link.a] = (usedPorts[link.a] ?? 0) + 1;
@@ -413,7 +409,7 @@ class DesignQualityService {
       final type = node.type.trim().toLowerCase();
       int? capacity;
       if (type == 'switch') {
-        capacity = NetworkIntent.switchPortCapacity(node.model);
+        capacity = SwitchPorts.capacity(node);
       } else if (type == 'router') {
         capacity = NetworkIntent.routerPortCapacity(node.model);
       }
