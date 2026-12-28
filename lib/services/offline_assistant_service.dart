@@ -617,7 +617,9 @@ class OfflineAssistantService {
                   c.id.startsWith('wired-case-ipv6-') ||
                   c.id == 'wired-case-dns-different-response-codes' ||
                   c.id == 'wired-case-tcp-refused-versus-timeout' ||
-                  c.id == 'wired-case-arp-resolves-icmp-fails',
+                  c.id == 'wired-case-arp-resolves-icmp-fails' ||
+                  c.id == 'wired-case-dns-negative-cache-after-add' ||
+                  c.id == 'wired-case-wifi-peers-isolation',
             )) &&
         (plan == null ||
             ReachabilityQuestion.parseQuestion(t, plan).question == null) &&

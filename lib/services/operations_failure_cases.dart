@@ -157,4 +157,81 @@ final _operationsFailureCases = <WiredFailureCase>[
     ),
     source: 'https://www.rfc-editor.org/rfc/rfc826.html',
   ),
+  WiredFailureCase(
+    id: 'wired-case-dns-negative-cache-after-add',
+    title: _l(
+      'An authoritative DNS answer is positive but a resolver still returns NXDOMAIN',
+      'خادم DNS الموثوق يعيد السجل لكن المحلل ما زال يعيد NXDOMAIN',
+    ),
+    signals: [
+      'authoritative dns has the record but the resolver still returns nxdomain',
+      'added the dns record but the resolver still returns nxdomain',
+      'خادم dns الموثوق يعيد السجل لكن المحلل ما زال يعيد nxdomain',
+    ],
+    symptom: _l(
+      'A recursive resolver can temporarily reuse a previously cached negative response after a record is published. Different DNS views and inconsistent authoritative replies can look the same.',
+      'قد يستخدم المحلل التكراري رداً سلبياً مخزناً مؤقتاً بعد نشر السجل. وقد يبدو اختلاف منظور DNS أو عدم اتساق الخوادم الموثوقة مماثلاً.',
+    ),
+    lookalikes: _l(
+      'If the intended authoritative servers disagree, investigate zone publication first. If all relevant authoritative servers agree, the affected resolver returns a negative response with a decreasing SOA TTL, and the DNS view matches, that supports a cached negative response.',
+      'إذا اختلفت الخوادم الموثوقة المطلوبة، فافحص نشر المنطقة أولاً. وإذا اتفقت كلها وأعاد المحلل رداً سلبياً مع TTL متناقص لسجل SOA ومن المنظور نفسه، فهذا يدعم فرضية التخزين السلبي المؤقت.',
+    ),
+    observe: _l(
+      'Query the same exact name and type from the affected client’s resolver and, where authorized, use `dig @<authoritative-ip> <fqdn>. A +norecurse` at each relevant authority. Confirm the AA flag on the authoritative response; on the negative reply compare the SOA and its remaining TTL.',
+      'استعلم عن الاسم والنوع نفسيهما من محلل العميل المتأثر، وعند توفر التفويض شغّل `dig @<authoritative-ip> <fqdn>. A +norecurse` لدى كل خادم موثوق ذي صلة. تحقق من علامة AA في الرد الموثوق وقارن سجل SOA وTTL المتبقي في الرد السلبي.',
+    ),
+    example: _l(
+      'Both authorities return the intended A record. The affected resolver returns NXDOMAIN with a matching SOA and its TTL falls from 120 to 90 seconds over 30 seconds. That supports a cached response, not a missing record at those authorities.',
+      'يعيد الخادمان الموثوقان سجل A المطلوب. يعيد المحلل NXDOMAIN مع SOA متطابق وينخفض TTL من 120 إلى 90 ثانية خلال 30 ثانية. هذا يدعم أن الرد مخزّن ولا يعني أن السجل مفقود لدى الخادمين.',
+    ),
+    fix: _l(
+      'If the cache explanation is confirmed, allow the relevant entry to expire or have the authorized operator handle that entry. If authoritative answers differ, fix publication for the intended view instead. Avoid changing unrelated records or globally flushing shared caches.',
+      'إذا ثبت أن السبب هو التخزين المؤقت، فانتظر انتهاء مدة الإدخال المعني أو دع المسؤول المخول يعالجه. إذا اختلفت الردود الموثوقة، فأصلح النشر للمنظور المطلوب. تجنب تغيير سجلات غير مرتبطة أو مسح ذاكرة مشتركة بالكامل.',
+    ),
+    verify: _l(
+      'Repeat the exact query from the affected client after expiry and confirm the intended answer. If the old response returns, recheck DNS view, authority consistency and resolver policy.',
+      'أعد الاستعلام نفسه من العميل المتأثر بعد انتهاء المدة وتحقق من الرد المقصود. إذا عاد الرد القديم، فأعد فحص المنظور واتساق الخوادم وسياسة المحلل.',
+    ),
+    source: 'https://www.rfc-editor.org/rfc/rfc2308.html#section-5',
+  ),
+  WiredFailureCase(
+    id: 'wired-case-wifi-peers-isolation',
+    title: _l(
+      'Wi-Fi clients reach the gateway but not each other',
+      'أجهزة Wi-Fi تصل إلى البوابة ولا تصل إلى بعضها',
+    ),
+    signals: [
+      'wifi clients reach the gateway but not each other',
+      'wifi clients can reach the gateway but not each other',
+      'wi-fi clients can reach the gateway but not each other',
+      'wi-fi clients reach the gateway but not each other',
+      'أجهزة wifi تصل إلى البوابة ولا تصل إلى بعضها',
+    ],
+    symptom: _l(
+      'Gateway access is not proof that peer traffic is permitted. A shared Wi-Fi name does not prove the clients received the same VLAN or policy.',
+      'الوصول إلى البوابة لا يثبت السماح بالتواصل بين الأجهزة. واسم شبكة Wi-Fi المشترك لا يثبت أن الأجهزة في VLAN واحدة أو تحت السياسة نفسها.',
+    ),
+    lookalikes: _l(
+      'WLAN peer-to-peer isolation may be intentional. Different VLANs or client roles can require routing and a separate policy. If one protocol fails while a permitted service works, check host filtering rather than assuming WLAN isolation.',
+      'قد يكون عزل الأجهزة ضمن WLAN مقصوداً. وقد يتطلب اختلاف VLAN أو دور العميل توجيهاً وسياسة مستقلة. إذا فشل بروتوكول واحد وعملت خدمة مسموحة، فافحص تصفية المضيف بدلاً من افتراض عزل WLAN.',
+    ),
+    observe: _l(
+      'In the controller or simulator, compare the effective VLAN, client role, AP association and peer-to-peer policy for both clients. On each host verify its prefix and test a known permitted peer service, not just ICMP. Scope the checks to the affected WLAN.',
+      'قارن VLAN الفعلية ودور العميل ونقطة الوصول وسياسة التواصل المباشر لكلا العميلين في وحدة التحكم أو المحاكي. تحقق من البادئة على كل مضيف واختبر خدمة مسموحة معروفة لا ICMP فقط. احصر الفحص في WLAN المتأثرة.',
+    ),
+    example: _l(
+      'Two clients on the same guest WLAN and effective VLAN both reach the gateway. The controller shows a drop peer-to-peer policy for that WLAN. The policy explains blocked direct communication rather than a failed WAN link.',
+      'يصل عميلان إلى البوابة عبر WLAN الضيوف وVLAN الفعلية نفسها. تظهر سياسة إسقاط الحركة المباشرة في وحدة التحكم لهذه الشبكة. تفسر السياسة منع التواصل المباشر وليس تعطل وصلة الإنترنت.',
+    ),
+    fix: _l(
+      'Leave intended guest isolation in place. If approved peer access is required, use its designated managed WLAN or have the administrator correct the specific policy that differs from the approved design.',
+      'اترك عزل الضيوف المقصود مفعلاً. إذا لزم تواصل مصرح به، استخدم WLAN المُدارة المخصصة له أو دع المسؤول يصحح السياسة المحددة المخالفة للتصميم المعتمد.',
+    ),
+    verify: _l(
+      'Verify the intended managed-client service and confirm guest-to-guest traffic is still blocked where required.',
+      'تحقق من عمل الخدمة المطلوبة للأجهزة المُدارة ومن بقاء تواصل الضيوف محظوراً حيث يلزم.',
+    ),
+    source:
+        'https://www.cisco.com/c/en/us/td/docs/wireless/controller/9800/17-3/config-guide/b_wl_17_3_cg/peer-to-peer-client-support.html',
+  ),
 ];

@@ -96,6 +96,20 @@ const trials = <Trial>[
     'ip neigh show',
     'Echo Request',
   ),
+  (
+    'dns-negative-cache-after-add',
+    'Authoritative DNS has the record but the resolver still returns NXDOMAIN. What should I verify?',
+    'خادم DNS الموثوق يعيد السجل لكن المحلل ما زال يعيد NXDOMAIN. ماذا أفحص؟',
+    '+norecurse',
+    'SOA',
+  ),
+  (
+    'wifi-peers-isolation',
+    'Wi-Fi clients can reach the gateway but not each other. What should I inspect?',
+    'أجهزة WiFi تصل إلى البوابة ولا تصل إلى بعضها. ماذا أفحص؟',
+    'VLAN',
+    'WLAN',
+  ),
 ];
 
 void main() {
@@ -235,7 +249,7 @@ void main() {
         WiredFailureKnowledge.find("Only VLAN 204 doesn't cross the trunk")?.id,
         'wired-case-trunk-one-vlan',
       );
-      expect(WiredFailureKnowledge.cases, hasLength(12));
+      expect(WiredFailureKnowledge.cases, hasLength(14));
     },
   );
 
