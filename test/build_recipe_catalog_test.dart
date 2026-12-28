@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:net_builder/models/network_intent.dart';
 import 'package:net_builder/screens/build_recipes_screen.dart';
 import 'package:net_builder/services/adapters/packet_tracer_adapter.dart';
 import 'package:net_builder/services/device_cli_simulator.dart';
@@ -27,10 +28,10 @@ String output(DeviceCliSession cli, String command) =>
 
 void main() {
   test(
-    'six distinct bilingual recipes match catalog ports and honest file labels',
+    'ten distinct bilingual recipes match catalog ports and honest file labels',
     () {
       final catalog = BuildRecipeCatalog.all;
-      expect(catalog, hasLength(6));
+      expect(catalog, hasLength(10));
       expect(
         catalog.map((recipe) => recipe.id).toSet(),
         hasLength(catalog.length),
@@ -198,6 +199,87 @@ void main() {
     );
   });
 
+  test(
+    'static routing requires a route that covers the actual replying PC',
+    () {
+      final lab = recipe('ipv4-static-return');
+      ReachabilityVerdict ping(NetworkIntent plan) => TopologyReasoner.explain(
+        plan: plan,
+        from: 'PC1',
+        to: 'PC2',
+        target: 'packet-tracer',
+      );
+      expect(ping(lab.plan).reachable, isTrue);
+      final withoutReturn = lab.plan.copyWith(
+        routingInstances: [
+          for (final route in lab.plan.routingInstances)
+            if (route.device == 'R2')
+              route.copyWith(
+                staticRoutes: route.staticRoutes
+                    .where((r) => r.prefixLength == 32)
+                    .toList(),
+              )
+            else
+              route,
+        ],
+      );
+      expect(ping(withoutReturn).reachable, isFalse);
+      expect(ping(withoutReturn).ladder.last.detail, contains('R2'));
+    },
+  );
+
+  test('router-on-a-stick exports both tags and separate host gateways', () {
+    final lab = recipe('router-on-a-stick');
+    expect(
+      output(cli(lab, 'PC1'), 'ipconfig /all'),
+      matches(RegExp(r'Default Gateway[^\n]*\n +192\.168\.10\.1\n')),
+    );
+    expect(
+      output(cli(lab, 'PC2'), 'ipconfig /all'),
+      matches(RegExp(r'Default Gateway[^\n]*\n +192\.168\.20\.1\n')),
+    );
+    final config = PacketTracerAdapter.deviceConfigs(lab.plan);
+    expect(config['R1'], contains('encapsulation dot1Q 10'));
+    expect(config['R1'], contains('encapsulation dot1Q 20'));
+    expect(config['SW1'], contains('switchport mode trunk'));
+  });
+
+  test(
+    'DNS and HTTP design exports the intended resolver, record and web service',
+    () {
+      final lab = recipe('dns-http');
+      final dns = PacketTracerAdapter.serverServices(lab.plan, 'DNS1');
+      final site = PacketTracerAdapter.serverServices(lab.plan, 'WEB1');
+      expect(dns['dns']?['records'], [
+        {'name': 'intranet.example', 'address': '192.168.93.20'},
+      ]);
+      expect(site['http']?['on'], isTrue);
+      final pc = cli(lab, 'PC1');
+      expect(output(pc, 'ipconfig /all'), contains('192.168.93.53'));
+      expect(output(pc, 'ping 192.168.93.20'), contains('Reply'));
+    },
+  );
+
+  test(
+    'through a router, a working IPv4 path does not replace IPv6’s return route',
+    () {
+      final lab = recipe('dual-stack-static-return');
+      const ip4 = 'ping 10.2.0.6', ip6 = 'ping ipv6 2001:db8:b::2';
+      final first = cli(lab, 'R1', privileged: true);
+      expect(output(first, ip4), contains('100 percent'));
+      expect(output(first, ip6), contains('paths verified'));
+      final remove = cli(lab, 'R3', privileged: true)
+        ..handle('configure terminal');
+      final update = remove
+          .handle('no ipv6 route 2001:db8:a::/64 2001:db8:b::1')
+          .updatedIntent;
+      expect(update, isNotNull);
+      final changed = DeviceCliSession(intent: update!, deviceName: 'R1')
+        ..handle('enable');
+      expect(output(changed, ip4), contains('100 percent'));
+      expect(output(changed, ip6), contains('return path'));
+    },
+  );
   testWidgets(
     'phone-sized EN and Arabic catalogs list exact scope and open recipe details',
     (tester) async {

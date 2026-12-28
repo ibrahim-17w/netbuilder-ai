@@ -4,6 +4,8 @@ import '../export_support.dart';
 import '../request_understanding/target_capability_service.dart';
 import '../validator_service.dart';
 
+part 'build_recipe_catalog_next.dart';
+
 enum RecipeFileSupport { workedExample, designOnly, simulatorOnly }
 
 /// An exact local topology and a small lesson, not an AI-generated prompt.
@@ -521,5 +523,6 @@ abstract final class BuildRecipeCatalog {
       limitAr:
           'يعمل اختبارا الاتصال داخل المحاكاة فقط. لا توفّر هذه الوصفة ملف .pkt ثنائي المكدس تم التحقق منه.',
     ),
+    ..._MoreBuildRecipes.all,
   ]);
 }
