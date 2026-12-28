@@ -5,7 +5,7 @@ abstract final class DnsOutputDiagnosis {
     multiLine: true,
   );
   static final _sections = RegExp(
-    r'^;; flags:[^\n]*?\bQUERY:\s*1,\s*ANSWER:\s*(\d+),',
+    r'^;; flags:\s*([a-z ]+);\s*QUERY:\s*1,\s*ANSWER:\s*(\d+),',
     multiLine: true,
   );
   static final _question = RegExp(
@@ -48,6 +48,7 @@ abstract final class DnsOutputDiagnosis {
             String resolver,
             String status,
             int count,
+            bool authoritative,
           })
         >[];
     String incomplete() => arabic
@@ -70,6 +71,13 @@ abstract final class DnsOutputDiagnosis {
           !_supportedStatuses.contains(status)) {
         return incomplete();
       }
+      final flags = a.single[1]!.trim().split(RegExp(r'\s+'));
+      if (!flags.contains('qr')) return incomplete();
+      if (flags.contains('tc')) {
+        return arabic
+            ? 'يظهر علم TC أن رد DNS مقتطع. أعد الاستعلام نفسه باستخدام dig مع +tcp إذا كان مسموحاً ثم أرسل الرد الكامل.'
+            : 'The TC flag marks a truncated response. Repeat the same dig query with +tcp if permitted and paste the complete response before drawing a conclusion.';
+      }
       final port = int.parse(s.single[2]!);
       if (port < 1 || port > 65535) return incomplete();
       results.add((
@@ -77,7 +85,8 @@ abstract final class DnsOutputDiagnosis {
         type: q.single[2]!,
         resolver: '${s.single[1]}#$port',
         status: status,
-        count: int.parse(a.single[1]!),
+        count: int.parse(a.single[2]!),
+        authoritative: flags.contains('aa'),
       ));
     }
     final first = results.first;
@@ -122,6 +131,14 @@ abstract final class DnsOutputDiagnosis {
         arabic
             ? 'الردان مختلفان. تحقق أولاً من المحلل ومنظور DNS المفترض أن يستخدمهما العميل.'
             : 'These replies differ. First confirm which resolver and DNS view the affected client is supposed to use.',
+      if (results.length == 2 &&
+          results.any(
+            (e) => e.authoritative && e.status == 'NOERROR' && e.count > 0,
+          ) &&
+          results.any((e) => !e.authoritative && e.status == 'NXDOMAIN'))
+        arabic
+            ? 'ردٌ موثوق يحتوي على سجلات بينما يظهر NXDOMAIN في الرد غير الموثوق. افحص منظور DNS وسجل SOA وTTL المتبقي؛ قد يكون الرد سلبياً مخزناً، لكن هذين الردين لا يثبتان ذلك.'
+            : 'One authoritative reply has answer records while the non-authoritative reply reports NXDOMAIN. Check the DNS view and SOA TTL; a cached negative reply is possible but not proved.',
       arabic
           ? 'هذا تفسير للمخرجات الملصقة فقط. لم تتغير إعدادات المشروع.'
           : 'This interprets the pasted output only. No lab settings were changed.',

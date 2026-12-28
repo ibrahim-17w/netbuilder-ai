@@ -60,6 +60,36 @@ void main() {
     },
   );
 
+  test('truncated answers cannot be used for comparison', () {
+    final partial = capture(
+      'NXDOMAIN',
+    ).replaceFirst('flags: qr rd ra', 'flags: qr tc rd ra');
+    final result = DnsOutputDiagnosis.maybeAnswer(partial, arabic: false);
+    expect(result, contains('truncated response'));
+    expect(result, contains('+tcp'));
+    expect(result, isNot(contains('nonexistent name')));
+  });
+
+  test(
+    'authoritative and cached answers are not treated as equal evidence',
+    () {
+      final authority = capture(
+        'NOERROR',
+        count: 1,
+      ).replaceFirst('flags: qr rd ra', 'flags: qr aa');
+      final negative = capture('NXDOMAIN', server: '192.0.2.54');
+      final result = DnsOutputDiagnosis.maybeAnswer(
+        authority + negative,
+        arabic: false,
+      );
+      expect(
+        result,
+        contains('cached negative reply is possible but not proved'),
+      );
+      expect(result, contains('SOA TTL'));
+    },
+  );
+
   test('no action authorization and no claim on prose', () {
     expect(
       DnsOutputDiagnosis.maybeAnswer(
