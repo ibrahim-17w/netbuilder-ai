@@ -535,7 +535,7 @@ class ChatComposer extends StatelessWidget {
                               children: [
                                 attach,
                                 tools,
-                                if (voice != null) voice,
+                                ?voice,
                                 const Spacer(),
                                 submit,
                               ],
@@ -548,7 +548,7 @@ class ChatComposer extends StatelessWidget {
                             attach,
                             Expanded(child: field),
                             tools,
-                            if (voice != null) voice,
+                            ?voice,
                             const SizedBox(width: 2),
                             submit,
                           ],
