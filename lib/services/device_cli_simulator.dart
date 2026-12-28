@@ -27,6 +27,7 @@ import 'lab_static_routes.dart';
 import 'ipv6_lab.dart';
 import 'ipv6_tools.dart';
 import 'packet_tracer/catalog.dart';
+import 'packet_tracer/hardware_check.dart';
 import 'protocol_state.dart';
 import 'topology_reasoner.dart';
 
@@ -1849,7 +1850,16 @@ class DeviceCliSession {
           ]);
         }
         if (original.length < 2) return const CliReply([_invalidInput]);
-        _currentIface = original[1];
+        final selected = original.skip(1).join('');
+        if (!_selectableInterface(selected)) {
+          final model = (_deviceNode?.model ?? '').trim();
+          return CliReply([
+            "% Interface '$selected' is not recorded for $_hostname"
+                "${model.isEmpty ? '' : ' ($model)'} in the plan or its hardware template. "
+                "Type 'interface ?' for available ports.",
+          ]);
+        }
+        _currentIface = selected;
         _currentIfaceIsRange = false;
         _mode = _CliMode.configIf;
         return const CliReply([]);
@@ -6712,6 +6722,9 @@ class DeviceCliSession {
     final head = tokens.take(tokens.length - 1).toList();
     final current = tokens.last;
     final matches = <String>{};
+    if (_interfaceArgContext(head)) {
+      matches.addAll(_matchingInterfaceNames(current));
+    }
     for (final pattern in _offered()) {
       if (!_fits(head, pattern)) continue;
       final words = head.length < pattern.words.length
@@ -7194,6 +7207,12 @@ class DeviceCliSession {
 
   /// Why the arguments of a whole command are wrong, if they are.
   String? _argumentProblem(_CmdPattern p, List<String> args) {
+    if (p.id == 'interface' && args.isNotEmpty) {
+      final name = args.join('');
+      return _selectableInterface(name)
+          ? null
+          : "$_hostname has no interface '$name'";
+    }
     if (p.id == 'router-process') return _routingProcessProblem(args);
     if (p.id == 'network' &&
         _routerProtocol == 'rip' &&
@@ -7238,6 +7257,77 @@ class DeviceCliSession {
     }
   }
 
+  // An inventory of supported CLI data interfaces, not all connectors or
+  // every module this chassis could theoretically accept. If the exact
+  // module set is unknown, only ports shared by every variant are inferred.
+  Map<String, String> _selectionPorts() {
+    final node = _deviceNode;
+    final ports = <String, String>{};
+    if (node == null) return ports;
+    final variants = PtHardwareCheck.variantsForNode(node);
+    if (variants.isNotEmpty) {
+      Set<String> dataPorts(PtHardwareVariant v) => {
+        for (final p in v.ports)
+          if (!p.inferred && _physicalPort.hasMatch(p.name)) ptPortName(p.name),
+      };
+      final common = variants
+          .map(dataPorts)
+          .reduce((a, b) => a.intersection(b));
+      for (final port in variants.first.ports) {
+        final key = ptPortName(port.name);
+        if (common.contains(key)) ports[key] = port.name;
+      }
+    }
+    // Explicit plan references can also describe an installed expansion.
+    for (final entry in _interfaceEntries(_canonicalDevice)) {
+      ports[ptPortName(entry.display)] = entry.display;
+    }
+    for (final cfg in intent.interfaces) {
+      if (cfg.device.toLowerCase() == _canonicalDevice.toLowerCase()) {
+        ports.putIfAbsent(ptPortName(cfg.iface), () => cfg.iface);
+      }
+    }
+    return ports;
+  }
+
+  static final _physicalPort = RegExp(
+    r'^(?:fastethernet|gigabitethernet|tengigabitethernet|ethernet|serial|fiber)\d',
+    caseSensitive: false,
+  );
+  static final _logicalPort = RegExp(
+    r'^(?:loopback|lo|vlan|port-channel|po|tunnel)\d+$',
+    caseSensitive: false,
+  );
+
+  bool _selectableInterface(String name) {
+    final ports = _selectionPorts();
+    if (ports.containsKey(ptPortName(name)) || _logicalPort.hasMatch(name)) {
+      return true;
+    }
+    final sub = RegExp(r'^([^.]+)\.(\d+)$').firstMatch(name);
+    return sub != null && ports.containsKey(ptPortName(sub[1]!));
+  }
+
+  bool _interfaceArgContext(List<String> words) =>
+      !isHost &&
+      !_isGuiOnly &&
+      configMode &&
+      words.length == 1 &&
+      words.first.isNotEmpty &&
+      'interface'.startsWith(words.first) &&
+      _resolveCli([words.first, 'port']).id == 'interface';
+
+  Iterable<String> _matchingInterfaceNames(String prefix) {
+    final key = ptPortName(prefix);
+    return _selectionPorts().entries
+        .where(
+          (e) =>
+              e.key.startsWith(key) ||
+              e.value.toLowerCase().startsWith(prefix.toLowerCase()),
+        )
+        .map((e) => e.value);
+  }
+
   bool _hasInterface(String name) {
     final wanted = _canonIface(name);
     return _interfaceEntries(
@@ -7252,7 +7342,12 @@ class DeviceCliSession {
     final typed = args.first.toLowerCase();
     int slips(String name) => _distance(typed, name.toLowerCase());
     final names =
-        [for (final entry in _interfaceEntries(_canonicalDevice)) entry.display]
+        (p.id == 'interface'
+              ? _selectionPorts().values.toList()
+              : [
+                  for (final entry in _interfaceEntries(_canonicalDevice))
+                    entry.display,
+                ])
           ..sort((a, b) {
             final bySlips = slips(a).compareTo(slips(b));
             return bySlips != 0 ? bySlips : a.compareTo(b);
@@ -7483,6 +7578,17 @@ class DeviceCliSession {
       ...lower.take(lower.length - 1),
       if (attached) last.substring(0, cut),
     ];
+    if ((!attached && _interfaceArgContext(head)) ||
+        (attached && head.length == 2 && _interfaceArgContext([head.first]))) {
+      final prefix = attached ? head.last : '';
+      final names = _matchingInterfaceNames(prefix).toList()..sort();
+      return [
+        for (final name in names) '  $name',
+        if (_mode == _CliMode.config && 'range'.startsWith(prefix)) '  range',
+        if (names.isEmpty)
+          '  No matching ports recorded in the plan or selected hardware template.',
+      ];
+    }
     final captured = ptCapturedHelp(
       isSwitch: _isSwitchLike,
       mode: _mode.name,
@@ -7893,21 +7999,9 @@ class DeviceCliSession {
   // Resolve all selected ports before entering range mode. Missing ports must
   // not produce a partly applied command or a misleading success response.
   List<String>? _resolveInterfaceRange(String expression) {
-    final device = _deviceNode;
-    if (device == null) return null;
-    final catalog = PacketTracerCatalog.instance.device(device.model ?? '');
     final available = <String, String>{
-      for (final entry in _interfaceEntries(_canonicalDevice))
-        _canonIface(entry.display): entry.display,
-      if (catalog == null && _switchTypes.contains(_deviceType))
-        for (final name in _fullSwitchPorts()) _canonIface(name): name,
-      if (catalog != null)
-        for (final port in catalog.ports) _canonIface(port.name): port.name,
+      for (final port in _selectionPorts().values) _canonIface(port): port,
     };
-    if (catalog != null) {
-      final actual = {for (final port in catalog.ports) _canonIface(port.name)};
-      available.removeWhere((name, _) => !actual.contains(name));
-    }
     final names = <String, String>{};
     final pattern = RegExp(r'^([a-z][a-z-]*\d+/[\d/]*?)(\d+)(?:-(\d+))?$');
     for (final term in expression.split(',')) {
@@ -8931,9 +9025,7 @@ class DeviceCliSession {
   /// thing about the same device.
   List<String> _noPlannedDhcp() {
     final servesDhcp =
-        _deviceNode?.services.any(
-          (s) => s.trim().toLowerCase() == 'dhcp',
-        ) ??
+        _deviceNode?.services.any((s) => s.trim().toLowerCase() == 'dhcp') ??
         false;
     return [
       servesDhcp

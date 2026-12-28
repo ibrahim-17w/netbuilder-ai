@@ -37,6 +37,9 @@ class PktBuildJobEntry {
   final String planJson;
   final String target;
   final bool dismissed;
+
+  /// True only for an in-flight local build recovered after process death.
+  final bool interrupted;
   final BuildActionIdentity? actionIdentity;
   final String artifactHash;
   final CoverageReport? coverage;
@@ -64,6 +67,7 @@ class PktBuildJobEntry {
     this.planJson = '',
     this.target = 'packet-tracer',
     this.dismissed = false,
+    this.interrupted = false,
     this.actionIdentity,
     this.artifactHash = '',
     this.coverage,
@@ -90,6 +94,7 @@ class PktBuildJobEntry {
     String? planJson,
     String? target,
     bool? dismissed,
+    bool? interrupted,
     String? artifactHash,
     CoverageReport? coverage,
     PktVerificationSummary? verification,
@@ -115,6 +120,7 @@ class PktBuildJobEntry {
     planJson: planJson ?? this.planJson,
     target: target ?? this.target,
     dismissed: dismissed ?? this.dismissed,
+    interrupted: interrupted ?? this.interrupted,
     actionIdentity: actionIdentity,
     artifactHash: artifactHash ?? this.artifactHash,
     coverage: coverage ?? this.coverage,
@@ -143,6 +149,7 @@ class PktBuildJobEntry {
     if (planJson.isNotEmpty) 'planJson': planJson,
     'target': target,
     'dismissed': dismissed,
+    if (interrupted) 'interrupted': true,
     if (actionIdentity != null) 'actionIdentity': actionIdentity!.toJson(),
     if (artifactHash.isNotEmpty) 'artifactHash': artifactHash,
     if (coverage != null) 'coverage': coverage!.toJson(),
@@ -179,6 +186,7 @@ class PktBuildJobEntry {
       planJson: json['planJson'] as String? ?? '',
       target: json['target'] as String? ?? 'packet-tracer',
       dismissed: json['dismissed'] == true,
+      interrupted: json['interrupted'] == true,
       actionIdentity: _readIdentity(json['actionIdentity']),
       artifactHash: json['artifactHash'] is String
           ? json['artifactHash'] as String
@@ -233,6 +241,30 @@ class PktBuildJobEntry {
     ];
   }
 
+  /// This is a new, reviewable local draft, not a resumable executable job.
+  /// Never trust a stale file path or replay the caller's build/export action.
+  NetworkIntent? recoverPlan() {
+    if (!interrupted || target != 'packet-tracer' || planJson.isEmpty) {
+      return null;
+    }
+    try {
+      final raw = jsonDecode(planJson);
+      if (raw is! Map<String, dynamic> || raw['nodes'] is! List) return null;
+      final plan = NetworkIntent.fromJson(raw);
+      if (plan.nodes.isEmpty ||
+          (planRevision.isNotEmpty && plan.revision != planRevision) ||
+          (actionIdentity != null &&
+              (actionIdentity!.target != target ||
+                  actionIdentity!.planRevision != plan.revision ||
+                  actionIdentity!.buildRevision != plan.buildRevision))) {
+        return null;
+      }
+      return plan;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Old JSON lacking an identity/hash remains history, never current proof.
   bool matchesArtifact(BuildActionIdentity identity, String currentHash) =>
       identity.isComplete &&
@@ -267,6 +299,7 @@ class PktBuildJobService extends ChangeNotifier {
     _activeKey = null;
     _currentJobId = null;
     _latestRunId = null;
+    _lastBuild = null;
     _planRevision = '';
     _planJson = '';
     _artifactHash = '';
@@ -362,7 +395,10 @@ class PktBuildJobService extends ChangeNotifier {
       }
       for (var i = 0; i < restored.length; i++) {
         var entry = restored[i];
-        if (entry.actionIdentity != null && entry.coverage != null) {
+        if (entry.status != PktBuildJobStatus.running &&
+            !entry.interrupted &&
+            entry.actionIdentity != null &&
+            entry.coverage != null) {
           entry = entry.copyWith(
             coverage: await ArtifactEvidenceService.refreshFile(
               coverage: entry.coverage!,
@@ -374,9 +410,12 @@ class PktBuildJobService extends ChangeNotifier {
         if (entry.status == PktBuildJobStatus.running) {
           entry = entry.copyWith(
             status: PktBuildJobStatus.failed,
-            stage: 'Build interrupted',
-            error: 'The app closed before this build finished.',
-            updatedAt: DateTime.now(),
+            interrupted: true,
+            error:
+                'Build interrupted. Last recorded step: ${entry.stage.isEmpty ? 'Starting' : entry.stage}.',
+            // Keep the original ordering so an older interrupted job cannot
+            // displace a newer completed build in the banner.
+            updatedAt: entry.updatedAt,
           );
         }
         restored[i] = entry;
@@ -400,7 +439,7 @@ class PktBuildJobService extends ChangeNotifier {
           _activeKey == null &&
           _currentJobId == null &&
           active != null &&
-          active.status != PktBuildJobStatus.failed &&
+          (active.status != PktBuildJobStatus.failed || active.interrupted) &&
           active.status != PktBuildJobStatus.cancelled) {
         _restoreActive(active);
       }
@@ -434,7 +473,7 @@ class PktBuildJobService extends ChangeNotifier {
             entry.status == PktBuildJobStatus.saved
         ? 1
         : 0;
-    if (entry.filePath.isEmpty) return;
+    if (entry.interrupted || entry.filePath.isEmpty) return;
     final file = File(entry.filePath);
     if (!file.existsSync()) {
       _status = PktBuildJobStatus.failed;
@@ -715,7 +754,13 @@ class PktBuildJobService extends ChangeNotifier {
 
   void _reportProgress(String stage, double? progress) {
     if (_cancelRequested || _status != PktBuildJobStatus.running) return;
-    _stage = stage;
+    if (_stage != stage) {
+      _stage = stage;
+      final entry = currentEntry;
+      if (entry != null) {
+        _updateCurrent(entry.copyWith(stage: stage, updatedAt: DateTime.now()));
+      }
+    }
     _progress = progress?.clamp(0, 1).toDouble();
     notifyListeners();
   }

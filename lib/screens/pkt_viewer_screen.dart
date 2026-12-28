@@ -24,6 +24,8 @@ import '../services/pkt/pkt_layout_editor.dart';
 import '../services/pkt/pkt_workspace_editor.dart';
 import '../services/pkt_analysis_chat.dart';
 import '../services/pkt_plan_import_service.dart';
+import '../services/pkt_semantic_verifier.dart';
+import '../services/request_understanding/saved_artifact_audit.dart';
 import '../services/pkt_scan_diff.dart';
 import '../theme/app_kit.dart';
 import '../theme/app_palette.dart';
@@ -31,6 +33,7 @@ import '../theme/app_theme.dart';
 import '../widgets/config_audit_dialog.dart';
 import '../widgets/engineering_docs_dialog.dart';
 import '../widgets/pkt_compatibility_panel.dart';
+import '../widgets/saved_hop_decision_note.dart';
 import '../widgets/topology_canvas.dart';
 import 'chat_screen.dart';
 import 'pkt_workspace_controls.dart';
@@ -392,12 +395,16 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
         protectedPath: sourcePath,
       );
       if (!mounted || _read != revision) return;
-      if (!result.cancelled) setState(() => _exported = edited);
+      if (!result.cancelled && !result.failed) {
+        setState(() => _exported = edited);
+      }
       if (result.failed || !result.cancelled) {
         _notice(
-          Platform.isAndroid && !result.failed
-              ? 'Edited copy saved in Files.'
-              : result.message,
+          result.failed
+              ? result.message
+              : result.readBackVerified
+              ? '${result.message} Saved bytes matched. Packet Tracer not verified.'
+              : '${result.message} Reopen the copy to verify the saved bytes.',
         );
       }
     } catch (error) {
@@ -947,6 +954,7 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
             ),
           ],
         ),
+        SavedHopDecisionNote(evidence: file.evidence, from: from, to: to),
         if (showDiagnosis)
           Padding(
             padding: const EdgeInsets.only(left: 12, bottom: 4),
@@ -1144,6 +1152,259 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
     );
   }
 
+  Future<void> _reviewFile(_OpenedLab result) async {
+    final file = result.file;
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    String t(String en, String arabic) => ar ? arabic : en;
+    final issues = _nodeIssuesFor(file);
+    final names = issues.keys.toList()..sort();
+    final ports = _singleReviewPorts(file);
+    final compare = widget.intent;
+    final report = _cachedReport;
+    final choice = await showModalBottomSheet<(String, String?)>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheet) => SafeArea(
+        top: false,
+        child: SizedBox(
+          height: MediaQuery.sizeOf(sheet).height * .72,
+          child: Column(
+            children: [
+              ListTile(
+                title: Text(t('Review & repair file', 'مراجعة الملف وإصلاحه')),
+                subtitle: Text(
+                  file.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: CloseButton(onPressed: () => Navigator.pop(sheet)),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: ListView.builder(
+                  itemCount: 1 + names.length,
+                  itemBuilder: (_, index) {
+                    if (index > 0) {
+                      final name = names[index - 1];
+                      final findings = issues[name]!;
+                      return ListTile(
+                        key: ValueKey('pkt-review-device-$name'),
+                        leading: Icon(
+                          _deviceIcon(file.evidence.device(name)?.type ?? ''),
+                        ),
+                        title: Text(name),
+                        subtitle: Text(
+                          [?ports[name], findings.first].join(' · '),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.pop(sheet, ('device', name)),
+                      );
+                    }
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Text(
+                            result == _original
+                                ? t(
+                                    'Saved-file evidence only. No packets were sent and Packet Tracer has not been verified.',
+                                    'هذه أدلة من الملف المحفوظ فقط. لم تُرسل حزم ولم يُتحقق من الملف داخل Packet Tracer.',
+                                  )
+                                : t(
+                                    'Staged copy. Your original is unchanged. No packets were sent.',
+                                    'هذه نسخة قيد المراجعة. لم يتغير الملف الأصلي ولم تُرسل حزم.',
+                                  ),
+                          ),
+                        ),
+                        if (report != null)
+                          ListTile(
+                            leading: const Icon(Icons.fact_check_outlined),
+                            title: Text(t('File compatibility', 'توافق الملف')),
+                            onTap: () =>
+                                Navigator.pop(sheet, ('compatibility', null)),
+                          ),
+                        if (compare != null)
+                          ListTile(
+                            leading: const Icon(Icons.playlist_add_check),
+                            title: Text(
+                              t(
+                                'Compare with current plan',
+                                'مقارنة بالخطة الحالية',
+                              ),
+                            ),
+                            subtitle: Text(
+                              t(
+                                'Matched, changed, and unavailable fields',
+                                'الحقول المتطابقة والمختلفة وغير المتاحة',
+                              ),
+                            ),
+                            onTap: () => Navigator.pop(sheet, ('plan', null)),
+                          ),
+                        if (_edited != null)
+                          ListTile(
+                            leading: const Icon(Icons.compare_arrows),
+                            title: Text(
+                              t(
+                                'Compare with original',
+                                'مقارنة بالملف الأصلي',
+                              ),
+                            ),
+                            onTap: () =>
+                                Navigator.pop(sheet, ('original', null)),
+                          ),
+                        if (_hasChanges)
+                          ListTile(
+                            leading: const Icon(Icons.save_outlined),
+                            title: Text(t('Save a copy', 'حفظ نسخة')),
+                            enabled: !_busy,
+                            onTap: _busy
+                                ? null
+                                : () => Navigator.pop(sheet, ('save', null)),
+                          ),
+                        if (Platform.isWindows)
+                          ListTile(
+                            leading: const Icon(Icons.open_in_new),
+                            title: Text(
+                              t(
+                                'Open copy in Packet Tracer',
+                                'فتح نسخة في Packet Tracer',
+                              ),
+                            ),
+                            subtitle: Text(
+                              t(
+                                'Opening is not a verified result',
+                                'لا يؤكد الفتح نجاح التحقق',
+                              ),
+                            ),
+                            onTap: () => Navigator.pop(sheet, ('native', null)),
+                          ),
+                        const Divider(height: 1),
+                        Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Text(
+                            names.isEmpty
+                                ? t(
+                                    'No device-specific findings in the decoded records.',
+                                    'لم تظهر ملاحظات خاصة بالأجهزة في السجلات المقروءة.',
+                                  )
+                                : t(
+                                    'Devices to inspect (${names.length})',
+                                    'أجهزة تحتاج إلى مراجعة (${names.length})',
+                                  ),
+                            style: Theme.of(sheet).textTheme.titleSmall,
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted ||
+        choice == null ||
+        file.hash != (_edited ?? _original)?.file.hash) {
+      return;
+    }
+    switch (choice.$1) {
+      case 'device':
+        final name = choice.$2!;
+        await _showDecodedDevice(
+          name,
+          file,
+          issues[name]!,
+          focusPort: ports[name],
+        );
+      case 'compatibility':
+        if (report != null) _showReport(report);
+      case 'plan':
+        if (compare != null) _showSavedPlanComparison(file, compare, ar);
+      case 'original':
+        _showComparison(file);
+      case 'save':
+        if (_hasChanges && !_busy) await _saveLayout(file);
+      case 'native':
+        await _openInPacketTracer(file);
+    }
+  }
+
+  void _showSavedPlanComparison(
+    LabFileInspection file,
+    NetworkIntent plan,
+    bool arabic,
+  ) {
+    String t(String en, String ar) => arabic ? ar : en;
+    final result = PktSemanticVerifier.compare(
+      requested: plan,
+      evidence: SavedArtifactAudit(file.audit),
+    );
+    final rows = [...result.checks]
+      ..sort((a, b) {
+        int order(PktVerificationStatus s) => switch (s) {
+          PktVerificationStatus.mismatch => 0,
+          PktVerificationStatus.notVerified => 1,
+          PktVerificationStatus.verified => 2,
+        };
+        return order(a.status).compareTo(order(b.status));
+      });
+    String label(PktVerificationStatus s) => switch (s) {
+      PktVerificationStatus.verified => t(
+        'Matched in this file',
+        'متطابق في هذا الملف',
+      ),
+      PktVerificationStatus.mismatch => t(
+        'Different in this file',
+        'مختلف في هذا الملف',
+      ),
+      PktVerificationStatus.notVerified => t('Not verified', 'غير متحقق منه'),
+    };
+    _showFilePanel(
+      t('Current plan vs. file', 'الخطة الحالية مقارنة بالملف'),
+      ListView.builder(
+        itemCount: rows.length + 1,
+        itemBuilder: (_, index) {
+          if (index == 0) {
+            final counts = [
+              for (final status in PktVerificationStatus.values)
+                '${label(status)}: ${rows.where((row) => row.status == status).length}',
+            ];
+            return ListTile(
+              title: Text(counts.join(' · ')),
+              subtitle: Text(
+                t(
+                  'Compared decoded records with the current plan. This is not proof of simulator launch or forwarding; layout-only drafts are not included.',
+                  'قورنت السجلات المقروءة بالخطة الحالية. لا يثبت ذلك التشغيل في المحاكي أو تمرير الحزم، ولا يشمل مسودات التخطيط البصري.',
+                ),
+              ),
+            );
+          }
+          final row = rows[index - 1];
+          return ListTile(
+            title: Text(row.label),
+            subtitle: Text(
+              [
+                label(row.status),
+                if (row.expected != null)
+                  '${t('Planned', 'في الخطة')}: ${row.expected}',
+                if (row.actual != null)
+                  '${t('Found', 'في الملف')}: ${row.actual}',
+                if (row.detail.isNotEmpty) row.detail,
+              ].join('\n'),
+            ),
+          );
+        },
+      ),
+      scrollContent: false,
+    );
+  }
+
   Map<String, List<String>> _nodeIssuesFor(LabFileInspection file) {
     final known = {for (final d in file.evidence.devices) d.name};
     final out = <String, List<String>>{};
@@ -1179,11 +1440,38 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
     return out;
   }
 
+  // Use source-labeled link endpoints only. Never extract a port from prose
+  // or pick one of several candidate interfaces for the user.
+  Map<String, String> _singleReviewPorts(LabFileInspection file) {
+    final candidates = <String, Map<String, String>>{};
+    for (final row
+        in (file.audit['findingRows'] as List? ?? const []).whereType<Map>()) {
+      final evidence = row['evidence'];
+      if (row['severity'] == 'info' || evidence is! Map) continue;
+      for (final side in const ['a', 'b']) {
+        final device = evidence[side];
+        final port = evidence['${side}If'];
+        if (device is! String || port is! String || port.trim().isEmpty) {
+          continue;
+        }
+        final parsed = file.evidence.device(device)?.portFor(port);
+        if (parsed == null) continue;
+        candidates.putIfAbsent(device, () => {})[canonicalInterface(port)] =
+            port;
+      }
+    }
+    return {
+      for (final entry in candidates.entries)
+        if (entry.value.length == 1) entry.key: entry.value.values.single,
+    };
+  }
+
   Future<void> _showDecodedDevice(
     String name,
     LabFileInspection file,
-    List<String> deviceIssues,
-  ) async {
+    List<String> deviceIssues, {
+    String? focusPort,
+  }) async {
     final device = file.evidence.device(name);
     if (device == null) return;
     setState(() => _selectedNode = name);
@@ -1204,6 +1492,15 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
     ];
     final canEdit =
         !_busy && PktWorkspaceEditor.supportsTopologyEdits(file.evidence);
+    final focused = focusPort == null
+        ? null
+        : configIfaces
+              .where(
+                (iface) =>
+                    canonicalInterface(iface.name) ==
+                    canonicalInterface(focusPort),
+              )
+              .firstOrNull;
     final seenPorts = {
       for (final iface in configIfaces) canonicalInterface(iface.name),
     };
@@ -1258,6 +1555,22 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                   style: Theme.of(sheet).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 8),
+                if (focused != null)
+                  _DecodedInterfaceRow(
+                    key: const ValueKey('pkt-finding-focused-interface'),
+                    iface: focused,
+                    onEdit:
+                        canEdit &&
+                            device.isSwitch &&
+                            ethernet.containsKey(
+                              canonicalInterface(focused.name),
+                            )
+                        ? () {
+                            Navigator.of(sheet).pop();
+                            _editSwitchport(file, device, focused);
+                          }
+                        : null,
+                  ),
                 ActionChip(
                   avatar: const Icon(Icons.alt_route, size: 16),
                   label: const Text('Check ping from here'),
@@ -1752,7 +2065,16 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
         onPressed: () => _openInChat(result.file),
         icon: const Icon(Icons.chat_outlined),
       ),
-    if (report != null)
+    if (result != null)
+      IconButton(
+        key: const ValueKey('pkt-review-file'),
+        tooltip: Localizations.localeOf(context).languageCode == 'ar'
+            ? 'مراجعة الملف وإصلاحه'
+            : 'Review & repair file',
+        onPressed: () => _reviewFile(result),
+        icon: const Icon(Icons.fact_check_outlined),
+      )
+    else if (report != null)
       IconButton(
         tooltip: 'File compatibility',
         onPressed: () => _showReport(report),
@@ -2607,7 +2929,7 @@ class _DecodedInterfaceRow extends StatelessWidget {
   final LabInterface iface;
   final VoidCallback? onEdit;
 
-  const _DecodedInterfaceRow({required this.iface, this.onEdit});
+  const _DecodedInterfaceRow({super.key, required this.iface, this.onEdit});
 
   @override
   Widget build(BuildContext context) {

@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:url_launcher/url_launcher.dart';
+
 import '../services/app_version.dart';
 import '../services/update_service.dart';
 
@@ -39,7 +39,7 @@ class _UpdateNoticeState extends State<UpdateNotice>
 
   Future<void> check() async {
     final platform = UpdateService.platform;
-    if (checking || platform == null) return;
+    if (checking || platform != 'android') return;
     setState(() {
       checking = true;
       failed = false;
@@ -47,7 +47,7 @@ class _UpdateNoticeState extends State<UpdateNotice>
     try {
       release = await UpdateService.check(
         automatic: !widget.manual,
-        target: platform,
+        target: platform!,
       );
     } catch (_) {
       failed = true;
@@ -62,31 +62,45 @@ class _UpdateNoticeState extends State<UpdateNotice>
     }
   }
 
+  bool saving = false;
   Future<void> open(AppRelease build) async {
+    if (saving) return;
+    setState(() => saving = true);
     try {
-      if (await launchUrl(build.url, mode: LaunchMode.externalApplication)) {
-        return;
+      final saved = await UpdateService.save(build);
+      if (mounted && saved) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              ar
+                  ? 'تم حفظ التحديث. افتحه من تطبيق الملفات للتثبيت.'
+                  : 'Update saved. Open it from Files to install.',
+            ),
+          ),
+        );
       }
     } catch (_) {
-      /* Provide a copyable link if no browser is available. */
-    }
-    if (mounted) {
-      await showDialog<void>(
-        context: context,
-        builder: (c) => AlertDialog(
-          title: Text(ar ? 'رابط التحديث' : 'Update link'),
-          content: SelectableText(
-            build.url.toString(),
-            textDirection: TextDirection.ltr,
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(c),
-              child: Text(ar ? 'إغلاق' : 'Close'),
+      if (mounted) {
+        await showDialog<void>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: Text(ar ? 'لم يكتمل التحديث' : 'Update not completed'),
+            content: Text(
+              ar
+                  ? 'لم يتم تثبيت أي شيء. يمكنك إعادة المحاولة، أو متابعة استخدام نسختك الحالية.'
+                  : 'Nothing was installed. You can retry, or continue using your current version.',
             ),
-          ],
-        ),
-      );
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(c),
+                child: Text(ar ? 'إغلاق' : 'Close'),
+              ),
+            ],
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => saving = false);
     }
   }
 
@@ -96,6 +110,13 @@ class _UpdateNoticeState extends State<UpdateNotice>
     if (UpdateService.platform == null) return const SizedBox.shrink();
     if (build == null) {
       if (!widget.manual) return const SizedBox.shrink();
+      if (UpdateService.platform == 'windows') {
+        return Text(
+          ar
+              ? 'لا تتوفر حالياً تحديثات Windows موثّقة داخل التطبيق.'
+              : 'Verified in-app updates are not yet available for Windows.',
+        );
+      }
       final label = checking
           ? (ar ? 'جارٍ التحقق…' : 'Checking…')
           : failed
@@ -128,8 +149,12 @@ class _UpdateNoticeState extends State<UpdateNotice>
               ),
             ),
             TextButton(
-              onPressed: () => open(build),
-              child: Text(ar ? 'عرض الإصدار' : 'View release'),
+              onPressed: saving ? null : () => open(build),
+              child: Text(
+                saving
+                    ? (ar ? 'جارٍ التحقق…' : 'Verifying…')
+                    : (ar ? 'حفظ التحديث' : 'Save update'),
+              ),
             ),
             if (!widget.manual)
               IconButton(
@@ -138,7 +163,7 @@ class _UpdateNoticeState extends State<UpdateNotice>
                   setState(() => release = null);
                   await (await SharedPreferences.getInstance()).setString(
                     UpdateService.dismissed,
-                    build.version,
+                    build.dismissalId,
                   );
                 },
                 icon: const Icon(Icons.close),

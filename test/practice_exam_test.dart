@@ -195,6 +195,35 @@ void main() {
     },
   );
 
+  testWidgets(
+    'fresh guided practice uses a missed field skill without changing the submitted report',
+    (tester) async {
+      final form = PracticeExam.byId(PracticeExam.fieldRetakeId)!;
+      final q = form.questions.singleWhere((x) => x.id == 'b-ospf-two-paths');
+      final attempt = PracticeExamAttempt.start(_start, form: form)
+          .answer(q, (q.answer + 1) % q.choices.length, _start)
+          .finish(_start.add(const Duration(minutes: 3)));
+      await tester.runAsync(() => store.save(attempt));
+      await _pumpExam(tester, memory);
+      final button = find.byKey(const ValueKey('new-adaptive-exam-scenario'));
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('OSPF · Scenario'), findsOneWidget);
+      expect(find.text(q.prompt), findsNothing);
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('adaptive-choice-0')),
+      );
+      await tester.tap(find.byKey(const ValueKey('adaptive-choice-0')));
+      await tester.pump();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(
+        (await tester.runAsync(() => store.load()))!.answers,
+        attempt.answers,
+      );
+    },
+  );
   test('the exam uses 12 CCNA questions and two different practical tasks', () {
     expect(PracticeExam.questions, hasLength(12));
     expect(PracticeExam.questions.map((q) => q.id).toSet(), hasLength(12));

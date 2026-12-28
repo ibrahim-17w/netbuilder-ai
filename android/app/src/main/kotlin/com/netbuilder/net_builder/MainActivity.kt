@@ -23,6 +23,8 @@ class MainActivity : FlutterActivity() {
         private const val MAX_CACHE_AGE_MS = 24L * 60L * 60L * 1000L
     }
 
+    private val verifiedUpdates by lazy { VerifiedUpdates(this) }
+    private var updateChannel: MethodChannel? = null
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var channel: MethodChannel? = null
@@ -44,6 +46,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        updateChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.netbuilder.net_builder/verified_updates").also { it.setMethodCallHandler(verifiedUpdates::handle) }
         val methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         channel = methodChannel
         methodChannel.setMethodCallHandler { call, result ->
@@ -77,7 +80,15 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    @Deprecated("Platform activity result callback")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if(requestCode==VerifiedUpdates.REQUEST) { verifiedUpdates.picked(resultCode,data); return }
+        super.onActivityResult(requestCode,resultCode,data)
+    }
+
     override fun onDestroy() {
+        updateChannel?.setMethodCallHandler(null)
+        verifiedUpdates.close()
         initialFileRequest?.success(null)
         initialFileRequest = null
         channel?.setMethodCallHandler(null)

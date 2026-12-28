@@ -1658,6 +1658,8 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
   NetworkIntent? _vlanIntent;
   Map<String, int> _cachedVlans = const {};
   NetworkIntent? _graphIntent;
+  Map<String, Set<String>> _sites = {};
+  String? _focusedSite;
   Map<String, NetNode> _cachedByName = const {};
   Map<String, Set<String>> _cachedPeers = const {};
   Map<String, Offset>? _displayedPositionsSrc;
@@ -1710,6 +1712,14 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
     if (identical(intent, _graphIntent)) return;
     _graphIntent = intent;
     _cachedByName = {for (final n in intent.nodes) n.name: n};
+    _sites = {};
+    for (final node in intent.nodes) {
+      final site = node.siteId;
+      if (site != null && site.trim().isNotEmpty) {
+        (_sites[site] ??= <String>{}).add(node.name);
+      }
+    }
+    if (!_sites.containsKey(_focusedSite)) _focusedSite = null;
     final peers = <String, Set<String>>{};
     for (final link in intent.links) {
       peers.putIfAbsent(link.a, () => <String>{}).add(link.b);
@@ -1744,9 +1754,18 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
   void didUpdateWidget(covariant TopologyCanvas oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.focusRequest != oldWidget.focusRequest) {
+      _focusedSite = null;
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => _focusRequestedDevice(),
       );
+    }
+    if (_focusedSite != null &&
+        (!listEquals(widget.traceNodes, oldWidget.traceNodes) ||
+            widget.focusedCable != oldWidget.focusedCable ||
+            !setEquals(widget.highlightedLinks, oldWidget.highlightedLinks))) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _focusedSite != null && _frame != null) _fit(_lastSize);
+      });
     }
     if (oldWidget.intent != widget.intent ||
         oldWidget.layout != widget.layout ||
@@ -1783,7 +1802,21 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
 
   void _fit(Size viewport) {
     final frame = _frame!;
-    final focus = TopologyFrame.fromPositions(_positions);
+    final members = _sites[_focusedSite];
+    final contextualNames = members == null
+        ? null
+        : <String>{
+            ...members,
+            ...widget.traceNodes,
+            if (widget.focusedCable case final cable?) ...[cable.a, cable.b],
+            for (final edge in widget.highlightedLinks) ...[edge.$1, edge.$2],
+            if (widget.packetLink case final hop?) ...[hop.a, hop.b],
+          };
+    final focus = TopologyFrame.fromPositions(
+      contextualNames == null
+          ? _positions
+          : {for (final name in contextualNames) name: ?_positions[name]},
+    );
     final centre = focus.origin - frame.origin + focus.size.center(Offset.zero);
     // Keep a visible margin, and never shrink a large lab to a speck: below
     // 5% the device glyphs stop being readable, so the pan/zoom controls are
@@ -1797,13 +1830,36 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
           availableWidth / focus.size.width,
           availableHeight / focus.size.height,
         )
-        .clamp(0.05, 1.5);
+        .clamp(members == null ? 0.05 : 0.01, 1.5);
     _view.value = Matrix4.diagonal3Values(scale, scale, scale)
       ..setTranslationRaw(
         viewport.width / 2 - centre.dx * scale,
         viewport.height / 2 - centre.dy * scale,
         0,
       );
+  }
+
+  void _overview(Size viewport) {
+    if (_focusedSite != null) setState(() => _focusedSite = null);
+    _fit(viewport);
+  }
+
+  Future<void> _chooseSite() async {
+    final counts = {for (final e in _sites.entries) e.key: e.value.length};
+    final allCount = widget.intent.nodes.length;
+    final selection = await showDialog<({String? site})>(
+      context: context,
+      builder: (context) => _SiteNavigator(
+        counts: counts,
+        allCount: allCount,
+        selected: _focusedSite,
+      ),
+    );
+    if (!mounted || selection == null || _frame == null) return;
+    final site = selection.site;
+    if (site != null && !_sites.containsKey(site)) return;
+    setState(() => _focusedSite = site);
+    _fit(_lastSize);
   }
 
   bool _canDrag(String name) =>
@@ -1940,6 +1996,7 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
   Widget _canvas(BuildContext context, BoxConstraints constraints) {
     final viewport = Size(constraints.maxWidth, constraints.maxHeight);
     if (viewport.isEmpty) return const SizedBox.shrink();
+    _ensureGraphCaches(widget.intent);
     if (_frame == null || _lastSize != viewport) {
       _positions = layoutPlan(
         widget.intent.copyWith(layout: widget.layout ?? widget.intent.layout),
@@ -1955,7 +2012,6 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
     }
     final frame = _frame!;
     final intent = widget.intent;
-    _ensureGraphCaches(intent);
     final byName = _cachedByName;
     final vlans = _vlansFor(intent);
     final issues = widget.nodeIssues ?? const <String, List<String>>{};
@@ -2384,7 +2440,7 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                     iconSize: 18,
                     visualDensity: VisualDensity.compact,
                     color: kWorkspaceLabel,
-                    onPressed: () => _fit(viewport),
+                    onPressed: () => _overview(viewport),
                     icon: const Icon(Icons.fit_screen_outlined),
                   ),
                 ),
@@ -2392,26 +2448,45 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
               Positioned(
                 top: 8,
                 left: 8,
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: kWorkspaceBackground.withValues(alpha: 0.92),
-                      border: Border.all(color: kWorkspaceDot),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                      child: Text(
-                        'Logical',
-                        style: TextStyle(
-                          color: kWorkspaceLabel,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
+                child: _sites.isNotEmpty
+                    ? Material(
+                        color: kWorkspaceBackground,
+                        borderRadius: BorderRadius.circular(6),
+                        child: TextButton.icon(
+                          key: const ValueKey('open-site-navigator'),
+                          onPressed: _chooseSite,
+                          icon: const Icon(
+                            Icons.location_city_outlined,
+                            size: 18,
+                          ),
+                          label: Text(
+                            _focusedSite == null ? 'Sites' : 'Site view',
+                          ),
+                        ),
+                      )
+                    : IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: kWorkspaceBackground.withValues(alpha: 0.92),
+                            border: Border.all(color: kWorkspaceDot),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 5,
+                            ),
+                            child: Text(
+                              'Logical',
+                              style: TextStyle(
+                                color: kWorkspaceLabel,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                ),
               ),
               Positioned(
                 top: 8,
@@ -2450,7 +2525,7 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                         visualDensity: VisualDensity.compact,
                         color: kWorkspaceInk,
                         icon: const Icon(Icons.fit_screen, size: 20),
-                        onPressed: () => _fit(viewport),
+                        onPressed: () => _overview(viewport),
                       ),
                       IconButton(
                         tooltip: 'Zoom in',
@@ -2708,6 +2783,96 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
     'wireless' => Icons.wifi,
     _ => Icons.circle_outlined,
   };
+}
+
+/// Site ownership comes from the plan, never from device naming conventions.
+class _SiteNavigator extends StatefulWidget {
+  final Map<String, int> counts;
+  final int allCount;
+  final String? selected;
+  const _SiteNavigator({
+    required this.counts,
+    required this.allCount,
+    required this.selected,
+  });
+  @override
+  State<_SiteNavigator> createState() => _SiteNavigatorState();
+}
+
+class _SiteNavigatorState extends State<_SiteNavigator> {
+  String _search = '';
+  @override
+  Widget build(BuildContext context) {
+    final sites =
+        widget.counts.keys
+            .where((id) => id.toLowerCase().contains(_search.toLowerCase()))
+            .toList()
+          ..sort();
+    return AlertDialog(
+      title: const Text('Go to site'),
+      content: SizedBox(
+        width: 360,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (widget.counts.length > 6)
+              TextField(
+                decoration: const InputDecoration(labelText: 'Find site'),
+                onChanged: (value) => setState(() => _search = value),
+              ),
+            Flexible(
+              child: SizedBox(
+                width: double.maxFinite,
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: 2 + (sites.isEmpty ? 1 : sites.length),
+                  itemBuilder: (context, i) {
+                    if (i == 0) {
+                      return const Text(
+                        'Moves the camera only. All cables stay connected, and active trace hops stay in view.',
+                      );
+                    }
+                    if (i == 1) {
+                      return ListTile(
+                        leading: const Icon(Icons.fit_screen),
+                        title: const Text('Whole network'),
+                        subtitle: Text(
+                          HumanLanguage.count(widget.allCount, 'device'),
+                        ),
+                        selected: widget.selected == null,
+                        onTap: () =>
+                            Navigator.pop(context, (site: null as String?)),
+                      );
+                    }
+                    if (sites.isEmpty) {
+                      return const ListTile(title: Text('No matching sites'));
+                    }
+                    final site = sites[i - 2];
+                    return ListTile(
+                      title: Text(site),
+                      subtitle: Text(
+                        HumanLanguage.count(widget.counts[site]!, 'device'),
+                      ),
+                      selected: widget.selected == site,
+                      onTap: () =>
+                          Navigator.pop(context, (site: site as String?)),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Close'),
+        ),
+      ],
+    );
+  }
 }
 
 /// One device's hit target and semantics, sitting invisibly over its painted

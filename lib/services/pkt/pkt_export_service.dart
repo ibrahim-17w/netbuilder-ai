@@ -17,6 +17,9 @@ class PktExport {
   final bool cancelled;
   final bool failed;
 
+  /// True only when NetBuilder read the destination and matched every byte.
+  final bool readBackVerified;
+
   /// The companion manifest, when one went out with it.
   final String? companionPath;
 
@@ -29,6 +32,7 @@ class PktExport {
     this.prompted = false,
     this.cancelled = false,
     this.failed = false,
+    this.readBackVerified = false,
     this.companionPath,
     required this.message,
   });
@@ -95,23 +99,38 @@ class PktExportService {
   /// different lab. Returns the file written.
   static Future<File> copyInto(File file, Directory target) async {
     if (!target.existsSync()) await target.create(recursive: true);
-    var out = File(
-      '${target.path}${Platform.pathSeparator}'
-      '${file.uri.pathSegments.last}',
-    );
-    if (out.existsSync() && await out.length() != await file.length()) {
-      var n = 2;
-      while (out.existsSync() && n < 50) {
-        out = File(
-          '${target.path}${Platform.pathSeparator}'
-          '${_stem(file.uri.pathSegments.last)}-$n'
-          '${_ext(file.uri.pathSegments.last)}',
-        );
-        n++;
+    final sourceName = file.uri.pathSegments.last;
+    final bytes = await file.readAsBytes();
+    for (var number = 1; number <= 999; number++) {
+      final name = number == 1
+          ? sourceName
+          : '${_stem(sourceName)}-$number${_ext(sourceName)}';
+      final out = File('${target.path}${Platform.pathSeparator}$name');
+      if (await out.exists()) {
+        if (number == 1 &&
+            await FileSystemEntity.identical(file.path, out.path)) {
+          return out;
+        }
+        continue;
+      }
+      try {
+        await out.create(exclusive: true);
+      } on FileSystemException {
+        if (await out.exists()) continue;
+        rethrow;
+      }
+      try {
+        return await out.writeAsBytes(bytes, flush: true);
+      } catch (_) {
+        try {
+          await out.delete();
+        } on FileSystemException {
+          // The failure is still reported; never touch another candidate.
+        }
+        rethrow;
       }
     }
-    await out.writeAsBytes(await file.readAsBytes(), flush: true);
-    return out;
+    throw FileSystemException('No unused name for a safe copy', target.path);
   }
 
   /// Put [file] somewhere the user can browse themselves.
@@ -134,6 +153,7 @@ class PktExportService {
     saveBytes,
     PktStorageRead? androidWorkspaceCheck,
   }) async {
+    var verifiedLocalSave = false;
     Future<String?> saver({
       required String fileName,
       required Uint8List bytes,
@@ -152,6 +172,7 @@ class PktExportService {
             type: type,
             dialogTitle: dialogTitle,
             protectedPath: protectedPath,
+            onVerified: () => verifiedLocalSave = true,
           );
     }
 
@@ -189,6 +210,7 @@ class PktExportService {
           message: 'Cancelled - the file is unchanged, still on this device.',
         );
       }
+      final artifactVerified = verifiedLocalSave;
       String? manifestPath;
       if (companion != null && companion.existsSync()) {
         // The manifest is what tells a generated file apart from a real save,
@@ -208,6 +230,7 @@ class PktExportService {
           return PktExport(
             path: saved,
             prompted: true,
+            readBackVerified: artifactVerified,
             message:
                 'Saved to $saved. The companion manifest could not be saved: $error.',
           );
@@ -216,6 +239,7 @@ class PktExportService {
       return PktExport(
         path: saved,
         prompted: true,
+        readBackVerified: artifactVerified,
         companionPath: manifestPath,
         message:
             'Saved to $saved'
@@ -238,6 +262,7 @@ class PktExportService {
     String? type,
     String? dialogTitle,
     String? protectedPath,
+    required void Function() onVerified,
   }) async {
     // file_picker 13's save dialog writes the bytes itself on every
     // platform, so there is no path-only mode to check [protectedPath]
@@ -270,6 +295,37 @@ class PktExportService {
       if (!await file.exists() || await file.length() != bytes.length) {
         throw FileSystemException('The saved file is incomplete', path);
       }
+      final saved = await file.open();
+      try {
+        var offset = 0;
+        while (offset < bytes.length) {
+          final chunk = await saved.read(64 * 1024);
+          if (chunk.isEmpty || chunk.length > bytes.length - offset) {
+            throw FileSystemException(
+              'The saved file changed during readback',
+              path,
+            );
+          }
+          for (var index = 0; index < chunk.length; index++) {
+            if (chunk[index] != bytes[offset + index]) {
+              throw FileSystemException(
+                'The saved file does not match the exported copy',
+                path,
+              );
+            }
+          }
+          offset += chunk.length;
+        }
+        if ((await saved.read(1)).isNotEmpty) {
+          throw FileSystemException(
+            'The saved file changed during readback',
+            path,
+          );
+        }
+      } finally {
+        await saved.close();
+      }
+      onVerified();
     }
     return path;
   }

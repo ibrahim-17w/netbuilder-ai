@@ -21,6 +21,55 @@ void main() {
   const starter = 'assets/labs/starter-trunk-repair.pkt';
 
   testWidgets(
+    'phone file review jumps from a saved finding to device controls',
+    (tester) async {
+      tester.view
+        ..physicalSize = const Size(390, 800)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final before = File(starter).readAsBytesSync();
+      final plan = NetworkIntent.parseSimple(
+        'comparison',
+        '1 router and 4 PCs',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PktViewerScreen(filePath: starter, intent: plan),
+        ),
+      );
+      await _finishReading(tester);
+
+      final review = find.byKey(const ValueKey('pkt-review-file'));
+      await tester.tap(review);
+      await tester.pumpAndSettle();
+      expect(find.text('Review & repair file'), findsOneWidget);
+      expect(find.textContaining('No packets were sent'), findsOneWidget);
+      expect(find.text('Save a copy'), findsNothing);
+      await tester.tap(find.text('Compare with current plan'));
+      await tester.pumpAndSettle();
+      expect(find.text('Current plan vs. file'), findsOneWidget);
+      expect(find.textContaining('Different in this file:'), findsOneWidget);
+      expect(
+        find.textContaining('not proof of simulator launch'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byType(CloseButton).last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(review);
+      await tester.pumpAndSettle();
+      final sw = find.byKey(const ValueKey('pkt-review-device-SW1'));
+      await tester.ensureVisible(sw);
+      expect(sw.hitTestable(), findsOneWidget);
+      await tester.tap(sw);
+      await tester.pumpAndSettle();
+      expect(find.text('Check ping from here'), findsOneWidget);
+      expect(File(starter).readAsBytesSync(), orderedEquals(before));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'wide Windows viewer docks the device inspector and supports undo',
     (tester) async {
       tester.view

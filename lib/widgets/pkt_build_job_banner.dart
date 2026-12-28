@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../models/build_record.dart';
+import '../screens/build_workspace_screen.dart';
+import '../services/adapters/packet_tracer_adapter.dart';
+
 import '../services/pkt_build_job_service.dart';
 import 'pkt_verification_status.dart';
 
@@ -18,6 +22,68 @@ class _PktBuildJobBannerState extends State<PktBuildJobBanner> {
   /// At a laptop-sized window the always-open list took almost a third of the
   /// column and left the conversation itself with fifteen pixels to draw in.
   bool _details = false;
+
+  Future<void> _recover(PktBuildJobEntry entry) async {
+    final plan = entry.recoverPlan();
+    if (plan == null) {
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Open the original project'),
+          content: const Text(
+            'This job has no usable saved plan. Reopen the original project to start a new build. No file was overwritten.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    // This copy is not a new version of the original project. No build runs
+    // on navigation: the ordinary workspace still requires an explicit review.
+    final record = BuildRecord(
+      projectName: plan.projectName,
+      projectKey: 'recovery-draft:${entry.id}',
+      instruction:
+          'Recovered local plan. Review the configuration and re-enter any credentials before building a new copy.',
+      intentJson: entry.planJson,
+      target: 'packet-tracer',
+      success: false,
+      status: 'planned',
+      createdAt: DateTime.now(),
+    );
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: const Text('Recovered plan')),
+          body: Column(
+            children: [
+              const Padding(
+                padding: EdgeInsets.all(12),
+                child: Text(
+                  'Review this snapshot before building a new file. Passwords are not restored; nothing was saved or published automatically.',
+                ),
+              ),
+              Expanded(
+                child: BuildWorkspaceScreen(
+                  record: record,
+                  intent: plan,
+                  configText: PacketTracerAdapter.deviceConfigs(
+                    plan,
+                  ).values.join('\n'),
+                  monitorSidecar: false,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -114,6 +180,11 @@ class _PktBuildJobBannerState extends State<PktBuildJobBanner> {
                         onPressed: widget.onSave,
                         icon: const Icon(Icons.save_alt_rounded, size: 18),
                         label: const Text('Save .pkt'),
+                      )
+                    else if (entry != null && entry.interrupted)
+                      TextButton(
+                        onPressed: () => _recover(entry),
+                        child: const Text('Recover plan'),
                       )
                     else if (failed || cancelled)
                       IconButton(

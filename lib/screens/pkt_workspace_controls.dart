@@ -200,6 +200,30 @@ Future<PktSwitchportSettings?> showPktSwitchportSettings(
   final allowed = port.trunkAllowed?.toList()?..sort();
   var trunk = allowed?.join(', ') ?? '';
   final form = GlobalKey<FormState>();
+  String describe(String selection, bool up, int? vlan, Iterable<int>? list) {
+    final ids = list?.toList()?..sort();
+    final state = up ? 'enabled' : 'shutdown';
+    if (selection == 'access') return '$state · access VLAN ${vlan ?? 1}';
+    if (selection == 'trunk') {
+      return '$state · trunk · ${ids == null || ids.isEmpty ? 'all VLANs' : ids.join(', ')}';
+    }
+    return '$state · mode unchanged';
+  }
+
+  final before = describe(mode, enabled, port.accessVlan, allowed);
+
+  String preview() {
+    final current = switch (mode) {
+      'access' => _parseVlans(access, blankOkay: false),
+      'trunk' => _parseVlans(trunk, blankOkay: true, allowRanges: true),
+      _ => <int>{},
+    };
+    if (current == null || (mode == 'access' && current.length != 1)) {
+      return 'Enter valid VLAN IDs before applying.';
+    }
+    return describe(mode, enabled, current.firstOrNull, current);
+  }
+
   return showDialog<PktSwitchportSettings>(
     context: context,
     builder: (dialog) => StatefulBuilder(
@@ -239,7 +263,7 @@ Future<PktSwitchportSettings?> showPktSwitchportSettings(
                         ? 'Access VLAN'
                         : 'Allowed VLANs',
                     helperText: mode == 'trunk'
-                        ? 'Comma-separated. Blank allows all.'
+                        ? 'Use numbers or ranges (e.g. 10, 20-23). Blank allows all.'
                         : null,
                   ),
                   onChanged: (value) {
@@ -250,11 +274,21 @@ Future<PktSwitchportSettings?> showPktSwitchportSettings(
                     }
                   },
                   validator: (value) =>
-                      _parseVlans(value ?? '', blankOkay: mode == 'trunk') ==
+                      _parseVlans(
+                            value ?? '',
+                            blankOkay: mode == 'trunk',
+                            allowRanges: mode == 'trunk',
+                          ) ==
                           null
                       ? 'Use VLAN numbers from 1 to 4094.'
                       : null,
                 ),
+              const SizedBox(height: 12),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Exact change to this port'),
+                subtitle: Text('Saved: $before\nStaged: ${preview()}'),
+              ),
             ],
           ),
         ),
@@ -268,7 +302,11 @@ Future<PktSwitchportSettings?> showPktSwitchportSettings(
               if (!form.currentState!.validate()) return;
               final vlans = switch (mode) {
                 'access' => _parseVlans(access, blankOkay: false),
-                'trunk' => _parseVlans(trunk, blankOkay: true),
+                'trunk' => _parseVlans(
+                  trunk,
+                  blankOkay: true,
+                  allowRanges: true,
+                ),
                 _ => <int>{},
               };
               if (vlans == null || (mode == 'access' && vlans.length != 1)) {
@@ -288,13 +326,28 @@ Future<PktSwitchportSettings?> showPktSwitchportSettings(
   );
 }
 
-Set<int>? _parseVlans(String text, {required bool blankOkay}) {
+Set<int>? _parseVlans(
+  String text, {
+  required bool blankOkay,
+  bool allowRanges = false,
+}) {
   if (text.trim().isEmpty) return blankOkay ? <int>{} : null;
   final vlans = <int>{};
   for (final word in text.split(',')) {
-    final value = int.tryParse(word.trim());
-    if (value == null || value < 1 || value > 4094) return null;
-    vlans.add(value);
+    final parts = word.trim().split('-');
+    if (parts.length > (allowRanges ? 2 : 1)) return null;
+    final start = int.tryParse(parts.first.trim());
+    final end = int.tryParse(parts.last.trim());
+    if (start == null ||
+        end == null ||
+        start < 1 ||
+        end > 4094 ||
+        end < start) {
+      return null;
+    }
+    for (var id = start; id <= end; id++) {
+      vlans.add(id);
+    }
   }
   return vlans;
 }

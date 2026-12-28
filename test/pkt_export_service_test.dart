@@ -15,9 +15,10 @@ import 'package:net_builder/services/pkt/pkt_export_service.dart';
 /// Mimics the file_picker 13 save dialog: writes the bytes where the user
 /// pointed it, then reports that destination as a file URI.
 class _DesktopSaveDialogs implements FileDialogs {
-  _DesktopSaveDialogs(this.path);
+  _DesktopSaveDialogs(this.path, {this.mutate = false});
 
   final String path;
+  final bool mutate;
 
   @override
   Future<Uri?> saveFile({
@@ -26,7 +27,9 @@ class _DesktopSaveDialogs implements FileDialogs {
     String? dialogTitle,
     String? mimeType,
   }) async {
-    await File(path).writeAsBytes(bytes, flush: true);
+    final written = Uint8List.fromList(bytes);
+    if (mutate && written.isNotEmpty) written[0] ^= 0xff;
+    await File(path).writeAsBytes(written, flush: true);
     return Uri.file(path);
   }
 
@@ -99,6 +102,39 @@ void main() {
     expect(result.failed, isTrue);
     expect(result.message, contains('different name'));
     expect(await source.readAsString(), 'original');
+  });
+
+  test('only exact readback earns a verified file copy', () async {
+    final source = write('original.pkt', 'stable bytes');
+    final good = '${tmp.path}${Platform.pathSeparator}good.pkt';
+    _useDesktopSaveDialogs(good);
+    final ok = await PktExportService.saveToChosenFolder(source);
+    expect(ok.failed, isFalse);
+    expect(ok.readBackVerified, isTrue);
+    expect(
+      await File(good).readAsBytes(),
+      orderedEquals(await source.readAsBytes()),
+    );
+
+    final wrong = '${tmp.path}${Platform.pathSeparator}wrong.pkt';
+    FileDialogs.instance = _DesktopSaveDialogs(wrong, mutate: true);
+    final bad = await PktExportService.saveToChosenFolder(source);
+    expect(bad.failed, isTrue);
+    expect(bad.readBackVerified, isFalse);
+    expect(await File(wrong).length(), await source.length());
+    expect(await source.readAsString(), 'stable bytes');
+  });
+
+  test('an equally large different lab gets its own name', () async {
+    final source = write('same.pkt', 'first');
+    final target = Directory('${tmp.path}${Platform.pathSeparator}safe')
+      ..createSync();
+    final existing = File('${target.path}${Platform.pathSeparator}same.pkt')
+      ..writeAsStringSync('other');
+    final copy = await PktExportService.copyInto(source, target);
+    expect(copy.path, isNot(existing.path));
+    expect(await existing.readAsString(), 'other');
+    expect(await copy.readAsString(), 'first');
   });
 
   test('no folder chosen is reported as exactly that', () async {

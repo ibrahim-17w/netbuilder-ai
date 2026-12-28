@@ -6,11 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
 import 'pkt_viewer_screen.dart';
+import 'inventory_import_screen.dart';
 
 import '../models/build_record.dart';
 import '../models/network_intent.dart';
 import '../services/autopilot_service.dart';
 import '../services/file_dialogs.dart';
+import '../services/import_checkpoint_store.dart';
 import '../services/build_artifact_service.dart';
 import '../services/pkt_plan_import_service.dart';
 import '../services/settings_service.dart';
@@ -55,6 +57,51 @@ class _ImportScreenState extends State<ImportScreen> {
   PktPlanImportTask? _importTask;
   String _parseStage = '';
   double _parseProgress = 0;
+
+  final _checkpoints = ImportCheckpointStore.instance;
+  ImportReadCheckpoint? _interruptedImport;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkpoints.loadInterrupted().then((c) {
+      if (mounted && !_busy && c != null) {
+        setState(() => _interruptedImport = c);
+      }
+    });
+  }
+
+  Future<void> _forgetImport() async {
+    final marker = _interruptedImport;
+    if (marker == null) return;
+    setState(() => _interruptedImport = null);
+    await _checkpoints.finish(marker);
+  }
+
+  Future<void> _openInventory() async {
+    final plan = await Navigator.of(context).push<NetworkIntent>(
+      MaterialPageRoute<NetworkIntent>(
+        builder: (_) => const InventoryImportScreen(),
+      ),
+    );
+    if (!mounted || plan == null) return;
+    final now = DateTime.now();
+    final record = BuildRecord(
+      projectName: plan.projectName,
+      projectKey: 'inventory-draft:${now.microsecondsSinceEpoch}',
+      instruction: 'Reviewed spreadsheet device inventory; links not inferred.',
+      intentJson: jsonEncode(plan.toPlannerJson()),
+      target: 'packet-tracer',
+      status: 'planned',
+      success: false,
+      createdAt: now,
+    );
+    widget.onOpenImportedPlan?.call(
+      record,
+      plan,
+      BuildArtifactService.renderLocal(plan, 'packet-tracer'),
+    );
+  }
 
   Future<void> _openViewer() async {
     // If a file was already picked for audit/diff/grade, open that one:
@@ -115,7 +162,13 @@ class _ImportScreenState extends State<ImportScreen> {
   Future<void> _runAudit() async {
     final engine = AutopilotService.of(context);
     final path = await _pick();
-    if (_pickedFile == null) return;
+    if (_pickedFile == null || !mounted) return;
+    final marker = await _checkpoints.begin();
+    if (!mounted) {
+      await _checkpoints.finish(marker);
+      return;
+    }
+    setState(() => _interruptedImport = null);
     if (SettingsService.isMobile) {
       setState(() => _busy = true);
       try {
@@ -136,6 +189,7 @@ class _ImportScreenState extends State<ImportScreen> {
         final project = p.basenameWithoutExtension(selectedName).trim().isEmpty
             ? 'Imported network'
             : p.basenameWithoutExtension(selectedName).trim();
+        await _checkpoints.setStep(marker, ImportReadStep.parsing);
         final task = PktPlanImportTask();
         _importTask = task;
         final imported = await PktPlanImportService.fromBytesInBackground(
@@ -162,11 +216,15 @@ class _ImportScreenState extends State<ImportScreen> {
         _error(error);
       } finally {
         _importTask = null;
+        await _checkpoints.finish(marker);
         if (mounted) setState(() => _busy = false);
       }
       return;
     }
-    if (path == null) return;
+    if (path == null) {
+      await _checkpoints.finish(marker);
+      return;
+    }
     setState(() {
       _busy = true;
       _lastPath = path;
@@ -175,11 +233,13 @@ class _ImportScreenState extends State<ImportScreen> {
       _auditReport = null;
     });
     try {
+      await _checkpoints.setStep(marker, ImportReadStep.parsing);
       final report = await engine.pktDeepAudit(path);
-      setState(() => _auditReport = report);
+      if (mounted) setState(() => _auditReport = report);
     } catch (e) {
       _error(e);
     } finally {
+      await _checkpoints.finish(marker);
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -235,6 +295,7 @@ class _ImportScreenState extends State<ImportScreen> {
   Future<void> _openEditablePlan() async {
     final path = _lastPath;
     setState(() => _busy = true);
+    final marker = await _checkpoints.begin();
     try {
       final originalFile = path == null || path.trim().isEmpty
           ? null
@@ -247,6 +308,7 @@ class _ImportScreenState extends State<ImportScreen> {
           : p.basenameWithoutExtension(selectedName).trim();
       final task = _lastImportedPlan == null ? PktPlanImportTask() : null;
       _importTask = task;
+      await _checkpoints.setStep(marker, ImportReadStep.parsing);
       final imported =
           _lastImportedPlan ??
           await PktPlanImportService.fromBytesInBackground(
@@ -261,6 +323,8 @@ class _ImportScreenState extends State<ImportScreen> {
               });
             },
           );
+      if (!mounted) return;
+      await _checkpoints.setStep(marker, ImportReadStep.reviewing);
       if (!mounted) return;
       final confirmed = await showPktConversionReview(
         context,
@@ -304,6 +368,7 @@ class _ImportScreenState extends State<ImportScreen> {
       _error(error);
     } finally {
       _importTask = null;
+      await _checkpoints.finish(marker);
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -399,6 +464,12 @@ class _ImportScreenState extends State<ImportScreen> {
               eyebrow: 'Offline (No Packet Tracer Needed)',
               title: 'Open & inspect .pkt',
               actions: [
+                if (widget.onOpenImportedPlan != null)
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _openInventory,
+                    icon: const Icon(Icons.table_chart_outlined),
+                    label: const Text('Import inventory'),
+                  ),
                 FilledButton.icon(
                   onPressed: _openViewer,
                   icon: const Icon(Icons.account_tree_outlined),
@@ -410,6 +481,19 @@ class _ImportScreenState extends State<ImportScreen> {
                   : 'Runs 100% offline on desktop or phone to audit, diff, grade, or import any .pkt save without opening Packet Tracer. For live Packet Tracer window actions, use Packet Tracer files or Analyze and fix.',
             ),
           ),
+          if (_interruptedImport case final marker?)
+            ListTile(
+              title: const Text('Previous import was interrupted'),
+              subtitle: Text(
+                'Last step: ${marker.description}. Reselect the file to inspect it from the beginning.',
+              ),
+              trailing: IconButton(
+                tooltip: 'Dismiss import notice',
+                onPressed: _forgetImport,
+                icon: const Icon(Icons.close),
+              ),
+              onTap: _busy ? null : _runAudit,
+            ),
           TabBar(
             tabs: mobile
                 ? const [Tab(text: 'Inspect')]

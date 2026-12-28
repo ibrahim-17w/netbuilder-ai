@@ -11,6 +11,8 @@ import '../services/labs/lab_grading.dart';
 import '../services/labs/lab_starter_export.dart';
 import '../services/labs/lab_submission_service.dart';
 import '../services/labs/practice_exam.dart';
+import '../services/labs/adaptive_exam_case.dart';
+import 'adaptive_exam_drill_screen.dart';
 import '../services/labs/study_pack.dart';
 import '../services/memory_service.dart';
 import '../theme/app_kit.dart';
@@ -875,6 +877,26 @@ class _PracticeExamScreenState extends State<PracticeExamScreen> {
                     'Retry ${retry.length} missed questions',
                     'أعد ${retry.length} أسئلة فائتة',
                   ),
+                ),
+              ),
+            if (attempt.finished &&
+                nextSkill != null &&
+                AdaptiveExamCase.supported.contains(nextSkill))
+              FilledButton.icon(
+                key: const ValueKey('new-adaptive-exam-scenario'),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => AdaptiveExamDrillScreen(
+                      skill: nextSkill,
+                      label: PracticeExam.skillLabel(nextSkill, arabic: _ar),
+                      seed: attempt.startedAt.millisecondsSinceEpoch,
+                      arabic: _ar,
+                    ),
+                  ),
+                ),
+                icon: const Icon(Icons.psychology_alt_outlined),
+                label: Text(
+                  _t('Work a new scenario', 'تدرّب على سيناريو جديد'),
                 ),
               ),
             if (nextSkill != null && drill.isNotEmpty)
