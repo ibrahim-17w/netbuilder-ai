@@ -14,12 +14,23 @@ class TopologyLookupHit {
     this.node,
     this.port,
     this.vlan,
+    this.jumpOnly = false,
   });
   final TopologyLookupKind kind;
   final String title;
   final List<String> terms;
   final String? node, port;
   final int? vlan;
+  final bool jumpOnly;
+  TopologyLookupHit onCanvas() => TopologyLookupHit(
+    kind,
+    title,
+    terms,
+    node: node,
+    port: port,
+    vlan: vlan,
+    jumpOnly: true,
+  );
 }
 
 /// A local index of the immutable plan given to the dialog. No commands,
@@ -263,6 +274,17 @@ class _TopologyLookupDialogState extends State<TopologyLookupDialog> {
                                 item.port!,
                             ].join(' · '),
                           ),
+                          trailing: item.node == null
+                              ? null
+                              : IconButton(
+                                  tooltip: _t(
+                                    'Show on canvas',
+                                    'إظهار على المخطط',
+                                  ),
+                                  icon: const Icon(Icons.my_location),
+                                  onPressed: () =>
+                                      Navigator.pop(context, item.onCanvas()),
+                                ),
                           onTap: () => Navigator.pop(context, item),
                         );
                       },

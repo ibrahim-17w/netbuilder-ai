@@ -2407,6 +2407,8 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
 
   ({String name, int request})? _deviceFocus;
 
+  String? _foundOnCanvas;
+
   TopologyScope _topologyScope = (site: null, vlan: null);
 
   Future<void> _chooseCanvasScope() async {
@@ -2803,7 +2805,33 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     );
     if (!mounted || hit == null || !identical(base, _intent)) return;
     if (hit.vlan case final vlan?) {
-      setState(() => _topologyScope = (site: null, vlan: vlan));
+      final scope = (site: null, vlan: vlan);
+      final members = TopologyScopeIndex(base).matching(scope) ?? {};
+      final first = base.nodes
+          .where((n) => members.contains(n.name))
+          .firstOrNull;
+      setState(() {
+        _foundOnCanvas = null;
+        _topologyScope = scope;
+        if (first != null) {
+          _deviceFocus = (
+            name: first.name,
+            request: (_deviceFocus?.request ?? 0) + 1,
+          );
+        }
+      });
+      if (members.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              _draftText(
+                'No devices assigned to VLAN $vlan.',
+                'لا توجد أجهزة معيّنة للشبكة VLAN $vlan.',
+              ),
+            ),
+          ),
+        );
+      }
       return;
     }
     final name = hit.node;
@@ -2817,7 +2845,25 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
         _topologyScope = (site: null, vlan: null);
       }
       _deviceFocus = (name: name, request: (_deviceFocus?.request ?? 0) + 1);
+      _foundOnCanvas = name;
     });
+    if (hit.jumpOnly) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text([name, if (hit.port != null) hit.port!].join(' · ')),
+            action: SnackBarAction(
+              label: _draftText('Inspect', 'فحص'),
+              onPressed: () {
+                if (mounted && identical(base, _intent))
+                  _showDevicePanel(name, focusPort: hit.port);
+              },
+            ),
+          ),
+        );
+      return;
+    }
     await _showDevicePanel(name, focusPort: hit.port);
   }
 
@@ -3665,6 +3711,11 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                 overflow: TextOverflow.ellipsis,
               ),
               actions: [
+                IconButton(
+                  tooltip: _draftText('Find on canvas', 'بحث في المخطط'),
+                  onPressed: _saving ? null : _findPlannedDevice,
+                  icon: const Icon(Icons.search),
+                ),
                 if (_recoveryCandidate != null && !_dirty)
                   TextButton(
                     onPressed: _recoverDraft,
@@ -4484,7 +4535,8 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                     child: TopologyCanvas(
                       intent: _intent,
                       downIfaces: _cachedDownIfaces,
-                      selectedNode: _connectFrom,
+                      selectedNode:
+                          _connectFrom ?? (_editing ? null : _foundOnCanvas),
                       focusRequest: _deviceFocus,
                       scopeNodes:
                           (_topologyScope.site == null &&
