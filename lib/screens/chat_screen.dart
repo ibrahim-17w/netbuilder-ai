@@ -147,6 +147,7 @@ import '../widgets/chat_activity.dart';
 import '../widgets/chat_action_card.dart';
 import '../widgets/addition_interpretation_dialog.dart';
 import '../widgets/chat_composer.dart';
+import '../widgets/plan_change_review_body.dart';
 import '../widgets/chat_context_report.dart';
 import '../widgets/context_window_notice.dart';
 import '../widgets/advice_card.dart';

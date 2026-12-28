@@ -1241,8 +1241,10 @@ extension _ChatScreenSend on _ChatScreenState {
               title: Text(
                 arabic ? 'مراجعة إضافات الشبكة' : 'Review network additions',
               ),
-              content: SingleChildScrollView(
-                child: Text([text, ...diff.lines].join('\n\n')),
+              content: PlanChangeReviewBody(
+                diff: diff,
+                contextNote: text,
+                arabic: arabic,
               ),
               actions: [
                 TextButton(
@@ -1882,12 +1884,42 @@ extension _ChatScreenSend on _ChatScreenState {
                 _conversation != conversationId) {
               return;
             }
-            requestOutcome = RequestCoordinator.acceptProposal(
+            final base = _previousIntent!;
+            final reviewTarget = _target;
+            final offered = RequestCoordinator.acceptProposal(
               local: requestOutcome,
               proposal: proposal,
-              base: _previousIntent!,
-              target: _target,
+              base: base,
+              target: reviewTarget,
             );
+            final candidate = offered.candidate;
+            if (!identical(offered, requestOutcome) &&
+                candidate != null &&
+                candidate.buildRevision != base.buildRevision) {
+              final approved = await _confirmProviderPlanRevision(
+                base: base,
+                candidate: candidate,
+                arabic: CountedAddition.usesArabic(text),
+              );
+              if (!mounted ||
+                  !_generation.isCurrent(token) ||
+                  _conversation != conversationId ||
+                  _target != reviewTarget ||
+                  !identical(_lastIntent, base)) {
+                return;
+              }
+              if (!approved) {
+                await _appendAdditionReviewTurn(
+                  text,
+                  CountedAddition.usesArabic(text)
+                      ? 'لم يُطبّق الاقتراح. بقيت مخططاتك وملفاتك كما هي.'
+                      : 'Proposal not applied. Your plan and files are unchanged.',
+                  conversationId,
+                );
+                return;
+              }
+            }
+            requestOutcome = offered;
           }
         }
         if (requestOutcome != null) {

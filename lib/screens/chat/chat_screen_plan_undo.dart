@@ -1,6 +1,43 @@
 part of '../chat_screen.dart';
 
 extension _LocalChatPlanUndo on _ChatScreenState {
+  Future<bool> _confirmProviderPlanRevision({
+    required NetworkIntent base,
+    required NetworkIntent candidate,
+    required bool arabic,
+  }) async {
+    final diff = LocalPlanDiff.between(base, candidate);
+    return await showDialog<bool>(
+          context: context,
+          builder: (dialog) => AlertDialog(
+            title: Text(
+              arabic ? 'راجع اقتراح المساعد' : 'Review AI plan changes',
+            ),
+            content: PlanChangeReviewBody(
+              diff: diff,
+              arabic: arabic,
+              contextNote: arabic
+                  ? 'لن يُستبدل ملف المختبر. راجع التغييرات قبل اعتماد نسخة جديدة من المخطط.'
+                  : 'Review the changes before applying a new plan revision. '
+                        'Your original lab file will not be overwritten by this review.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog, false),
+                child: Text(arabic ? 'إبقاء المخطط' : 'Keep current plan'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialog, true),
+                child: Text(
+                  arabic ? 'اعتماد نسخة جديدة' : 'Apply as new revision',
+                ),
+              ),
+            ],
+          ),
+        ) ==
+        true;
+  }
+
   bool _canReviewLocalEdit(ChatMessage turn) =>
       turn.isUser &&
       turn.id != null &&
@@ -38,22 +75,12 @@ extension _LocalChatPlanUndo on _ChatScreenState {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Local network changes'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (final line in reviewed.lines)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Text(line),
-                ),
-              const SizedBox(height: 8),
-              const Text(
-                'Undo restores the plan before this message. Your chat stays intact. It does not undo simulator changes, external files, or credentials.',
-              ),
-            ],
-          ),
+        content: PlanChangeReviewBody(
+          diff: reviewed,
+          contextNote:
+              'Undo restores the plan before this message. Your chat '
+              'stays intact. It does not undo simulator changes, external '
+              'files, or credentials.',
         ),
         actions: [
           TextButton(
