@@ -1,6 +1,7 @@
 import '../network_math.dart';
 import '../network_tools.dart';
 import '../semantic_intent_normalizer.dart';
+import 'saved_gateway_edit.dart';
 
 /// Parses plain-English surgical modification requests for an inspected `.pkt`
 /// capture into structured `fix_cli`, `host_port`, and `server_service` items
@@ -42,7 +43,9 @@ class PktEditRequestParser {
   static ({List<Map<String, dynamic>> fixes, String preview, String summary})?
   parse(String rawQuestion, Map<String, dynamic> analysis) {
     final normalized = SemanticIntentNormalizer.normalize(rawQuestion);
-    if (normalized.isEmpty) return null;
+    if (normalized.isEmpty || SavedGatewayEdit.refersToTransition(normalized)) {
+      return null;
+    }
     if (_readOnlyLeadRe.hasMatch(normalized) ||
         _nonEditGuardRe.hasMatch(normalized)) {
       return null;

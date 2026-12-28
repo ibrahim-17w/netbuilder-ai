@@ -16,6 +16,7 @@ import 'pkt/on_device_pkt_fixer.dart';
 import 'pkt/pkt_compound_request.dart';
 import 'pkt/pkt_edit_request_parser.dart';
 import 'pkt/pkt_goal_recipes.dart';
+import 'pkt/saved_gateway_edit.dart';
 import 'pkt_scan_diff.dart';
 import 'semantic_intent_normalizer.dart';
 import 'text_normalization_pipeline.dart';
@@ -574,6 +575,27 @@ class PktAnalysisChat {
         .toLowerCase();
     if (q.isEmpty) return null;
     if (q.startsWith('what if ')) return null;
+    // Specific before/after requests must never fall through to a generic
+    // repair or extract one of these IP literals as the host's own address.
+    final gateway = SavedGatewayEdit.review(question, analysis);
+    if (gateway != null) {
+      final fix = gateway.fix;
+      if (fix == null) return PktAnalysisReply(gateway.message);
+      final path = '${analysis['path'] ?? ''}';
+      if (path.trim().isEmpty) {
+        return PktAnalysisReply(
+          '${gateway.message}\n\nOpen the saved file to create a fixed copy.',
+        );
+      }
+      return PktAnalysisReply(
+        '${gateway.message}\n\nReview and create a separate fixed copy. '
+        'This checks the saved setting, not live reachability.',
+        actionSummary: 'Create fixed copy (gateway only)',
+        fixes: [fix],
+        path: path,
+        name: '${analysis['name'] ?? 'capture.pkt'}',
+      );
+    }
     final cliDiag = CliOutputDiagnostics.analyze(question, analysis: analysis);
     if (cliDiag != null) {
       final fileName = '${analysis['name'] ?? 'capture.pkt'}';

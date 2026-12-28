@@ -3223,6 +3223,28 @@ extension _ChatScreenPkt on _ChatScreenState {
     final sourcePath = '${payload['path'] ?? ''}';
     final outName = '${payload['name'] ?? ''}';
     final project = _project.text.trim();
+    final guardedGateway = fixes
+        .where((fix) => fix.containsKey('expect_saved_gateway'))
+        .toList();
+    if (guardedGateway.isNotEmpty) {
+      final audit = await PktCaptureAnalysis.audit(
+        sourcePath,
+        project: project,
+      );
+      final saved = PktAnalysisChat.snapshot(
+        audit,
+        path: sourcePath,
+        name: outName,
+      );
+      if (guardedGateway.any(
+        (fix) => !SavedGatewayEdit.matches(saved, fix, repaired: false),
+      )) {
+        throw StateError(
+          'The saved gateway or host addressing changed since this proposal. '
+          'No edit was made. Reopen the file and review it again.',
+        );
+      }
+    }
     final preferOnDevice =
         _settings?.preferOnDevicePkt ?? SettingsService.isMobile;
     final engine = _engine();
@@ -3290,6 +3312,26 @@ extension _ChatScreenPkt on _ChatScreenState {
     }
     final fixedPath = '${res['path'] ?? ''}';
     final fixedName = '${res['name'] ?? outName}';
+    if (guardedGateway.isNotEmpty) {
+      final audit = await PktCaptureAnalysis.audit(fixedPath, project: project);
+      final written = PktAnalysisChat.snapshot(
+        audit,
+        path: fixedPath,
+        name: fixedName,
+      );
+      if (guardedGateway.any(
+        (fix) => !SavedGatewayEdit.matches(written, fix, repaired: true),
+      )) {
+        throw StateError(
+          'The new copy failed the saved gateway check. '
+          'It was not opened or offered for export. The original is unchanged.',
+        );
+      }
+      verdict =
+          '\n---\n**Saved configuration verified:** The new default gateway '
+          'was read back from the fixed copy. The host IP address and subnet '
+          'mask are unchanged. No live connectivity test was run.\n';
+    }
     final previousName = _state.captureName.isNotEmpty
         ? _state.captureName
         : (outName.isNotEmpty
