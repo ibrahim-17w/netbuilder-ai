@@ -2425,7 +2425,14 @@ extension _ChatScreenSend on _ChatScreenState {
             arabic: CountedAddition.usesArabic(text),
           )
         : null;
-    if (trunkEvidence != null) {
+    final dnsEvidence = _pending.isEmpty && trunkEvidence == null
+        ? DnsOutputDiagnosis.maybeAnswer(
+            text,
+            arabic: CountedAddition.usesArabic(text),
+          )
+        : null;
+    final interpretedOutput = trunkEvidence?.text ?? dnsEvidence;
+    if (interpretedOutput != null) {
       // Pasted output is useful to the diagnosis, never authorization for a
       // file edit or a replacement for evidence tied to a particular .pkt.
       final turn = _makeUserTurn(text, const []);
@@ -2445,16 +2452,16 @@ extension _ChatScreenSend on _ChatScreenState {
       _state.diagnosisCaseJson = prior
           .add(
             DiagnosisCheck(
-              command: 'show interfaces trunk',
-              findings: [trunkEvidence.text],
-              nextCommands: [?trunkEvidence.nextCommand],
+              command: trunkEvidence == null ? 'dig' : 'show interfaces trunk',
+              findings: [interpretedOutput],
+              nextCommands: [?trunkEvidence?.nextCommand],
               facts: const [],
               at: DateTime.now().toIso8601String(),
             ),
           )
           .encode();
       _setState(() => _quickReplies = const []);
-      await _appendOfflineAnswer(trunkEvidence.text);
+      await _appendOfflineAnswer(interpretedOutput);
       return;
     }
     final cliReport = UnifiedCliAnalyzer.analyze(

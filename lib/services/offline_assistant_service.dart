@@ -71,6 +71,7 @@ import 'topology_reasoner.dart';
 import 'troubleshoot_flows.dart';
 import 'trunk_output_diagnosis.dart';
 import 'wired_failure_knowledge.dart';
+import 'dns_output_diagnosis.dart';
 import 'unified_cli_analyzer.dart';
 import 'unified_knowledge_store.dart';
 import 'validator_service.dart';
@@ -594,6 +595,10 @@ class OfflineAssistantService {
       );
       if (observed != null) {
         return AssistantReply(observed.text, intent: 'howto');
+      }
+      final dns = DnsOutputDiagnosis.maybeAnswer(originalText, arabic: arabic);
+      if (dns != null) {
+        return AssistantReply(dns, intent: 'howto', readOnlyDiagnostics: true);
       }
     }
     // These precise operational symptoms are more useful than a generic

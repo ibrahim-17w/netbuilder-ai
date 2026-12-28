@@ -12,6 +12,7 @@ import 'offline_assistant_service.dart';
 import 'phrasing_memory_service.dart';
 import 'text_normalization_pipeline.dart';
 import 'trunk_output_diagnosis.dart';
+import 'dns_output_diagnosis.dart';
 import 'unified_cli_analyzer.dart';
 import 'unified_knowledge_store.dart';
 
@@ -77,12 +78,24 @@ class AssistantPipeline {
             arabic: RegExp(r'[\u0621-\u064a]').hasMatch(rawText),
           )
         : null;
-    if (trunkEvidence != null) {
+    final dnsEvidence =
+        detectCli && clarifyingQuestions.isEmpty && trunkEvidence == null
+        ? DnsOutputDiagnosis.maybeAnswer(
+            rawText,
+            arabic: RegExp(r'[\u0621-\u064a]').hasMatch(rawText),
+          )
+        : null;
+    final observed = trunkEvidence?.text ?? dnsEvidence;
+    if (observed != null) {
       return PipelineDecision(
         rawText: rawText,
         rewrittenQuery: rawText,
         normalizedQuery: rawText,
-        offlineReply: AssistantReply(trunkEvidence.text, intent: 'howto'),
+        offlineReply: AssistantReply(
+          observed,
+          intent: 'howto',
+          readOnlyDiagnostics: true,
+        ),
       );
     }
     final cli = detectCli

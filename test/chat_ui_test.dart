@@ -793,6 +793,46 @@ Gi0/1       10,30
     },
   );
 
+  testWidgets(
+    'pasted dig results compare statuses without editing the open lab',
+    (tester) async {
+      _wide(tester);
+      final intent = NetworkIntent.parseSimple(
+        'DNS evidence',
+        '1 router and 4 PCs',
+      );
+      final before = jsonEncode(intent.toJson(includeSecrets: false));
+      final store = _FakeStore(
+        transcripts: const {'P1': []},
+        stateJson: SessionState(project: 'P1', intentJson: before).encode(),
+      );
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      String dig(String status, String server) =>
+          '''
+;; ->>HEADER<<- opcode: QUERY, status: $status, id: 12
+;; flags: qr rd ra; QUERY: 1, ANSWER: 0, AUTHORITY: 0, ADDITIONAL: 1
+
+;; QUESTION SECTION:
+;portal.example. IN A
+
+;; SERVER: $server#53($server) (UDP)
+''';
+      await tester.enterText(
+        _composer(),
+        dig('NXDOMAIN', '192.0.2.53') + dig('SERVFAIL', '192.0.2.54'),
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+      final reply = store.logged.lastWhere((m) => m.role == 'model');
+      expect(reply.text, contains('192.0.2.53#53: NXDOMAIN'));
+      expect(reply.text, contains('192.0.2.54#53: SERVFAIL'));
+      expect(reply.text, contains('These replies differ'));
+      expect(reply.actions, isEmpty);
+      expect(SessionState.decode(store.savedState!).intentJson, before);
+    },
+  );
+
   Future<void> sendSafeFollowup(WidgetTester tester, String text) async {
     await tester.enterText(_composer(), text);
     await tester.testTextInput.receiveAction(TextInputAction.send);
