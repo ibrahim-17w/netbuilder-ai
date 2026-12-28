@@ -132,6 +132,9 @@ class AssistantReply {
   /// Structured reachability trace behind an `intent: 'reachability'` reply.
   final ReachabilityVerdict? reachabilityVerdict;
 
+  /// A diagnostic answer that should not advertise actions on the open lab.
+  final bool readOnlyDiagnostics;
+
   const AssistantReply(
     this.text, {
     this.questions = const [],
@@ -142,6 +145,7 @@ class AssistantReply {
     this.repairedFixes = const [],
     this.advice,
     this.reachabilityVerdict,
+    this.readOnlyDiagnostics = false,
   });
 }
 
@@ -592,24 +596,29 @@ class OfflineAssistantService {
         return AssistantReply(observed.text, intent: 'howto');
       }
     }
-    // The two explicitly worded IPv6 symptoms need their discriminating
-    // observation, not the earlier generic standards overview. A topology-
-    // bound reachability request, live evidence, or active flow still wins.
-    final exactFailure =
+    // These precise operational symptoms are more useful than a generic
+    // protocol overview. Live CLI, named lab reachability and active flows
+    // retain precedence.
+    final reportedSymptoms =
         (activeFlow == null || activeFlow.isEmpty) &&
             learnedAnswer == null &&
             clarifyingQuestions.isEmpty &&
             !responsePreferences.configurationOnly
-        ? WiredFailureKnowledge.find(originalText)
-        : null;
-    if (exactFailure != null &&
-        exactFailure.id.startsWith('wired-case-ipv6-') &&
+        ? WiredFailureKnowledge.matchSymptoms(originalText)
+        : const <WiredFailureCase>[];
+    if ((reportedSymptoms.length > 1 ||
+            reportedSymptoms.any(
+              (c) =>
+                  c.id.startsWith('wired-case-ipv6-') ||
+                  c.id == 'wired-case-dns-different-response-codes',
+            )) &&
         (plan == null ||
             ReachabilityQuestion.parseQuestion(t, plan).question == null) &&
         UnifiedCliAnalyzer.analyze(rawText) == null) {
       return AssistantReply(
-        exactFailure.answer(arabic: arabic),
+        WiredFailureKnowledge.triage(originalText, arabic: arabic)!,
         intent: 'troubleshoot',
+        readOnlyDiagnostics: true,
       );
     }
     if (target == 'packet-tracer' &&
@@ -1308,12 +1317,13 @@ class OfflineAssistantService {
             (activeFlow == null || activeFlow.isEmpty) &&
             clarifyingQuestions.isEmpty &&
             !responsePreferences.configurationOnly
-        ? WiredFailureKnowledge.find(originalText)
+        ? WiredFailureKnowledge.triage(originalText, arabic: arabic)
         : null;
     if (wiredCase != null) {
       return AssistantReply(
-        _join(opening, wiredCase.answer(arabic: arabic)),
+        _join(opening, wiredCase),
         intent: 'troubleshoot',
+        readOnlyDiagnostics: true,
       );
     }
     // A named ping-works-but-browse-fails state has its own fixed ladder in

@@ -4396,6 +4396,7 @@ extension _ChatScreenSend on _ChatScreenState {
       // the asking turn itself - see the action list below.
       actions: [
         if (!helpOnly &&
+            !reply.readOnlyDiagnostics &&
             unsupportedGroup == null &&
             plan != null &&
             plan.nodes.isNotEmpty &&
@@ -4404,7 +4405,10 @@ extension _ChatScreenSend on _ChatScreenState {
         // The brief card rides when the brief moved - EXCEPT on the turn
         // that is asking: there the questions ARE the open list, and a card
         // repeating "still open" beside them says the same thing twice.
-        if (unsupportedGroup == null && briefChanged && clarifying.isEmpty)
+        if (!reply.readOnlyDiagnostics &&
+            unsupportedGroup == null &&
+            briefChanged &&
+            clarifying.isEmpty)
           _briefCardFor(_brief),
         if (unsupportedGroup == null && reply.advice != null)
           _adviceCardFor(reply.advice!),

@@ -1,6 +1,7 @@
 import 'phrase_match.dart';
 
 part 'enterprise_failure_cases.dart';
+part 'operations_failure_cases.dart';
 
 typedef WiredFailureText = ({String en, String ar});
 
@@ -75,18 +76,55 @@ class WiredFailureKnowledge {
 
   static final _numberedVlan = RegExp(r'\b(vlan)\s+[0-9]{1,4}\b');
 
-  static WiredFailureCase? find(String raw) {
+  static String _forMatching(String text) => _norm(text)
+      .replaceAllMapped(RegExp(r'[\u0660-\u0669\u06f0-\u06f9]'), (m) {
+        final n = m[0]!.codeUnitAt(0);
+        return (n >= 0x06f0 ? n - 0x06f0 : n - 0x0660).toString();
+      })
+      .replaceAllMapped(_numberedVlan, (m) => m[1]!);
+
+  // Exact symptom phrases from the corpus can be used together without
+  // turning either symptom into a diagnosis. Do not process pasted evidence.
+  static List<WiredFailureCase> matchSymptoms(String raw) {
     if (raw.length > 700 ||
         raw.contains('===') ||
         raw.contains('\u0060\u0060\u0060')) {
-      return null;
+      return const [];
     }
-    final t = _norm(raw).replaceAllMapped(_numberedVlan, (m) => m[1]!);
-    if (t.isEmpty || _differentTask.hasMatch(t)) return null;
-    final matches = cases
-        .where((c) => c.signals.any((p) => PhraseMatch.has(t, _norm(p))))
-        .toList(growable: false);
+    final t = _forMatching(raw);
+    if (t.isEmpty || _differentTask.hasMatch(t)) return const [];
+    return [
+      for (final c in cases)
+        if (c.signals.any((p) => PhraseMatch.has(t, _norm(p)))) c,
+    ];
+  }
+
+  static WiredFailureCase? find(String raw) {
+    final matches = matchSymptoms(raw);
     return matches.length == 1 ? matches.single : null;
+  }
+
+  static String? triage(String raw, {required bool arabic}) {
+    final matches = matchSymptoms(raw);
+    if (matches.isEmpty) return null;
+    if (matches.length == 1) return matches.single.answer(arabic: arabic);
+    if (matches.length > 3) {
+      return arabic
+          ? 'أي عرض تريد البدء به؟ أرسل اسم الجهاز أو الواجهة المعنية وأول نتيجة فحص.'
+          : 'Which symptom should we start with? Send the device or interface and its first check result.';
+    }
+    return [
+      arabic
+          ? 'هذه أعراض مختلفة. افحص كل عرض على حدة قبل افتراض سبب مشترك أو تغيير الإعدادات.'
+          : 'These symptoms need separate checks. Do not assume a shared cause or change settings yet.',
+      for (final c in matches) ...[
+        arabic ? c.title.ar : c.title.en,
+        arabic ? c.observe.ar : c.observe.en,
+      ],
+      arabic
+          ? 'أرسل النتيجة مع اسم الجهاز أو الواجهة حتى نربط الدليل بالعرض الصحيح.'
+          : 'Send the result with its device or interface so it can be tied to the right symptom.',
+    ].join('\n\n');
   }
 
   static final List<WiredFailureCase> cases = List.unmodifiable([
@@ -264,5 +302,6 @@ class WiredFailureKnowledge {
       source: 'https://www.rfc-editor.org/rfc/rfc1812.html#section-5.2.4',
     ),
     ..._enterpriseFailureCases,
+    ..._operationsFailureCases,
   ]);
 }

@@ -68,9 +68,70 @@ const trials = <Trial>[
     'show policy-map interface <egress> output',
     '38',
   ),
+  (
+    'dns-different-response-codes',
+    'One resolver returns NXDOMAIN and another SERVFAIL. What should I verify?',
+    'محلل DNS يعطي NXDOMAIN والآخر يعطي SERVFAIL. ما الخطوة الأولى؟',
+    'dig @<resolver-ip>',
+    'NODATA',
+  ),
+  (
+    'lacp-link-not-bundled',
+    'LACP member link is up but not bundled. What should I inspect?',
+    'عضو LACP يعمل لكن ليس ضمن الحزمة. ماذا أفحص؟',
+    'show etherchannel summary',
+    'show lacp neighbor',
+  ),
 ];
 
 void main() {
+  test(
+    'multiple symptoms keep their checks separate without proposing changes',
+    () {
+      const prompt =
+          'Only VLAN ٢٠٤ fails across the trunk, and one resolver returns NXDOMAIN and another SERVFAIL.';
+      final answer = OfflineAssistantService.reply(
+        rawText: prompt,
+        normalized: prompt,
+        target: 'packet-tracer',
+      );
+      expect(WiredFailureKnowledge.find(prompt), isNull);
+      expect(answer.intent, 'troubleshoot');
+      expect(answer.repairedPlan, isNull);
+      expect(answer.flowState, isNull);
+      expect(answer.text, contains('show interfaces trunk'));
+      expect(answer.text, contains('dig @<resolver-ip>'));
+      expect(answer.text, contains('Do not assume a shared cause'));
+      expect(answer.text, isNot(contains('switchport trunk allowed vlan add')));
+      expect(answer.text, isNot(contains('Worked example')));
+    },
+  );
+
+  test('multiple Arabic symptoms get separate read-only checks', () {
+    const prompt =
+        'VLAN ۲۰۴ لا يعبر وصلة ترنك، ومحلل DNS يعطي NXDOMAIN والآخر يعطي SERVFAIL.';
+    final caseList = WiredFailureKnowledge.matchSymptoms(prompt);
+    expect(
+      caseList.map((c) => c.id),
+      contains('wired-case-dns-different-response-codes'),
+    );
+    final answer = WiredFailureKnowledge.triage(prompt, arabic: true);
+    expect(answer, contains('محلل'));
+  });
+
+  test('uses Arabic and Persian VLAN numerals without confusing long IDs', () {
+    for (final id in ['٢٠٤', '۲۰۴', '204']) {
+      expect(
+        WiredFailureKnowledge.find('Only VLAN $id fails across the trunk')?.id,
+        'wired-case-trunk-one-vlan',
+      );
+    }
+    expect(
+      WiredFailureKnowledge.find('Only VLAN ٢٠٤٣٥ fails across the trunk'),
+      isNull,
+    );
+  });
+
   for (final (suffix, en, ar, proof, discriminator) in trials) {
     final id = 'wired-case-$suffix';
     test(
@@ -144,7 +205,7 @@ void main() {
         WiredFailureKnowledge.find("Only VLAN 204 doesn't cross the trunk")?.id,
         'wired-case-trunk-one-vlan',
       );
-      expect(WiredFailureKnowledge.cases, hasLength(8));
+      expect(WiredFailureKnowledge.cases, hasLength(10));
     },
   );
 

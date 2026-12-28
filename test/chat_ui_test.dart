@@ -763,6 +763,36 @@ Gi0/1       10,30
     },
   );
 
+  testWidgets(
+    'separate network symptoms use separate checks without editing the lab',
+    (tester) async {
+      _wide(tester);
+      final intent = NetworkIntent.parseSimple(
+        'Symptom checks',
+        '1 router and 4 PCs',
+      );
+      final before = jsonEncode(intent.toJson(includeSecrets: false));
+      final store = _FakeStore(
+        transcripts: const {'P1': []},
+        stateJson: SessionState(project: 'P1', intentJson: before).encode(),
+      );
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        _composer(),
+        'DHCPv6 lease but no default route, and one resolver returns NXDOMAIN and another SERVFAIL.',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+      final reply = store.logged.lastWhere((m) => m.role == 'model');
+      expect(reply.text, contains('ip -6 route show default'));
+      expect(reply.text, contains('dig @<resolver-ip>'));
+      expect(reply.text, isNot(contains('Worked example')));
+      expect(reply.actions, isEmpty);
+      expect(SessionState.decode(store.savedState!).intentJson, before);
+    },
+  );
+
   Future<void> sendSafeFollowup(WidgetTester tester, String text) async {
     await tester.enterText(_composer(), text);
     await tester.testTextInput.receiveAction(TextInputAction.send);
