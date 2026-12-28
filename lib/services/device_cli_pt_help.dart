@@ -310,6 +310,14 @@ const _switchHelp = <String, List<String>>{
     '  monitor            SPAN information and configuration',
     '  ntp                Network time protocol',
   ],
+  // This hardware's native help omits NetBuilder's exact address and VLAN
+  // filters. Its help remains faithful; those lab extensions still work.
+  'privileged|show mac address-table': [
+    '  dynamic     dynamic entry type',
+    '  interfaces  interface entry type',
+    '  static      static entry type',
+    '  <cr>',
+  ],
   'privileged|show interfaces': [
     '  Ethernet         IEEE 802.3',
     '  FastEthernet     FastEthernet IEEE 802.3',
