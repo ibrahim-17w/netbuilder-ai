@@ -976,6 +976,10 @@ class BriefSlotPipeline {
         // A number glued to a password, address or name is not a count - see
         // [_numberStartsMidToken] and [_numberIsCredentialValueAt].
         if (_numberStartsMidToken(lower, at, m.group(1) ?? '')) continue;
+        // A recognised model directly before its kind is not an inventory
+        // count: "2911 routers" names the model, not thousands of devices.
+        // Explicit quantities before the model are handled by the model scan.
+        if (_bareModelTypes[m.group(1)] == type) continue;
         if (_numberIsCredentialValueAt(lower, at)) continue;
         // "domain controller" is a software role, not Packet Tracer's generic
         // controller device: counting one invented a CTRL1 nobody asked for.
