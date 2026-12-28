@@ -74,6 +74,29 @@ void main() {
       expect(table(), contains('[110/2] via 10.0.0.2'));
     },
   );
+  test('CIDR display survives reload without duplicating a floating route', () {
+    const cidrRoute = 'ip route 192.0.2.0/24 10.0.0.6 200';
+    final configure = DeviceCliSession(intent: parallelPlan(), deviceName: 'R1')
+      ..handle('enable')
+      ..handle('conf t')
+      ..handle(route)
+      ..handle(cidrRoute);
+    final s = DeviceCliSession(
+      intent: NetworkIntent.fromJson(configure.intent.toJson()),
+      deviceName: 'R1',
+    )..handle('enable');
+    List<String> routesInConfig() => s
+        .handle('show running-config')
+        .lines
+        .where((line) => line.startsWith('ip route '))
+        .toList();
+    expect(routesInConfig(), [cidrRoute]);
+    s.handle('conf t');
+    expect(s.handle('no $route').updatedIntent, isNotNull);
+    s.handle('end');
+    expect(routesInConfig(), isEmpty);
+  });
+
   test('adding the first typed static does not replace legacy OSPF', () {
     final s =
         DeviceCliSession(

@@ -247,11 +247,15 @@ class StaticRouteConfig {
   final String nextHop;
   final int? administrativeDistance;
 
+  /// Retains the user's IPv4 prefix spelling for CLI display only.
+  final bool displayPrefixInCidr;
+
   const StaticRouteConfig({
     required this.prefix,
     this.prefixLength = 24,
     required this.nextHop,
     this.administrativeDistance,
+    this.displayPrefixInCidr = false,
   });
 
   StaticRouteConfig copyWith({
@@ -259,12 +263,14 @@ class StaticRouteConfig {
     int? prefixLength,
     String? nextHop,
     int? administrativeDistance,
+    bool? displayPrefixInCidr,
   }) => StaticRouteConfig(
     prefix: prefix ?? this.prefix,
     prefixLength: prefixLength ?? this.prefixLength,
     nextHop: nextHop ?? this.nextHop,
     administrativeDistance:
         administrativeDistance ?? this.administrativeDistance,
+    displayPrefixInCidr: displayPrefixInCidr ?? this.displayPrefixInCidr,
   );
 
   Map<String, dynamic> toJson({bool includeSecrets = true}) => {
@@ -273,6 +279,7 @@ class StaticRouteConfig {
     'nextHop': nextHop,
     if (administrativeDistance != null)
       'administrativeDistance': administrativeDistance,
+    if (displayPrefixInCidr) 'displayPrefixInCidr': true,
   };
 
   factory StaticRouteConfig.fromJson(Map<String, dynamic> j) =>
@@ -281,6 +288,7 @@ class StaticRouteConfig {
         prefixLength: _intOr(j['prefixLength'], 24),
         nextHop: _text(j['nextHop']),
         administrativeDistance: _optionalInt(j['administrativeDistance']),
+        displayPrefixInCidr: j['displayPrefixInCidr'] == true,
       );
 
   @override
@@ -289,11 +297,17 @@ class StaticRouteConfig {
       other.prefix == prefix &&
       other.prefixLength == prefixLength &&
       other.nextHop == nextHop &&
-      other.administrativeDistance == administrativeDistance;
+      other.administrativeDistance == administrativeDistance &&
+      other.displayPrefixInCidr == displayPrefixInCidr;
 
   @override
-  int get hashCode =>
-      Object.hash(prefix, prefixLength, nextHop, administrativeDistance);
+  int get hashCode => Object.hash(
+    prefix,
+    prefixLength,
+    nextHop,
+    administrativeDistance,
+    displayPrefixInCidr,
+  );
 }
 
 /// One device's routing instance: its protocol, its ID/AS, the areas

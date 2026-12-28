@@ -3773,8 +3773,11 @@ class DeviceCliSession {
     for (final r
         in _typedInstanceFor(_canonicalDevice)?.staticRoutes ??
             const <StaticRouteConfig>[]) {
+      final destination = r.displayPrefixInCidr
+          ? '${r.prefix}/${r.prefixLength}'
+          : '${r.prefix} ${NetworkTools.prefixToMask(r.prefixLength)}';
       body.add(
-        'ip route ${r.prefix} ${NetworkTools.prefixToMask(r.prefixLength)} ${r.nextHop}${r.administrativeDistance == null ? '' : ' ${r.administrativeDistance}'}',
+        'ip route $destination ${r.nextHop}${r.administrativeDistance == null ? '' : ' ${r.administrativeDistance}'}',
       );
     }
     body.addAll([
@@ -8483,6 +8486,7 @@ class DeviceCliSession {
       prefixLength: parsed.prefixLength,
       nextHop: parsed.nextHop,
       administrativeDistance: parsed.distance,
+      displayPrefixInCidr: parsed.usedCidr,
     );
     final routes = [
       for (final r in existing?.staticRoutes ?? const <StaticRouteConfig>[])
@@ -8534,7 +8538,13 @@ class DeviceCliSession {
   }
 
   /// Shared parser for `ip route` / `no ip route` words.
-  ({String prefix, int prefixLength, String nextHop, int? distance})?
+  ({
+    String prefix,
+    int prefixLength,
+    String nextHop,
+    int? distance,
+    bool usedCidr,
+  })?
   _parseRouteWords(List<String> original) {
     final at = original.indexWhere((w) => w.toLowerCase() == 'route');
     if (at < 0 || at + 2 >= original.length) return null;
@@ -8542,7 +8552,8 @@ class DeviceCliSession {
     String? prefix;
     int? prefixLength;
     int nextAt;
-    if (rest[0].contains('/')) {
+    final usedCidr = rest.first.contains('/');
+    if (usedCidr) {
       final parts = rest[0].split('/');
       prefix = parts[0];
       prefixLength = parts.length > 1 ? int.tryParse(parts[1]) : null;
@@ -8573,6 +8584,7 @@ class DeviceCliSession {
       prefixLength: prefixLength,
       nextHop: nextHop,
       distance: distance,
+      usedCidr: usedCidr,
     );
   }
 
