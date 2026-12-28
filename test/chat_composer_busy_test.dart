@@ -177,7 +177,7 @@ Future<void> _pump(WidgetTester tester) async {
 
 /// Put the top of the transcript back on screen.
 ///
-/// The transcript is a plain (non-reversed) `ListView`, and sending a turn
+/// The transcript is a plain (non-reversed) `CustomScrollView`, and sending a turn
 /// jumps it to the end, so the seeded advice card - the second of four turns -
 /// leaves the cache extent and stops being built at all. A finder for it then
 /// matches nothing, which is what `ensureVisible` reports as "No element".
@@ -188,7 +188,10 @@ Future<void> _pump(WidgetTester tester) async {
 /// the minimum needed, which parks the card's button at the bottom edge,
 /// underneath the composer - a tap there lands on the message box instead.
 Future<void> _revealTranscriptTop(WidgetTester tester) async {
-  await tester.drag(find.byType(ListView).first, const Offset(0, 100000));
+  await tester.drag(
+    find.byType(CustomScrollView).first,
+    const Offset(0, 100000),
+  );
   await tester.pump();
   expect(
     _planThis(),
