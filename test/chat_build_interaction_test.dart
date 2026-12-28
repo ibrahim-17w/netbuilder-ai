@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/main.dart';
+import 'package:net_builder/services/pkt/on_device_pkt_builder.dart';
 import 'package:net_builder/services/pkt_build_job_service.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:path_provider_platform_interface/src/method_channel_path_provider.dart';
@@ -22,8 +23,12 @@ Future<void> _settle(WidgetTester tester) async {
 /// An on-device build writes into the app's documents directory, which no
 /// test platform provides: answer the plugin with a scratch path.
 class _FakePathProvider extends PathProviderPlatform {
+  _FakePathProvider([this.path = 'build/test-docs']);
+
+  final String path;
+
   @override
-  Future<String?> getApplicationDocumentsPath() async => 'build/test-docs';
+  Future<String?> getApplicationDocumentsPath() async => path;
 }
 
 final _toolsButton = find.byTooltip('Tools: run, capture, and integrations');
@@ -69,9 +74,22 @@ void main() {
   });
 
   testWidgets(
-    'A33 one double-click build runs once and later rebuild stays available',
+    'A33 a double tap asks once, then approval writes exactly one .pkt',
     (tester) async {
-      PathProviderPlatform.instance = _FakePathProvider();
+      final buildDir = Directory('build').absolute..createSync(recursive: true);
+      final docs = buildDir.createTempSync('pkt-review-a33-');
+      final output = OnDevicePktBuilder.outDirIn(docs);
+      List<File> files() => !output.existsSync()
+          ? const []
+          : output
+                .listSync()
+                .whereType<File>()
+                .where((f) => f.path.endsWith('.pkt'))
+                .toList();
+      final jobs = PktBuildJobService.instance..resetForTesting();
+      final approvalKey = const ValueKey('approve-pkt-build');
+      final approval = find.byKey(approvalKey, skipOffstage: false);
+      PathProviderPlatform.instance = _FakePathProvider(docs.path);
       addTearDown(
         () => PathProviderPlatform.instance = MethodChannelPathProvider(),
       );
@@ -111,8 +129,31 @@ void main() {
         find.widgetWithText(FilledButton, 'Build .pkt'),
       );
       final startBuild = buildButton.onPressed!;
+      final beforeApprovalJob = jobs.currentJobId;
       startBuild();
       startBuild();
+      await _settle(tester);
+      expect(
+        find.text('Review .pkt build', skipOffstage: false),
+        findsOneWidget,
+      );
+      expect(
+        approval,
+        findsOneWidget,
+        reason: 'one approval even before repaint',
+      );
+      expect(
+        jobs.currentJobId,
+        beforeApprovalJob,
+        reason: 'no build job before approval',
+      );
+      expect(
+        output.existsSync(),
+        isFalse,
+        reason: 'preview resolves no destination or file',
+      );
+      expect(files(), isEmpty);
+      await tester.tap(approval);
 
       // The sidecar is not running in a test, and it does not need to be: the
       // build runs on this device from the bundled template library, and says
@@ -139,6 +180,17 @@ void main() {
         find.textContaining('Built a .pkt on this device'),
         findsOneWidget,
       );
+      expect(approval, findsNothing);
+      expect(jobs.currentJobId, isNot(beforeApprovalJob));
+      expect(
+        files(),
+        hasLength(1),
+        reason: 'one approval writes exactly one file',
+      );
+      final original = files().single;
+      expect(original.uri.pathSegments.last, 'routers-switches.pkt');
+      final originalLength = original.lengthSync();
+      expect(originalLength, greaterThan(0));
       // THE FILE IS NAMED FOR THE NETWORK: the brief's own words, not a
       // timestamp - "2 routers and 4 switches" saves as routers-switches.pkt.
       expect(find.textContaining('routers-switches.pkt'), findsWidgets);
@@ -160,6 +212,21 @@ void main() {
         isNotNull,
         reason: 'the tools sheet still offers a later explicit rebuild',
       );
+      final firstJob = jobs.currentJobId;
+      await tester.tap(_buildTile);
+      await _settle(tester);
+      expect(
+        approval,
+        findsOneWidget,
+        reason: 'a deliberate later build asks again',
+      );
+      expect(jobs.currentJobId, firstJob);
+      await tester.tap(find.text('Cancel'));
+      await _settle(tester);
+      expect(approval, findsNothing);
+      expect(jobs.currentJobId, firstJob);
+      expect(files().map((f) => f.path), [original.path]);
+      expect(original.lengthSync(), originalLength);
     },
   );
 
