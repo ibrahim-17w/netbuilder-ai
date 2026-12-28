@@ -374,7 +374,7 @@ class PktWorkspaceEditor {
           if (mode == 'access') 'switchport access vlan ${sorted.single}',
           if (mode == 'trunk') 'no switchport trunk allowed vlan',
           if (mode == 'trunk')
-            'switchport trunk allowed vlan ${sorted.isEmpty ? 'all' : sorted.join(',')}',
+            'switchport trunk allowed vlan ${_trunkVlans(sorted)}',
           enabled ? 'no shutdown' : 'shutdown',
         ],
       },
@@ -397,6 +397,24 @@ class PktWorkspaceEditor {
       );
     }
     return edited;
+  }
+
+  static String _trunkVlans(List<int> sorted) {
+    if (sorted.isEmpty) return 'all';
+    final ranges = <String>[];
+    var first = sorted.first;
+    var last = first;
+    void closeRange() => ranges.add(first == last ? '$first' : '$first-$last');
+    for (final id in sorted.skip(1)) {
+      if (id == last + 1) {
+        last = id;
+      } else {
+        closeRange();
+        first = last = id;
+      }
+    }
+    closeRange();
+    return ranges.join(',');
   }
 
   static Future<LabFileInspection> placeDevice(

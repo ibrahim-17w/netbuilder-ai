@@ -55,52 +55,68 @@ void main() {
     addTearDown(tester.view.reset);
   }
 
-  testWidgets('phone workspace opens review and Cancel starts no job', (
-    tester,
-  ) async {
-    phone(tester);
-    final before = PktBuildJobService.instance.currentJobId;
-    final record = BuildRecord(
-      projectName: plan.projectName,
-      instruction: '1 router, 1 switch, 1 PC',
-      intentJson: jsonEncode(plan.toJson(includeSecrets: false)),
-      target: 'packet-tracer',
-      status: 'planned',
-      success: false,
-      createdAt: DateTime.utc(2026, 10, 1),
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: BuildWorkspaceScreen(
-            record: record,
-            intent: plan,
-            configText: '',
-            monitorSidecar: false,
+  for (final (width, height, scale) in [
+    (320.0, 640.0, 1.0),
+    (390.0, 844.0, 1.6),
+  ]) {
+    testWidgets(
+      'phone workspace opens review and Cancel starts no job ($width @ $scale)',
+      (tester) async {
+        phone(tester);
+        tester.view.physicalSize = Size(width, height);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final before = PktBuildJobService.instance.currentJobId;
+        final record = BuildRecord(
+          projectName: plan.projectName,
+          instruction: '1 router, 1 switch, 1 PC',
+          intentJson: jsonEncode(plan.toJson(includeSecrets: false)),
+          target: 'packet-tracer',
+          status: 'planned',
+          success: false,
+          createdAt: DateTime.utc(2026, 10, 1),
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: BuildWorkspaceScreen(
+                record: record,
+                intent: plan,
+                configText: '',
+                monitorSidecar: false,
+              ),
+            ),
           ),
-        ),
-      ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(
+          find.byTooltip('Engineering review').hitTestable(),
+          findsOneWidget,
+        );
+        expect(find.text('Plan').hitTestable(), findsOneWidget);
+        expect(find.text('Build').hitTestable(), findsOneWidget);
+        await tester.tap(find.text('Build'));
+        await tester.pumpAndSettle();
+        final buildButton = find.text('Build and save .pkt');
+        await tester.ensureVisible(buildButton);
+        await tester.tap(buildButton);
+        await tester.pumpAndSettle();
+        expect(find.text('Review .pkt build'), findsOneWidget);
+        expect(find.textContaining('R1 — router · 2911'), findsOneWidget);
+        expect(find.textContaining('R1: Gi0/0 ↔ SW1: Gi0/1'), findsOneWidget);
+        expect(find.textContaining('SECRET_MUST_NOT_RENDER'), findsNothing);
+        expect(find.byKey(approve), findsOneWidget);
+        expect(PktBuildJobService.instance.currentJobId, before);
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(find.text('Review .pkt build'), findsNothing);
+        expect(find.text('Build and save .pkt'), findsOneWidget);
+        expect(PktBuildJobService.instance.currentJobId, before);
+        expect(tester.takeException(), isNull);
+      },
     );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Build'));
-    await tester.pumpAndSettle();
-    final buildButton = find.text('Build and save .pkt');
-    await tester.ensureVisible(buildButton);
-    await tester.tap(buildButton);
-    await tester.pumpAndSettle();
-    expect(find.text('Review .pkt build'), findsOneWidget);
-    expect(find.textContaining('R1 — router · 2911'), findsOneWidget);
-    expect(find.textContaining('R1: Gi0/0 ↔ SW1: Gi0/1'), findsOneWidget);
-    expect(find.textContaining('SECRET_MUST_NOT_RENDER'), findsNothing);
-    expect(find.byKey(approve), findsOneWidget);
-    expect(PktBuildJobService.instance.currentJobId, before);
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-    expect(find.text('Review .pkt build'), findsNothing);
-    expect(find.text('Build and save .pkt'), findsOneWidget);
-    expect(PktBuildJobService.instance.currentJobId, before);
-    expect(tester.takeException(), isNull);
-  });
+  }
 
   testWidgets(
     'Arabic review is RTL and only its explicit button returns approval',

@@ -125,6 +125,24 @@ void main() {
 
       final sw = source.evidence.device('SW1')!;
       final trunk = sw.trunkInterfaces.single;
+      final ranged = await PktWorkspaceEditor.editSwitchPort(
+        source,
+        sw.name,
+        trunk.name,
+        enabled: true,
+        mode: 'trunk',
+        vlans: {10, 20, 21, 22, 30},
+      );
+      final editedPort = ranged.evidence.device(sw.name)!.portFor(trunk.name)!;
+      expect(editedPort.trunkAllowed, {10, 20, 21, 22, 30});
+      expect(
+        editedPort.lines,
+        contains('switchport trunk allowed vlan 10,20-22,30'),
+      );
+      expect(
+        source.evidence.device(sw.name)!.portFor(trunk.name)!.trunkAllowed,
+        trunk.trunkAllowed,
+      );
       final blocked = await PktWorkspaceEditor.editSwitchPort(
         source,
         sw.name,

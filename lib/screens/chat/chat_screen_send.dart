@@ -2541,6 +2541,37 @@ extension _ChatScreenSend on _ChatScreenState {
         helpOnly || campusBrief != null || clarificationReply
         ? null
         : LayoutRequest.read(text, currentStyle: _layoutStyleOf(_artifactPath));
+    // Older artifact references do not bind a later plan, and legacy chat
+    // must not quietly build an unchanged plan for a specific file edit.
+    if (!helpOnly &&
+        campusBrief == null &&
+        requestedLayout == null &&
+        FileEditIntentReader.requestsNamedFileMutation(text)) {
+      final source = _resolveNamedArtifact(text);
+      if (source.isNotEmpty) {
+        final name = source.split(RegExp(r'[/\\]')).last;
+        final ask = _makeUserTurn(
+          originalContinuityWording ?? text,
+          attachments,
+        );
+        final recorded = await _commitUserTurn(ask);
+        if (!mounted || !_generation.isCurrent(token)) return;
+        if (mem != null && mem.ready && recorded.id == null) {
+          _setState(() {
+            _busy = false;
+            _status = 'I could not save your request. No file was changed.';
+          });
+          return;
+        }
+        final arabic = CountedAddition.usesArabic(text);
+        await _appendOfflineAnswer(
+          arabic
+              ? 'لم أنشئ نسخة من $name. افتح الملف في «مراجعة الملف وإصلاحه» حتى تراجع تعديلاته انطلاقًا من الملف نفسه. لم يتغيّر أي ملف أو مخطط.'
+              : 'I did not build a copy of `$name`. Open that file in Review & Repair to make a supported change from the saved file, not from the standing chat plan. No file or plan was changed.',
+        );
+        return;
+      }
+    }
     if ((campusBrief != null || !ScopeGate.isOffTopic(text)) &&
         !helpOnly &&
         !smallTalk &&

@@ -1,19 +1,34 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:net_builder/models/build_record.dart';
 import 'package:net_builder/models/chat_message.dart';
+import 'package:net_builder/models/network_intent.dart';
 import 'package:net_builder/screens/chat_screen.dart';
+import 'package:net_builder/services/adapters/packet_tracer_adapter.dart';
 import 'package:net_builder/services/memory_service.dart';
+import 'package:net_builder/services/pkt/on_device_pkt_builder.dart';
 import 'package:net_builder/services/session_state.dart';
 import 'package:net_builder/services/settings_service.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:path_provider_platform_interface/src/method_channel_path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'request_understanding/fixtures.dart';
+import 'support/widget_export_consent.dart';
 
 /// An on-device build writes into the app's documents directory, which no
 /// test platform provides: answer the plugin with a scratch path.
 class _FakePathProvider extends PathProviderPlatform {
+  _FakePathProvider([this.path = 'build/test-docs']);
+
+  final String path;
+
   @override
-  Future<String?> getApplicationDocumentsPath() async => 'build/test-docs';
+  Future<String?> getApplicationDocumentsPath() async => path;
 }
 
 /// The conversation-level half of "edit it": once a .pkt exists, saying
@@ -23,6 +38,13 @@ class _FakePathProvider extends PathProviderPlatform {
 /// in conversation_store_test.dart); what matters here is which turns the
 /// screen produces and what it offers.
 class _FakeSettings extends SettingsService {
+  _FakeSettings(this.exportPath);
+
+  final String exportPath;
+
+  @override
+  String get outputDir => exportPath;
+
   @override
   Future<String?> getApiKey() async => '';
   @override
@@ -33,9 +55,20 @@ class _FakeStore extends MemoryService {
   final Map<String, List<ChatMessage>> transcripts = {};
   final Map<String, String> state = {};
   final List<ChatMessage> logged = [];
+  final List<BuildRecord> builds = [];
 
   @override
   bool get ready => true;
+
+  @override
+  Future<BuildRecord?> latestBuildNamed(String name) async =>
+      builds.reversed.where((record) => record.projectName == name).firstOrNull;
+
+  @override
+  Future<int> logBuild(BuildRecord record) async {
+    builds.add(record);
+    return builds.length;
+  }
 
   @override
   Future<List<ChatMessage>> recentChat({
@@ -121,9 +154,11 @@ _FakeStore _withArtifact({String path = 'C:/out/serial-lab.pkt'}) {
   return store;
 }
 
-Widget _chat(MemoryService mem) => MultiProvider(
+Widget _chat(MemoryService mem, {String exportPath = ''}) => MultiProvider(
   providers: [
-    ChangeNotifierProvider<SettingsService>.value(value: _FakeSettings()),
+    ChangeNotifierProvider<SettingsService>.value(
+      value: _FakeSettings(exportPath),
+    ),
     ChangeNotifierProvider<MemoryService>.value(value: mem),
   ],
   child: const MaterialApp(home: Scaffold(body: ChatScreen())),
@@ -136,10 +171,13 @@ Widget _chat(MemoryService mem) => MultiProvider(
 Future<void> _send(WidgetTester tester, String text) async {
   await tester.enterText(_composer(), text);
   await tester.testTextInput.receiveAction(TextInputAction.send);
-  // 300 pumps: the in-place compile does real CPU work between
-  // pumps (template library, save XML), and the budget needs
-  // headroom over a loaded machine, not a timing guess.
-  for (var i = 0; i < 300; i++) {
+  await _drain(tester);
+}
+
+Future<void> _drain(WidgetTester tester, {Finder? until}) async {
+  // The on-device compile does real CPU work between pumps (template
+  // library, save XML); leave headroom over a loaded machine.
+  for (var i = 0; i < 300 && (until?.evaluate().isEmpty ?? true); i++) {
     await tester.pump(const Duration(milliseconds: 100));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 1)),
@@ -147,59 +185,253 @@ Future<void> _send(WidgetTester tester, String text) async {
   }
 }
 
+Future<({Directory folder, File original, File? other, _FakeStore store})>
+_editFixture(WidgetTester tester, {bool twoFiles = false}) async {
+  final folder = Directory.systemTemp.createTempSync('netbuilder-edit-copy-');
+  addTearDown(() {
+    if (folder.existsSync()) folder.deleteSync(recursive: true);
+  });
+  PathProviderPlatform.instance = _FakePathProvider(folder.path);
+  SharedPreferences.setMockInitialValues({});
+  final plan = basePlan(project: 'serial-lab');
+  Future<File> writeOriginal(NetworkIntent target, String filename) async {
+    final made = await tester.runAsync(
+      () => OnDevicePktBuilder.buildFromPlan(
+        plan: PacketTracerAdapter.autopilotPlan(target),
+        appDir: () async => folder,
+        outDir: () async => folder,
+        filename: filename,
+        project: target.projectName,
+      ),
+    );
+    expect(made, isNotNull);
+    expect(made!.file.lengthSync(), greaterThan(0));
+    return made.file;
+  }
+
+  final original = await writeOriginal(plan, 'serial-lab.pkt');
+  final other = twoFiles
+      ? await writeOriginal(
+          NetworkIntent.parseSimple(
+            'two-router-lab',
+            '2 routers and 4 switches',
+          ),
+          'two-router-lab.pkt',
+        )
+      : null;
+  var state = SessionState(project: plan.projectName)
+      .withArtifact(
+        original.path,
+        name: 'serial-lab.pkt',
+        updatedAt: '2026-09-26T10:00:00',
+      )
+      .withIntentJson(jsonEncode(plan.toJson(includeSecrets: false)));
+  if (other != null) {
+    state = state.withArtifact(
+      other.path,
+      name: 'two-router-lab.pkt',
+      updatedAt: '2026-09-27T10:00:00',
+    );
+  }
+  final store = _FakeStore();
+  store.state['default'] = state.encode();
+  return (folder: folder, original: original, other: other, store: store);
+}
+
+Set<String> _pktPaths(Directory folder) => folder
+    .listSync(recursive: true)
+    .whereType<File>()
+    .where((file) => file.path.toLowerCase().endsWith('.pkt'))
+    .map((file) => file.path)
+    .toSet();
+
+Set<String> _savedDeviceNames(File file) =>
+    (OnDevicePktBuilder.auditReport(file.readAsBytesSync())['devices'] as List)
+        .cast<Map<String, dynamic>>()
+        .map((device) => device['name'] as String)
+        .toSet();
+
+Finder get _copyApproval => find.byKey(const ValueKey('approve-pkt-build'));
+
+Finder get _copyReceipt =>
+    find.textContaining('Built a separate copy of the reviewed plan');
+
+String _copyDiagnostics(WidgetTester tester, Directory folder) {
+  final visible = tester
+      .widgetList<RichText>(find.byType(RichText))
+      .map((widget) => widget.text.toPlainText());
+  return [
+    'Packet Tracer paths: ${_pktPaths(folder)}',
+    'Visible chat and controls:',
+    ...visible.where((text) => text.trim().isNotEmpty),
+  ].join('\n');
+}
+
 void main() {
   setUp(() {
-    // An in-place edit on this device rebuilds the file with the bundled
+    // A reviewed copy on this device uses the bundled
     // template library, which writes into the documents directory.
     PathProviderPlatform.instance = _FakePathProvider();
   });
   tearDown(() => PathProviderPlatform.instance = MethodChannelPathProvider());
 
-  testWidgets('"edit it" edits the one file instead of asking or rebuilding', (
+  testWidgets('"edit it" reviews and builds a copy of the sole file plan', (
     tester,
   ) async {
     await _wide(tester);
-    final store = _withArtifact();
-    await tester.pumpWidget(_chat(store));
+    final fixture = await _editFixture(tester);
+    final original = fixture.original;
+    final originalBytes = original.readAsBytesSync();
+    final before = _pktPaths(fixture.folder);
+    await tester.pumpWidget(
+      _chat(fixture.store, exportPath: fixture.folder.path),
+    );
     await tester.pumpAndSettle();
 
     await _send(tester, 'edit it');
 
-    // One file exists and the user pointed at it, so the app edits it. No
-    // question is asked: the answer to "edit the file" is not "which file?".
     expect(find.textContaining('not going to quietly build a'), findsNothing);
     expect(
       find.textContaining('Create a new .pkt from the same plan'),
       findsNothing,
     );
-    // The in-place edit path is what ran, and it names the file it rewrites.
-    expect(find.textContaining('Editing the file in place'), findsOneWidget);
-    expect(find.textContaining('serial-lab.pkt'), findsWidgets);
-    // A second .pkt was never generated on its own.
-    expect(find.textContaining('Built a .pkt from your plan'), findsNothing);
+    expect(find.text('Review .pkt build'), findsOneWidget);
+    expect(find.text('Build a copy'), findsOneWidget);
+    expect(_copyReceipt, findsNothing);
+    expect(_pktPaths(fixture.folder), before);
+    expect(fixture.store.builds, isEmpty);
+    expect(original.readAsBytesSync(), originalBytes);
+
+    await centerAndTap(tester, _copyApproval);
+    await _drain(tester, until: _copyReceipt);
+
+    expect(
+      _copyReceipt,
+      findsOneWidget,
+      reason: _copyDiagnostics(tester, fixture.folder),
+    );
+    expect(
+      find.textContaining('serial-lab.pkt was not overwritten'),
+      findsOneWidget,
+    );
+    expect(original.readAsBytesSync(), originalBytes);
+    final copies = _pktPaths(fixture.folder).difference(before);
+    expect(copies, hasLength(1));
+    expect(_savedDeviceNames(File(copies.single)), _savedDeviceNames(original));
+    expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a named file is edited even when the conversation has several', (
+  testWidgets('a named file is selected even when the conversation has two', (
     tester,
   ) async {
     await _wide(tester);
-    final store = _withArtifact();
-    // A second build in the same conversation: now the target really could be
-    // either file, and the named one decides.
-    final state = SessionState.decode(store.state['default']!).withArtifact(
-      'C:/out/two-router-lab.pkt',
-      name: 'two-router-lab.pkt',
-      updatedAt: '2026-09-27T10:00:00',
+    final fixture = await _editFixture(tester, twoFiles: true);
+    final original = fixture.original;
+    final other = fixture.other!;
+    final originalBytes = original.readAsBytesSync();
+    final otherBytes = other.readAsBytesSync();
+    final before = _pktPaths(fixture.folder);
+    await tester.pumpWidget(
+      _chat(fixture.store, exportPath: fixture.folder.path),
     );
-    store.state['default'] = state.encode();
-    await tester.pumpWidget(_chat(store));
     await tester.pumpAndSettle();
 
-    await _send(tester, 'edit serial-lab.pkt and make it 3 routers');
+    await _send(tester, 'edit serial-lab.pkt');
 
     expect(find.textContaining('not going to quietly build a'), findsNothing);
-    expect(find.textContaining('Editing the file in place'), findsOneWidget);
-    expect(store.logged.where((m) => m.role == 'user'), hasLength(1));
+    expect(find.text('Build a copy'), findsOneWidget);
+    expect(_copyReceipt, findsNothing);
+    expect(_pktPaths(fixture.folder), before);
+    expect(fixture.store.builds, isEmpty);
+    expect(original.readAsBytesSync(), originalBytes);
+    expect(other.readAsBytesSync(), otherBytes);
+
+    await centerAndTap(tester, _copyApproval);
+    await _drain(tester, until: _copyReceipt);
+
+    expect(
+      _copyReceipt,
+      findsOneWidget,
+      reason: _copyDiagnostics(tester, fixture.folder),
+    );
+    expect(
+      find.textContaining('serial-lab.pkt was not overwritten'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('two-router-lab.pkt was not overwritten'),
+      findsNothing,
+    );
+    expect(fixture.store.logged.where((m) => m.role == 'user'), hasLength(1));
+    expect(original.readAsBytesSync(), originalBytes);
+    expect(other.readAsBytesSync(), otherBytes);
+    final copies = _pktPaths(fixture.folder).difference(before);
+    expect(copies, hasLength(1));
+    final copiedNames = _savedDeviceNames(File(copies.single));
+    expect(copiedNames, _savedDeviceNames(original));
+    expect(copiedNames, isNot(_savedDeviceNames(other)));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'an unbound named topology edit does not build an unchanged copy',
+    (tester) async {
+      await _wide(tester);
+      final fixture = await _editFixture(tester, twoFiles: true);
+      final original = fixture.original;
+      final other = fixture.other!;
+      final originalBytes = original.readAsBytesSync();
+      final otherBytes = other.readAsBytesSync();
+      final before = _pktPaths(fixture.folder);
+      await tester.pumpWidget(
+        _chat(fixture.store, exportPath: fixture.folder.path),
+      );
+      await tester.pumpAndSettle();
+
+      await _send(tester, 'edit serial-lab.pkt and make it 3 routers');
+
+      expect(find.textContaining('I did not build a copy'), findsOneWidget);
+      expect(
+        find.textContaining('Open that file in Review & Repair'),
+        findsOneWidget,
+      );
+      expect(find.text('Review .pkt build'), findsNothing);
+      expect(_copyApproval, findsNothing);
+      expect(_copyReceipt, findsNothing);
+      expect(fixture.store.builds, isEmpty);
+      expect(_pktPaths(fixture.folder), before);
+      expect(original.readAsBytesSync(), originalBytes);
+      expect(other.readAsBytesSync(), otherBytes);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('cancelling the named copy never writes any file', (
+    tester,
+  ) async {
+    await _wide(tester);
+    final fixture = await _editFixture(tester);
+    final before = _pktPaths(fixture.folder);
+    final bytes = fixture.original.readAsBytesSync();
+    await tester.pumpWidget(
+      _chat(fixture.store, exportPath: fixture.folder.path),
+    );
+    await tester.pumpAndSettle();
+
+    await _send(tester, 'edit serial-lab.pkt');
+    expect(find.text('Build a copy'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('Build cancelled before writing'),
+      findsOneWidget,
+    );
+    expect(_copyReceipt, findsNothing);
+    expect(_pktPaths(fixture.folder), before);
+    expect(fixture.store.builds, isEmpty);
+    expect(fixture.original.readAsBytesSync(), bytes);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('several files and no name is the one case that asks', (

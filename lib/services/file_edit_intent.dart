@@ -121,6 +121,17 @@ class FileEditIntentReader {
     return FileEditIntent.ambiguous;
   }
 
+  /// Legacy named-copy chat has no proof that the standing plan describes
+  /// the selected file. Keep a specific file mutation on the file workbench.
+  static bool requestsNamedFileMutation(String text) => RegExp(
+    r'\b(?:and|then|to)\s+(?:(?:please|also)\s+)?'
+    r'(?:make|add|remove|delete|replace|set|change|configure|update|enable|disable|move)\b|'
+    r'^\s*(?:(?:please|can you)\s+)?'
+    r'(?:add|remove|delete|replace|set|change|configure|enable|disable|move)\b|'
+    r'(?:و(?:عد[ّ]?ل|غي[ّ]?ر|اجعل|خل[ّ]?ي|اضف|أضف|احذف|استبدل)|ثم\s+(?:أضف|اضف|غي[ّ]?ر|احذف|عد[ّ]?ل))',
+    caseSensitive: false,
+  ).hasMatch(text);
+
   /// The two choices offered for [FileEditIntent.ambiguous], as quick replies.
   static List<String> choiceReplies(String artifactName) => [
     'Edit $artifactName',

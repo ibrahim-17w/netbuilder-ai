@@ -10,6 +10,8 @@ import 'package:net_builder/services/offline_project_checks.dart';
 import 'package:net_builder/services/project_checks.dart';
 import 'package:provider/provider.dart';
 
+import 'support/widget_export_consent.dart';
+
 class _Prefs extends MemoryService {
   final values = <String, String>{};
   @override
@@ -130,9 +132,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final matrix = find.text('Department service matrix');
-      await tester.ensureVisible(matrix);
-      await tester.tap(matrix);
+      final matrix = find.widgetWithText(
+        OutlinedButton,
+        'Department service matrix',
+      );
+      await centerAndTap(tester, matrix);
       await tester.pumpAndSettle();
       await tester.tap(
         find.widgetWithText(

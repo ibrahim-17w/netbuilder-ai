@@ -934,10 +934,9 @@ extension _ChatScreenPkt on _ChatScreenState {
     return true;
   }
 
-  /// Rewrite the file this conversation produced, keeping a backup.
-  ///
-  /// This is what "edit it" runs: the same plan, written over the same file,
-  /// with the sidecar keeping the previous generation beside it.
+  /// Prepare a reviewed copy for the older chat “edit it” entry point.
+  /// The builder cannot authenticate a registered file path as its own
+  /// overwrite destination, so it never overwrites the previous file.
   Future<void> _editPktInPlace(String path) async {
     if (!mounted) return;
     final knownName = _state.knownArtifacts
@@ -954,7 +953,7 @@ extension _ChatScreenPkt on _ChatScreenState {
               : _artifactName);
     _setState(() {
       _busy = true;
-      _status = 'Editing $target (a backup is kept)...';
+      _status = 'Reviewing a separate copy for $target...';
     });
     _jumpToEnd();
     // What this edit changes, in the user's own terms, taken from the plan
@@ -965,15 +964,25 @@ extension _ChatScreenPkt on _ChatScreenState {
     final delta = edited == null
         ? ''
         : NetworkIntent.planChangeSummary(_previousIntent, edited);
-    // An in-place rewrite destroys the file the user already has, so it is
-    // held to the same rule as a build card: the plan it writes must be the
-    // plan the request was about.  Compiling a plan that had since moved on
-    // would overwrite their file with something they never asked for.
+    // Keep the plan identity fixed; approval for one copy cannot compile a
+    // different revision or authorize a replacement.
     final result = await _compilePkt(
       inPlacePath: path,
       expectedRevision: edited?.revision ?? '',
     );
     if (!mounted) return;
+    String normalizedPath(String value) {
+      final plain = value.trim().replaceAll('\\', '/');
+      return Platform.isWindows ? plain.toLowerCase() : plain;
+    }
+
+    final producedCopy = result.actions.any((action) {
+      if (action.kind != 'pkt_scan') return false;
+      final output = action.payload['path'];
+      return output is String &&
+          output.trim().isNotEmpty &&
+          normalizedPath(output) != normalizedPath(path);
+    });
     _setState(() {
       _busy = false;
       _status = '';
@@ -981,12 +990,13 @@ extension _ChatScreenPkt on _ChatScreenState {
         ..._messages,
         ChatMessage(
           role: 'model',
-          text: !result.actions.any((a) => a.kind == 'pkt_open')
+          text: !producedCopy
               ? result.text
               : delta.isEmpty
-              ? 'Editing the file in place: `$target`. The lab itself is '
-                    'unchanged.\n\n${result.text}'
-              : 'Editing the file in place: `$target`. Change applied: '
+              ? 'Built a separate copy of the reviewed plan. The existing file '
+                    '`$target` was not overwritten.\n\n${result.text}'
+              : 'Built a separate copy of the reviewed plan. The existing file '
+                    '`$target` was not overwritten. Planned change: '
                     '$delta.\n\n${result.text}',
           createdAt: DateTime.now().toIso8601String(),
           actions: result.actions,
@@ -1556,9 +1566,8 @@ extension _ChatScreenPkt on _ChatScreenState {
   /// follow-up actions the answer earned. Never throws - a failure is a
   /// message, because a stack trace in the chat helps nobody.
   ///
-  /// [inPlace] rewrites the file this conversation already produced (keeping a
-  /// timestamped backup first) instead of writing a new one, which is the
-  /// difference between "edit it" and "make me another".
+  /// A prior file path changes the approval wording, never the destination.
+  /// Both supported builders must produce a new artifact.
   Future<({String text, List<ChatAction> actions})> _compilePkt({
     String inPlacePath = '',
     String expectedRevision = '',
@@ -1652,7 +1661,7 @@ extension _ChatScreenPkt on _ChatScreenState {
       context,
       plan: intent,
       readiness: _readiness(intent),
-      replacingFile: inPlacePath.trim().isNotEmpty,
+      copyInsteadOfReplacing: inPlacePath.trim().isNotEmpty,
       arabic: BidiText.isRtl(_lastBrief) ? true : null,
     );
     if (!approved) {
@@ -1708,22 +1717,13 @@ extension _ChatScreenPkt on _ChatScreenState {
         intent: intent,
         target: 'packet-tracer',
       );
-      // An in-place edit writes over the file the user already has; the
-      // sidecar keeps a timestamped backup of what was there before.
-      final editing = inPlacePath.trim().isNotEmpty;
-      var filename = editing
-          ? inPlacePath.split(RegExp(r'[\\/]')).last
-          // THE FILE IS NAMED FOR THE NETWORK, not for the clock: a name
-          // the user picked (or the brief's own words) is findable in a
-          // folder full of labs; a timestamp is not.
-          : BuildArtifactService.networkFileName(
-              plan: intent,
-              brief: _lastBrief,
-              taken: {
-                for (final a in _state.knownArtifacts) a.name,
-                ..._builtNames,
-              },
-            );
+      // Always choose a fresh name; a recalled path is not a trusted write
+      // destination. The sidecar also refuses name collisions.
+      var filename = BuildArtifactService.networkFileName(
+        plan: intent,
+        brief: _lastBrief,
+        taken: {for (final a in _state.knownArtifacts) a.name, ..._builtNames},
+      );
       // The session's own name memory is per conversation - a build from
       // BEFORE an app restart (another conversation, same output folder)
       // is not in it, and the engine refuses to overwrite. Retry on that
@@ -1740,7 +1740,7 @@ extension _ChatScreenPkt on _ChatScreenState {
               plan,
               filename: filename,
               project: buildIdentity.projectId,
-              replace: editing,
+              replace: false,
             ),
           );
           engineJobId = jobs.currentJobId;
@@ -1831,46 +1831,22 @@ extension _ChatScreenPkt on _ChatScreenState {
         );
       }
       _capturePath = path;
-      final backup = '${res['backupName'] ?? res['backupPath'] ?? ''}';
       final warnings = (res['warnings'] as List?) ?? const [];
       final body = StringBuffer();
-      if (editing) {
-        body
-          ..writeln('**Preflight (checked before compiling)**')
-          ..writeln()
-          ..writeln(preflight.join('\n'))
-          ..writeln()
-          ..writeln('**Edited `$_artifactName` in place.**')
-          ..writeln()
-          ..writeln('- File: `$path`')
-          ..writeln(
-            '- Devices: ${res['deviceCount'] ?? '?'}, '
-            'Cables: ${res['linkCount'] ?? '?'}',
-          );
-        body.writeln(
-          backup.isEmpty
-              ? '- The previous build was replaced. Nothing else was created.'
-              : '- Your previous build is kept as `$backup`, so this edit is '
-                    'reversible.',
+      body
+        ..writeln('**Preflight (checked before compiling)**')
+        ..writeln()
+        ..writeln(preflight.join('\n'))
+        ..writeln()
+        ..writeln('**Built a .pkt from your plan.**')
+        ..writeln()
+        ..writeln('- File: `$path`')
+        ..writeln(
+          '- Devices: ${res['deviceCount'] ?? '?'}, '
+          'Cables: ${res['linkCount'] ?? '?'}',
         );
-        _writeExportStatus(body, res);
-        _writeVerification(body, check);
-      } else {
-        body
-          ..writeln('**Preflight (checked before compiling)**')
-          ..writeln()
-          ..writeln(preflight.join('\n'))
-          ..writeln()
-          ..writeln('**Built a .pkt from your plan.**')
-          ..writeln()
-          ..writeln('- File: `$path`')
-          ..writeln(
-            '- Devices: ${res['deviceCount'] ?? '?'}, '
-            'Cables: ${res['linkCount'] ?? '?'}',
-          );
-        _writeExportStatus(body, res);
-        _writeVerification(body, check);
-      }
+      _writeExportStatus(body, res);
+      _writeVerification(body, check);
       body.writeln(
         '- Saved-file comparison: '
         '${jobs.currentVerification?.planMatchSentence ?? 'Not checked.'}',
@@ -1901,15 +1877,8 @@ extension _ChatScreenPkt on _ChatScreenState {
       body
         ..writeln()
         ..writeln(
-          editing
-              ? 'That ran offline - no Packet Tracer, no screen - writing over '
-                    'the file you already had. Ask me to change something else '
-                    'and it edits the same file again.'
-              : 'This ran offline - no Packet Tracer and no screen. The '
-                    'plan came from your own words, so the file is the same '
-                    'whether or not an API key is set: a key changes how I '
-                    'explain things, not what gets built. Open it in Packet '
-                    'Tracer to check it, or analyze it here.',
+          'This ran offline without launching Packet Tracer or sending traffic. '
+          'Open the new file in Packet Tracer to check it, or analyze it here.',
         )
         ..writeln();
       // The file is what "it" means from now on, so the app remembers it -

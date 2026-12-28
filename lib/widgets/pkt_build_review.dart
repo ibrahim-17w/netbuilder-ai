@@ -18,12 +18,14 @@ class PktBuildReview extends StatelessWidget {
     required this.plan,
     required this.readiness,
     this.replacingFile = false,
+    this.copyInsteadOfReplacing = false,
     this.arabic = false,
   });
 
   final NetworkIntent plan;
   final BuildReadinessResult readiness;
   final bool replacingFile;
+  final bool copyInsteadOfReplacing;
   final bool arabic;
 
   static Future<bool> show(
@@ -31,6 +33,7 @@ class PktBuildReview extends StatelessWidget {
     required NetworkIntent plan,
     required BuildReadinessResult readiness,
     bool replacingFile = false,
+    bool copyInsteadOfReplacing = false,
     bool? arabic,
   }) async {
     final rtl =
@@ -44,6 +47,7 @@ class PktBuildReview extends StatelessWidget {
               plan: plan,
               readiness: readiness,
               replacingFile: replacingFile,
+              copyInsteadOfReplacing: copyInsteadOfReplacing,
               arabic: rtl,
             ),
           ),
@@ -253,7 +257,14 @@ class PktBuildReview extends StatelessWidget {
                       '${plan.nodes.length} أجهزة · ${links.length} وصلات · ${plan.vlans.length} شبكات VLAN · ${subnets.length} شبكات فرعية',
                     ),
                   ),
-                  if (replacingFile)
+                  if (copyInsteadOfReplacing)
+                    Text(
+                      _t(
+                        'This builds a separate copy of the reviewed plan. It does not overwrite or confirm the contents of the previously selected file.',
+                        'يُنشئ هذا نسخة منفصلة من الخطة المراجَعة ولا يستبدل الملف السابق أو يؤكد محتوياته.',
+                      ),
+                    )
+                  else if (replacingFile)
                     Text(
                       _t(
                         'Continuing requests a rewrite of the existing file. Cancel leaves that file alone.',
@@ -376,6 +387,8 @@ class PktBuildReview extends StatelessWidget {
                     label: Text(
                       replacingFile
                           ? _t('Rebuild .pkt', 'إعادة إنشاء .pkt')
+                          : copyInsteadOfReplacing
+                          ? _t('Build a copy', 'بناء نسخة')
                           : _t('Build .pkt', 'إنشاء .pkt'),
                     ),
                   ),

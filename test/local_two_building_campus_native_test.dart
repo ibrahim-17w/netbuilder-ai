@@ -34,6 +34,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'request_understanding/fixtures.dart';
+import 'support/widget_export_consent.dart';
 
 /// The chat surface, at the level a person sees it: a list of conversations
 /// beside the chat, a welcome screen instead of a blank box, real activity, and
@@ -3298,11 +3299,9 @@ void main() {
       'A29 build it compiles the exact committed plan and requirements',
       (tester) async {
         _wide(tester);
-        final documentPath = Directory('build/requested-action-a29');
-        if (documentPath.existsSync()) {
-          documentPath.deleteSync(recursive: true);
-        }
-        documentPath.createSync(recursive: true);
+        final documentPath = Directory.systemTemp.createTempSync(
+          'netbuilder-requested-action-a29-',
+        );
         SharedPreferences.setMockInitialValues({});
         // The remembered drawing style outlives one chat on purpose; a new
         // test starts a new app, so clear the in-memory copy too.
@@ -3337,6 +3336,7 @@ void main() {
 
         await tester.enterText(_composer(), 'build it');
         await tester.testTextInput.receiveAction(TextInputAction.send);
+        await reviewAndApprovePkt(tester, documentPath);
         for (
           var i = 0;
           i < 300 &&
@@ -3389,11 +3389,9 @@ void main() {
       'A31 commits one routing edit before building that exact revision',
       (tester) async {
         _wide(tester);
-        final documentPath = Directory('build/requested-action-a31');
-        if (documentPath.existsSync()) {
-          documentPath.deleteSync(recursive: true);
-        }
-        documentPath.createSync(recursive: true);
+        final documentPath = Directory.systemTemp.createTempSync(
+          'netbuilder-requested-action-a31-',
+        );
         SharedPreferences.setMockInitialValues({});
         // The remembered drawing style outlives one chat on purpose; a new
         // test starts a new app, so clear the in-memory copy too.
@@ -3431,6 +3429,7 @@ void main() {
           'change routing to OSPF and build it',
         );
         await tester.testTextInput.receiveAction(TextInputAction.send);
+        await reviewAndApprovePkt(tester, documentPath);
         for (
           var i = 0;
           i < 300 &&
@@ -3845,11 +3844,9 @@ void main() {
       'a plan change reports build success when the later config export fails',
       (tester) async {
         _wide(tester);
-        final documentPath = Directory('build/requested-action-documents');
-        if (documentPath.existsSync()) {
-          documentPath.deleteSync(recursive: true);
-        }
-        documentPath.createSync(recursive: true);
+        final documentPath = Directory.systemTemp.createTempSync(
+          'netbuilder-requested-action-documents-',
+        );
         SharedPreferences.setMockInitialValues({});
         // The remembered drawing style outlives one chat on purpose; a new
         // test starts a new app, so clear the in-memory copy too.
@@ -3885,6 +3882,7 @@ void main() {
           'change to OSPF, build the .pkt, and export the configurations',
         );
         await tester.testTextInput.receiveAction(TextInputAction.send);
+        await reviewAndApprovePkt(tester, documentPath);
         for (
           var i = 0;
           i < 240 &&
@@ -6493,7 +6491,7 @@ void main() {
       // The switch count is the slot the brief actually numbers and that can
       // change without hitting the router-capacity conflict, so the
       // correction lands and the chip on screen is what proves it.
-      await tester.tap(find.text('4 switches'));
+      await centerAndTap(tester, find.widgetWithText(ActionChip, '4 switches'));
       await tester.pumpAndSettle();
       final field = find.descendant(
         of: find.byType(AlertDialog),
@@ -6527,7 +6525,7 @@ void main() {
       await tester.testTextInput.receiveAction(TextInputAction.send);
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('2 routers'));
+      await centerAndTap(tester, find.widgetWithText(ActionChip, '2 routers'));
       await tester.pumpAndSettle();
       await tester.enterText(
         find.descendant(
@@ -6561,7 +6559,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('STATIC'), findsOneWidget);
 
-      await tester.tap(find.text('STATIC'));
+      await centerAndTap(tester, find.widgetWithText(ActionChip, 'STATIC'));
       await tester.pumpAndSettle();
       await tester.enterText(
         find.descendant(

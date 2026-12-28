@@ -152,6 +152,64 @@ class _BuildWorkspaceScreenState extends State<BuildWorkspaceScreen> {
 
   Widget _phaseBar() {
     final theme = Theme.of(context);
+    final heading = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          widget.record.projectName,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.titleLarge,
+        ),
+        Text(
+          _planningLabel(_intent.planningSource),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+    final review = IconButton(
+      key: const Key('open-plan-engineering-review'),
+      tooltip: 'Engineering review',
+      icon: const Icon(Icons.fact_check_outlined),
+      onPressed: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => PlanEngineeringReview(
+            target: widget.record.target,
+            plan: _intent,
+            brief: widget.brief.trim().isEmpty
+                ? widget.record.instruction
+                : widget.brief,
+            style: _hasChosenDesign ? _chosenLayoutStyle(_intent) : 'tree',
+          ),
+        ),
+      ),
+    );
+    final phases = SegmentedButton<WorkspacePhase>(
+      showSelectedIcon: false,
+      segments: [
+        ButtonSegment(
+          value: WorkspacePhase.thinking,
+          icon: Icon(Icons.psychology_outlined, size: 16),
+          label: const Text('Plan'),
+        ),
+        ButtonSegment(
+          value: WorkspacePhase.execution,
+          icon: Icon(
+            !_hasChosenDesign
+                ? Icons.dashboard_customize_outlined
+                : Icons.play_circle_outline,
+            size: 16,
+          ),
+          label: Text(_hasChosenDesign ? 'Build' : 'Design'),
+        ),
+      ],
+      selected: {_phase},
+      onSelectionChanged: (s) => setState(() => _phase = s.first),
+    );
     return Padding(
       padding: EdgeInsets.fromLTRB(
         AppTheme.gutter(context),
@@ -159,74 +217,35 @@ class _BuildWorkspaceScreenState extends State<BuildWorkspaceScreen> {
         AppTheme.gutter(context),
         AppTheme.s10,
       ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      child: LayoutBuilder(
+        builder: (context, box) {
+          // Keep project identity and both actions readable rather than
+          // squeezing the title to zero between fixed-width controls.
+          final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+          if (box.maxWidth < 470 * scale.clamp(1.0, 2.0)) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  widget.record.projectName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleLarge,
+                Row(
+                  children: [
+                    Expanded(child: heading),
+                    review,
+                  ],
                 ),
-                Text(
-                  _planningLabel(_intent.planningSource),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
+                const SizedBox(height: AppTheme.s4),
+                phases,
               ],
-            ),
-          ),
-          const SizedBox(width: AppTheme.s12),
-          IconButton(
-            key: const Key('open-plan-engineering-review'),
-            tooltip: 'Engineering review',
-            icon: const Icon(Icons.fact_check_outlined),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => PlanEngineeringReview(
-                  target: widget.record.target,
-                  plan: _intent,
-                  brief: widget.brief.trim().isEmpty
-                      ? widget.record.instruction
-                      : widget.brief,
-                  style: _hasChosenDesign
-                      ? _chosenLayoutStyle(_intent)
-                      : 'tree',
-                ),
-              ),
-            ),
-          ),
-          // The three phases are a sequence, not three tabs of equal weight:
-          // reading the plan, then building it, then talking about it.
-          SegmentedButton<WorkspacePhase>(
-            showSelectedIcon: false,
-            segments: [
-              ButtonSegment(
-                value: WorkspacePhase.thinking,
-                icon: Icon(Icons.psychology_outlined, size: 16),
-                label: const Text('Plan'),
-              ),
-              ButtonSegment(
-                value: WorkspacePhase.execution,
-                icon: Icon(
-                  !_hasChosenDesign
-                      ? Icons.dashboard_customize_outlined
-                      : Icons.play_circle_outline,
-                  size: 16,
-                ),
-                label: Text(_hasChosenDesign ? 'Build' : 'Design'),
-              ),
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: heading),
+              const SizedBox(width: AppTheme.s12),
+              review,
+              phases,
             ],
-            selected: {_phase},
-            onSelectionChanged: (s) => setState(() => _phase = s.first),
-          ),
-        ],
+          );
+        },
       ),
     );
   }
