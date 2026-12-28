@@ -3,6 +3,7 @@ import 'lab_grading.dart';
 
 part 'field_labs.dart';
 part 'field_recovery_lab.dart';
+part 'blind_booth_labs.dart';
 
 /// A graded assignment: a brief, a starter file where one is supplied, and a
 /// deterministic rubric.
@@ -70,6 +71,8 @@ class GradedLab {
   });
 
   int get points => objectives.fold(0, (sum, row) => sum + row.points);
+
+  bool get isBlindIncident => id.startsWith('labs-blind-booth-');
 
   bool get hasStarter => starterAsset != null;
 

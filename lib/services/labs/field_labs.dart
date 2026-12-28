@@ -299,6 +299,8 @@ end
           ' speed 100\n duplex full',
     ),
     _fieldRecoveryScenario,
+    _blindBooth(retake: false),
+    _blindBooth(retake: true),
   ];
 
   static LabObjective _saved(

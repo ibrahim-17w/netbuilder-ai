@@ -394,6 +394,17 @@ void main() {
           missed.every((row) => row.status == LabObjectiveStatus.failed),
           isTrue,
         );
+      } else if (lab.isBlindIncident) {
+        expect(
+          missed.map((r) => r.objective.id).toSet(),
+          lab.id.endsWith('hilltop')
+              ? {'path', 'seat-PASS-B'}
+              : {'seat-DESK-A', 'seat-PASS-B'},
+        );
+        expect(
+          missed.every((r) => r.status == LabObjectiveStatus.failed),
+          isTrue,
+        );
       } else {
         expect(missed.single.status, LabObjectiveStatus.failed);
       }
@@ -459,6 +470,32 @@ void main() {
       );
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'blind incident opens without revealing the solution, including its generated starter workspace',
+      (tester) async {
+        final incident = GradedLabCatalog.byId('labs-blind-booth-hilltop')!;
+        await tester.pumpWidget(wrap(LabChallengeScreen(lab: incident)));
+        await tester.pumpAndSettle();
+        expect(find.text('Hints are hidden in Exam mode'), findsOneWidget);
+        expect(find.text(incident.objectives.first.title), findsNothing);
+        expect(find.text('Submit a saved .pkt'), findsOneWidget);
+        final start = find.text('Generate starting .pkt');
+        await tester.ensureVisible(start);
+        await tester.pumpAndSettle();
+        await tester.tap(start);
+        await tester.pumpAndSettle();
+        expect(
+          find.text(
+            'Generate and save your starting file. Scoring and repair advice are available after the exam.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Generate worked example'), findsNothing);
+        expect(find.text(incident.objectives.first.title), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets('the challenge brief and submit path fit a phone', (
       tester,

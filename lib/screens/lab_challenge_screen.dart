@@ -76,6 +76,7 @@ class _LabChallengeScreenState extends State<LabChallengeScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.lab.isBlindIncident) _mode = LabMode.exam;
     _store = LabAttemptStore(context.read<MemoryService>());
     _loadAttempts();
   }
@@ -905,7 +906,12 @@ class _LabChallengeScreenState extends State<LabChallengeScreen> {
         ),
         const SizedBox(height: AppTheme.s8),
         Text(
-          widget.lab.hasStarter
+          widget.lab.isBlindIncident
+              ? _t(
+                  'Generate the starting .pkt, save your changes to a separate file, then submit that copy here.',
+                  'ولّد ملف .pkt الابتدائي، واحفظ تعديلاتك في ملف منفصل ثم سلّم تلك النسخة هنا.',
+                )
+              : widget.lab.hasStarter
               ? _t(
                   'Open the starter (or build from scratch for a build '
                       'challenge), make your changes in Packet Tracer, save '

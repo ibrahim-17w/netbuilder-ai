@@ -130,6 +130,7 @@ class LabObjective {
     ),
     LabRequirementType.trunkCarries => _TrunkCarriesCheck(
       _vlanList(params['vlans']),
+      fixedCables: params['fixedCables'],
     ),
     LabRequirementType.ospfAllInArea => _OspfAllInAreaCheck(
       _int(params['area'], fallback: 0),
@@ -167,6 +168,9 @@ class LabObjective {
       interface: params['interface'] as String?,
       commands: (params['commands'] as List? ?? const []).whereType<String>(),
       prefix: params['prefix'] as String?,
+      enabledAccessVlan: params.containsKey('enabledAccessVlan')
+          ? _int(params['enabledAccessVlan'])
+          : null,
     ),
   };
 }
@@ -487,11 +491,13 @@ class _SavedCommandsCheck extends LabCheck {
   final Iterable<String> commands;
   final String? prefix;
 
+  final int? enabledAccessVlan;
   const _SavedCommandsCheck(
     this.device, {
     required this.interface,
     required this.commands,
     required this.prefix,
+    required this.enabledAccessVlan,
   });
 
   @override
@@ -504,6 +510,27 @@ class _SavedCommandsCheck extends LabCheck {
     }
     final row = target.single;
     final iface = interface;
+    if (enabledAccessVlan != null) {
+      final port = iface == null ? null : row.parsed.interfaceNamed(iface);
+      if (port == null ||
+          port.isShutdown ||
+          !port.isAccessMode ||
+          port.isTrunk ||
+          port.accessVlan != enabledAccessVlan ||
+          port.lines
+                  .where(
+                    (l) => l.trim().toLowerCase().startsWith(
+                      'switchport access vlan ',
+                    ),
+                  )
+                  .length !=
+              1) {
+        return LabObservation.failed(
+          '$scope does not have an enabled port in the assigned access group.',
+          'لا يحتوي $scope على منفذ مفعّل ضمن مجموعة الوصول المخصصة.',
+        );
+      }
+    }
     final saved = iface == null
         ? row.config.split('\n')
         : row.parsed.interfaceNamed(iface)?.lines ?? const <String>[];
@@ -669,10 +696,64 @@ class _AccessVlanCheck extends LabCheck {
 
 class _TrunkCarriesCheck extends LabCheck {
   final List<int> vlans;
-  const _TrunkCarriesCheck(this.vlans);
+  final Object? fixedCables;
+  const _TrunkCarriesCheck(this.vlans, {this.fixedCables});
+
+  LabObservation? _fixedMap(LabEvidence evidence) {
+    if (fixedCables == null) return null; // Most labs allow topology choices.
+    final fixed = fixedCables;
+    const incomplete = LabObservation.notChecked(
+      'Complete named devices and port pairs are needed to check the fixed cable map.',
+      'يلزم توفر جميع الأجهزة وأزواج المنافذ للتحقق من خريطة الكابلات الثابتة.',
+    );
+    if (!evidence.inventoryComplete || fixed is! List || fixed.isEmpty) {
+      return incomplete;
+    }
+    String key(String a, String pa, String b, String pb) {
+      final ends = [
+        '$a:${canonicalInterface(pa)}',
+        '$b:${canonicalInterface(pb)}',
+      ]..sort();
+      return ends.join('|');
+    }
+
+    final wanted = <String>[], actual = <String>[], devices = <String>{};
+    for (final row in fixed) {
+      if (row is! List ||
+          row.length != 4 ||
+          row.any((s) => s is! String || s.trim().isEmpty)) {
+        return incomplete;
+      }
+      final r = row.cast<String>();
+      devices.addAll([r[0], r[2]]);
+      wanted.add(key(r[0], r[1], r[2], r[3]));
+    }
+    for (final link in evidence.links) {
+      if ([link.a, link.aIf, link.b, link.bIf].any((s) => s.trim().isEmpty)) {
+        return incomplete;
+      }
+      actual.add(key(link.a, link.aIf, link.b, link.bIf));
+    }
+    wanted.sort();
+    actual.sort();
+    if (evidence.devices.length != devices.length ||
+        !evidence.devices.map((d) => d.name).toSet().containsAll(devices) ||
+        wanted.length != actual.length ||
+        Iterable<int>.generate(
+          wanted.length,
+        ).any((i) => wanted[i] != actual[i])) {
+      return const LabObservation.failed(
+        'The submitted devices or cable endpoints differ from the installed layout.',
+        'تختلف الأجهزة أو نهايات الكابلات في الملف المُسلّم عن التركيب الأصلي.',
+      );
+    }
+    return null;
+  }
 
   @override
   LabObservation evaluate(LabEvidence evidence) {
+    final fixed = _fixedMap(evidence);
+    if (fixed != null) return fixed;
     final links = evidence.switchLinks;
     if (links.isEmpty) {
       return LabObservation.failed(
