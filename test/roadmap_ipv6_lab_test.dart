@@ -63,6 +63,10 @@ void main() {
       'show ipv6 route',
     ]);
     r.handle('conf t');
+    final typo = r.assess('ip adress 10.0.0.1 255.255.255.0');
+    expect(typo.state, CliTyping.invalid);
+    expect(typo.suggestions.single.command, 'ip address <ip> <mask>');
+    expect(typo.suggestions.single.description, contains('interface <name>'));
     r.handle('interface gi0/0');
     expect(r.assess('no').nextWords, isNot(contains('ipv6')));
     expect(r.assess('no ').nextWords, contains('ipv6'));

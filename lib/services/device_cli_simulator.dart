@@ -7364,9 +7364,29 @@ class DeviceCliSession {
   List<CliSuggestion> _closest(List<String> lower) {
     final bad = _firstBadWord(lower);
     if (bad >= lower.length) return const [];
+    final local = _corrections(lower, bad, _offered());
+    if (local.isNotEmpty || _mode != _CliMode.config) return local;
+
+    // A misspelled interface command at the global prompt (for example
+    // "ip adress") can be corrected without suggesting the IPv6 family.
+    // Say where it can be run rather than treating it as a global command.
+    return _corrections(
+      lower,
+      bad,
+      _grammar().where((p) => p.modes?.contains(_CliMode.configIf) ?? false),
+      guidance: 'Type interface <name> first.',
+    );
+  }
+
+  List<CliSuggestion> _corrections(
+    List<String> lower,
+    int bad,
+    Iterable<_CmdPattern> patterns, {
+    String? guidance,
+  }) {
     final seen = <String>{};
     final found = <({int cost, int depth, _CmdPattern p})>[];
-    for (final p in _offered()) {
+    for (final p in patterns) {
       if (p.words.length <= bad) continue;
       var fits = true;
       for (var j = 0; j < bad; j++) {
@@ -7395,7 +7415,10 @@ class DeviceCliSession {
     });
     return [
       for (final f in found.take(4))
-        CliSuggestion(_usage(f.p), _helpOf(f.p.id)),
+        CliSuggestion(
+          _usage(f.p),
+          guidance == null ? _helpOf(f.p.id) : '$guidance ${_helpOf(f.p.id)}',
+        ),
     ];
   }
 
