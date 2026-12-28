@@ -325,6 +325,9 @@ class RoutingInstanceConfig {
 
   /// Explicit IPv4 OSPF area IDs by interface name.
   final Map<String, int> ospfInterfaceAreas;
+
+  /// Per-interface OSPF hello policy; 'default' applies absent an override.
+  final Map<String, bool> ospfPassive;
   final List<String> networks;
   final List<StaticRouteConfig> staticRoutes;
   final List<String> neighbors;
@@ -336,6 +339,7 @@ class RoutingInstanceConfig {
     this.autonomousSystem,
     this.ospfAreas = const [],
     this.ospfInterfaceAreas = const {},
+    this.ospfPassive = const {},
     this.networks = const [],
     this.staticRoutes = const [],
     this.neighbors = const [],
@@ -348,6 +352,7 @@ class RoutingInstanceConfig {
     int? autonomousSystem,
     List<int>? ospfAreas,
     Map<String, int>? ospfInterfaceAreas,
+    Map<String, bool>? ospfPassive,
     List<String>? networks,
     List<StaticRouteConfig>? staticRoutes,
     List<String>? neighbors,
@@ -358,6 +363,7 @@ class RoutingInstanceConfig {
     autonomousSystem: autonomousSystem ?? this.autonomousSystem,
     ospfAreas: ospfAreas ?? this.ospfAreas,
     ospfInterfaceAreas: ospfInterfaceAreas ?? this.ospfInterfaceAreas,
+    ospfPassive: ospfPassive ?? this.ospfPassive,
     networks: networks ?? this.networks,
     staticRoutes: staticRoutes ?? this.staticRoutes,
     neighbors: neighbors ?? this.neighbors,
@@ -368,6 +374,7 @@ class RoutingInstanceConfig {
     'protocol': protocol,
     if (processId != null) 'processId': processId,
     if (autonomousSystem != null) 'autonomousSystem': autonomousSystem,
+    if (ospfPassive.isNotEmpty) 'ospfPassive': ospfPassive,
     if (ospfAreas.isNotEmpty) 'ospfAreas': ospfAreas,
     if (ospfInterfaceAreas.isNotEmpty) 'ospfInterfaceAreas': ospfInterfaceAreas,
     if (networks.isNotEmpty) 'networks': networks,
@@ -384,6 +391,12 @@ class RoutingInstanceConfig {
         protocol: _text(j['protocol'], 'static'),
         processId: _optionalInt(j['processId']),
         autonomousSystem: _optionalInt(j['autonomousSystem']),
+        ospfPassive: {
+          if (j['ospfPassive'] is Map)
+            for (final e in (j['ospfPassive'] as Map).entries)
+              if (e.key is String && e.value is bool)
+                e.key as String: e.value as bool,
+        },
         ospfAreas: _intList(j['ospfAreas']),
         ospfInterfaceAreas: {
           if (j['ospfInterfaceAreas'] is Map)
@@ -412,6 +425,8 @@ class RoutingInstanceConfig {
       other.protocol == protocol &&
       other.processId == processId &&
       other.autonomousSystem == autonomousSystem &&
+      ospfPassive.length == other.ospfPassive.length &&
+      ospfPassive.entries.every((e) => other.ospfPassive[e.key] == e.value) &&
       _listEquals(other.ospfAreas, ospfAreas) &&
       other.ospfInterfaceAreas.length == ospfInterfaceAreas.length &&
       ospfInterfaceAreas.entries.every(
@@ -428,6 +443,9 @@ class RoutingInstanceConfig {
     processId,
     autonomousSystem,
     Object.hashAll(ospfAreas),
+    Object.hashAllUnordered(
+      ospfPassive.entries.map((e) => Object.hash(e.key, e.value)),
+    ),
     Object.hashAllUnordered(
       ospfInterfaceAreas.entries.map((e) => Object.hash(e.key, e.value)),
     ),

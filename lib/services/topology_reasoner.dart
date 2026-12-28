@@ -1525,6 +1525,18 @@ class TopologyReasoner {
                   (l.a.toLowerCase() == to && l.b.toLowerCase() == from),
             )
             .firstOrNull;
+        if (link != null) {
+          final disabled =
+              plan.ospfAdjacencyBlock(link.a, link.aIf) ??
+              plan.ospfAdjacencyBlock(link.b, link.bIf);
+          if (disabled != null)
+            return ReasonStep(
+              check: 'Routing',
+              detail: 'No OSPF adjacency: $disabled.',
+              command: 'show ip ospf neighbor',
+              blocked: true,
+            );
+        }
         final a = link == null ? null : areaFor(link.a, link.aIf);
         final b = link == null ? null : areaFor(link.b, link.bIf);
         if (a == null || b == null) {

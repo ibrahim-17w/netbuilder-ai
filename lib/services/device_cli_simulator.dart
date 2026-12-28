@@ -1206,6 +1206,13 @@ class DeviceCliSession {
         modes: {_CliMode.configRouter},
       ),
       _CmdPattern(
+        'no-passive-interface',
+        ['no', 'passive-interface'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.configRouter},
+      ),
+      _CmdPattern(
         'router-id',
         ['router-id'],
         extra: true,
@@ -1984,6 +1991,8 @@ class DeviceCliSession {
       case 'network':
         return _routerNetworkCommand(original);
       case 'passive-interface':
+      case 'no-passive-interface':
+        return _setPassive(original);
       case 'router-id':
         return _storeConfigLine(original);
       case 'enable-secret':
@@ -2913,6 +2922,37 @@ class DeviceCliSession {
     return (nodeVlan, displayForDerived);
   }
 
+  CliReply _setPassive(List<String> words) {
+    if (_routerProtocol != 'ospf') return _storeConfigLine(words);
+    final no = words.first.toLowerCase() == 'no';
+    if (words.length != (no ? 3 : 2)) return const CliReply([_invalidInput]);
+    final iface = words.last.toLowerCase() == 'default'
+        ? 'default'
+        : words.last;
+    if (iface != 'default' &&
+        !_interfaceEntries(_canonicalDevice).any(
+          (e) =>
+              NetworkIntent.ifaceKey(e.display) ==
+              NetworkIntent.ifaceKey(iface),
+        )) {
+      return const CliReply(['% Unknown interface in this plan']);
+    }
+    final existing = _typedInstanceFor(_canonicalDevice)!;
+    final policy = Map.of(existing.ospfPassive)
+      ..removeWhere(
+        (k, v) => NetworkIntent.ifaceKey(k) == NetworkIntent.ifaceKey(iface),
+      );
+    if (iface == 'default') {
+      if (!no) policy[iface] = true;
+    } else if (!no || policy['default'] == true) {
+      policy[iface] = !no;
+    }
+    return _withUpdatedIntent(
+      const [],
+      _withInstance(_canonicalDevice, existing.copyWith(ospfPassive: policy)),
+    );
+  }
+
   List<String> _showOspfNeighbor() {
     const header =
         'Neighbor ID     Pri   State           Dead Time   Address         '
@@ -2947,6 +2987,13 @@ class DeviceCliSession {
       if (localIp == null || remoteIp == null) continue;
       if (!NetworkTools.sameSubnet(localAddr!.ipCidr, remoteAddr!.ipCidr)) {
         mismatches.add('% OSPF: no adjacency - subnet mismatch on $localIface');
+        continue;
+      }
+      final disabled =
+          intent.ospfAdjacencyBlock(device, localIface) ??
+          intent.ospfAdjacencyBlock(remote, remoteIface);
+      if (disabled != null) {
+        mismatches.add('% OSPF: no adjacency - $disabled');
         continue;
       }
       final localArea = _ospfAreaFor(device, localIface, localAddr);
@@ -3105,7 +3152,9 @@ class DeviceCliSession {
         continue;
       }
       final localArea = _ospfAreaFor(device, localIface, localAddr);
-      if (localArea == null ||
+      if (intent.ospfAdjacencyBlock(device, localIface) != null ||
+          intent.ospfAdjacencyBlock(remote, remoteIface) != null ||
+          localArea == null ||
           localArea != _ospfAreaFor(remote, remoteIface, remoteAddr)) {
         continue;
       }
@@ -3316,6 +3365,16 @@ class DeviceCliSession {
       final prefix = NetworkTools.parseCidr(entry.addr!.ipCidr)?.$2 ?? 24;
       final area = _ospfAreaFor(device, entry.display, entry.addr!);
       if (area == null) continue;
+      final blocked = intent.ospfAdjacencyBlock(device, entry.display);
+      if (blocked != null) {
+        lines.addAll([
+          '${entry.display}: $blocked',
+          '  Internet address is $ip/$prefix, Area $area',
+          '  No Hellos sent',
+          '  Neighbor Count is 0, Adjacent neighbor count is 0',
+        ]);
+        continue;
+      }
       final onIface = [
         for (final a in adjacencies)
           if (_canonIface(a.localIface) == _canonIface(entry.display)) a,
@@ -3670,7 +3729,8 @@ class DeviceCliSession {
           section = null;
         } else if (line.startsWith('network ') ||
             line.startsWith('router-id ') ||
-            line.startsWith('passive-interface ')) {
+            line.startsWith('passive-interface ') ||
+            line.startsWith('no passive-interface ')) {
           body.add(line);
         }
       }
@@ -7678,6 +7738,7 @@ class DeviceCliSession {
           : existing?.autonomousSystem,
       ospfAreas: existing?.ospfAreas ?? const [],
       ospfInterfaceAreas: existing?.ospfInterfaceAreas ?? const {},
+      ospfPassive: existing?.ospfPassive ?? const {},
       networks: existing?.networks ?? const [],
       staticRoutes: existing?.staticRoutes ?? const [],
       neighbors: existing?.neighbors ?? const [],
@@ -7727,6 +7788,7 @@ class DeviceCliSession {
               : null),
       ospfAreas: areas,
       ospfInterfaceAreas: existing?.ospfInterfaceAreas ?? const {},
+      ospfPassive: existing?.ospfPassive ?? const {},
       networks: networks,
       staticRoutes: existing?.staticRoutes ?? const [],
       neighbors: existing?.neighbors ?? const [],
@@ -7765,6 +7827,7 @@ class DeviceCliSession {
       autonomousSystem: existing?.autonomousSystem,
       ospfAreas: existing?.ospfAreas ?? const [],
       ospfInterfaceAreas: existing?.ospfInterfaceAreas ?? const {},
+      ospfPassive: existing?.ospfPassive ?? const {},
       networks: existing?.networks ?? const [],
       staticRoutes: routes,
       neighbors: existing?.neighbors ?? const [],

@@ -245,6 +245,13 @@ class CiscoAdapter {
     switch (cfg.protocol) {
       case 'ospf':
         sb.writeln('router ospf ${cfg.processId ?? 1}');
+        if (cfg.ospfPassive['default'] == true)
+          sb.writeln(' passive-interface default');
+        for (final e in cfg.ospfPassive.entries.where(
+          (e) => e.key != 'default',
+        )) {
+          sb.writeln(' ${e.value ? '' : 'no '}passive-interface ${e.key}');
+        }
         String ospfIfaceKey(String name) => _normIface(
           name.replaceFirstMapped(
             RegExp(r'^(Gi|Fa|Se)(?=\d)', caseSensitive: false),

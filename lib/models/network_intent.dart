@@ -905,6 +905,23 @@ class NetworkIntent {
       .where((c) => c.device == device && ifaceKey(c.iface) == ifaceKey(iface))
       .firstOrNull;
 
+  /// An OSPF passive port can advertise its network but cannot form a neighbor.
+  String? ospfAdjacencyBlock(String device, String iface) {
+    if (interfaceConfigFor(device, iface)?.shutdown == true) {
+      return '$device $iface is administratively down';
+    }
+    final policy = routingInstanceFor(device)?.ospfPassive;
+    final key = ifaceKey(iface);
+    final passive =
+        policy?.entries
+            .where((e) => ifaceKey(e.key) == key)
+            .firstOrNull
+            ?.value ??
+        policy?['default'] ??
+        false;
+    return passive ? '$device $iface is passive' : null;
+  }
+
   /// PT model catalog for best-fit selection.
   static const ptRouters = ['4331', '2911', '1941', '4321', '2901', '829'];
   static const ptSwitches = ['2960', '2950', '3560'];
