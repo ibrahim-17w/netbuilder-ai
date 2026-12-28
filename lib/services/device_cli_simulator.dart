@@ -658,7 +658,7 @@ class DeviceCliSession {
       var exact = lower.length == p.words.length;
       var exactCount = 0;
       for (var j = 0; j < overlap; j++) {
-        if (!p.words[j].startsWith(lower[j])) {
+        if (!_keywordFits(lower[j], p.words[j])) {
           matches = false;
           break;
         }
@@ -728,10 +728,6 @@ class DeviceCliSession {
   ({String? id, bool ambiguous, bool incomplete}) _resolveCli(
     List<String> lower,
   ) {
-    // 'ip' is a complete keyword, not an ambiguous abbreviation of 'ipv6'.
-    if (lower.length == 2 && 'show'.startsWith(lower[0]) && lower[1] == 'ip') {
-      return (id: null, ambiguous: false, incomplete: true);
-    }
     final patterns = _cliPatterns();
     final inMode = [
       for (final p in patterns)
@@ -7102,7 +7098,7 @@ class DeviceCliSession {
     final n = lower.length, m = p.words.length;
     if (n > m && !p.extra) return null;
     for (var j = 0; j < math.min(n, m); j++) {
-      if (!p.words[j].startsWith(lower[j])) return null;
+      if (!_keywordFits(lower[j], p.words[j])) return null;
     }
     if (n < m) return false;
     return n - m >= p.args;
@@ -7133,6 +7129,15 @@ class DeviceCliSession {
       if (n < p.words.length) {
         if (finished) {
           if (p.words[n - 1] != lower[n - 1]) continue;
+          // Keep the compact hints after typing a bare "no" familiar.
+          // A space asks for the complete list; "no ipv" also finds IPv6.
+          final askForEveryFamily = line != line.trimRight();
+          if (!askForEveryFamily &&
+              n == 1 &&
+              lower.single == 'no' &&
+              p.words[n] == 'ipv6') {
+            continue;
+          }
           following.add(p.words[n]);
         } else {
           spellings.add(p.words[n - 1]);
@@ -7340,7 +7345,7 @@ class DeviceCliSession {
   int _firstBadWord(List<String> lower) {
     for (var j = 0; j < lower.length; j++) {
       final followed = _offered().any(
-        (p) => j < p.words.length && p.words[j].startsWith(lower[j]),
+        (p) => j < p.words.length && _keywordFits(lower[j], p.words[j]),
       );
       if (!followed) return j;
     }
@@ -7362,7 +7367,7 @@ class DeviceCliSession {
       if (p.words.length <= bad) continue;
       var fits = true;
       for (var j = 0; j < bad; j++) {
-        if (!p.words[j].startsWith(lower[j])) {
+        if (!_keywordFits(lower[j], p.words[j])) {
           fits = false;
           break;
         }
@@ -7373,7 +7378,7 @@ class DeviceCliSession {
       var depth = bad;
       final shared = math.min(lower.length, p.words.length);
       for (var j = bad + 1; j < shared; j++) {
-        if (!p.words[j].startsWith(lower[j])) break;
+        if (!_keywordFits(lower[j], p.words[j])) break;
         depth = j + 1;
       }
       if (!seen.add(p.id)) continue;
@@ -7537,11 +7542,17 @@ class DeviceCliSession {
     ];
   }
 
+  /// IPv4 "ip" already names its own command family. Do not broaden an
+  /// explicitly selected IPv4 family to IPv6 when resolving, completing or
+  /// correcting later words. Shorter prefixes can still find both families.
+  static bool _keywordFits(String typed, String keyword) =>
+      !(typed == 'ip' && keyword == 'ipv6') && keyword.startsWith(typed);
+
   /// Whether [tokens] is how the first tokens.length words of [p] begin.
   static bool _fits(List<String> tokens, _CmdPattern p) {
     if (tokens.length > p.words.length) return false;
     for (var j = 0; j < tokens.length; j++) {
-      if (!p.words[j].startsWith(tokens[j])) return false;
+      if (!_keywordFits(tokens[j], p.words[j])) return false;
     }
     return true;
   }

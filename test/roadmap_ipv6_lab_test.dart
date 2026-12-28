@@ -49,6 +49,27 @@ NetworkIntent lab() {
 }
 
 void main() {
+  test('command families stay separate in execution, help and typo hints', () {
+    final r = session(lab(), 'R1');
+    expect(r.handle('sh ip int br').lines.join(' '), contains('10.0.0.1'));
+    expect(
+      r.handle('sh ipv int br').lines.join(' '),
+      contains('2001:db8:a::1/64'),
+    );
+    expect(r.handle('show ip int?').lines, hasLength(1));
+    expect(r.handle('show ipv6 int?').lines.single, contains('interface'));
+    expect(r.assess('sh ipv int br').state, CliTyping.valid);
+    expect(r.assess('show ipv6 rouet').suggestions.map((s) => s.command), [
+      'show ipv6 route',
+    ]);
+    r.handle('conf t');
+    r.handle('interface gi0/0');
+    expect(r.assess('no').nextWords, isNot(contains('ipv6')));
+    expect(r.assess('no ').nextWords, contains('ipv6'));
+    expect(r.assess('no ipv').nextWords, ['ipv6']);
+    expect(r.assess('no ipv6').nextWords, ['address']);
+  });
+
   test('IPv6 /64s are saved, inspected, and reached over one modeled link', () {
     final p = lab();
     final r = session(p, 'R1');
