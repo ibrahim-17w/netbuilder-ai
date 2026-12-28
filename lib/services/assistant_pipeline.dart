@@ -11,6 +11,7 @@ import 'networking_lookup_service.dart';
 import 'offline_assistant_service.dart';
 import 'phrasing_memory_service.dart';
 import 'text_normalization_pipeline.dart';
+import 'trunk_output_diagnosis.dart';
 import 'unified_cli_analyzer.dart';
 import 'unified_knowledge_store.dart';
 
@@ -70,6 +71,20 @@ class AssistantPipeline {
     Future<List<UnifiedKnowledgeHit>> Function(String query)? semanticSearch,
     bool detectCli = true,
   }) async {
+    final trunkEvidence = detectCli && clarifyingQuestions.isEmpty
+        ? TrunkOutputDiagnosis.maybeAnswer(
+            rawText,
+            arabic: RegExp(r'[\u0621-\u064a]').hasMatch(rawText),
+          )
+        : null;
+    if (trunkEvidence != null) {
+      return PipelineDecision(
+        rawText: rawText,
+        rewrittenQuery: rawText,
+        normalizedQuery: rawText,
+        offlineReply: AssistantReply(trunkEvidence.text, intent: 'howto'),
+      );
+    }
     final cli = detectCli
         ? UnifiedCliAnalyzer.analyze(rawText, analysis: pktAnalysis)
         : null;

@@ -722,6 +722,47 @@ Future<void> _openSidebar(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+    'pasted trunk output wins over generic advice without editing the lab',
+    (tester) async {
+      _wide(tester);
+      final intent = NetworkIntent.parseSimple(
+        'Evidence only',
+        '1 router and 4 PCs',
+      );
+      final before = jsonEncode(intent.toJson(includeSecrets: false));
+      final store = _FakeStore(
+        transcripts: const {'P1': []},
+        stateJson: SessionState(project: 'P1', intentJson: before).encode(),
+      );
+      await tester.pumpWidget(_chat(store, initialProject: 'P1'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        _composer(),
+        '''Why is VLAN 20 not crossing Gi0/1? Here is show interfaces trunk:
+Port        Mode         Encapsulation  Status        Native vlan
+Gi0/1       on           802.1q         trunking      1
+Port        Vlans allowed on trunk
+Gi0/1       10,20,30
+Port        Vlans allowed and active in management domain
+Gi0/1       10,30
+Port        Vlans in spanning tree forwarding state and not pruned
+Gi0/1       10,30
+''',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+      final reply = store.logged.lastWhere((m) => m.role == 'model');
+      expect(reply.text, contains('Gi0/1'));
+      expect(reply.text, contains('20'));
+      expect(reply.text.toLowerCase(), contains('does not list it as active'));
+      expect(reply.text.toLowerCase(), contains('show vlan id 20'));
+      expect(reply.actions, isEmpty);
+      final afterward = SessionState.decode(store.savedState!);
+      expect(afterward.intentJson, before);
+    },
+  );
+
   Future<void> sendSafeFollowup(WidgetTester tester, String text) async {
     await tester.enterText(_composer(), text);
     await tester.testTextInput.receiveAction(TextInputAction.send);

@@ -2419,6 +2419,44 @@ extension _ChatScreenSend on _ChatScreenState {
     // output is answered by the deterministic readers before any parse or
     // model: the command the user already ran becomes findings and the next
     // check, and the case keeps what was already proven.
+    final trunkEvidence = _pending.isEmpty
+        ? TrunkOutputDiagnosis.maybeAnswer(
+            text,
+            arabic: CountedAddition.usesArabic(text),
+          )
+        : null;
+    if (trunkEvidence != null) {
+      // Pasted output is useful to the diagnosis, never authorization for a
+      // file edit or a replacement for evidence tied to a particular .pkt.
+      final turn = _makeUserTurn(text, const []);
+      final recorded = await _commitUserTurn(turn);
+      if (!mounted || _conversation != conversationId) return;
+      final storage = _memory;
+      if (storage != null && storage.ready && recorded.id == null) {
+        _setState(() {
+          _status = 'Could not save this message. No lab was changed.';
+          _busy = false;
+        });
+        return;
+      }
+      if (_input.text.trim() == text.trim()) _input.clear();
+      _state.observe(turn);
+      final prior = DiagnosisCase.decode(_state.diagnosisCaseJson);
+      _state.diagnosisCaseJson = prior
+          .add(
+            DiagnosisCheck(
+              command: 'show interfaces trunk',
+              findings: [trunkEvidence.text],
+              nextCommands: [?trunkEvidence.nextCommand],
+              facts: const [],
+              at: DateTime.now().toIso8601String(),
+            ),
+          )
+          .encode();
+      _setState(() => _quickReplies = const []);
+      await _appendOfflineAnswer(trunkEvidence.text);
+      return;
+    }
     final cliReport = UnifiedCliAnalyzer.analyze(
       text,
       analysis: PktAnalysisChat.decode(_state.captureAnalysisJson),

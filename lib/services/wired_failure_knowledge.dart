@@ -1,5 +1,7 @@
 import 'phrase_match.dart';
 
+part 'enterprise_failure_cases.dart';
+
 typedef WiredFailureText = ({String en, String ar});
 
 WiredFailureText _l(String en, String ar) => (en: en, ar: ar);
@@ -59,7 +61,7 @@ class WiredFailureKnowledge {
   // generic theory, clearly requested builds and ambiguous cases to their
   // existing handlers even if they contain a familiar symptom somewhere.
   static final _differentTask = RegExp(
-    r'^(?:please\s+)?(?:build|create|design|generate|add|apply|replace|configure|simulate)\b|^(?:ابن|انشئ|صمم|ولد|اضف|طبق|استبدل|اضبط)|\b(?:what is|define|compare|multiple choice|write me|make me)\b|ما (?:هو|هي)|قارن',
+    r'^(?:(?:please|now|can you|could you)\s+)*(?:build|create|design|generate|add|apply|replace|configure|simulate|patch|edit|remove|enable|disable)\b|^(?:ابن|انشئ|صمم|ولد|اضف|طبق|استبدل|اضبط)|\b(?:what is|define|compare|multiple choice|write me|make me)\b|ما (?:هو|هي)|قارن',
     caseSensitive: false,
   );
   static String _norm(String s) => s
@@ -261,5 +263,6 @@ class WiredFailureKnowledge {
       ),
       source: 'https://www.rfc-editor.org/rfc/rfc1812.html#section-5.2.4',
     ),
+    ..._enterpriseFailureCases,
   ]);
 }

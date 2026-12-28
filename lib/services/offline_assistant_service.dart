@@ -69,6 +69,7 @@ import 'scope_gate.dart';
 import 'text_normalization_pipeline.dart';
 import 'topology_reasoner.dart';
 import 'troubleshoot_flows.dart';
+import 'trunk_output_diagnosis.dart';
 import 'wired_failure_knowledge.dart';
 import 'unified_cli_analyzer.dart';
 import 'unified_knowledge_store.dart';
@@ -582,6 +583,35 @@ class OfflineAssistantService {
       history: history,
     );
     if (guardrail != null) return guardrail;
+    if (!responsePreferences.configurationOnly && clarifyingQuestions.isEmpty) {
+      final observed = TrunkOutputDiagnosis.maybeAnswer(
+        originalText,
+        arabic: arabic,
+      );
+      if (observed != null) {
+        return AssistantReply(observed.text, intent: 'howto');
+      }
+    }
+    // The two explicitly worded IPv6 symptoms need their discriminating
+    // observation, not the earlier generic standards overview. A topology-
+    // bound reachability request, live evidence, or active flow still wins.
+    final exactFailure =
+        (activeFlow == null || activeFlow.isEmpty) &&
+            learnedAnswer == null &&
+            clarifyingQuestions.isEmpty &&
+            !responsePreferences.configurationOnly
+        ? WiredFailureKnowledge.find(originalText)
+        : null;
+    if (exactFailure != null &&
+        exactFailure.id.startsWith('wired-case-ipv6-') &&
+        (plan == null ||
+            ReachabilityQuestion.parseQuestion(t, plan).question == null) &&
+        UnifiedCliAnalyzer.analyze(rawText) == null) {
+      return AssistantReply(
+        exactFailure.answer(arabic: arabic),
+        intent: 'troubleshoot',
+      );
+    }
     if (target == 'packet-tracer' &&
         (activeFlow == null || activeFlow.isEmpty) &&
         learnedAnswer == null &&
@@ -1273,7 +1303,11 @@ class OfflineAssistantService {
     // A tightly scoped wired symptom deserves a discriminating check rather
     // than the generic flow opener. Named project reachability above and real
     // CLI output keep precedence; a narrative alone never supplies a finding.
-    final wiredCase = cliReport == null
+    final wiredCase =
+        cliReport == null &&
+            (activeFlow == null || activeFlow.isEmpty) &&
+            clarifyingQuestions.isEmpty &&
+            !responsePreferences.configurationOnly
         ? WiredFailureKnowledge.find(originalText)
         : null;
     if (wiredCase != null) {

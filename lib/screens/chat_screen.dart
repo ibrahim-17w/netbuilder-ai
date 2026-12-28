@@ -39,6 +39,7 @@ import '../services/dhcp_troubleshooter.dart';
 import '../services/diagnosis_case.dart';
 import '../services/dialogue_followup.dart';
 import '../services/file_dialogs.dart';
+import '../services/trunk_output_diagnosis.dart';
 import '../services/unified_cli_analyzer.dart';
 import '../services/labs/graded_lab_catalog.dart';
 import '../services/labs/lab_grading.dart' show LabGrade;

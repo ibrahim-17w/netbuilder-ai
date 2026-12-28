@@ -11,6 +11,37 @@ void main() {
   databaseFactory = databaseFactoryFfi;
 
   test(
+    'pipeline reads a specific pasted trunk table before generic CLI or retrieval',
+    () async {
+      final result = await AssistantPipeline.evaluate(
+        rawText:
+            '''Why is VLAN 20 not crossing Gi0/1? Here is show interfaces trunk:
+Port        Mode         Encapsulation  Status        Native vlan
+Gi0/1       on           802.1q         trunking      1
+Port        Vlans allowed on trunk
+Gi0/1       10,20,30
+Port        Vlans allowed and active in management domain
+Gi0/1       10,30
+Port        Vlans in spanning tree forwarding state and not pruned
+Gi0/1       10,30
+''',
+        target: 'packet-tracer',
+        allowsCloud: true,
+        autoOnlineLookup: true,
+        semanticSearch: (_) async =>
+            throw StateError('Evidence should not need retrieval'),
+      );
+      expect(result.cliReport, isNull);
+      expect(
+        result.offlineReply!.text.toLowerCase(),
+        contains('show vlan id 20'),
+      );
+      expect(result.ragHits, isEmpty);
+      expect(result.shouldAutoLookup, isFalse);
+    },
+  );
+
+  test(
     'AssistantPipeline routes CLI output, rewrites learned phrasings, and computes lookup flags',
     () async {
       final dir = await Directory.systemTemp.createTemp('nb-pipeline-test');

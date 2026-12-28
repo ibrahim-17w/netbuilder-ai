@@ -40,6 +40,34 @@ const trials = <Trial>[
     'show ip route <original-source-ip>',
     'show ip route <next-hop-ip>',
   ),
+  (
+    'ipv6-lease-no-default',
+    'My DHCPv6 lease but no default route: which evidence should I check?',
+    'حصلت على عنوان DHCPv6 لكن لا يوجد مسار افتراضي. ماذا افحص؟',
+    'ip -6 route show default',
+    'Router Lifetime',
+  ),
+  (
+    'ipv6-link-mtu-versus-path',
+    'IPv6 small packets work but large packets stall over the tunnel. What should I inspect?',
+    'IPv6 الرزم الصغيرة تمر لكن الكبيرة تتوقف عبر النفق. ماذا افحص؟',
+    '1420',
+    'ICMPv6',
+  ),
+  (
+    'ospf-path-type-before-cost',
+    'OSPF chooses higher cost intra-area over external. How can I verify why?',
+    'OSPF اختار المسار داخل المنطقة رغم أن الخارجي أقل تكلفة. ماذا افحص؟',
+    'show ip ospf database',
+    '198.51.100.0/24',
+  ),
+  (
+    'voice-ef-versus-queue',
+    'Voice is marked EF but the priority queue is empty. What should I inspect?',
+    'الصوت موسوم EF لكن عداد طابور الأولوية لا يزيد. شو أفحص؟',
+    'show policy-map interface <egress> output',
+    '38',
+  ),
 ];
 
 void main() {
@@ -100,6 +128,10 @@ void main() {
         'What is a static route?',
         'Explain DHCP',
         'My PC cannot ping',
+        'Can you edit the project where OSPF chooses higher cost intra area over external',
+        'Please configure a setup where voice is marked ef but the priority queue is empty',
+        'IPv6 small packets work but large packets stall over the tunnel and DHCPv6 lease but no default route',
+        'What is DHCPv6?',
         'what is the difference when wrong gateway or wrong mask',
         "Build a lab where DHCP works locally but not on the remote VLAN",
         'أضف شبكة بحيث يعمل DHCP محليا لكن لا يعمل في الفيلان البعيدة',
@@ -112,13 +144,13 @@ void main() {
         WiredFailureKnowledge.find("Only VLAN 204 doesn't cross the trunk")?.id,
         'wired-case-trunk-one-vlan',
       );
-      expect(WiredFailureKnowledge.cases, hasLength(4));
+      expect(WiredFailureKnowledge.cases, hasLength(8));
     },
   );
 
   test('static route guidance disclaims an imported-file edit', () {
     final body = WiredFailureKnowledge.find(
-      trials.last.$2,
+      trials.firstWhere((c) => c.$1 == 'static-return-path').$2,
     )!.answer(arabic: false);
     expect(
       body,
