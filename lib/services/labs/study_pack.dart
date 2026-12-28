@@ -25,6 +25,9 @@ class StudyQuestion {
   final String explanation;
   final String explanationAr;
   final List<String> topology;
+  final String evidence;
+  final String evidenceAr;
+  final String referenceUrl;
 
   const StudyQuestion({
     required this.id,
@@ -40,6 +43,9 @@ class StudyQuestion {
     required this.explanation,
     required this.explanationAr,
     this.topology = const [],
+    this.evidence = '',
+    this.evidenceAr = '',
+    this.referenceUrl = '',
   });
 
   /// Use the English content when a new question has no translation yet.
@@ -54,6 +60,9 @@ class StudyQuestion {
     required this.explanation,
     this.firstDisplayedChoice = 0,
     this.topology = const [],
+    this.evidence = '',
+    this.evidenceAr = '',
+    this.referenceUrl = '',
   }) : promptAr = prompt,
        choicesAr = choices,
        explanationAr = explanation;

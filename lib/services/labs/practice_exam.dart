@@ -5,12 +5,16 @@ import '../memory_service.dart';
 import 'graded_lab_catalog.dart';
 import 'lab_compatibility.dart';
 import 'lab_grading.dart';
+import 'operations_assessment_bank.dart';
+import 'routing_assessment_bank.dart';
 import 'study_pack.dart';
 
 /// The first original, focused CCNA practice exam.
 class PracticeExam {
   static const version = 'ccna-network-foundations-1';
   static const duration = Duration(minutes: 45);
+  static const fieldId = 'netbuilder-field-assessment-1';
+  static const fieldLabId = 'labs-netbuilder-field-recovery';
   static const _questionIds = [
     'subnet-hosts-27',
     'subnet-50-hosts',
@@ -25,6 +29,46 @@ class PracticeExam {
     'ospf-ad',
     'dhcp-relay-boundary',
   ];
+
+  static const _fieldTopics = <String, String>{
+    'addressing': 'Subnetting',
+    'switching': 'Switching',
+    'routing': 'Routing',
+    'services': 'IP Services',
+    'operations': 'Operations',
+  };
+
+  static StudyQuestion _fieldQuestion(Map<String, Object> row) => StudyQuestion(
+    id: row['id']! as String,
+    topic: _fieldTopics[row['domain']]!,
+    level: StudyPack.ccna,
+    objective: 'NetBuilder Field Assessment · Independent practice',
+    prompt: row['stemEn']! as String,
+    promptAr: row['stemAr']! as String,
+    evidence: row['contextEn']! as String,
+    evidenceAr: row['contextAr']! as String,
+    choices: List.unmodifiable(row['optionsEn']! as List<String>),
+    choicesAr: List.unmodifiable(row['optionsAr']! as List<String>),
+    answer: row['correct']! as int,
+    explanation: row['explanationEn']! as String,
+    explanationAr: row['explanationAr']! as String,
+    referenceUrl: row['sourceUrl']! as String,
+  );
+
+  static Iterable<StudyQuestion> _fieldCases() sync* {
+    for (
+      var n = 0;
+      n < routingAssessmentBank.length || n < operationsAssessmentBank.length;
+      n++
+    ) {
+      if (n < routingAssessmentBank.length) {
+        yield _fieldQuestion(routingAssessmentBank[n]);
+      }
+      if (n < operationsAssessmentBank.length) {
+        yield _fieldQuestion(operationsAssessmentBank[n]);
+      }
+    }
+  }
 
   static List<StudyQuestion> get questions => forms.first.questions;
   static List<GradedLab> get labs => forms.first.labs;
@@ -115,6 +159,17 @@ class PracticeExam {
       ],
       ['labs-lacp-repair'],
     ),
+    PracticeExamForm.field(
+      id: fieldId,
+      title: 'NetBuilder Field Assessment',
+      titleAr: 'تقييم NetBuilder العملي للشبكات',
+      duration: const Duration(minutes: 65),
+      questions: _fieldCases(),
+      labs: [
+        GradedLabCatalog.byId(fieldLabId)!,
+        GradedLabCatalog.byId('labs-ospf-repair')!,
+      ],
+    ),
   ]);
 
   static PracticeExamForm? byId(String id) =>
@@ -139,7 +194,7 @@ class PracticeExam {
     final sameLevel = StudyPack.all.where(
       (q) =>
           !seen.contains(q.id) &&
-          q.objective.startsWith(attempt.form.blueprint),
+          q.objective.startsWith(attempt.form.referenceBlueprint),
     );
     return [
       ...sameLevel.where((q) => skills.contains(studySkill(q))),
@@ -228,6 +283,25 @@ class PracticeExamForm {
   final Duration duration;
   final List<StudyQuestion> questions;
   final List<GradedLab> labs;
+  final int? practicePassPercent;
+
+  bool get isField => practicePassPercent != null;
+  String get referenceBlueprint => isField ? 'CCNA 200-301 v2.0' : blueprint;
+  int? get minimumCorrect => practicePassPercent == null
+      ? null
+      : (questions.length * practicePassPercent! + 99) ~/ 100;
+
+  PracticeExamForm.field({
+    required this.id,
+    required this.title,
+    required this.titleAr,
+    required this.duration,
+    required Iterable<StudyQuestion> questions,
+    required Iterable<GradedLab> labs,
+  }) : blueprint = 'Independent NetBuilder practice',
+       practicePassPercent = 80,
+       questions = List.unmodifiable(questions),
+       labs = List.unmodifiable(labs);
 
   PracticeExamForm(
     this.id,
@@ -237,7 +311,8 @@ class PracticeExamForm {
     this.duration,
     List<String> questionIds,
     List<String> labIds,
-  ) : questions = List.unmodifiable(
+  ) : practicePassPercent = null,
+      questions = List.unmodifiable(
         questionIds.map((id) => StudyPack.all.singleWhere((q) => q.id == id)),
       ),
       labs = List.unmodifiable(labIds.map((id) => GradedLabCatalog.byId(id)!));
@@ -365,6 +440,52 @@ class PracticeExamAttempt {
   bool get timedOut => finishedAt == deadline;
   int get correct =>
       form.questions.where((q) => answers[q.id] == q.answer).length;
+
+  /// This is an app practice result, never a vendor certification result.
+  int get fullyPassedLabs => form.labs.where((lab) {
+    final grade = grades[lab.id];
+    if (grade == null ||
+        grade.rubricVersion != lab.rubricVersion ||
+        !grade.allPassed ||
+        grade.totalPoints != lab.points ||
+        !RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(grade.fileHash)) {
+      return false;
+    }
+    return grade.results.length == lab.objectives.length &&
+        grade.results
+            .map((r) => jsonEncode(r.objective.toJson()))
+            .toSet()
+            .containsAll(
+              lab.objectives.map((objective) => jsonEncode(objective.toJson())),
+            );
+  }).length;
+
+  bool? get practicePass {
+    final minimum = form.minimumCorrect;
+    if (!finished || minimum == null) return null;
+    return form.questions.isNotEmpty &&
+        form.labs.isNotEmpty &&
+        correct >= minimum &&
+        fullyPassedLabs == form.labs.length;
+  }
+
+  /// Shuffle presentation without changing the answer keys in saved attempts.
+  Iterable<int> displayedChoices(StudyQuestion question) sync* {
+    if (!form.isField) {
+      yield* question.displayedChoiceIndices;
+      return;
+    }
+    final count = question.choices.length;
+    if (count == 0) return;
+    final idSeed = question.id.codeUnits.fold<int>(
+      7,
+      (sum, byte) => (sum * 31 + byte) & 0x7fffffff,
+    );
+    final rotate = (startedAt.microsecondsSinceEpoch + idSeed) % count;
+    for (var i = 0; i < count; i++) {
+      yield (rotate + i) % count;
+    }
+  }
 
   List<StudyQuestion> get retryQuestions => [
     for (final q in form.questions)

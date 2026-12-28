@@ -146,6 +146,31 @@ void main() {
 
   tearDown(() async => memory.databaseForTest?.close());
 
+  testWidgets('field assessment shows the real passing rules at phone width', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await _pumpExam(tester, memory);
+
+    final field = find.byKey(const ValueKey('open-field-assessment'));
+    await tester.ensureVisible(field);
+    await tester.tap(field);
+    await tester.pumpAndSettle();
+    expect(find.text('NetBuilder Field Assessment'), findsOneWidget);
+    expect(find.textContaining('at least 16 correct answers'), findsOneWidget);
+    expect(
+      find.textContaining('not a Cisco exam or certification'),
+      findsOneWidget,
+    );
+    final sample = PracticeExam.byId(PracticeExam.fieldId)!.questions.first;
+    expect(find.text(sample.explanation), findsNothing);
+    expect(find.text(sample.referenceUrl), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   test('the exam uses 12 CCNA questions and two different practical tasks', () {
     expect(PracticeExam.questions, hasLength(12));
     expect(PracticeExam.questions.map((q) => q.id).toSet(), hasLength(12));

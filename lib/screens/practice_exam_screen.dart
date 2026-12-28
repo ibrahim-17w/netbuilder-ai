@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../services/file_dialogs.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:provider/provider.dart';
 
 import '../services/labs/graded_lab_catalog.dart';
@@ -437,7 +438,12 @@ class _PracticeExamScreenState extends State<PracticeExamScreen> {
 
   Widget _intro() {
     final form = _selectedForm ?? PracticeExam.forms.first;
-    final versionNote = form.blueprint.startsWith('CCNA')
+    final versionNote = form.isField
+        ? _t(
+            'Original timed assessment. Pass with at least ${form.minimumCorrect} correct answers and every required objective in both saved lab files. The timer keeps running if you leave. Independent practice only; not a Cisco exam or certification.',
+            'تقييم أصلي محدد بوقت. للنجاح أجب عن ${form.minimumCorrect} سؤالاً على الأقل إجابة صحيحة وحقق جميع أهداف المختبرين المطلوبين في الملفات المحفوظة. يستمر الوقت عند المغادرة. هذا تدريب مستقل وليس اختبار Cisco أو شهادة منها.',
+          )
+        : form.blueprint.startsWith('CCNA')
         ? _t(
             'Choose the exam version for your test date. CCNA v2.0 begins ${PracticeExam.ccnaV2Starts}.',
             'اختر إصدار الاختبار حسب موعدك. يبدأ CCNA v2.0 في 3 فبراير 2027.',
@@ -451,6 +457,17 @@ class _PracticeExamScreenState extends State<PracticeExamScreen> {
       description:
           '${form.blueprint}\n${_t('${form.duration.inMinutes} minutes · ${form.questions.length} questions · ${form.labs.length} Packet Tracer labs. Progress saves on this device.', '${form.duration.inMinutes} دقيقة · ${form.questions.length} سؤالاً · ${form.labs.length} مختبر Packet Tracer. يُحفظ التقدم على هذا الجهاز.')}\n$versionNote',
       actions: [
+        if (!form.isField)
+          OutlinedButton.icon(
+            key: const ValueKey('open-field-assessment'),
+            icon: const Icon(Icons.assignment_turned_in_outlined),
+            label: Text(_t('Field assessment', 'التقييم العملي')),
+            onPressed: _busy
+                ? null
+                : () => setState(() {
+                    _selectedForm = PracticeExam.byId(PracticeExam.fieldId);
+                  }),
+          ),
         OutlinedButton(
           onPressed: _busy
               ? null
@@ -496,7 +513,9 @@ class _PracticeExamScreenState extends State<PracticeExamScreen> {
           for (final (index, label) in [
             _t('Questions', 'الأسئلة'),
             for (final lab in attempt.form.labs)
-              lab.hasStarter || lab.id == 'labs-ospf-multi-area'
+              attempt.form.isField
+                  ? (_ar ? lab.titleAr : lab.title)
+                  : lab.hasStarter || lab.id == 'labs-ospf-multi-area'
                   ? _t('Repair lab', 'مختبر الإصلاح')
                   : _t('Build lab', 'مختبر البناء'),
           ].indexed)
@@ -526,9 +545,16 @@ class _PracticeExamScreenState extends State<PracticeExamScreen> {
         'السؤال ${_question + 1} من ${attempt.form.questions.length}',
       ),
       children: [
+        if (question.evidence.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: SelectableText(
+              _ar ? question.evidenceAr : question.evidence,
+            ),
+          ),
         Text(_ar ? question.promptAr : question.prompt),
         QuestionTopologyView(labels: question.topology),
-        for (final index in question.displayedChoiceIndices)
+        for (final index in attempt.displayedChoices(question))
           ListTile(
             title: Text(choices[index]),
             selected: attempt.answers[question.id] == index,
@@ -656,6 +682,68 @@ class _PracticeExamScreenState extends State<PracticeExamScreen> {
           ),
       ],
     ),
+    if (attempt.practicePass case final passed?)
+      AppPanel(
+        title: passed
+            ? _t('Field assessment passed', 'نجحت في التقييم العملي')
+            : _t(
+                'Field assessment not yet passed',
+                'لم يتحقق النجاح في التقييم العملي',
+              ),
+        children: [
+          Text(
+            _t(
+              'Written score: ${attempt.correct}/${attempt.form.questions.length} · Need ${attempt.form.minimumCorrect}.',
+              'النتيجة النظرية: ${attempt.correct}/${attempt.form.questions.length} · المطلوب ${attempt.form.minimumCorrect}.',
+            ),
+          ),
+          Text(
+            _t(
+              'Fully passed saved labs: ${attempt.fullyPassedLabs}/${attempt.form.labs.length} · All required.',
+              'عدد المختبرات المحفوظة المكتملة: ${attempt.fullyPassedLabs}/${attempt.form.labs.length} · جميعها مطلوبة.',
+            ),
+          ),
+          Text(
+            _t(
+              'Recorded locally. This practice result is not a Cisco certification.',
+              'حُفظت النتيجة محلياً. لا تُعد نتيجة التدريب شهادة من Cisco.',
+            ),
+          ),
+          if (passed)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: OutlinedButton.icon(
+                key: const ValueKey('copy-field-assessment-result'),
+                icon: const Icon(Icons.copy_outlined),
+                label: Text(_t('Copy practice result', 'نسخ نتيجة التدريب')),
+                onPressed: () async {
+                  await Clipboard.setData(
+                    ClipboardData(
+                      text: _t(
+                        'NetBuilder Field Assessment: Practice pass. '
+                            'Written: ${attempt.correct}/${attempt.form.questions.length}. '
+                            'Saved labs: ${attempt.fullyPassedLabs}/${attempt.form.labs.length}. '
+                            'Unproctored practice result, not a Cisco certification.',
+                        'تقييم NetBuilder العملي: اجتزت التدريب. '
+                            'الأسئلة: ${attempt.correct}/${attempt.form.questions.length}. '
+                            'المختبرات المحفوظة: ${attempt.fullyPassedLabs}/${attempt.form.labs.length}. '
+                            'نتيجة تدريب غير مراقب وليست شهادة من Cisco.',
+                      ),
+                    ),
+                  );
+                  if (!mounted) return;
+                  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        _t('Practice result copied.', 'نُسخت نتيجة التدريب.'),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+        ],
+      ),
     AppPanel(
       title: _t(
         'Questions · ${attempt.correct}/${attempt.form.questions.length}',
@@ -668,7 +756,8 @@ class _PracticeExamScreenState extends State<PracticeExamScreen> {
             '${entry.value.where((q) => attempt.answers[q.id] == q.answer).length}/${entry.value.length}',
           ),
         for (final question in attempt.form.questions)
-          if (attempt.answers[question.id] != question.answer)
+          if (attempt.form.isField ||
+              attempt.answers[question.id] != question.answer)
             _missedQuestion(question, attempt.answers[question.id]),
       ],
     ),
@@ -827,9 +916,20 @@ class _PracticeExamScreenState extends State<PracticeExamScreen> {
             '${_t('Correct answer', 'الإجابة الصحيحة')} · ${choices[question.answer]}',
           ),
         ),
+        if (question.evidence.isNotEmpty)
+          ListTile(
+            title: SelectableText(
+              _ar ? question.evidenceAr : question.evidence,
+            ),
+          ),
         ListTile(
           title: Text(_ar ? question.explanationAr : question.explanation),
         ),
+        if (question.referenceUrl.isNotEmpty)
+          ListTile(
+            title: Text(_t('Primary reference', 'المرجع الأساسي')),
+            subtitle: SelectableText(question.referenceUrl),
+          ),
       ],
     );
   }
