@@ -257,10 +257,23 @@ class LabSubmissionService {
     if (bytes.isEmpty || bytes.length > PktCaptureAnalysis.maxBytes) {
       throw const LabSubmitError('Choose a nonempty file under 80 MB.');
     }
+    return Isolate.run(() => _inspectSnapshot(bytes, label, path, project));
+  }
+
+  // One worker owns the immutable-for-this-operation byte snapshot. Fingerprint,
+  // inspection and evidence projection all run there; the verified result and
+  // its original input travel back together on isolate exit. No receipt/cache
+  // is consulted when explicitly opening or verifying a new file.
+  static LabFileInspection _inspectSnapshot(
+    Uint8List bytes,
+    String label,
+    String path,
+    String project,
+  ) {
     final hash = crypto.sha256.convert(bytes).toString();
     Map<String, dynamic> analysis;
     try {
-      analysis = await _auditSubmission(bytes, label, path, project);
+      analysis = _auditSubmission(bytes, label, path, project);
     } on Object catch (error) {
       throw LabSubmitError(
         '`$label` could not be decoded on this device: $error',
@@ -306,12 +319,12 @@ class LabSubmissionService {
 
   // Keep this closure outside gradeFile's lexical scope. Its progress and
   // cancellation callbacks can capture Flutter state that cannot be sent.
-  static Future<Map<String, dynamic>> _auditSubmission(
+  static Map<String, dynamic> _auditSubmission(
     Uint8List bytes,
     String label,
     String path,
     String labId,
-  ) => Isolate.run(() {
+  ) {
     final probe = PktCaptureAnalysis.identifyBytes(bytes, name: label);
     return {
       'probe': probe,
@@ -324,7 +337,7 @@ class LabSubmissionService {
             )
           : null,
     };
-  });
+  }
 
   static String _size(int bytes) {
     if (bytes >= 1024 * 1024) {

@@ -437,11 +437,19 @@ class LabFileTools {
     ],
   );
 
-  static List<String> repairAdvice(GradedLab lab, LabFileInspection file) => [
-    for (final edit in _edits(file.evidence, file.grade(lab)))
-      edit.insertAfter
-          ? '${edit.description}\nAdd: ${edit.after}'
-          : '${edit.description}\nCurrent: ${edit.before}\nChange: ${edit.after}',
+  static List<String> repairAdvice(GradedLab lab, LabFileInspection file) =>
+      repairAdviceForReview(file, file.grade(lab));
+
+  /// Display-only; applying any repair always derives and checks a fresh grade.
+  static List<String> repairAdviceForReview(
+    LabFileInspection file,
+    LabGrade grade,
+  ) => [
+    if (grade.fileHash == file.hash)
+      for (final edit in _edits(file.evidence, grade))
+        edit.insertAfter
+            ? '${edit.description}\nAdd: ${edit.after}'
+            : '${edit.description}\nCurrent: ${edit.before}\nChange: ${edit.after}',
   ];
 
   static Future<

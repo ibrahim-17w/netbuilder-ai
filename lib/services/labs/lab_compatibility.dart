@@ -109,6 +109,47 @@ class PktCompatibilityRepair {
       copyName = '';
 }
 
+/// Derived presentation for one already-open revision. This is not a file
+/// reader or freshness proof. Exam mode deliberately never computes a grade.
+class LabInspectionView {
+  final LabFileInspection file;
+  final GradedLab? lab;
+  final bool examActive;
+
+  LabInspectionView(this.file, this.lab, this.examActive);
+
+  late final LabGrade? grade = !examActive && lab != null
+      ? file.grade(lab!)
+      : null;
+  late final PktCompatibilityReport report = PktCompatibilityReport._build(
+    file,
+    lab: lab,
+    examActive: examActive,
+    reviewedGrade: grade,
+  );
+}
+
+/// One display slot, tied to the current file object, rubric and exam mode.
+/// A newly decoded file, even with the same name/hash, gets a new view.
+class LabInspectionViewSlot {
+  LabInspectionView? _current;
+  LabInspectionView? forFile(
+    LabFileInspection? file,
+    GradedLab? lab,
+    bool examActive,
+  ) {
+    if (file == null) return _current = null;
+    final prior = _current;
+    if (prior != null &&
+        identical(prior.file, file) &&
+        identical(prior.lab, lab) &&
+        prior.examActive == examActive) {
+      return prior;
+    }
+    return _current = LabInspectionView(file, lab, examActive);
+  }
+}
+
 class PktCompatibilityReport {
   final String fileName;
   final int byteSize;
@@ -160,6 +201,20 @@ class PktCompatibilityReport {
     LabFileInspection file, {
     GradedLab? lab,
     bool examActive = false,
+    List<String> extraLimitations = const [],
+  }) => PktCompatibilityReport._build(
+    file,
+    lab: lab,
+    examActive: examActive,
+    extraLimitations: extraLimitations,
+    reviewedGrade: lab != null && !examActive ? file.grade(lab) : null,
+  );
+
+  factory PktCompatibilityReport._build(
+    LabFileInspection file, {
+    required GradedLab? lab,
+    required bool examActive,
+    required LabGrade? reviewedGrade,
     List<String> extraLimitations = const [],
   }) {
     final audit = file.audit;
@@ -214,9 +269,9 @@ class PktCompatibilityReport {
     }
     PktCompatibilityGrade? grade;
     var repair = const PktCompatibilityRepair.unavailable();
-    if (lab != null && !examActive) {
-      grade = PktCompatibilityGrade.fromGrade(file.grade(lab));
-      final edits = LabFileTools.repairAdvice(lab, file);
+    if (reviewedGrade != null && lab != null && !examActive) {
+      grade = PktCompatibilityGrade.fromGrade(reviewedGrade);
+      final edits = LabFileTools.repairAdviceForReview(file, reviewedGrade);
       if (edits.isNotEmpty) {
         repair = PktCompatibilityRepair(
           available: true,

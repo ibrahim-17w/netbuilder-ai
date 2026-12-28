@@ -110,12 +110,23 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
         evidence: _savedCase?.verification.evidence ?? '',
       );
   GradedLab? _selectedRubric;
+  final _originalView = LabInspectionViewSlot();
+  final _repairedView = LabInspectionViewSlot();
+  (String, int)? _savedRubricKey;
+  GradedLab? _savedRubric;
+  (LabFileInspection, LabFileInspection)? _diffKey;
+  List<String> _currentDiff = const [];
 
   GradedLab? get _lab {
     final saved = _savedCase;
     if (saved == null) return widget.lab ?? _selectedRubric;
-    final lab = GradedLabCatalog.byId(saved.labId);
-    return lab?.rubricVersion == saved.rubricVersion ? lab : null;
+    final key = (saved.labId, saved.rubricVersion);
+    if (_savedRubricKey != key) {
+      final lab = GradedLabCatalog.byId(saved.labId);
+      _savedRubric = lab?.rubricVersion == saved.rubricVersion ? lab : null;
+      _savedRubricKey = key;
+    }
+    return _savedRubric;
   }
 
   String _t(String text, String arabic) => widget.arabic ? arabic : text;
@@ -341,6 +352,13 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
       rethrow;
     }
   }
+
+  LabInspectionView _review(LabFileInspection file, GradedLab? lab) =>
+      (identical(file, _comparison) ? _repairedView : _originalView).forFile(
+        file,
+        lab,
+        widget.starterOnly,
+      )!;
 
   void _setOriginal(LabFileInspection file) {
     _workingPath = null;
@@ -659,15 +677,15 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
     final archived = await LabFileArchive.keep(source);
     if (!mounted) return;
     final analysis = LabFileTools.context(source, path: archived.path);
-    if (lab != null) {
-      final score = source.grade(lab);
+    final view = _review(source, lab);
+    if (view.grade case final score?) {
       analysis['labReview'] = [
         score.summary(arabic: widget.arabic),
         for (final row in score.results.where((result) => !result.earned))
           '${widget.arabic ? row.objective.titleAr : row.objective.title}\n'
               '${widget.arabic ? row.observedAr : row.observed}\n'
               '${widget.arabic ? row.objective.lookHereAr : row.objective.lookHere}',
-        ...LabFileTools.repairAdvice(lab, source),
+        ...view.report.repair.edits,
       ].join('\n\n');
     }
     await Navigator.of(context).push(
@@ -955,9 +973,10 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
     final source = _active;
     if (question.isEmpty || source == null) return;
     final lab = _lab;
-    final grade = lab == null ? null : source.grade(lab);
-    if (lab != null) {
-      final advice = LabFileTools.repairAdvice(lab, source);
+    final view = _review(source, lab);
+    final grade = view.grade;
+    if (grade != null) {
+      final advice = view.report.repair.edits;
       if (advice.isNotEmpty &&
           RegExp(
             r'\b(?:fix|repair|change)\b|(?:أصلح|إصلاح|الحل)',
@@ -1040,8 +1059,8 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
     }
     final changes = {..._changes, ..._topologyDiff(original, revised)};
     final lab = _lab;
-    final before = lab == null ? null : original.grade(lab);
-    final after = lab == null ? null : revised.grade(lab);
+    final before = _review(original, lab).grade;
+    final after = _review(revised, lab).grade;
     publish(
       [
         '${original.name} (${original.hash.substring(0, 12)}) → ${revised.name} (${revised.hash.substring(0, 12)})',
@@ -1060,14 +1079,17 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
   List<String> _topologyDiff(
     LabFileInspection before,
     LabFileInspection after,
-  ) => [
-    for (final row in LabCaseComparison.between(
-      before,
-      after,
-      lab: _lab,
-    ).changes)
-      row.description,
-  ];
+  ) {
+    final key = (before, after);
+    if (_diffKey != key) {
+      _currentDiff = [
+        for (final row in LabCaseComparison.between(before, after).changes)
+          row.description,
+      ];
+      _diffKey = key;
+    }
+    return _currentDiff;
+  }
 
   String _nextVerificationStep(LabGrade? grade) {
     if (grade != null) {
@@ -1099,20 +1121,26 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
     final comparison = _comparison;
     final lab = _lab;
     final active = _active;
-    final grade = widget.starterOnly || lab == null || source == null
-        ? null
-        : source.grade(lab);
-    final revisedGrade = widget.starterOnly || lab == null || comparison == null
-        ? null
-        : comparison.grade(lab);
-    final activeGrade = _view == LabCaseSide.repaired ? revisedGrade : grade;
-    final activeReport = active == null
-        ? null
-        : PktCompatibilityReport.fromInspection(
-            active,
-            lab: lab,
-            examActive: widget.starterOnly,
-          );
+    final originalView = _originalView.forFile(source, lab, widget.starterOnly);
+    final repairedView = _repairedView.forFile(
+      comparison,
+      lab,
+      widget.starterOnly,
+    );
+    if (_diffKey case final previous?) {
+      if (!identical(previous.$1, source) ||
+          !identical(previous.$2, comparison)) {
+        _diffKey = null;
+        _currentDiff = const [];
+      }
+    }
+    final grade = originalView?.grade;
+    final revisedGrade = repairedView?.grade;
+    final activeView = identical(active, comparison)
+        ? repairedView
+        : originalView;
+    final activeGrade = activeView?.grade;
+    final activeReport = activeView?.report;
     final saved = _savedCase;
     final guide = widget.starterOnly ? null : widget.guide;
     return Directionality(
