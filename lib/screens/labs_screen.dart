@@ -1,3 +1,4 @@
+import 'build_recipes_screen.dart';
 import 'predict_network_screen.dart';
 import 'simulator_output_practice_screen.dart';
 import 'offline_practice_lessons_screen.dart';
@@ -955,6 +956,22 @@ class _LabsScreenState extends State<LabsScreen> {
             '${challenges.length} تمريناً، يُقيَّم من ملف .pkt الذي تسلّمه.',
           ),
           _LabsView.challenges,
+        ),
+
+        AppRowTile(
+          icon: Icons.account_tree_outlined,
+          title: _t('Offline build recipes', 'وصفات بناء دون إنترنت'),
+          subtitle: _t(
+            'Open a ready topology for VLAN, DHCP, OSPF, serial or dual-stack practice.',
+            'افتح مخططاً جاهزاً للتدرّب على VLAN أو DHCP أو OSPF أو الوصلات التسلسلية أو IPv4 وIPv6.',
+          ),
+          dense: true,
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => BuildRecipesScreen(arabic: _arabic),
+            ),
+          ),
         ),
         row(
           Icons.school_outlined,
