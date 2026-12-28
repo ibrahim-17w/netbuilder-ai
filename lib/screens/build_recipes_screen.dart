@@ -85,7 +85,8 @@ class _RecipeDetails extends StatelessWidget {
               label: Text(_text('Open topology', 'افتح المخطط')),
               onPressed: () => Navigator.of(context).push<void>(
                 MaterialPageRoute<void>(
-                  builder: (_) => TopologyPreviewScreen(intent: plan),
+                  builder: (_) =>
+                      TopologyPreviewScreen(intent: plan.copyWith()),
                 ),
               ),
             ),

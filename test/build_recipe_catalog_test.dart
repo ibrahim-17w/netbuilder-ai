@@ -28,10 +28,10 @@ String output(DeviceCliSession cli, String command) =>
 
 void main() {
   test(
-    'ten distinct bilingual recipes match catalog ports and honest file labels',
+    'thirteen distinct bilingual recipes match catalog ports and honest file labels',
     () {
       final catalog = BuildRecipeCatalog.all;
-      expect(catalog, hasLength(10));
+      expect(catalog, hasLength(13));
       expect(
         catalog.map((recipe) => recipe.id).toSet(),
         hasLength(catalog.length),
@@ -280,6 +280,94 @@ void main() {
       expect(output(changed, ip6), contains('return path'));
     },
   );
+
+  test(
+    'area border keeps the good adjacency when the second area mismatches',
+    () {
+      final lab = recipe('ospf-area-border');
+      final r2 = cli(lab, 'R2', privileged: true);
+      final good = output(r2, 'show ip ospf neighbor');
+      expect(RegExp('FULL/').allMatches(good), hasLength(2));
+      final changed = lab.plan.copyWith(
+        routingInstances: [
+          for (final i in lab.plan.routingInstances)
+            if (i.device == 'R3')
+              i.copyWith(ospfAreas: [20], ospfInterfaceAreas: {'g0/0': 20})
+            else
+              i,
+        ],
+      );
+      final broken = DeviceCliSession(intent: changed, deviceName: 'R2')
+        ..handle('enable');
+      final neighbors = output(broken, 'show ip ospf neighbor');
+      expect(RegExp('FULL/').allMatches(neighbors), hasLength(1));
+      expect(neighbors, contains('area mismatch'));
+      final cfg = PacketTracerAdapter.deviceConfigs(lab.plan)['R2'];
+      expect(cfg, contains('network 10.0.12.2 0.0.0.0 area 0'));
+      expect(cfg, contains('network 10.0.23.1 0.0.0.0 area 10'));
+    },
+  );
+
+  test(
+    'excluded addresses leave two leases; release lets a third client join',
+    () {
+      final lab = recipe('dhcp-exhaustion');
+      final cfg = PacketTracerAdapter.deviceConfigs(lab.plan)['R1'];
+      expect(
+        cfg,
+        contains('ip dhcp excluded-address 192.168.97.1 192.168.97.4'),
+      );
+      final first = cli(lab, 'PC1'),
+          second = cli(lab, 'PC2'),
+          last = cli(lab, 'PC3');
+      expect(output(first, 'ipconfig /renew'), isEmpty);
+      expect(output(second, 'ipconfig /renew'), isEmpty);
+      expect(output(first, 'ipconfig /all'), contains('192.168.97.5'));
+      expect(output(second, 'ipconfig /all'), contains('192.168.97.6'));
+      expect(output(last, 'ipconfig /renew'), contains('pool exhausted'));
+      expect(output(first, 'ipconfig /release'), isEmpty);
+      expect(output(last, 'ipconfig /renew'), isEmpty);
+      expect(output(last, 'ipconfig /all'), contains('192.168.97.5'));
+    },
+  );
+
+  test('floating backup is selected only while the OSPF port is down', () {
+    final s = cli(recipe('floating-backup'), 'R1', privileged: true);
+    String table() => output(
+      s,
+      'show ip route',
+    ).split('\n').where((line) => line.contains('192.0.2.0')).join(' ');
+    expect(table(), contains('[110/'));
+    expect(table(), contains('via 10.0.0.2'));
+    for (final cmd in [
+      'configure terminal',
+      'interface g0/0',
+      'shutdown',
+      'end',
+    ]) {
+      s.handle(cmd);
+    }
+    expect(table(), contains('[200/0] via 10.0.0.6'));
+    for (final cmd in [
+      'configure terminal',
+      'interface g0/1',
+      'shutdown',
+      'end',
+    ]) {
+      s.handle(cmd);
+    }
+    expect(table(), isEmpty);
+    for (final cmd in [
+      'configure terminal',
+      'interface g0/0',
+      'no shutdown',
+      'end',
+    ]) {
+      s.handle(cmd);
+    }
+    expect(table(), contains('[110/'));
+    expect(table(), contains('via 10.0.0.2'));
+  });
   testWidgets(
     'phone-sized EN and Arabic catalogs list exact scope and open recipe details',
     (tester) async {

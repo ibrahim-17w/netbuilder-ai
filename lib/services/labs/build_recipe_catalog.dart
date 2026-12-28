@@ -5,6 +5,7 @@ import '../request_understanding/target_capability_service.dart';
 import '../validator_service.dart';
 
 part 'build_recipe_catalog_next.dart';
+part 'build_recipe_catalog_recovery.dart';
 
 enum RecipeFileSupport { workedExample, designOnly, simulatorOnly }
 
@@ -524,5 +525,6 @@ abstract final class BuildRecipeCatalog {
           'يعمل اختبارا الاتصال داخل المحاكاة فقط. لا توفّر هذه الوصفة ملف .pkt ثنائي المكدس تم التحقق منه.',
     ),
     ..._MoreBuildRecipes.all,
+    ..._RecoveryBuildRecipes.all,
   ]);
 }
