@@ -63,7 +63,7 @@ semantics and isolation stay manual/unverified unless separately evidenced.
 | GNS3 | Yes, via the local engine |
 | Packet Tracer offline `.pkt` | Yes, on desktop and phone |
 | Packet Tracer autopilot | Windows desktop only |
-| Cisco over SSH | Yes, target-dependent |
+| Cisco IOS configuration | Generate and export; no direct SSH deployment |
 | AWS VPC / Terraform export | Yes, export only; credentials stay local |
 
 ## Request and evidence limits

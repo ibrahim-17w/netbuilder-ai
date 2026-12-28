@@ -36,7 +36,7 @@ Use **Settings > Show setup checklist** to bring the panel back after hiding it.
 
 ## "Engine not running"
 
-The sidecar needs Python 3 and its packages, and runs on the same PC as the
+The sidecar needs Python 3.12 and its packages, and runs on the same PC as the
 app:
 
 ```powershell

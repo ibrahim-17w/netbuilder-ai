@@ -12,7 +12,7 @@ adds model-written chat answers on top.
 ## Quickstart
 
 Requirements: Flutter 3.44 (Dart ^3.12). The Packet Tracer autopilot and the
-local engine need Windows and Python 3; see the
+local engine need Windows and Python 3.12; see the
 [supported configuration matrix](docs/supported-configurations.md).
 
 ```powershell
@@ -90,7 +90,7 @@ live provider request; a real keyed run is the normal
   fail-closed: a step it cannot prove is reported, never assumed.
 - **Keep the knowledge.** Rules, phrasings, preferences and repair history
   live in a local database you can review, teach and forget.
-- **Choose a target.** GNS3, Cisco over SSH, Packet Tracer and AWS VPC.
+- **Choose a target.** GNS3, Packet Tracer, Cisco IOS config export and AWS VPC / Terraform export. Direct Cisco device deployment over SSH is not supported.
 - **Get advice.** Ask design questions ("how many access points for 50
   users?") and get a recommendation with trade-offs, not just a build.
 
