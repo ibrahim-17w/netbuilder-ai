@@ -107,8 +107,11 @@ class NetworkMath {
   ///
   /// It is the bitwise complement of the subnet mask, which is *not* the same
   /// as a mask of the remaining bits: /26 is 0.0.0.63, not 252.0.0.0.
-  static String wildcardFromPrefix(int prefix) =>
-      NetworkTools.intToIp((~_maskOf(prefix)) & 0xFFFFFFFF);
+  /// Returns an empty string for a prefix outside 0..32.
+  static String wildcardFromPrefix(int prefix) {
+    if (prefix < 0 || prefix > 32) return '';
+    return NetworkTools.intToIp((~_maskOf(prefix)) & 0xFFFFFFFF);
+  }
 
   /// The ACL inverse mask for a dotted mask, or '' when it is not contiguous.
   static String wildcardFromMask(String mask) {

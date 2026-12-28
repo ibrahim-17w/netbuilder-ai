@@ -3,6 +3,7 @@ import 'package:net_builder/services/phrasing_memory_service.dart';
 import '../../models/network_intent.dart';
 import '../../models/normalized_message.dart';
 import '../casual_english.dart';
+import '../network_math.dart';
 import 'lexicon.dart';
 import '../packet_tracer/brief_reader.dart';
 import 'package:flutter/foundation.dart' show compute;
@@ -121,25 +122,7 @@ final RegExp _hamzaForms = RegExp(r'[آأإٱ]');
 final RegExp _arabicIndicDigits = RegExp(r'[٠-٩۰-۹]');
 
 /// The prefix length of a dotted mask, or null when it is not a mask.
-int? _maskToPrefix(String mask) {
-  final parts = mask.split('.').map(int.parse).toList();
-  if (parts.length != 4) return null;
-  var bits = 0;
-  var seenZero = false;
-  for (final p in parts) {
-    if (p > 255) return null;
-    for (var b = 7; b >= 0; b--) {
-      final one = (p >> b) & 1 == 1;
-      if (one && seenZero) return null;
-      if (one) {
-        bits++;
-      } else {
-        seenZero = true;
-      }
-    }
-  }
-  return bits;
-}
+int? _maskToPrefix(String mask) => NetworkMath.prefixFromMask(mask);
 
 /// "10.1.1.0 255.255.255.252", "10.1.1.0 subnet mask 255.255.255.252" and
 /// their Arabic spellings become one CIDR, so a single regex serves every

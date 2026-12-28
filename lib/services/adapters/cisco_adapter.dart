@@ -1161,8 +1161,14 @@ class CiscoAdapter {
         s.vpnPeerB != null &&
         s.vpnLocalNetwork != null &&
         s.vpnRemoteNetwork != null) {
-      final local = _networkAndWildcard(s.vpnLocalNetwork!);
-      final remote = _networkAndWildcard(s.vpnRemoteNetwork!);
+      final localSubnet = NetworkTools.subnet(s.vpnLocalNetwork!);
+      final remoteSubnet = NetworkTools.subnet(s.vpnRemoteNetwork!);
+      if (localSubnet == null || remoteSubnet == null) {
+        sb.writeln('! Site-to-site configuration omitted: invalid IPv4 CIDR.');
+        return;
+      }
+      final local = (localSubnet.network, _wildcard(localSubnet.prefix));
+      final remote = (remoteSubnet.network, _wildcard(remoteSubnet.prefix));
       // WHICH end of the tunnel this device is, read from the plan instead of
       // from one hard-coded name. `device.name == 'HQ_Router'` was the only
       // test, so in every other plan ("2 routers, 2 switches and 8 pcs each,
@@ -1173,6 +1179,7 @@ class CiscoAdapter {
       final peer = localEnd ? s.vpnPeerB : s.vpnPeerA;
       final sideLocal = localEnd ? local : remote;
       final sideRemote = localEnd ? remote : local;
+      final remoteMask = (localEnd ? remoteSubnet : localSubnet).mask;
       // Packet Tracer ships the IPsec feature set, but an ISR image only
       // accepts the crypto commands once the Security Technology package is
       // licensed.  These are `!` comments, so the live executor never types
@@ -1225,9 +1232,7 @@ class CiscoAdapter {
         sb.writeln(' crypto map SITE_VPN');
         sb.writeln('exit');
       }
-      sb.writeln(
-        'ip route ${sideRemote.$1} ${_maskFromWildcard(sideRemote.$2)} $peer',
-      );
+      sb.writeln('ip route ${sideRemote.$1} ${remoteMask} $peer');
     }
   }
 
@@ -1689,11 +1694,6 @@ class CiscoAdapter {
   static (String, String) _networkAndWildcard(String cidr) {
     final prefix = _prefix(cidr);
     return (_netBase(cidr), _wildcard(prefix));
-  }
-
-  static String _maskFromWildcard(String wildcard) {
-    final octets = wildcard.split('.').map((e) => 255 - int.parse(e));
-    return octets.join('.');
   }
 
   static String _peerOf(NetworkIntent intent, String node, String iface) {
