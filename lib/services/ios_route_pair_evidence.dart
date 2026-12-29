@@ -26,10 +26,19 @@ abstract final class IosRoutePairEvidence {
     caseSensitive: false,
   );
   static final _next = RegExp(r'^\*\s+(.*)$');
-  static final _null0 = RegExp(
-    r'\b(?:via\s+)?null\s*0(?:,|$)',
+  static final _protocol = RegExp(
+    r'^Known via "[\w -]+"(?:,|$)',
     caseSensitive: false,
   );
+  static final _null0 = RegExp(
+    r'^(?:directly connected,\s+via\s+)?null\s*0(?:,.*)?$',
+    caseSensitive: false,
+  );
+  static final _direct = RegExp(
+    r'^directly connected,\s+via\s+([a-zA-Z][\w./-]*)(?:,.*)?$',
+    caseSensitive: false,
+  );
+  static final _nextIp = RegExp(r'^([\d.]+)(?:[\s,]|$)');
   static final _hostIp = RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}$');
 
   static String? reply(String raw, {required bool arabic}) {
@@ -149,6 +158,9 @@ abstract final class IosRoutePairEvidence {
         !NetworkTools.contains('${prefix[1]}/${prefix[2]}', target)) {
       return _IosRouteState.unknown;
     }
+    if (block.where(_protocol.hasMatch).length != 1) {
+      return _IosRouteState.unknown;
+    }
     final headers = block
         .where((line) => line == 'Routing Descriptor Blocks:')
         .toList();
@@ -172,6 +184,10 @@ abstract final class IosRoutePairEvidence {
           ? _IosRouteState.discard
           : _IosRouteState.unknown;
     }
-    return _IosRouteState.selected;
+    final nextIp = _nextIp.firstMatch(next);
+    if (_direct.hasMatch(next) || (nextIp != null && _ip(nextIp[1]!) != null)) {
+      return _IosRouteState.selected;
+    }
+    return _IosRouteState.unknown;
   }
 }

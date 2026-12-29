@@ -71,4 +71,33 @@ void main() {
     expect(mixed, contains('not enough consistent output'));
     expect(mixed, isNot(contains('selects a discard')));
   });
+  test(
+    'a marked line is not evidence without a recognizable route descriptor',
+    () {
+      final left = lookup('R-A', '198.51.100.10');
+      for (final right in [
+        lookup(
+          'R-B',
+          '192.0.2.10',
+        ).replaceFirst('203.0.113.1', 'not a next hop'),
+        lookup('R-B', '192.0.2.10').replaceFirst('203.0.113.1', '999.0.113.1'),
+        lookup(
+          'R-B',
+          '192.0.2.10',
+          discard: true,
+        ).replaceFirst('Known via "static"', 'Known via "ospf"'),
+        lookup('R-B', '192.0.2.10', discard: true).replaceFirst(
+          'directly connected, via Null0',
+          'unexpected label via Null0',
+        ),
+      ]) {
+        final report = read(left, right);
+        expect(
+          report,
+          contains('R-B -> 192.0.2.10: not enough consistent output'),
+        );
+        expect(report, isNot(contains('selects a discard')));
+      }
+    },
+  );
 }
