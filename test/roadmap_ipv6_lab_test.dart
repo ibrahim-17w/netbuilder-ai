@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/models/network_intent.dart';
+import 'package:net_builder/models/typed_plan_config.dart';
 import 'package:net_builder/services/device_cli_simulator.dart';
 import 'package:net_builder/services/adapters/cisco_adapter.dart';
 
@@ -49,6 +50,79 @@ NetworkIntent lab() {
 }
 
 void main() {
+  test('unscoped IPv6 echo cannot verify a link-local endpoint', () {
+    NetworkIntent scopedLab({required bool localSource}) {
+      final first = localSource ? 'fe80' : '2001:db8:a';
+      final second = localSource ? '2001:db8:b' : 'fe80';
+      return seed().copyWith(
+        addressing: [
+          InterfaceAddr(
+            node: 'R1',
+            iface: 'Gi0/0',
+            ipCidr: '10.0.0.1/30',
+            ip6Cidr: '$first::1/64',
+          ),
+          InterfaceAddr(
+            node: 'R2',
+            iface: 'Gi0/0',
+            ipCidr: '',
+            ip6Cidr: '$first::2/64',
+          ),
+          InterfaceAddr(
+            node: 'R2',
+            iface: 'Gi0/1',
+            ipCidr: '',
+            ip6Cidr: '$second::3/64',
+          ),
+          InterfaceAddr(
+            node: 'R3',
+            iface: 'Gi0/0',
+            ipCidr: '',
+            ip6Cidr: '$second::4/64',
+          ),
+        ],
+        routingInstances: [
+          RoutingInstanceConfig(
+            device: 'R1',
+            ipv6StaticRoutes: [
+              StaticRouteConfig(
+                prefix: '$second::4',
+                prefixLength: 128,
+                nextHop: '$first::2',
+              ),
+            ],
+          ),
+          RoutingInstanceConfig(
+            device: 'R3',
+            ipv6StaticRoutes: [
+              StaticRouteConfig(
+                prefix: '$first::1',
+                prefixLength: 128,
+                nextHop: '$second::3',
+              ),
+            ],
+          ),
+        ],
+      );
+    }
+
+    final destination = session(scopedLab(localSource: false), 'R1');
+    final falseDestination = destination
+        .handle('ping ipv6 fe80::4')
+        .lines
+        .single;
+    expect(falseDestination, startsWith('%'));
+    expect(falseDestination, contains('link-local'));
+    expect(falseDestination, isNot(contains('show ipv6 route fe80::4')));
+
+    final source = session(scopedLab(localSource: true), 'R1');
+    final falseSource = source.handle('ping ipv6 2001:db8:b::4').lines.single;
+    expect(falseSource, startsWith('%'));
+    expect(falseSource, contains('link-local'));
+    expect(falseSource, isNot(contains('show ipv6 route fe80::1')));
+    expect(source.handle('ping ipv6 ::1').lines.single, contains('echo reply'));
+  });
+
   test('route help and typing feedback match modeled lookup syntax', () {
     final r = session(lab(), 'R1');
     expect(

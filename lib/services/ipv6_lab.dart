@@ -14,6 +14,9 @@ typedef Ipv6LabRoute = ({
 /// Evidence-based IPv6 lab: directly cabled, configured unicast interfaces
 /// and explicit next-hop routes. No operating-system sockets or host traffic.
 abstract final class Ipv6Lab {
+  static bool isLinkLocal(String normalizedAddress) =>
+      RegExp(r'^fe[89ab]').hasMatch(normalizedAddress);
+
   static String? address(String text) {
     if (text.contains('%') || !text.contains(':')) return null;
     final host = Ipv6Tools.compress(text);
@@ -180,6 +183,11 @@ abstract final class Ipv6Lab {
     }
     final target = address(raw);
     if (target == null) return '% Enter a valid unicast IPv6 address.';
+    if (isLinkLocal(target)) {
+      return '% IPv6 echo not verified: this link-local destination needs an '
+          'interface-scoped test on the same link. This simulator only models '
+          'unscoped IPv6 echo.';
+    }
     final owners = p.addressing
         .where(
           (a) =>
@@ -268,7 +276,13 @@ abstract final class Ipv6Lab {
       return '% IPv6 echo not verified: ${forward.error}. '
           'Check show ipv6 route $target on ${forward.at}.';
     }
-    final back = trace(owner.node, node, forward.source!);
+    final source = forward.source!;
+    if (isLinkLocal(source)) {
+      return '% IPv6 echo not verified: the selected outgoing interface on '
+          '$node has only a link-local source in the saved design. '
+          'The simulator cannot verify an unscoped echo using that source.';
+    }
+    final back = trace(owner.node, node, source);
     if (back.error != null) {
       return '% No IPv6 echo reply: return path has ${back.error}. '
           'Check show ipv6 route ${forward.source} on ${back.at} '

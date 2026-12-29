@@ -7290,7 +7290,7 @@ class DeviceCliSession {
     if (args.isEmpty) return null;
     if (args.length != 1) return 'Supply one unicast IPv6 destination.';
     final ip = Ipv6Lab.address(args.single);
-    return ip == null || RegExp(r'^fe[89ab]').hasMatch(ip)
+    return ip == null || Ipv6Lab.isLinkLocal(ip)
         ? 'Supply an unscoped global or unique-local IPv6 destination.'
         : null;
   }
