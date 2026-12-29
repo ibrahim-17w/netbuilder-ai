@@ -110,19 +110,45 @@ class NetworkEvidenceReview {
         ].join('\n'),
       );
     }
+    final savedFindings = <String>[];
     final suggestions = <String>[];
     if (expected.isNotEmpty && config.trim().isNotEmpty) {
       for (final port in LabConfig.parse(config).interfaces.values) {
+        if (!port.isTrunk) continue;
+        final disabled = port.isShutdown;
+        if (disabled) {
+          savedFindings.add(
+            '**${port.name}** is shut down in the supplied configuration. '
+            'An allow-list change alone cannot restore this link. Confirm '
+            'whether the shutdown was intentional before changing it.',
+          );
+          continue;
+        }
+        if (!port.trunkAllowListKnown) {
+          savedFindings.add(
+            '**${port.name}** has an unreadable saved allow-list. Verify the '
+            'effective rules with the full trunk output; no edit was proposed.',
+          );
+          continue;
+        }
         final allowed = port.trunkAllowed;
-        if (!port.isTrunk || allowed == null) continue;
+        if (allowed == null) continue;
         final missing = (expected.difference(allowed).toList()..sort());
         if (missing.isEmpty) continue;
         final lines = port.lines.where(_simpleAllowedList.hasMatch).toList();
         final commands = port.lines.where(
           (line) =>
-              line.toLowerCase().startsWith('switchport trunk allowed vlan '),
+              line.toLowerCase().startsWith('switchport trunk allowed vlan') ||
+              line.toLowerCase().startsWith('no switchport trunk allowed vlan'),
         );
-        if (lines.length != 1 || commands.length != 1) continue;
+        if (lines.length != 1 || commands.length != 1) {
+          savedFindings.add(
+            '**${port.name}** is missing VLANs ${missing.join(", ")} in its '
+            'effective saved allow-list. The list is not a single explicit '
+            'numeric rule, so no automatic change or rollback was drafted.',
+          );
+          continue;
+        }
         suggestions.add(
           [
             '**${port.name}** currently has `${lines.single}`. '
@@ -134,6 +160,9 @@ class NetworkEvidenceReview {
           ].join('\n\n'),
         );
       }
+    }
+    if (savedFindings.isNotEmpty) {
+      sections.add('**Saved trunk findings**\n\n${savedFindings.join("\n\n")}');
     }
     if (suggestions.isNotEmpty) {
       sections.add(

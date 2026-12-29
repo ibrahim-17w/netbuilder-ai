@@ -35,6 +35,37 @@ interface FastEthernet0/24
     expect(review, contains('0/4 replies'));
     expect(review, isNot(contains('Rollback')));
   });
+  test('a shut trunk is diagnosed without an allow-list fix or rollback', () {
+    final report = NetworkEvidenceReview.review(
+      config:
+          'interface FastEthernet0/24\n switchport mode trunk\n'
+          ' switchport trunk allowed vlan 10\n shutdown',
+      output: '',
+      requiredVlans: [10, 20],
+    );
+    expect(report, contains('is shut down'));
+    expect(report, isNot(contains('Proposed changes for review')));
+    expect(report, isNot(contains('Rollback on')));
+  });
+
+  test(
+    'read-only review distinguishes missing VLANs from unreadable evidence',
+    () {
+      String review(String allow) => NetworkEvidenceReview.review(
+        config: 'interface FastEthernet0/24\n switchport mode trunk\n $allow',
+        output: '',
+        requiredVlans: [10, 20],
+      );
+      final known = review('switchport trunk allowed vlan remove 20');
+      expect(known, contains('is missing VLANs 20'));
+      expect(known, isNot(contains('is missing VLANs 10')));
+      expect(known, isNot(contains('Rollback on')));
+      final unknown = review('switchport trunk allowed vlan 10,wrong');
+      expect(unknown, contains('unreadable saved allow-list'));
+      expect(unknown, isNot(contains('Proposed changes for review')));
+    },
+  );
+
   test('an imported broken trunk supports a verified separate copy', () async {
     const path = 'assets/labs/starter-trunk-repair.pkt';
     final original = await LabSubmissionService.inspectFile(path: path);
