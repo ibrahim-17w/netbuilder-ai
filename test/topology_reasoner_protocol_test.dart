@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/models/network_intent.dart';
 import 'package:net_builder/models/typed_plan_config.dart';
 import 'package:net_builder/services/topology_reasoner.dart';
+import 'package:net_builder/services/modeled_route_decision.dart';
 
 NetworkIntent lab() => const NetworkIntent(
   projectName: 'protocol-lab',
@@ -350,6 +351,103 @@ void main() {
       reverse.ladder.firstWhere((step) => step.blocked).detail,
       contains('Return static routing loop'),
     );
+  });
+
+  group('paired discard cases with identical opening symptoms', () {
+    NetworkIntent scenario(String? discardAt) {
+      final base = lab();
+      return base.copyWith(
+        routing: 'none',
+        nodes: [
+          ...base.nodes,
+          const NetNode(name: 'ControlA', type: 'pc', model: 'PC-PT'),
+          const NetNode(name: 'ControlB', type: 'pc', model: 'PC-PT'),
+        ],
+        links: [
+          ...base.links,
+          const NetLink(a: 'SW1', aIf: 'Fa0/3', b: 'ControlA', bIf: 'f0'),
+          const NetLink(a: 'SW2', aIf: 'Fa0/3', b: 'ControlB', bIf: 'f0'),
+        ],
+        addressing: [
+          ...base.addressing,
+          const InterfaceAddr(
+            node: 'ControlA',
+            iface: 'f0',
+            ipCidr: '192.168.1.11/24',
+          ),
+          const InterfaceAddr(
+            node: 'ControlB',
+            iface: 'f0',
+            ipCidr: '192.168.2.11/24',
+          ),
+        ],
+        routingInstances: [
+          for (final (router, remote, hop) in [
+            ('R1', '192.168.2', '10.0.0.2'),
+            ('R2', '192.168.1', '10.0.0.1'),
+          ])
+            RoutingInstanceConfig(
+              device: router,
+              protocol: 'static',
+              staticRoutes: [
+                StaticRouteConfig(prefix: '$remote.0', nextHop: hop),
+                if (discardAt == router)
+                  StaticRouteConfig(
+                    prefix: '$remote.10',
+                    prefixLength: 32,
+                    nextHop: 'Null0',
+                  ),
+              ],
+            ),
+        ],
+      );
+    }
+
+    for (final (router, direction, destination) in [
+      ('R1', 'Forward', '192.168.2.10'),
+      ('R2', 'Return', '192.168.1.10'),
+    ]) {
+      test(
+        '$direction discard chooses the /32 and preserves unaffected flows',
+        () {
+          final plan = scenario(router);
+          final result = walk(plan);
+          expect(result.reachable, isFalse);
+          final blocked = result.ladder.firstWhere((step) => step.blocked);
+          expect(blocked.atDevice, router);
+          expect(
+            blocked.detail,
+            contains('$direction traffic to $destination'),
+          );
+          expect(blocked.detail, contains('route points to Null0'));
+          expect(blocked.fixes, isEmpty);
+          final lookup = ModeledRouteDecision.explain(
+            plan,
+            router,
+            destination,
+          );
+          expect(lookup.discard, isTrue);
+          expect(lookup.egress, isNull);
+          expect(
+            TopologyReasoner.explain(
+              plan: plan,
+              from: 'ControlA',
+              to: 'ControlB',
+              target: 'ping test',
+            ).reachable,
+            isTrue,
+          );
+        },
+      );
+    }
+    test('the healthy control still forwards with no discard route', () {
+      final healthy = scenario(null);
+      expect(walk(healthy).reachable, isTrue);
+      expect(
+        ModeledRouteDecision.explain(healthy, 'R1', '192.168.2.10').discard,
+        isFalse,
+      );
+    });
   });
 
   test('a typed dynamic routing instance is accepted over legacy routing', () {

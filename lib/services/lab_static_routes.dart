@@ -7,6 +7,10 @@ import 'network_tools.dart';
 class LabStaticRoutes {
   const LabStaticRoutes._();
 
+  /// Null0 is an intentional discard interface, not an unresolved IP hop.
+  static bool isDiscard(String nextHop) =>
+      RegExp(r'^null\s*0$', caseSensitive: false).hasMatch(nextHop.trim());
+
   static List<StaticRouteConfig> installed(
     NetworkIntent plan,
     RoutingInstanceConfig instance,
@@ -16,7 +20,8 @@ class LabStaticRoutes {
       final ad = route.administrativeDistance ?? 1;
       if (ad < 1 ||
           ad >= 255 ||
-          egress(plan, instance.device, route.nextHop) == null) {
+          (!isDiscard(route.nextHop) &&
+              egress(plan, instance.device, route.nextHop) == null)) {
         continue;
       }
       final subnet = NetworkTools.subnet(

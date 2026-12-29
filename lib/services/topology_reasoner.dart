@@ -1484,6 +1484,22 @@ class TopologyReasoner {
       final selected = <String>[];
       for (final router in routersOnPath) {
         for (final target in [destCidr, srcCidr]) {
+          final decision = ModeledRouteDecision.explain(
+            plan,
+            router,
+            target.split('/').first,
+          );
+          if (decision.discard) {
+            final direction = target == destCidr ? 'Forward' : 'Return';
+            return ReasonStep(
+              check: 'Routing',
+              blocked: true,
+              atDevice: router,
+              detail:
+                  '$direction traffic is discarded at $router by the selected Null0 route. ${decision.explanation}',
+              command: 'show ip route ${target.split("/").first}',
+            );
+          }
           if (plan.addressing.any(
             (a) =>
                 a.node == router &&
@@ -1492,11 +1508,6 @@ class TopologyReasoner {
           )) {
             continue;
           }
-          final decision = ModeledRouteDecision.explain(
-            plan,
-            router,
-            target.split('/').first,
-          );
           final port = decision.egress;
           if (port == null ||
               !pathLinks.any(
@@ -1787,6 +1798,18 @@ class TopologyReasoner {
             '$direction route to $ip has multiple '
             'equal-cost next hops at $router; the saved lab does not '
             'establish which one this flow takes.',
+          );
+        }
+        if (LabStaticRoutes.isDiscard(hops.single)) {
+          return ReasonStep(
+            check: 'Routing',
+            blocked: true,
+            atDevice: router,
+            detail:
+                '$direction traffic to $ip is discarded at $router: '
+                'the selected ${best.prefix}/${best.prefixLength} route points '
+                'to Null0 in the saved model.',
+            command: 'show ip route $ip',
           );
         }
         final port = LabStaticRoutes.egress(plan, router, hops.single);

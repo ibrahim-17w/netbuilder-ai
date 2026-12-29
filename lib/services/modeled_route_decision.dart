@@ -3,7 +3,7 @@ import 'network_tools.dart';
 import 'lab_static_routes.dart';
 import 'packet_tracer/catalog.dart';
 
-typedef RouteDecision = ({String? egress, String explanation});
+typedef RouteDecision = ({String? egress, String explanation, bool discard});
 typedef _Candidate = ({
   int length,
   int? distance,
@@ -27,8 +27,8 @@ abstract final class ModeledRouteDecision {
     final target = NetworkTools.ipToInt(input.trim());
     const limit =
         'Saved IPv4 design only; learned routes, recursive next hops, link state and actual forwarding are not verified.';
-    RouteDecision result(String text, [String? port]) =>
-        (egress: port, explanation: '$text\n$limit');
+    RouteDecision result(String text, [String? port, bool discard = false]) =>
+        (egress: port, discard: discard, explanation: '$text\n$limit');
     if (target == null) {
       return result('Enter one IPv4 address (not a CIDR or hostname).');
     }
@@ -101,7 +101,9 @@ abstract final class ModeledRouteDecision {
         final hop = route.nextHop.trim();
         // If the saved plan identifies a direct next-hop endpoint, both
         // interfaces must still be usable before ranking the route.
-        if ((mixed || LabStaticRoutes.hasDirectPeer(plan, device, hop)) &&
+        final discard = LabStaticRoutes.isDiscard(hop);
+        if (!discard &&
+            (mixed || LabStaticRoutes.hasDirectPeer(plan, device, hop)) &&
             LabStaticRoutes.egress(plan, device, hop) == null) {
           continue;
         }
@@ -109,7 +111,9 @@ abstract final class ModeledRouteDecision {
           length: length,
           distance:
               distance ??
-              (LabStaticRoutes.hasDirectPeer(plan, device, hop) ? 1 : null),
+              (discard || LabStaticRoutes.hasDirectPeer(plan, device, hop)
+                  ? 1
+                  : null),
           label:
               'Static ${route.prefix}/$length via $hop${distance == null ? '' : ' (distance $distance)'}',
           port: null,
@@ -150,6 +154,14 @@ abstract final class ModeledRouteDecision {
     if (winner == null) {
       return result(
         '$why. No unique winner: no unique supported precedence.\n${tied.take(6).map((c) => c.label).join('\n')}',
+      );
+    }
+    if (LabStaticRoutes.isDiscard(winner.hop ?? '')) {
+      return result(
+        '$why. Selected candidate: ${winner.label}. '
+        'Null0 discards this destination in the saved model.',
+        null,
+        true,
       );
     }
     final hop = NetworkTools.ipToInt(winner.hop ?? '');

@@ -2637,8 +2637,8 @@ class DeviceCliSession {
           order: order++,
           code: 'S',
           network: r.prefix,
-          iface: null,
-          via: r.nextHop,
+          iface: LabStaticRoutes.isDiscard(r.nextHop) ? 'Null0' : null,
+          via: LabStaticRoutes.isDiscard(r.nextHop) ? null : r.nextHop,
           metric: '[${r.administrativeDistance ?? 1}/0]',
           age: null,
         ));
