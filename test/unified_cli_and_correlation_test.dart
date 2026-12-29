@@ -7,6 +7,68 @@ import 'package:net_builder/services/unified_cli_analyzer.dart';
 
 void main() {
   test(
+    'LLDP detail associates local and remote interfaces from the same block',
+    () {
+      final report = UnifiedCliAnalyzer.analyze('''
+SW1#show lldp neighbors detail
+Local Intf: Gi0/1
+Chassis id: aaaa.bbbb.cccc
+Port id: Ethernet1/5
+System Name: ACCESS-A
+Time remaining: 120 seconds
+---------------------
+Local Intf: Gi0/2
+Chassis id: dddd.eeee.ffff
+Port id: Ethernet1/6
+System Name: ACCESS-B
+''')!;
+      expect(report.command, 'show lldp neighbors detail');
+      final text = report.findings.join(' ');
+      expect(text, contains('Gi0/1 sees ACCESS-A on Ethernet1/5'));
+      expect(text, contains('Gi0/2 sees ACCESS-B on Ethernet1/6'));
+      expect(text, contains('not proof of IP reachability'));
+      expect(
+        report.arabicFindings!.join(' '),
+        contains('لا تثبت إمكانية الوصول'),
+      );
+      expect(report.fixes, isEmpty);
+    },
+  );
+
+  test('CDP detail ignores orphan data and identifies empty captures', () {
+    final report = UnifiedCliAnalyzer.analyze('''
+SW1#show cdp neighbors detail
+Interface: GigabitEthernet0/9, Port ID (outgoing port): FastEthernet0/8
+-------------------------
+Device ID: R1
+Platform: cisco 2911, Capabilities: Router
+Interface: GigabitEthernet0/1, Port ID (outgoing port): GigabitEthernet0/0
+Holdtime : 140 sec
+''')!;
+    expect(
+      report.findings.join(' '),
+      contains('GigabitEthernet0/1 sees R1 on GigabitEthernet0/0'),
+    );
+    expect(report.findings.join(' '), isNot(contains('FastEthernet0/8')));
+    final empty = UnifiedCliAnalyzer.analyze('''
+SW#show cdp neighbors
+Device ID    Local Intrfce   Holdtme    Capability   Platform    Port ID
+Total cdp entries displayed : 0
+''')!;
+    expect(empty.findings.join(' '), contains('no readable neighbor rows'));
+    expect(empty.findings.join(' '), isNot(contains('cable is bad')));
+  });
+
+  test('CDP brief preserves the simulator’s spaced interface names', () {
+    final report = UnifiedCliAnalyzer.analyze('''
+Device ID    Local Intrfce   Holdtme    Capability   Platform    Port ID
+R1           Fas 0/1         140            R       C2900       Gig 0/0
+''')!;
+    expect(report.command, 'show cdp neighbors');
+    expect(report.findings.join(' '), contains('Fas 0/1 sees R1 on Gig 0/0'));
+  });
+
+  test(
     'Windows IPv6 ping separates the requested host from an ICMP error sender',
     () {
       final report = UnifiedCliAnalyzer.analyze('''

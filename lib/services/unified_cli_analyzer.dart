@@ -1,3 +1,4 @@
+import 'discovery_neighbor_reader.dart';
 import 'ping_output_reader.dart';
 import 'trace_output_reader.dart';
 import 'ipv6_neighbor_cache_reader.dart';
@@ -168,6 +169,17 @@ class UnifiedCliAnalyzer {
         arabicFindings: ping.arabicFindings,
         nextCommands: ping.nextCommands,
         factTags: ping.factTags,
+      );
+    }
+
+    final discovery = DiscoveryNeighborReader.analyze(text);
+    if (discovery != null) {
+      return UnifiedCliReport(
+        command: discovery.command,
+        vendor: 'Cisco IOS',
+        findings: discovery.findings,
+        arabicFindings: discovery.arabicFindings,
+        nextCommands: discovery.nextCommands,
       );
     }
 

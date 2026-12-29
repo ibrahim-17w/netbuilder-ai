@@ -2,6 +2,44 @@ part of 'wired_failure_knowledge.dart';
 
 final _operationsFailureCases = <WiredFailureCase>[
   WiredFailureCase(
+    id: 'wired-case-discovery-unexpected-remote-port',
+    title: _l(
+      'Discovery shows an unexpected remote port',
+      'يظهر الاكتشاف منفذاً بعيداً غير متوقع',
+    ),
+    signals: [
+      'lldp local port shows the wrong remote port',
+      'cdp shows an unexpected remote port',
+      'يعرض lldp منفذا بعيدا غير متوقع',
+    ],
+    symptom: _l(
+      'The local interface is where the advertisement was heard. The advertised port ID belongs to the peer, and the peer may use a different port naming convention.',
+      'الواجهة المحلية هي التي استلمت الإعلان. أما معرّف المنفذ المعلن فيخص الجار، وقد يستخدم الجار طريقة مختلفة لتسمية المنافذ.',
+    ),
+    lookalikes: _l(
+      'A stale neighbor entry, a renamed switch, or an unexpected patch can all make the record look wrong. A name alone is not proof of which cable was moved.',
+      'قد يجعل إدخال قديم أو تغيير اسم المبدّل أو توصيلة غير متوقعة السجل يبدو خاطئاً. الاسم وحده لا يثبت أي كابل تم نقله.',
+    ),
+    observe: _l(
+      'Use `show lldp neighbors detail` on both ends, compare chassis ID and local/remote ports, then verify against the intended wiring. For access or trunk behavior inspect the actual switchport separately.',
+      'استخدم `show lldp neighbors detail` على الطرفين وقارن معرّف الجهاز والمنفذين المحلي والبعيد ثم طابقهما مع مخطط التوصيل. افحص إعداد المنفذ نفسه للتأكد من وضع الوصول أو الربط.',
+    ),
+    example: _l(
+      'Local Gi0/1 can legitimately connect to remote Ethernet1/5. The numbers do not have to match.',
+      'يمكن أن يتصل المنفذ المحلي Gi0/1 بالمنفذ البعيد Ethernet1/5 بصورة صحيحة. لا يلزم تطابق الرقمين.',
+    ),
+    fix: _l(
+      'Update documentation if the verified wiring is intentional. Coordinate a physical or configuration change only if the difference is confirmed and unintended.',
+      'حدّث التوثيق إن كانت التوصيلة المؤكدة مقصودة. نسّق أي تغيير مادي أو في الإعدادات فقط بعد تأكيد أن الاختلاف غير مقصود.',
+    ),
+    verify: _l(
+      'Repeat the detail checks on both devices and verify the expected VLAN or routed traffic independently.',
+      'أعد عرض التفاصيل على الجهازين وتحقق بشكل مستقل من حركة VLAN أو الحركة الموجّهة المتوقعة.',
+    ),
+    source:
+        'https://www.cisco.com/c/en/us/support/docs/network-management/discovery-protocol-cdp/43485-cdponios43485.html',
+  ),
+  WiredFailureCase(
     id: 'wired-case-discovery-missing-link-up',
     title: _l(
       'Discovery neighbor missing while the link stays up',

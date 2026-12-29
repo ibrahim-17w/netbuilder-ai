@@ -13,6 +13,13 @@ typedef Trial = (
 
 const trials = <Trial>[
   (
+    'discovery-unexpected-remote-port',
+    'CDP shows an unexpected remote port. What should I verify?',
+    'يعرض lldp منفذا بعيدا غير متوقع',
+    'show lldp neighbors detail',
+    'Ethernet1/5',
+  ),
+  (
     'discovery-missing-link-up',
     'My CDP neighbor is missing but port is up. Is the cable bad?',
     'جار lldp غير ظاهر رغم أن الوصلة تعمل',
@@ -411,7 +418,7 @@ void main() {
         WiredFailureKnowledge.find("Only VLAN 204 doesn't cross the trunk")?.id,
         'wired-case-trunk-one-vlan',
       );
-      expect(WiredFailureKnowledge.cases, hasLength(31));
+      expect(WiredFailureKnowledge.cases, hasLength(32));
     },
   );
 

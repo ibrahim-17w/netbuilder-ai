@@ -227,6 +227,19 @@ Packets: Sent = 1, Received = 1, Lost = 0 (0% loss)
       expect(ping, contains('fe80::1%12'));
       expect(ping, contains('لا يثبت أن الوجهة استجابت'));
       expect(await planJson(), before);
+
+      final discovery = await send('''
+هاد جار المبدل ولا عنوانه؟
+SW1#show lldp neighbors detail
+Local Intf: Gi0/1
+Chassis id: aaaa.bbbb.cccc
+Port id: Ethernet1/5
+System Name: ACCESS-A
+''', stateWrites: 2);
+      expect(discovery, contains('Gi0/1'));
+      expect(discovery, contains('ACCESS-A'));
+      expect(discovery, contains('لا تثبت إمكانية الوصول'));
+      expect(await planJson(), before);
     },
   );
 }

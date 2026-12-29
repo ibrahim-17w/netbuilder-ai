@@ -1,3 +1,4 @@
+import '../discovery_neighbor_reader.dart';
 import '../ping_output_reader.dart';
 import '../trace_output_reader.dart';
 import '../show_output_reader.dart';
@@ -22,6 +23,17 @@ class CliOutputDiagnostics {
       // strict signature matches below.
     }
 
+    final discovery = DiscoveryNeighborReader.analyze(text);
+    if (discovery != null) {
+      return (
+        text:
+            '**${discovery.command}**\n\n'
+            '${discovery.findings.map((line) => '- $line').join('\n')}',
+        fixes: const [],
+        preview: '',
+        summary: '',
+      );
+    }
     return _analyzeShowIpIntBrief(text, analysis: analysis) ??
         _analyzeOspfNeighbor(text, analysis: analysis) ??
         _analyzeShowIpRoute(text) ??
