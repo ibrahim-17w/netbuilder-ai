@@ -1157,6 +1157,23 @@ class OfflineAssistantService {
           flowState: const {},
         );
       }
+      // A pasted capture may contain a timeout, an echo and an error. Do
+      // not turn a word inside it into a selected branch of the ladder.
+      final captured = rawText.contains('\n')
+          ? UnifiedCliAnalyzer.analyze(rawText)
+          : null;
+      if (captured != null &&
+          const {'ping', 'tracert', 'traceroute'}.contains(captured.command)) {
+        final current = TroubleshootFlowEngine.advance(activeFlow, '');
+        final message = captured.toText(arabic: arabic);
+        return AssistantReply(
+          _join(opening, '$message\n\n${current.fix ?? current.prompt}'),
+          quickReplies: [for (final option in current.options) option.label],
+          intent: 'troubleshoot',
+          flowState: current.done ? const {} : current.state,
+          readOnlyDiagnostics: true,
+        );
+      }
       final turn = TroubleshootFlowEngine.advance(activeFlow, t);
       return AssistantReply(
         _join(opening, (turn.fix ?? turn.prompt)),

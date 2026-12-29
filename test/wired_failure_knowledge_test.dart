@@ -13,6 +13,13 @@ typedef Trial = (
 
 const trials = <Trial>[
   (
+    'discovery-missing-link-up',
+    'My CDP neighbor is missing but port is up. Is the cable bad?',
+    'جار lldp غير ظاهر رغم أن الوصلة تعمل',
+    'show cdp interface <port>',
+    'LLDP',
+  ),
+  (
     'ping-error-counted-as-received',
     'Ping received one but destination host unreachable. Did it work?',
     'يعرض ping حزمة مستلمة لكن الوجهة غير قابلة للوصول',
@@ -404,7 +411,7 @@ void main() {
         WiredFailureKnowledge.find("Only VLAN 204 doesn't cross the trunk")?.id,
         'wired-case-trunk-one-vlan',
       );
-      expect(WiredFailureKnowledge.cases, hasLength(30));
+      expect(WiredFailureKnowledge.cases, hasLength(31));
     },
   );
 

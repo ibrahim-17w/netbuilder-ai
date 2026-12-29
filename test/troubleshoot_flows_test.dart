@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:net_builder/services/casual_english.dart';
+import 'package:net_builder/services/offline_assistant_service.dart';
 import 'package:net_builder/services/troubleshoot_flows.dart';
 
 /// Tests for the interactive troubleshooting flows: every flow is walked
@@ -9,6 +11,64 @@ import 'package:net_builder/services/troubleshoot_flows.dart';
 /// answers re-ask, state survives a JSON round-trip, and the openers
 /// respect what CasualEnglish.canonical does to symptom phrasings.
 void main() {
+  test('guided timeout does not ask the user to disable filters', () {
+    var next = TroubleshootFlowEngine.advance(
+      TroubleshootFlows.start('pc-unreachable')!,
+      'up/up',
+    );
+    for (final answer in [
+      'a real address',
+      'it replies',
+      'request timed out',
+    ]) {
+      next = TroubleshootFlowEngine.advance(next.state, answer);
+    }
+    expect(next.fix, contains('does not prove filtering'));
+    expect(next.fix, contains('show access-lists'));
+    expect(next.fix, isNot(contains('firewall off')));
+    expect(next.fix, isNot(contains('ACL removal')));
+  });
+
+  test(
+    'guided link failure does not equate a missing discovery entry with fault',
+    () {
+      final result = TroubleshootFlowEngine.advance(
+        TroubleshootFlows.start('pc-unreachable')!,
+        'down/down',
+      );
+      expect(result.fix, contains('does not prove the cable is bad'));
+      expect(result.fix, contains('show cdp neighbors'));
+    },
+  );
+
+  test(
+    'guided ping keeps the current question when pasted evidence conflicts',
+    () {
+      var step = TroubleshootFlowEngine.advance(
+        TroubleshootFlows.start('pc-unreachable')!,
+        'up/up',
+      );
+      step = TroubleshootFlowEngine.advance(step.state, 'a real address');
+      const output = '''
+Pinging 192.0.2.1 with 32 bytes of data:
+Reply from 192.0.2.1: bytes=32 time<1ms TTL=60
+Request timed out.
+Packets: Sent = 4, Received = 0, Lost = 4 (100% loss)
+''';
+      final r = OfflineAssistantService.reply(
+        rawText: output,
+        normalized: CasualEnglish.normalize(output),
+        target: 'packet-tracer',
+        activeFlow: step.state,
+      );
+      expect(r.text, contains('do not agree'));
+      expect(r.flowState, step.state);
+      expect(r.quickReplies, contains('it replies'));
+      expect(r.readOnlyDiagnostics, isTrue);
+      expect(r.repairedPlan, isNull);
+    },
+  );
+
   group('flow openers', () {
     test('the classic symptom opens the local ladder', () {
       expect(

@@ -2,6 +2,45 @@ part of 'wired_failure_knowledge.dart';
 
 final _operationsFailureCases = <WiredFailureCase>[
   WiredFailureCase(
+    id: 'wired-case-discovery-missing-link-up',
+    title: _l(
+      'Discovery neighbor missing while the link stays up',
+      'جار الاكتشاف غير ظاهر رغم أن الوصلة تعمل',
+    ),
+    signals: [
+      'cdp neighbor missing but port is up',
+      'cdp neighbor is missing but port is up',
+      'lldp neighbor missing but link is up',
+      'جار lldp غير ظاهر رغم أن الوصلة تعمل',
+    ],
+    symptom: _l(
+      'CDP and LLDP list received discovery advertisements. An active link can carry traffic without advertising either protocol.',
+      'تعرض CDP وLLDP إعلانات الاكتشاف المستلمة. وقد تمرر الوصلة العاملة الحركة دون إرسال أي من البروتوكولين.',
+    ),
+    lookalikes: _l(
+      'A peer may not support the protocol, discovery may be disabled on either side, or an old entry may remain until its hold timer expires.',
+      'قد لا يدعم الطرف الآخر البروتوكول، أو يكون الاكتشاف معطلاً على أحد الطرفين، أو يبقى إدخال قديم حتى تنتهي مهلته.',
+    ),
+    observe: _l(
+      'Compare `show interfaces <port>` on both ends with `show cdp interface <port>` or the LLDP interface status. If it is a switch link, verify the expected VLAN and traffic separately.',
+      'قارن `show interfaces <port>` على الطرفين مع `show cdp interface <port>` أو حالة LLDP على الواجهة. إذا كانت وصلة مبدّل فتحقق من VLAN والحركة المتوقعتين بشكل منفصل.',
+    ),
+    example: _l(
+      'A non-Cisco peer may advertise LLDP and not appear in the CDP table even when the connection is fine.',
+      'قد يعلن جهاز من شركة أخرى عبر LLDP ولا يظهر في جدول CDP رغم سلامة الاتصال.',
+    ),
+    fix: _l(
+      'If discovery is intentionally disabled, leave it disabled. Correct a confirmed interface, VLAN, or discovery configuration issue only if the intended design requires it.',
+      'إذا كان الاكتشاف معطلاً عمداً فاتركه كما هو. صحح خللاً مؤكداً في الواجهة أو VLAN أو إعداد الاكتشاف فقط إذا تطلب التصميم المقصود ذلك.',
+    ),
+    verify: _l(
+      'Confirm the correct interface and actual traffic behavior. A discovery entry is not proof of IP reachability.',
+      'تحقق من الواجهة الصحيحة وسلوك الحركة الفعلي. ظهور جار في جدول الاكتشاف لا يثبت إمكانية الوصول عبر IP.',
+    ),
+    source:
+        'https://www.cisco.com/c/en/us/support/docs/network-management/discovery-protocol-cdp/43485-cdponios43485.html',
+  ),
+  WiredFailureCase(
     id: 'wired-case-ping-error-counted-as-received',
     title: _l(
       'Ping counts a received packet but the source is an ICMP error',

@@ -617,73 +617,43 @@ const String _updown =
     'before addressing matters.';
 
 const String _downdown =
-    'The port shows down/down - layer 1 is dead, so '
-    'nothing above it can work. No IP change will fix this:\n'
-    '1. Reseat both cable ends; try a known-good cable.\n'
-    '2. `show cdp neighbors` - if the neighbor is not listed at all, the '
-    'cable or the port is dead, not the config.\n'
-    '3. Move the cable to a spare switch port and re-check.\n'
-    'Verify with `show ip interface brief` - the port must read up/up.';
+    'The port shows down/down. Check both endpoints before changing IP settings:\n'
+    '1. Use `show interfaces <port>` and check the far-end port and administrative state.\n'
+    '2. `show cdp neighbors` can identify a peer if discovery is enabled. A missing entry does not prove the cable is bad.\n'
+    '3. If both ends should be up, try a known-good cable in the lab; coordinate swaps on a live link.\n'
+    'Verify with `show ip interface brief` and repeat the original test.';
 
 const String _admindown =
-    'The port reads administratively down - someone '
-    '(or a port-security err-disable) shut it:\n'
-    '1. `show run interface <port>` - look for `shutdown`.\n'
-    '2. In the interface config: `no shutdown`.\n'
-    '3. If it err-disables again, `show port-security interface <port>` - '
-    'a security violation shut it; clear with `errdisable recovery` or '
-    '`shutdown` + `no shutdown` after fixing the violation.\n'
-    'Verify with `show ip interface brief` - up/up.';
+    'The port reports administratively down. Verify `show run interface <port>` and the intended port state. Administrative shutdown is not the same as err-disabled.\n'
+    'If this is your lab and the port is intended to be active, remove the confirmed `shutdown` with `no shutdown`. For an err-disabled port, inspect the reported cause first and keep the protection in place.\n'
+    'Verify the expected port status on both ends.';
 
 const String _apipa =
-    'The PC self-assigned a 169.254.x.x address - that is '
-    'APIPA, and it means DHCP never answered:\n'
-    '1. On the DHCP server (or router pool): `show ip dhcp binding` - is '
-    'the pool handing out leases at all?\n'
-    '2. If the server sits behind a router, the LAN interface needs '
-    '`ip helper-address <server-ip>` - DHCP broadcasts do not cross '
-    'routers alone.\n'
-    '3. Check the pool network matches the PC subnet, and that the server '
-    'service is on (Services > DHCP in Packet Tracer).\n'
-    'Verify with `ipconfig` on the PC after `ipconfig /renew` - a real '
-    'address in the pool range, with the right gateway.';
+    'A self-assigned 169.254.x.x address means the client has not obtained a usable IPv4 DHCP lease at this moment. It does not identify which part failed:\n'
+    '1. Check the client is set to DHCP and the correct VLAN is in use.\n'
+    '2. Inspect `show ip dhcp binding` and the pool for the matching subnet. Existing leases do not prove this request reached the server.\n'
+    '3. For a remote server check the configured relay (`ip helper-address <server-ip>`) and reachability in both directions.\n'
+    'After the confirmed fix, renew in the lab and verify the client\'s address, mask, gateway, and DNS.';
 
 const String _gatewayTimeout =
-    'The PC cannot ping its own gateway, so the '
-    'fault is still local - do not chase routing yet:\n'
-    '1. `ipconfig` - is the default gateway in the SAME subnet as the PC '
-    '(a 192.168.2.x PC needs a 192.168.2.x gateway, not .1.x)?\n'
-    '2. Does the gateway address exist? `show ip interface brief` on the '
-    'router - the LAN interface must be up/up with that exact address.\n'
-    '3. Wrong mask on the PC puts the gateway "outside" the subnet - fix '
-    'the mask first.\n'
-    'Verify with `ping <gateway>` from the PC - it must answer before any '
-    'further test means anything.';
+    'The gateway did not echo these probes. Start with the local path, but a gateway can forward traffic without replying to ping:\n'
+    '1. Check the client\'s address, mask, and intended gateway with `ipconfig`.\n'
+    '2. Check whether the gateway resolves in `arp -a` and whether the correct switch VLAN and gateway interface are up.\n'
+    '3. Test an expected reachable destination as well. If ARP resolves and other traffic works, check how the gateway handles ICMP rather than changing addresses.\n'
+    'Verify from the same client.';
 
 const String _routingUnreachable =
-    'The reply is "destination host '
-    'unreachable" - that is a ROUTER saying it has no route. Local '
-    'addressing is fine; routing is the fault:\n'
-    '1. On the last router in the path: `show ip route` - the far subnet '
-    'must be listed.\n'
-    '2. If it is not: add the route (`ip route <far-subnet> <mask> '
-    '<next-hop>`) or bring up the routing protocol between the routers '
-    '(`router ospf 1` + `network` statements per subnet).\n'
-    '3. Remember routes are needed BOTH ways - the return path too.\n'
-    'Verify with `show ip route` (far subnet listed) and then the original '
-    'ping.';
+    'A device returned destination unreachable. The device that sent the error is not necessarily the target, and the error does not prove a missing route:\n'
+    '1. Identify the error sender in the ping output. It can be the source host itself or a router.\n'
+    '2. If it is the source, check the gateway and neighbor entry. At the reporting router, run `show ip route <destination>` in the relevant VRF and check the selected next hop.\n'
+    '3. Verify the return route before changing routing. Correct only the confirmed fault, then repeat the original ping.';
 
 const String _aclTimeout =
-    'The ping times out silently with addressing and '
-    'routes in place - that shape is filtering, not routing:\n'
-    '1. `show access-lists` on every router in the path - look for a '
-    'permit/deny that matches this traffic.\n'
-    '2. Remember the implicit "deny any": an ACL that permits only some '
-    'traffic silently drops the rest.\n'
-    '3. Check the FAR host is actually up and its firewall off (a PC that '
-    'never answers looks exactly like a filtered route).\n'
-    'Verify by re-running the ping after each ACL removal - the one that '
-    'changes the result is the guilty one.';
+    'A silent ping timeout does not prove filtering. A missing return route, a host that does not answer echo, or a mismatched test source can look the same:\n'
+    '1. Verify the exact source, destination, and forward and return routes.\n'
+    '2. Use `show access-lists` and interface bindings to identify the relevant policy. Compare matching counters before and after one controlled test; a historical hit alone does not identify this flow.\n'
+    '3. If the destination service should work, test that service separately. Do not disable the firewall or remove ACLs to diagnose a timeout.\n'
+    'Repeat the same test after the confirmed fix.';
 
 const String _allGood =
     'Every rung checked out: link up/up, real address, '
@@ -693,46 +663,26 @@ const String _allGood =
     'ladder instead.';
 
 const String _noGateway =
-    'The PC cannot even reach its own gateway, so the '
-    'internet is not the problem yet - the local LAN is. Run the local '
-    'ladder first: check the switch port (`show ip interface brief`), then '
-    '`ipconfig` on the PC (a 169.254.x.x address means DHCP never '
-    'answered), then `ping <gateway>`. Say "PC cannot ping anything" and I '
-    'will walk it with you step by step.';
+    'The gateway did not echo the test. Check the client\'s address and mask, gateway neighbor entry, VLAN, and the near-side interface before diagnosing the internet path. A 169.254.x.x address suggests the client did not obtain a usable DHCP lease, not which component failed. Say "PC cannot ping anything" for the guided local checks.';
 
 const String _wanDown =
-    'The router itself cannot reach the ISP edge, so '
-    'nothing downstream matters yet:\n'
-    '1. `show ip interface brief` - the WAN interface must be up/up with '
-    'the right address.\n'
-    '2. `show ip route` - is there a default route (`0.0.0.0/0`)? Without '
-    'one: `ip route 0.0.0.0 0.0.0.0 <isp-next-hop>`.\n'
-    '3. Ping the ISP next hop FROM the router - if that works but PCs '
-    'still fail, NAT is next, not the WAN.\n'
-    'Verify with `ping <isp-ip>` from the router itself.';
+    'The edge router did not receive an echo from the ISP next hop. That alone does not prove the ISP link is down:\n'
+    '1. Check `show ip interface brief` and the intended WAN interface.\n'
+    '2. Check the neighbor entry and `show ip route <isp-next-hop>` in the intended context, along with the probe source.\n'
+    '3. Verify whether other expected traffic crosses the WAN before changing routing. An ISP device may not answer ICMP.';
 
 const String _noNat =
-    'No translations in `show ip nat translations` - the '
-    'PCs\' private addresses are reaching the router but never leave as a '
-    'public one. Configure PAT overload:\n'
-    '1. On the LAN interfaces: `ip nat inside`.\n'
-    '2. On the WAN interface: `ip nat outside`.\n'
-    '3. `access-list 1 permit <lan-subnet> <wildcard>`.\n'
-    '4. `ip nat inside source list 1 interface <wan> overload`.\n'
-    'Verify with a PC browsing while you run `show ip nat translations` - '
-    'entries must appear.';
+    'No NAT entries were seen during the observed test. That does not prove the packets reached the NAT device or that overload is missing:\n'
+    '1. Verify the test client used the intended source and reached the edge router.\n'
+    '2. Compare `show ip nat translations` and `show ip nat statistics` before and during one test flow.\n'
+    '3. If the design uses PAT, inspect the inside/outside interfaces and whether the approved `ip nat inside source list <acl> interface <wan> overload` rule actually matches the source.\n'
+    'Only change the confirmed mismatch, then verify the same flow in both directions.';
 
 const String _natOkDns =
-    'NAT is translating, so routing and address '
-    'translation work - DNS is the usual last suspect:\n'
-    '1. From the PC: `nslookup cisco.com` - if names fail but '
-    '`ping 8.8.8.8` works, DNS is the fault.\n'
-    '2. Hand out a DNS server: in the DHCP pool add `dns-server <ip>` (or '
-    'on the router `ip name-server <ip>` + `ip dns server`).\n'
-    '3. In Packet Tracer, the server\'s DNS service must be ON with the '
-    'records you expect.\n'
-    'Verify with `nslookup cisco.com` from the PC - a resolved address, '
-    'then the original browse.';
+    'A NAT table entry does not prove this flow succeeded in both directions. If a direct IP test works but the name fails, compare DNS separately:\n'
+    '1. Use `nslookup <hostname>` on the affected PC and record the resolver and reply.\n'
+    '2. Check the configured DNS server and the expected record. If it resolves, test the application against the resolved address and check the return path.\n'
+    '3. Correct only the confirmed fault; do not replace the DNS configuration based solely on a NAT entry.';
 
 const String _wifiDrops =
     'Wifi drops are usually RF, not config:\n'
@@ -866,7 +816,7 @@ final Map<String, _Flow> _flows = {
     'fix_gwtimeout': _Step('fix_gwtimeout', '', const [], fix: _gatewayTimeout),
     's4': _Step(
       's4',
-      'The local LAN is healthy - the PC reaches its gateway. Now ping '
+      'The gateway replied to that probe. Now ping '
           'the far device from the PC. What comes back?',
       const [
         FlowOption('it replies', 'replies'),
@@ -894,7 +844,7 @@ final Map<String, _Flow> _flows = {
     'fix_local': _Step('fix_local', '', const [], fix: _noGateway),
     's2': _Step(
       's2',
-      'The LAN is fine. On the edge router, can it reach the ISP side '
+      'The client can reach its gateway by ping. Can the edge router reach the ISP side '
           '(`ping <isp-next-hop>` from the router)?',
       const [FlowOption('yes', 'yes'), FlowOption('timed out', 'timeout')],
       next: {'yes': 's3', 'timeout': 'fix_wan'},
@@ -902,7 +852,7 @@ final Map<String, _Flow> _flows = {
     'fix_wan': _Step('fix_wan', '', const [], fix: _wanDown),
     's3': _Step(
       's3',
-      'Routing reaches the ISP. Is NAT actually translating? Run '
+      'The ISP next hop replied. Does a NAT entry appear for the client test? Run '
           '`show ip nat translations` while a PC tries to browse.',
       const [
         FlowOption('it shows translations', 'entries'),
@@ -913,7 +863,7 @@ final Map<String, _Flow> _flows = {
     'fix_nat': _Step('fix_nat', '', const [], fix: _noNat),
     's4': _Step(
       's4',
-      'NAT works. Last rung: does DNS resolve? `nslookup cisco.com` on '
+      'A translation appeared. Does DNS resolve the failing name? Use `nslookup <hostname>` on '
           'the PC.',
       const [FlowOption('it resolves', 'yes'), FlowOption('it fails', 'no')],
       next: {'yes': 'fix_done', 'no': 'fix_dns'},
