@@ -74,8 +74,9 @@ const _foundationTopics = <NetworkTech>[
       'Layer': '3 (network layer)',
       'Decision per packet': 'destination IP address',
       'Breaks up': 'broadcast domains',
-      'Routing table order':
-          'longest prefix first, then administrative distance, then metric',
+      'Route installation':
+          'prefer the winning route source for each exact prefix',
+      'Forwarding lookup': 'longest installed matching prefix',
     },
   ),
   NetworkTech(

@@ -740,10 +740,13 @@ class ChatService {
       'command.',
     );
     sb.writeln(
-      '- ROUTE QUESTIONS: longest prefix match first, then administrative '
-      'distance (connected 0, static 1, eBGP 20, EIGRP 90, OSPF 110, IS-IS '
-      '115, RIP 120, iBGP 200), then the protocol metric, then ECMP. Quote the '
-      'order instead of saying "the better route wins".',
+      '- ROUTE QUESTIONS: separate installation from forwarding. A protocol '
+      'uses its own best-path rules. For competing route sources on the same '
+      'exact prefix, Cisco defaults include connected 0, static 1, eBGP 20, '
+      'internal EIGRP 90, OSPF 110, IS-IS 115, RIP 120, and iBGP 200. '
+      'Never compare unlike protocol metrics directly. Forwarding uses the '
+      'longest installed match in the relevant table. Tied costs alone do not '
+      'prove ECMP; check installed next hops and policy.',
     );
     sb.writeln(
       '- COMPUTE SUBNET FACTS. Give network, mask, first and last host, '

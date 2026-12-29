@@ -55,3 +55,26 @@ restriction, and paired IOS lookups with overlapping addresses in distinct
 VRFs were independent synthetic development cases. They now have tests and
 must not be counted as fresh holdouts. No human comparison has run yet.
 
+
+## Public expert-level reference, not a human score
+
+[Cisco CCIE Enterprise Infrastructure](https://www.cisco.com/site/us/en/learn/training-certifications/certifications/enterprise/ccie-enterprise-infrastructure/index.html)
+and its [published exam topics](https://learningnetwork.cisco.com/s/ccie-enterpr-infrastructure-exam-topics)
+give a useful coverage check: enterprise networking across design, deployment,
+operation and optimization. Published criteria are a target, not evidence that
+NetBuilder or a senior engineer would score a particular number.
+
+| Competency | Evidence currently gathered | Still unproved |
+| --- | --- | --- |
+| Routing and operational diagnosis | Explicit IPv4 candidate selection, most-specific forwarding, and counterfactual next-hop loss on synthetic cases | End-to-end repair under shifting policy, vendor differences, and live convergence |
+| Gateways and switching | Read-only HSRP and LACP comparisons from named Cisco outputs | Timed diagnosis and safe maintenance execution in unfamiliar multi-vendor environments |
+| Automation, change and verification | Offline feasibility and read-only checks; lab files are not proof of live behavior | Production-equivalent rollout, rollback, and independent post-change evidence |
+
+For a reasoning case, supply facts rather than the solving rule or desired
+answer. Score separately whether the candidate derives the relationship,
+recomputes a changed premise, and identifies the exact unknown needed to
+finish. At least one variant should have no unique answer. For example,
+[Cisco's route installation and forwarding distinction](https://www.cisco.com/c/en/us/support/docs/ip/border-gateway-protocol-bgp/15986-admin-distance.html)
+supports an exercise with competing candidates for one prefix, a more-specific
+candidate with uncertain reachability, and a next-hop outage affecting only a
+subset of destinations. Vary addresses, facts and row order, not only wording.
