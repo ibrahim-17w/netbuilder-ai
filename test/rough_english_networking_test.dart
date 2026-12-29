@@ -147,6 +147,24 @@ void main() {
     expect(reply.text, isNot(contains('show ip ospf')));
   });
 
+  test(
+    'identical gateway reachability symptoms need evidence in both directions',
+    () {
+      for (final prompt in [
+        'Both PCs reach their own gateway, but PC-A cannot ping PC-B.',
+        'Both hosts can ping their default gateways, but the end-to-end ping fails.',
+      ]) {
+        final reply = ask(prompt, lab: plan);
+        expect(reply.text, contains('source gateway'), reason: reply.text);
+        expect(reply.text, contains('destination gateway'));
+        expect(reply.text, contains('which direction failed'));
+        expect(reply.readOnlyDiagnostics, isTrue);
+        expect(reply.repairedPlan, isNull);
+        expect(reply.repairedFixes, isEmpty);
+      }
+    },
+  );
+
   test('a vague ping names the missing endpoint instead of choosing a PC', () {
     final reply = ask('why cant it ping', lab: plan);
     expect(reply.text, contains('Which two devices'));

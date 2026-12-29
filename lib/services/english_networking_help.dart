@@ -210,6 +210,31 @@ class EnglishNetworkingHelp {
     return _junosOspfCheck(input, followup: false);
   }
 
+  /// A gateway ping proves a local exchange, not either inter-LAN direction.
+  /// Treat a reported ping as evidence, not authorization to edit.
+  static String? gatewayOnlyEvidence(String raw) {
+    if (raw.length > 500 || raw.contains('\n') || !applies(raw)) return null;
+    final input = _clean(raw);
+    if (_requestChange.hasMatch(input) ||
+        !RegExp(r'\b(?:both|each)\b').hasMatch(input) ||
+        !RegExp(
+          r"\b(?:can\s+)?(?:reach|ping)\s+(?:their\s+|its\s+|the\s+)?(?:own\s+|local\s+)?(?:default\s+)?gateways?\b",
+        ).hasMatch(input) ||
+        !RegExp(
+          r"\b(?:but|yet)\b.{0,45}\b(?:can't|cant|cannot|can not|won't|wont|fails?|no|not)\b.{0,40}\b(?:ping|reach|respond|connect)\b|\b(?:but|yet)\b.{0,45}\bping\b.{0,45}\b(?:fails?|times? out)\b",
+        ).hasMatch(input)) {
+      return null;
+    }
+    return 'Reaching each gateway confirms a local path, not the path between '
+        'the two hosts. Check the route to the destination host on the source '
+        'gateway, and the route back to the source host on the destination '
+        'gateway. Paste both address-specific lookups with the router names '
+        'and IPs, plus the VRF if you use one. On Cisco IOS, the read-only '
+        'command is \u0060show ip route <host-IP>\u0060. '
+        'There is not enough evidence yet to tell which direction failed '
+        'or to propose a configuration change.';
+  }
+
   /// A first check for a loosely worded fault. Strong CLI and topology
   /// results take precedence in the callers.
   static String? firstCheck(String raw) {

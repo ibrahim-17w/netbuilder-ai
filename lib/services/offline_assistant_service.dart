@@ -1053,6 +1053,16 @@ class OfflineAssistantService {
         EnglishNetworkingHelp.applies(originalText) &&
         (activeFlow == null || activeFlow.isEmpty) &&
         clarifyingQuestions.isEmpty) {
+      final gatewayOnly = EnglishNetworkingHelp.gatewayOnlyEvidence(
+        originalText,
+      );
+      if (gatewayOnly != null) {
+        return AssistantReply(
+          gatewayOnly,
+          intent: 'howto',
+          readOnlyDiagnostics: true,
+        );
+      }
       final ping = _englishPingReply(originalText, plan, target, history);
       if (ping != null) return ping;
       if (EnglishNetworkingHelp.isRetry(originalText)) {
