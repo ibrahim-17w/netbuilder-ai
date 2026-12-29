@@ -132,6 +132,24 @@ const List<NetworkStudyEntry> networkStudyPairedEvidence = [
     sourceLabel:
         "https://www.cisco.com/c/en/us/td/docs/switches/lan/c9000/lyr2-fwd/etherchannel/etherchannel-configuration-guide/m_ethernetchannel.html",
   ),
+
+  NetworkStudyEntry(
+    id: "paired-ios-vrf-directions",
+    title: "Compare exact forward and return lookups inside one IOS VRF",
+    titleAr: "قارن البحث الدقيق في مسارَي الذهاب والعودة داخل VRF واحدة",
+    aliases: [
+      "IOS VRF same tenant exact forward and return routing evidence",
+      "مقارنة مسارَي الذهاب والعودة داخل جدول VRF نفسه",
+      "global route exists but named VRF exact lookup does not",
+      "المسار موجود في الجدول العام لكنه غائب داخل VRF",
+    ],
+    english:
+        "An address can occur in more than one VRF. Compare the source gateway's exact lookup for the destination and the destination gateway's exact lookup for the source inside the intended routing table. A route in the global or another tenant's table does not substitute for either direction. In NetBuilder label the paste Flow VRF <name>: <source gateway> <source IP> -> <destination gateway> <destination IP>, followed by each named gateway's show ip route vrf <name> <host> output. A missing route does not establish that inter-VRF access is intended. Verify the service requirements, intended access boundary and next hop in the correct table before approving any repair.",
+    arabic:
+        "يمكن أن يتكرر عنوان في أكثر من VRF. قارن بحث بوابة المصدر عن عنوان الوجهة ببحث بوابة الوجهة عن عنوان المصدر داخل جدول التوجيه المقصود. لا يعوّض المسار الموجود في الجدول العام أو في جدول مستأجر آخر أياً من البحثين. في NetBuilder ابدأ بـ Flow VRF <name>: <source gateway> <source IP> -> <destination gateway> <destination IP> ثم أرفق ناتج show ip route vrf <name> <host> لكل بوابة مع اسمها. لا يدل غياب المسار على أن الربط بين جداول التوجيه مسموح. تحقّق من متطلبات الخدمة وحدود الوصول والقفزة التالية في الجدول الصحيح قبل اعتماد أي إصلاح.",
+    sourceLabel:
+        "https://www.cisco.com/c/en/us/td/docs/routers/sdwan/command/iosxe/qualified-cli-command-reference-guide/m-troubleshooting-commands.pdf#page=174",
+  ),
 ];
 
 /// Guard incident matches by requiring evidence from each independent group.

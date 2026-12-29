@@ -5,6 +5,16 @@ enum _IosRouteState { discard, missing, selected, unknown }
 /// Reads two address-specific IOS lookups only when both router roles are
 /// explicitly labeled. It does not run commands or modify a lab.
 abstract final class IosRoutePairEvidence {
+  static final _vrfMarker = RegExp(r'^Flow VRF\b', caseSensitive: false);
+  static final _vrfFlow = RegExp(
+    r'^Flow VRF ([\w.-]{1,48}):\s*([\w.-]{1,48})\s+([\d.]+)\s+(?:->|\u2192)\s+([\w.-]{1,48})\s+([\d.]+)$',
+    caseSensitive: false,
+  );
+  static final _vrfCommand = RegExp(
+    r'^([\w.-]{1,48})[>#]\s*show ip route vrf ([\w.-]{1,48})\s+([\d.]+)$',
+    caseSensitive: false,
+  );
+  static final _devicePrompt = RegExp(r'^[\w.-]+[>#]');
   static final _flow = RegExp(
     r'^Flow:\s+([\w.-]{1,48})\s+([\d.]+)\s+(?:->|\u2192)\s+([\w.-]{1,48})\s+([\d.]+)$',
     caseSensitive: false,
@@ -18,7 +28,7 @@ abstract final class IosRoutePairEvidence {
     caseSensitive: false,
   );
   static final _route = RegExp(
-    r'^Routing entry for ([\d.]+)/(\d{1,2})$',
+    r'^Routing entry for ([\d.]+)/(\d{1,2})(?:, supernet)?$',
     caseSensitive: false,
   );
   static final _static = RegExp(
@@ -44,12 +54,15 @@ abstract final class IosRoutePairEvidence {
   static String? reply(String raw, {required bool arabic}) {
     if (raw.length > 20000 ||
         !raw.contains('\n') ||
-        !raw.toLowerCase().contains('flow:') ||
+        (!raw.toLowerCase().contains('flow:') &&
+            !raw.toLowerCase().contains('flow vrf')) ||
         !raw.toLowerCase().contains('show ip route')) {
       return null;
     }
     String say(String en, String ar) => arabic ? ar : en;
     final lines = raw.split('\n').map((line) => line.trim()).toList();
+    final vrf = _vrfReply(lines, arabic: arabic);
+    if (vrf != null) return vrf;
     final flows = lines.map(_flow.firstMatch).nonNulls.toList();
     final hint = say(
       'Use Flow: source-gateway source-IP -> destination-gateway destination-IP, '
@@ -139,6 +152,125 @@ abstract final class IosRoutePairEvidence {
       say(
         'Read-only comparison of the two pasted contexts. Verify the active policy and live traffic before making any change.',
         '\u0647\u0630\u0647 \u0645\u0642\u0627\u0631\u0646\u0629 \u0644\u0644\u0645\u062e\u0631\u062c\u0627\u062a \u0641\u0642\u0637\u060c \u0648\u0644\u064a\u0633\u062a \u0627\u062e\u062a\u0628\u0627\u0631 \u0627\u062a\u0635\u0627\u0644 \u0648\u0644\u0627 \u0625\u0630\u0646\u0627\u064b \u0628\u062a\u063a\u064a\u064a\u0631 \u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a.',
+      ),
+    ].join('\n');
+  }
+
+  static String? _vrfReply(List<String> lines, {required bool arabic}) {
+    final declarations = lines.where(_vrfMarker.hasMatch).toList();
+    if (declarations.isEmpty) return null;
+    String say(String en, String ar) => arabic ? ar : en;
+    final hint = say(
+      'Give one exact forward and one exact return lookup in the declared VRF. '
+          'Use Flow VRF <name>: <source gateway> <source IP> -> '
+          '<destination gateway> <destination IP>, then paste the named '
+          'show ip route vrf outputs, including any Routing Table line.',
+      'أرسل بحثاً دقيقاً للذهاب وآخر للعودة ضمن VRF المحددة. استخدم '
+          'Flow VRF <name>: <source gateway> <source IP> -> '
+          '<destination gateway> <destination IP> ثم مخرجات show ip route vrf '
+          'مع أسماء الموجّهات وسطر Routing Table إن وجد.',
+    );
+    if (declarations.length != 1 || lines.any(_flow.hasMatch)) return hint;
+    final flow = _vrfFlow.firstMatch(declarations.single);
+    if (flow == null) return hint;
+    final context = flow[1]!,
+        left = flow[2]!,
+        from = flow[3]!,
+        right = flow[4]!,
+        to = flow[5]!;
+    if (_ip(from) == null ||
+        _ip(to) == null ||
+        _ip(from) == _ip(to) ||
+        left.toLowerCase() == right.toLowerCase()) {
+      return hint;
+    }
+    final rows = <String, List<String>>{};
+    String? active;
+    for (final line in lines) {
+      final cmd = _vrfCommand.firstMatch(line);
+      if (cmd != null) {
+        active = null;
+        // VRF names are compared exactly; do not borrow another table.
+        if (cmd[2] != context) continue;
+        final owner = cmd[1]!.toLowerCase();
+        final target = owner == left.toLowerCase()
+            ? to
+            : owner == right.toLowerCase()
+            ? from
+            : null;
+        if (target == null ||
+            _ip(cmd[3]!) != _ip(target) ||
+            rows.containsKey(owner)) {
+          return hint;
+        }
+        active = owner;
+        rows[owner] = [];
+      } else if (_command.hasMatch(line)) {
+        active = null; // A global comparison is separate.
+      } else if (_otherLookup.hasMatch(line)) {
+        return hint; // Do not hide an unsupported selector.
+      } else if (_vrfMarker.hasMatch(line) ||
+          line.startsWith('\u0060\u0060\u0060') ||
+          _devicePrompt.hasMatch(line)) {
+        active = null;
+      } else if (active != null && line.isNotEmpty) {
+        rows[active]!.add(line);
+      }
+    }
+    if (rows.length != 2) return hint;
+    _IosRouteState read(String owner, String target) {
+      final block = rows[owner.toLowerCase()]!;
+      final tables = block
+          .where((s) => s.toLowerCase().startsWith('routing table:'))
+          .toList();
+      if (tables.length > 1 ||
+          (tables.isNotEmpty &&
+              tables.single.substring(14).trim() != context)) {
+        return _IosRouteState.unknown;
+      }
+      return _state(block.where((s) => !tables.contains(s)).toList(), target);
+    }
+
+    String describe(String owner, String target, {required bool forward}) {
+      final state = read(owner, target);
+      final direction = forward ? 'Forward' : 'Return';
+      final arDirection = forward ? 'الذهاب' : 'العودة';
+      if (state == _IosRouteState.missing) {
+        return say(
+          '$direction lookup in VRF $context is missing on $owner for $target.',
+          'لا يوجد مسار $arDirection ضمن VRF $context على $owner للعنوان $target.',
+        );
+      }
+      final why = switch (state) {
+        _IosRouteState.discard => say(
+          'selects a static discard (Null0).',
+          'يختار مسار إسقاط ثابت (Null0).',
+        ),
+        _IosRouteState.selected => say(
+          'shows a matching route, not proof of forwarding.',
+          'يعرض مساراً مطابقاً ولا يثبت التمرير.',
+        ),
+        _ => say(
+          'not enough consistent output to confirm the decision.',
+          'لا توجد مخرجات متسقة كافية لتأكيد القرار.',
+        ),
+      };
+      return say(
+        '$direction lookup in VRF $context on $owner for $target: $why',
+        'بحث $arDirection ضمن VRF $context على $owner للعنوان $target: $why',
+      );
+    }
+
+    return [
+      describe(left, to, forward: true),
+      describe(right, from, forward: false),
+      say(
+        'Other routing tables are not evidence for VRF $context. A missing route '
+            'does not authorize route leaking. Confirm the intended service access and '
+            'check the next hop within VRF $context before proposing a change.',
+        'جداول التوجيه الأخرى ليست دليلاً على VRF $context. غياب المسار لا يبرّر '
+            'تبادل المسارات بين الجداول. تحقّق من الوصول المسموح للخدمة ومن القفزة التالية '
+            'داخل VRF $context قبل اقتراح أي تغيير.',
       ),
     ].join('\n');
   }
