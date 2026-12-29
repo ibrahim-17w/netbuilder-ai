@@ -6,6 +6,47 @@ import 'package:net_builder/services/unified_cli_analyzer.dart';
 
 void main() {
   test(
+    'NAT counts non-TCP mappings and does not assume they carry packets',
+    () {
+      final report = UnifiedCliAnalyzer.analyze('''
+R1#show ip nat translations
+Pro Inside global Inside local Outside local Outside global
+  gre 203.0.113.10 10.1.0.10 198.51.100.2 198.51.100.2
+  --- 203.0.113.11 10.1.0.11 --- ---
+''')!;
+      expect(report.findings.join(' '), contains('2 mapping'));
+      expect(report.findings.join(' '), contains('do not prove traffic'));
+      expect(report.factTags, isNot(contains('nat_no_translations')));
+      expect(report.arabicFindings!.join(' '), contains('لا تثبت مرور الحزم'));
+    },
+  );
+
+  test(
+    'NAT headers, conflicting captures, and stale counters are not failures',
+    () {
+      const title =
+          'Pro Inside global Inside local Outside local Outside global';
+      final missing = UnifiedCliAnalyzer.analyze(title)!;
+      expect(missing.findings.single, contains('no readable mapping rows'));
+      expect(missing.factTags, isNot(contains('nat_no_translations')));
+      final conflict = UnifiedCliAnalyzer.analyze(
+        '$title\ntcp 203.0.113.10:80 10.1.0.10:80 --- ---\nTotal active translations: 0',
+      )!;
+      expect(conflict.findings.join(' '), contains('conflicting'));
+      expect(conflict.factTags, isNot(contains('nat_no_translations')));
+      final stats = UnifiedCliAnalyzer.analyze(
+        'R1#show ip nat statistics\nTotal translations: 2 (1 static, 1 dynamic; 0 extended)\nHits: 8 Misses: 17',
+      )!;
+      expect(stats.command, 'show ip nat statistics');
+      expect(stats.findings.join(' '), contains('2 active'));
+      expect(
+        stats.findings.join(' '),
+        contains('does not prove that the current flow failed'),
+      );
+    },
+  );
+
+  test(
     'OSPF reads rows after the pasted command and avoids inventing an MTU mismatch',
     () {
       final result = UnifiedCliAnalyzer.analyze('''

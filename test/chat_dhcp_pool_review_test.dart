@@ -163,6 +163,16 @@ Neighbor ID Pri State Dead Time Address Interface
       expect(ospf, contains('لا تثبت السبب'));
       expect(ospf, contains('show ip ospf interface Gi0/1'));
       expect(await planJson(), before);
+
+      final nat = await send('''
+هل هالترجمة بتثبت مرور الاتصال؟
+R1#show ip nat translations
+Pro Inside global Inside local Outside local Outside global
+--- 203.0.113.11 10.1.0.11 --- ---
+''', stateWrites: 2);
+      expect(nat, contains('لا تثبت مرور الحزم'));
+      expect(nat, contains('show ip nat statistics'));
+      expect(await planJson(), before);
     },
   );
 }

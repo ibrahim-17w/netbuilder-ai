@@ -2,6 +2,45 @@ part of 'wired_failure_knowledge.dart';
 
 final _operationsFailureCases = <WiredFailureCase>[
   WiredFailureCase(
+    id: 'wired-case-nat-translation-but-no-reply',
+    title: _l(
+      'A NAT mapping exists but replies never arrive',
+      'توجد ترجمة NAT لكن الردود لا تصل',
+    ),
+    signals: [
+      'nat translation exists but no reply',
+      'nat mapping exists but replies never arrive',
+      'nat table has an entry but the connection times out',
+      'ترجمة nat موجودة لكن الردود لا تصل',
+    ],
+    symptom: _l(
+      'An entry in the translation table is not proof that packets for this connection passed in both directions. Static mappings can exist with no user traffic.',
+      'ظهور ترجمة في الجدول لا يثبت أن حزم هذا الاتصال مرت في الاتجاهين. قد توجد ترجمة ثابتة دون أي حركة من المستخدم.',
+    ),
+    lookalikes: _l(
+      'An entry for another port or protocol is not evidence for the failed flow. A large cumulative misses counter does not by itself diagnose a full pool.',
+      'وجود ترجمة لمنفذ أو بروتوكول آخر لا يثبت شيئاً عن الاتصال الفاشل. ارتفاع عداد misses التراكمي لا يثبت نفاد عناوين المجمّع.',
+    ),
+    observe: _l(
+      'While reproducing one allowed flow, compare `show ip nat translations` and `show ip nat statistics` before and after the attempt. Match the protocol, addresses, and ports; verify the relevant routes and whether the destination replies.',
+      'أثناء اختبار اتصال مسموح واحد، قارن `show ip nat translations` و`show ip nat statistics` قبل المحاولة وبعدها. طابق البروتوكول والعناوين والمنافذ وتحقق من المسارات المعنية ومن رد الوجهة.',
+    ),
+    example: _l(
+      'A static mapping can appear for a server that is not listening. Confirm the service is reachable on the inside before changing translation rules.',
+      'يمكن أن تظهر ترجمة ثابتة لخادم لا يستمع على المنفذ المطلوب. تحقق من توفر الخدمة من الجهة الداخلية قبل تعديل قواعد الترجمة.',
+    ),
+    fix: _l(
+      'Fix only the confirmed routing, service, policy, or translation issue. Do not clear all mappings to test a single connection.',
+      'أصلح فقط الخلل المؤكد في التوجيه أو الخدمة أو السياسة أو الترجمة. لا تمسح كل الترجمات لاختبار اتصال واحد.',
+    ),
+    verify: _l(
+      'Repeat the same connection and verify request and response paths using the expected translation.',
+      'أعد اختبار الاتصال نفسه وتحقق من مسار الطلب والرد باستخدام الترجمة المتوقعة.',
+    ),
+    source:
+        'https://www.cisco.com/en/US/docs/ios-xml/ios/ipaddr_nat/configuration/15-0s/iadnat-monmain.html',
+  ),
+  WiredFailureCase(
     id: 'wired-case-ospf-two-way-different-roles',
     title: _l(
       'OSPF 2-WAY is not always a failed adjacency',

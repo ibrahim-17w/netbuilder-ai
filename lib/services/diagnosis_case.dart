@@ -165,10 +165,10 @@ class DiagnosisCase {
             facts.contains('acl_deny_hits'))) {
       out.add(
         const DiagnosisCorrelation(
-          title: 'NAT failing due to routing or ACL policy',
+          title: 'NAT count and a possible routing or ACL issue',
           explanation:
-              'NAT shows zero translations while routing or ACL filtering is '
-              'blocking packets before translation.',
+              'Check whether the route or ACL observation applies to the same '
+              'source, destination, and test flow before blaming NAT.',
           nextCommands: ['show ip nat statistics', 'show ip route'],
         ),
       );

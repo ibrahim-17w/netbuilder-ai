@@ -526,62 +526,126 @@ class UnifiedCliAnalyzer {
     );
   }
 
+  static UnifiedCliReport? _natSummary(String text) {
+    final header = RegExp(
+      r'^[ \t]*Pro[ \t]+Inside global[ \t]+Inside local[ \t]+Outside local[ \t]+Outside global\b',
+      caseSensitive: false,
+      multiLine: true,
+    ).firstMatch(text);
+    final countPattern = RegExp(
+      r'^[ \t]*Total[ \t]+(?:active[ \t]+)?translations:[ \t]*(\d+)\b',
+      caseSensitive: false,
+      multiLine: true,
+    );
+    final totals = countPattern
+        .allMatches(text)
+        .map((m) => int.tryParse(m.group(1)!))
+        .whereType<int>()
+        .toSet();
+    if (header == null && totals.isEmpty) return null;
+    final command = header != null
+        ? 'show ip nat translations'
+        : 'show ip nat statistics';
+    final next = <String>{};
+    final facts = <String>{};
+    final findings = <String>[];
+    final ar = <String>[];
+    final endpoint = RegExp(r'^(?:---|\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?)$');
+    final protocol = RegExp(
+      r'^(?:---|\d+|[a-z][a-z0-9-]*)$',
+      caseSensitive: false,
+    );
+    int countRows() {
+      if (header == null) return 0;
+      var rows = 0;
+      final anyPrompt = RegExp(r'^\S+[#>](?:\s|$)');
+      for (final raw in text.substring(header.end).split('\n').skip(1)) {
+        final line = raw.trim();
+        if (anyPrompt.hasMatch(line)) break;
+        final fields = line.split(RegExp(r'\s+'));
+        if (fields.length == 5 &&
+            protocol.hasMatch(fields.first) &&
+            fields.skip(1).every(endpoint.hasMatch) &&
+            fields.skip(1).any((field) => field != '---')) {
+          rows++;
+        }
+      }
+      return rows;
+    }
+
+    final rows = countRows();
+    final count = totals.length == 1 ? totals.single : null;
+    void add(String en, String arabic) {
+      findings.add(en);
+      ar.add(arabic);
+    }
+
+    if (totals.length > 1 || (count == 0 && rows > 0)) {
+      add(
+        'The pasted NAT captures have conflicting counts. Repeat the table and statistics on the same router during one test flow.',
+        'الأعداد في لقطات NAT متعارضة. أعد عرض الجدول والإحصاءات على الموجّه نفسه أثناء اختبار اتصال واحد.',
+      );
+      next.addAll(['show ip nat translations', 'show ip nat statistics']);
+    } else if (count == 0) {
+      facts.add('nat_no_translations');
+      add(
+        'The router reports 0 active translations in this capture. An idle snapshot alone does not prove a NAT fault. Repeat during a known failing flow.',
+        'يعرض الموجّه 0 ترجمة نشطة في هذه اللقطة. عدم وجود حركة وقت القياس لا يثبت وجود عطل في NAT. أعد القياس أثناء اتصال معروف بأنه يفشل.',
+      );
+      next.addAll([
+        'show ip nat translations',
+        'show ip nat statistics',
+        'show ip route <destination>',
+      ]);
+    } else if (count == null && rows == 0) {
+      add(
+        'The capture contains no readable mapping rows. This might be an empty or incomplete table; verify the total and repeat while reproducing the symptom.',
+        'لا تظهر صفوف ترجمات قابلة للقراءة. قد يكون الجدول فارغاً أو اللقطة ناقصة؛ تحقق من العدد وأعد القياس أثناء حدوث المشكلة.',
+      );
+      next.addAll(['show ip nat statistics', 'show ip nat translations']);
+    } else {
+      if (rows > 0) {
+        add(
+          'This capture contains $rows mapping row(s). Mappings do not prove traffic crossed in both directions.',
+          'تحتوي هذه اللقطة على $rows من صفوف الترجمة. الترجمات لا تثبت مرور الحزم في الاتجاهين.',
+        );
+      }
+      if (count != null) {
+        add(
+          'The router reports $count active translations in this capture.',
+          'يعرض الموجّه $count من الترجمات النشطة في هذه اللقطة.',
+        );
+      }
+      next.addAll(['show ip nat translations', 'show ip nat statistics']);
+    }
+
+    final misses = RegExp(
+      r'^[ \t]*(?:Hits:[ \t]*\d+[ \t]+)?Misses:[ \t]*(\d+)\b',
+      caseSensitive: false,
+      multiLine: true,
+    ).firstMatch(text);
+    final totalMisses = int.tryParse(misses?.group(1) ?? '');
+    if (totalMisses != null && totalMisses > 0) {
+      add(
+        'The misses counter reads $totalMisses. One cumulative reading does not prove that the current flow failed or that the pool is exhausted.',
+        'عداد misses يساوي $totalMisses. قراءة تراكمية واحدة لا تثبت أن الاتصال الحالي فشل أو أن عناوين المجمّع نفدت.',
+      );
+    }
+    return UnifiedCliReport(
+      command: command,
+      vendor: 'Cisco IOS',
+      findings: findings,
+      arabicFindings: ar,
+      nextCommands: next.toList(),
+      factTags: facts,
+    );
+  }
+
   static UnifiedCliReport? _analyzeExtendedCisco(String text) {
     final lower = text.toLowerCase();
 
-    // show ip nat translations / statistics
-    if (lower.contains('pro inside global') ||
-        lower.contains('total active translations') ||
-        (lower.contains('inside global') && lower.contains('outside local'))) {
-      final findings = <String>[];
-      final facts = <String>{};
-      final activeM = RegExp(
-        r'total\s+active\s+translations:\s*(\d+)',
-        caseSensitive: false,
-      ).firstMatch(text);
-      final count = activeM != null ? int.tryParse(activeM.group(1)!) : null;
-      final rowCount = RegExp(
-        r'^(?:tcp|udp|icmp|---)\s+\d{1,3}(?:\.\d{1,3}){3}',
-        multiLine: true,
-        caseSensitive: false,
-      ).allMatches(text).length;
-      if ((count != null && count == 0) ||
-          (count == null &&
-              rowCount == 0 &&
-              lower.contains('pro inside global'))) {
-        facts.add('nat_no_translations');
-        findings.add(
-          'NAT table has 0 active translations — check `ip nat inside` / '
-          '`ip nat outside` interface roles, NAT ACL source match, and routing.',
-        );
-      } else {
-        findings.add(
-          'NAT translation table shows ${count ?? rowCount} active entry/entries.',
-        );
-      }
-      if (lower.contains('misses:')) {
-        final misses = RegExp(
-          r'misses:\s*(\d+)',
-          caseSensitive: false,
-        ).firstMatch(text);
-        if (misses != null && (int.tryParse(misses.group(1)!) ?? 0) > 0) {
-          findings.add(
-            'NAT pool/translation misses recorded (${misses.group(1)}).',
-          );
-        }
-      }
-      return UnifiedCliReport(
-        command: 'show ip nat translations',
-        vendor: 'Cisco IOS',
-        findings: findings,
-        nextCommands: const [
-          'show ip nat statistics',
-          'show running-config | include ip nat|access-list',
-          'show ip route',
-        ],
-        factTags: facts,
-      );
-    }
+    final nat = _natSummary(text);
+    if (nat != null) return nat;
 
     final bgp = _bgpSummary(text);
     if (bgp != null) return bgp;

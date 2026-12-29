@@ -48,6 +48,21 @@ AssistantReply ask(String raw) {
 }
 
 void main() {
+  test('network flow telemetry is not mistaken for NetBuilder privacy', () {
+    for (final q in [
+      'how does NetFlow export flow telemetry?',
+      'how does IPFIX export flow telemetry?',
+    ]) {
+      final r = ask(q);
+      expect(r.intent, isNot('identity'));
+      expect(r.text.toLowerCase(), contains('collector'));
+      expect(r.repairedPlan, isNull);
+    }
+    final app = ask('Does NetBuilder collect telemetry?');
+    expect(app.intent, 'identity');
+    expect(app.text, contains('Typed messages'));
+  });
+
   test('a greeting is answered like a person, offline', () {
     final r = ask('hi');
     expect(r.intent, 'greeting');

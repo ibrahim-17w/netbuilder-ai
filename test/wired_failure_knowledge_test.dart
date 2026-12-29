@@ -13,6 +13,13 @@ typedef Trial = (
 
 const trials = <Trial>[
   (
+    'nat-translation-but-no-reply',
+    'The NAT translation exists but no reply arrives. What should I check?',
+    'ترجمة nat موجودة لكن الردود لا تصل',
+    'show ip nat translations',
+    'misses',
+  ),
+  (
     'ospf-two-way-different-roles',
     'Is OSPF 2WAY DROTHER normal?',
     'هل حالة 2-way في ospf طبيعية',
@@ -341,7 +348,7 @@ void main() {
         WiredFailureKnowledge.find("Only VLAN 204 doesn't cross the trunk")?.id,
         'wired-case-trunk-one-vlan',
       );
-      expect(WiredFailureKnowledge.cases, hasLength(21));
+      expect(WiredFailureKnowledge.cases, hasLength(22));
     },
   );
 

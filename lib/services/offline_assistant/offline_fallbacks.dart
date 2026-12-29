@@ -810,7 +810,12 @@ String? _identityKind(String t) {
   if (_identityMadeBy.hasMatch(t)) return 'made';
   if (_identityAi.hasMatch(t)) return 'ai';
   if (_identityModel.hasMatch(t)) return 'model';
-  if (_identityPrivacy.hasMatch(t)) return 'privacy';
+  if (_identityPrivacy.hasMatch(t)) {
+    final flowTelemetry = RegExp(r'\b(?:netflow|ipfix|sflow|flow telemetry)\b');
+    final appSubject = RegExp(r'\b(?:you|your|netbuilder|this app)\b');
+    if (!flowTelemetry.hasMatch(t) || appSubject.hasMatch(t)) return 'privacy';
+    return null;
+  }
   if (_identityUsage.hasMatch(t)) return 'usage';
   if (_identityLimits.hasMatch(t)) return 'limits';
   if (_identitySkills.hasMatch(t)) return 'skills';
