@@ -206,7 +206,7 @@ abstract final class Ipv6Lab {
     if (owner.node == node) {
       return 'Simulated IPv6 echo reply from $target (local address).';
     }
-    ({String? source, String? error, String? at}) trace(
+    ({String? source, String? error, String? at, String? check}) trace(
       String start,
       String end,
       String destination,
@@ -220,6 +220,7 @@ abstract final class Ipv6Lab {
             source: null,
             error: 'a routing loop (${[...seen, current].join(" -> ")})',
             at: current,
+            check: null,
           );
         }
         if (current != start &&
@@ -228,6 +229,7 @@ abstract final class Ipv6Lab {
             source: null,
             error: 'an intermediate node does not model IPv6 routing',
             at: current,
+            check: null,
           );
         }
         final peers = links(p, current).toList();
@@ -237,6 +239,7 @@ abstract final class Ipv6Lab {
             source: null,
             error: 'no modeled direct link or static route at $current',
             at: current,
+            check: null,
           );
         }
         if (routes.length != 1) {
@@ -244,6 +247,7 @@ abstract final class Ipv6Lab {
             source: null,
             error: 'no unique next hop at $current',
             at: current,
+            check: null,
           );
         }
         final route = routes.single;
@@ -258,23 +262,35 @@ abstract final class Ipv6Lab {
             )
             .toList();
         if (matching.length != 1) {
+          final iface = route.iface;
+          final via = route.nextHop;
+          final selection = iface != null
+              ? 'the selected connected route on $current $iface'
+              : 'the selected static route on $current via $via';
+          final issue = matching.isEmpty
+              ? 'has no matching active modeled neighbor for ${via ?? destination}'
+              : 'matches more than one modeled neighbor for ${via ?? destination}';
           return (
             source: null,
-            error: 'no unique next hop at $current',
+            error: '$selection $issue',
             at: current,
+            check:
+                'Check the saved link endpoints and IPv6 addresses'
+                '${iface == null ? ' on $current' : ' on $current $iface'}',
           );
         }
         final step = matching.single;
         source ??= host(step.local);
         current = step.remote.node;
       }
-      return (source: source, error: null, at: null);
+      return (source: source, error: null, at: null, check: null);
     }
 
     final forward = trace(node, owner.node, target);
     if (forward.error != null) {
-      return '% IPv6 echo not verified: ${forward.error}. '
-          'Check show ipv6 route $target on ${forward.at}.';
+      final check =
+          forward.check ?? 'Check show ipv6 route $target on ${forward.at}';
+      return '% IPv6 echo not verified: ${forward.error}. $check.';
     }
     final source = forward.source!;
     if (isLinkLocal(source)) {
@@ -284,9 +300,11 @@ abstract final class Ipv6Lab {
     }
     final back = trace(owner.node, node, source);
     if (back.error != null) {
-      return '% No IPv6 echo reply: return path has ${back.error}. '
-          'Check show ipv6 route ${forward.source} on ${back.at} '
-          '(the modeled echo source, not the destination).';
+      final check =
+          back.check ??
+          'Check show ipv6 route $source on ${back.at} '
+              '(the modeled echo source, not the destination)';
+      return '% No IPv6 echo reply: return path: ${back.error}. $check.';
     }
     return 'Simulated IPv6 echo reply from $target. Forward and return paths verified in the saved design.';
   }

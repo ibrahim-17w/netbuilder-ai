@@ -50,6 +50,30 @@ NetworkIntent lab() {
 }
 
 void main() {
+  test(
+    'a connected route without the matching cabled peer is not no route',
+    () {
+      final p = configure(lab(), 'R3', [
+        'interface Gi0/0',
+        'ipv6 address 2001:db8:a::9/64',
+      ]);
+      final r = session(p, 'R1');
+      expect(
+        r.handle('show ipv6 route 2001:db8:a::9').lines.join(' '),
+        contains('C  2001:db8:a::/64'),
+      );
+      final failure = r.handle('ping ipv6 2001:db8:a::9').lines.single;
+      expect(failure, startsWith('%'));
+      expect(failure, contains('selected connected route on R1'));
+      expect(failure, contains('no matching active modeled neighbor'));
+      expect(
+        failure,
+        contains('Check the saved link endpoints and IPv6 addresses on R1'),
+      );
+      expect(failure, isNot(contains('Check show ipv6 route')));
+    },
+  );
+
   test('unscoped IPv6 echo cannot verify a link-local endpoint', () {
     NetworkIntent scopedLab({required bool localSource}) {
       final first = localSource ? 'fe80' : '2001:db8:a';
