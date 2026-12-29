@@ -7,6 +7,55 @@ import 'package:net_builder/services/unified_cli_analyzer.dart';
 
 void main() {
   test(
+    'ipconfig separates adapter-local IPv4, IPv6 gateway and APIPA evidence',
+    () {
+      final r = UnifiedCliAnalyzer.analyze('''
+Windows IP Configuration
+
+Ethernet adapter Office:
+   IPv4 Address. . . . . . . . . . . : 192.0.2.10(Preferred)
+   Subnet Mask . . . . . . . . . . . : 255.255.255.0
+   Default Gateway . . . . . . . . . : fe80::1%6
+                                       192.0.2.1
+Wireless LAN adapter Guest:
+   Autoconfiguration IPv4 Address. . : 169.254.8.9(Preferred)
+   Subnet Mask . . . . . . . . . . . : 255.255.0.0
+   Default Gateway . . . . . . . . . :
+Ethernet adapter VPN:
+   Media State . . . . . . . . . . . : Media disconnected
+''')!;
+      final text = r.findings.join('\n');
+      expect(r.command, 'ipconfig');
+      expect(text, contains('Office: IPv4 192.0.2.10'));
+      expect(text, contains('Office: IPv4 default gateway 192.0.2.1'));
+      expect(text, contains('Office: IPv6 default gateway fe80::1%6'));
+      expect(text, contains('Guest: APIPA'));
+      expect(text, contains('VPN: media disconnected'));
+      expect(text, isNot(contains('Office: APIPA')));
+      expect(r.factTags, isNot(contains('apipa_169')));
+    },
+  );
+
+  test(
+    'ipconfig distinguishes a missing gateway field from a blank gateway',
+    () {
+      final r = UnifiedCliAnalyzer.analyze('''
+Ethernet adapter Office:
+   IPv4 Address. . . . . . . . . . . : 192.0.2.10
+   Subnet Mask . . . . . . . . . . . : 255.255.255.0
+Ethernet adapter Guest:
+   IPv4 Address. . . . . . . . . . . : 198.51.100.10
+   Subnet Mask . . . . . . . . . . . : 255.255.255.0
+   Default Gateway . . . . . . . . . :
+''')!;
+      final text = r.findings.join(' ');
+      expect(text, contains('Office: default gateway field not shown'));
+      expect(text, contains('Guest: no IPv4 default gateway is listed'));
+      expect(text, isNot(contains('can only reach')));
+    },
+  );
+
+  test(
     'MAC table keeps VLAN scope and does not mistake static records for learning',
     () {
       final r = UnifiedCliAnalyzer.analyze('''

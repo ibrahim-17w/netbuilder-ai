@@ -13,6 +13,20 @@ typedef Trial = (
 
 const trials = <Trial>[
   (
+    'ipconfig-apipa-on-another-adapter',
+    'ipconfig shows APIPA on WiFi but Ethernet works. What do I check?',
+    'يظهر apipa على محول آخر في ipconfig',
+    'ipconfig /all',
+    '169.254.8.9',
+  ),
+  (
+    'ipconfig-ipv6-gateway-before-ipv4',
+    'ipconfig shows IPv6 gateway before IPv4 gateway. Is one missing?',
+    'يعرض ipconfig بوابة ipv6 قبل بوابة ipv4',
+    'route print -6',
+    'fe80::1%6',
+  ),
+  (
     'mac-learned-toward-uplink',
     'A MAC address learned on an uplink not the access port. Where is the device?',
     'عنوان mac متعلم على الوصلة الصاعدة وليس منفذ الوصول',
@@ -446,7 +460,7 @@ void main() {
         WiredFailureKnowledge.find("Only VLAN 204 doesn't cross the trunk")?.id,
         'wired-case-trunk-one-vlan',
       );
-      expect(WiredFailureKnowledge.cases, hasLength(36));
+      expect(WiredFailureKnowledge.cases, hasLength(38));
     },
   );
 

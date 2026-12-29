@@ -2,6 +2,83 @@ part of 'wired_failure_knowledge.dart';
 
 final _operationsFailureCases = <WiredFailureCase>[
   WiredFailureCase(
+    id: 'wired-case-ipconfig-apipa-on-another-adapter',
+    preferBeforeConcept: true,
+    title: _l(
+      'An APIPA address appears on a different Windows adapter',
+      'يظهر عنوان APIPA على محوّل ويندوز آخر',
+    ),
+    signals: [
+      'ipconfig shows apipa on wifi but ethernet works',
+      'ipconfig shows apipa on one adapter and a valid ip on another',
+      'يظهر apipa على محول آخر في ipconfig',
+    ],
+    symptom: _l(
+      'An APIPA-range address belongs to one adapter. It does not show that DHCP failed on every adapter or that the affected application uses it.',
+      'ينتمي عنوان APIPA إلى محوّل واحد. لا يعني ذلك أن DHCP فشل على جميع المحوّلات أو أن التطبيق المتأثر يستخدمه.',
+    ),
+    lookalikes: _l(
+      'A secondary, disconnected, or intentionally isolated adapter can differ from the interface carrying the current traffic.',
+      'قد يختلف المحوّل الثانوي أو غير المتصل أو المعزول عمداً عن الواجهة التي تمرّ عليها الحركة الحالية.',
+    ),
+    observe: _l(
+      'Use `ipconfig /all` to match the adapter, address, gateway, and DHCP setting. Use `route print -4` to check the route for the failing flow.',
+      'استخدم `ipconfig /all` لمطابقة المحوّل والعنوان والبوابة وإعداد DHCP. واستخدم `route print -4` للتحقق من مسار الاتصال الفاشل.',
+    ),
+    example: _l(
+      'Wi-Fi showing 169.254.8.9 does not explain a failed Ethernet connection with a different source address.',
+      'ظهور 169.254.8.9 على واي فاي لا يفسر فشل اتصال إيثرنت بعنوان مصدر مختلف.',
+    ),
+    fix: _l(
+      'Correct DHCP only on the intended affected adapter after verifying it is meant to obtain a lease.',
+      'أصلح DHCP على المحوّل المقصود والمتأثر فقط بعد التأكد أنه يفترض أن يحصل على إيجار.',
+    ),
+    verify: _l(
+      'Test the original flow from the intended adapter, and confirm its lease and route independently.',
+      'اختبر الاتصال الأصلي من المحوّل المقصود وتحقق من إيجاره ومساره بشكل مستقل.',
+    ),
+    source: 'https://www.rfc-editor.org/rfc/rfc3927.html',
+  ),
+  WiredFailureCase(
+    id: 'wired-case-ipconfig-ipv6-gateway-before-ipv4',
+    preferBeforeConcept: true,
+    title: _l(
+      'Windows lists an IPv6 gateway before an IPv4 gateway',
+      'يعرض ويندوز بوابة IPv6 قبل بوابة IPv4',
+    ),
+    signals: [
+      'ipconfig shows ipv6 gateway before ipv4 gateway',
+      'ipconfig lists a link-local gateway then an ipv4 address',
+      'يعرض ipconfig بوابة ipv6 قبل بوابة ipv4',
+    ],
+    symptom: _l(
+      'An adapter can list a gateway for each address family. An IPv6 link-local gateway is normal and must not be mistaken for an IPv4 gateway or an empty field.',
+      'قد يعرض المحوّل بوابة لكل عائلة. وجود بوابة IPv6 محلية للوصلة أمر طبيعي ولا يجب اعتبارها بوابة IPv4 أو حقلاً فارغاً.',
+    ),
+    lookalikes: _l(
+      'A wrapped gateway line can be missed in a screenshot. A missing address in the excerpt does not show that a default route is absent from Windows.',
+      'قد لا يظهر سطر بوابة ملتف في الصورة. غياب العنوان من المقتطف لا يثبت غياب مسار افتراضي من ويندوز.',
+    ),
+    observe: _l(
+      'Read the entire adapter block with `ipconfig /all`, including indented gateway lines. Compare `route print -4` and `route print -6` to see the corresponding routes.',
+      'اقرأ قسم المحوّل كاملاً باستخدام `ipconfig /all` بما في ذلك أسطر البوابة المسنّنة. قارن `route print -4` و`route print -6` لرؤية مسارات كل عائلة.',
+    ),
+    example: _l(
+      'fe80::1%6 and 192.0.2.1 on the next line can be the IPv6 and IPv4 gateways of the same adapter.',
+      'قد يكون fe80::1%6 و192.0.2.1 في السطر التالي بوابتي IPv6 وIPv4 للمحوّل نفسه.',
+    ),
+    fix: _l(
+      'Change only the family or adapter whose route is confirmed wrong. Do not remove a link-local IPv6 gateway merely because it is listed first.',
+      'عدّل العائلة أو المحوّل الذي تأكد خلل مساره فقط. لا تحذف بوابة IPv6 محلية لمجرد ظهورها أولاً.',
+    ),
+    verify: _l(
+      'Verify both default routes and repeat the original connection using the relevant address family.',
+      'تحقق من المسارين الافتراضيين وكرر الاتصال الأصلي باستخدام عائلة العناوين المقصودة.',
+    ),
+    source:
+        'https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/ipconfig',
+  ),
+  WiredFailureCase(
     id: 'wired-case-mac-learned-toward-uplink',
     preferBeforeConcept: true,
     title: _l(

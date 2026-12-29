@@ -1,3 +1,4 @@
+import 'adapter_config_reader.dart';
 import 'mac_table_reader.dart';
 import 'arp_output_reader.dart';
 import 'discovery_neighbor_reader.dart';
@@ -204,6 +205,27 @@ class UnifiedCliAnalyzer {
         findings: mac.findings,
         arabicFindings: mac.arabicFindings,
         nextCommands: mac.nextCommands,
+      );
+    }
+
+    final adapters = AdapterConfigReader.analyze(text);
+    if (adapters != null) {
+      final devices = CliOutputDiagnostics.dhcpDeviceNames(analysis, adapters);
+      return UnifiedCliReport(
+        command: 'ipconfig',
+        vendor: 'Windows / Packet Tracer',
+        findings: [
+          ...adapters.findings,
+          if (devices.isNotEmpty)
+            'The open lab has DHCP configured on ${devices.join(', ')}. This does not confirm a lease for the pasted adapter.',
+        ],
+        arabicFindings: [
+          ...adapters.arabicFindings,
+          if (devices.isNotEmpty)
+            'يوجد DHCP في المختبر المفتوح على ${devices.join(', ')}. هذا لا يؤكد حصول المحوّل المعروض على عنوان.',
+        ],
+        nextCommands: adapters.nextCommands,
+        factTags: adapters.factTags,
       );
     }
 

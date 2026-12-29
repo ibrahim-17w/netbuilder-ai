@@ -1,3 +1,4 @@
+import '../adapter_config_reader.dart';
 import '../mac_table_reader.dart';
 import '../arp_output_reader.dart';
 import '../discovery_neighbor_reader.dart';
@@ -573,74 +574,39 @@ class CliOutputDiagnostics {
     String summary,
   })?
   _analyzeIpconfig(String text, {Map<String, dynamic>? analysis}) {
-    final ipMatch = RegExp(
-      r'IP(?:v4)?\s+Address[^:]*:\s*(\d{1,3}(?:\.\d{1,3}){3})',
-      caseSensitive: false,
-    ).firstMatch(text);
-    final hasMaskOrGw = RegExp(
-      r'(?:Subnet\s+Mask|Default\s+Gateway)[\s.]*:',
-      caseSensitive: false,
-    ).hasMatch(text);
-    if (ipMatch == null || !hasMaskOrGw) return null;
-
-    final ip = ipMatch.group(1)!;
-    final gwMatch = RegExp(
-      r'Default\s+Gateway[^:]*:\s*(\d{1,3}(?:\.\d{1,3}){3}|)',
-      caseSensitive: false,
-    ).firstMatch(text);
-    final gw = gwMatch?.group(1)?.trim() ?? '';
-
-    final b = StringBuffer()
-      ..writeln('**`ipconfig` Diagnosis**')
-      ..writeln();
-    if (ip.startsWith('169.254.')) {
-      b.writeln(
-        '- **APIPA address (`$ip`):** DHCP discovery failed — the host never received a lease.',
-      );
-      b.writeln(
-        '- Check: (1) access port VLAN assignment, (2) DHCP server or router pool enabled, '
-        '(3) `ip helper-address <dhcp-server-ip>` on the router LAN interface if the DHCP server sits in another subnet.',
-      );
-      if (analysis != null) {
-        final dhcpDevs = ((analysis['devices'] as List?) ?? const [])
-            .whereType<Map>()
-            .where((d) {
-              final svcs = (d['services'] as List?) ?? const [];
-              final pools = (d['dhcpPools'] as List?) ?? const [];
-              return svcs.any((s) => '$s'.toLowerCase().contains('dhcp')) ||
-                  pools.isNotEmpty;
-            })
-            .map((d) => '${d['name']}')
-            .toList();
-        if (dhcpDevs.isNotEmpty) {
-          b.writeln(
-            '- **In this `.pkt` save:** DHCP is configured on ${dhcpDevs.join(', ')}; '
-            'you can ask me `"give all PCs DHCP"` or `"add ip helper-address ..."` to prepare fixes.',
-          );
-        }
-      }
-    } else if (ip == '0.0.0.0') {
-      b.writeln(
-        '- **IP is `0.0.0.0`:** Interface is disconnected, shut down, or waiting for DHCP.',
-      );
-    } else {
-      b.writeln('- **IPv4:** `$ip`');
-      if (gw.isEmpty || gw == '0.0.0.0') {
-        b.writeln(
-          '- **Warning:** Default Gateway is missing — host can only reach its local subnet until a gateway is configured.',
-        );
-      } else {
-        b.writeln(
-          '- **Default Gateway:** `$gw` (ping `$gw` first to verify L2 + gateway reachability).',
-        );
-      }
-    }
+    final report = AdapterConfigReader.analyze(text);
+    if (report == null) return null;
+    final devices = dhcpDeviceNames(analysis, report);
+    final findings = [
+      ...report.findings,
+      if (devices.isNotEmpty)
+        'The open lab has DHCP configured on ${devices.join(', ')}. This does not confirm a lease for the pasted adapter.',
+    ];
     return (
-      text: b.toString().trimRight(),
+      text:
+          '**ipconfig Diagnosis**\n\n'
+          '${findings.map((line) => '- $line').join('\n')}',
       fixes: const [],
       preview: '',
       summary: '',
     );
+  }
+
+  static List<String> dhcpDeviceNames(
+    Map<String, dynamic>? analysis,
+    AdapterConfigReport report,
+  ) {
+    if (!report.hasLinkLocal || analysis == null) return const [];
+    return ((analysis['devices'] as List?) ?? const [])
+        .whereType<Map>()
+        .where((device) {
+          final services = (device['services'] as List?) ?? const [];
+          final pools = (device['dhcpPools'] as List?) ?? const [];
+          return services.any((s) => '$s'.toLowerCase().contains('dhcp')) ||
+              pools.isNotEmpty;
+        })
+        .map((d) => '${d['name']}')
+        .toList();
   }
 
   static ({

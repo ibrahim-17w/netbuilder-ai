@@ -278,6 +278,19 @@ Vlan Mac Address Type Ports
       expect(mac, contains('Po1'));
       expect(mac, contains('لا يثبت أن الجهاز متصل مباشرة'));
       expect(await planJson(), before);
+
+      final adapters = await send('''
+هل بوابة IPv4 اختفت؟
+Windows IP Configuration
+Ethernet adapter Office:
+   IPv4 Address. . . . . . . . . . . : 192.0.2.10
+   Subnet Mask . . . . . . . . . . . : 255.255.255.0
+   Default Gateway . . . . . . . . . : fe80::1%6
+                                       192.0.2.1
+''', stateWrites: 2);
+      expect(adapters, contains('بوابة IPv4 الافتراضية هي 192.0.2.1'));
+      expect(adapters, contains('بوابة IPv6 الافتراضية هي fe80::1%6'));
+      expect(await planJson(), before);
     },
   );
 }
