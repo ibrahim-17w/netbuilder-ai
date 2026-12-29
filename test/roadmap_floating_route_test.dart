@@ -3,6 +3,7 @@ import 'package:net_builder/models/network_intent.dart';
 import 'package:net_builder/models/typed_plan_config.dart';
 import 'package:net_builder/services/device_cli_simulator.dart';
 import 'package:net_builder/services/modeled_route_decision.dart';
+import 'package:net_builder/services/ios_route_pair_evidence.dart';
 
 NetworkIntent parallelPlan() => NetworkIntent(
   projectName: 'parallel lab',
@@ -108,6 +109,66 @@ void main() {
       isNull,
     );
   });
+
+  test(
+    'address-specific CLI lookup chooses longest prefix and names discard',
+    () {
+      final base = parallelPlan();
+      final plan = base.copyWith(
+        routingInstances: [
+          for (final router in base.routingInstances)
+            if (router.device == 'R1')
+              router.copyWith(
+                staticRoutes: const [
+                  StaticRouteConfig(
+                    prefix: '192.0.2.7',
+                    prefixLength: 32,
+                    nextHop: 'Null0',
+                  ),
+                ],
+              )
+            else
+              router,
+        ],
+      );
+      final cli = DeviceCliSession(intent: plan, deviceName: 'R1')
+        ..handle('enable');
+      final discarded = cli.handle('sh ip ro 192.0.2.7').lines.join(' ');
+      final forwarded = cli.handle('show ip route 192.0.2.8').lines.join(' ');
+      final right = DeviceCliSession(intent: plan, deviceName: 'R2')
+        ..handle('enable');
+      final forwardText = cli
+          .handle('show ip route 192.0.2.7')
+          .lines
+          .join('\n');
+      final returnText = right
+          .handle('show ip route 10.0.0.1')
+          .lines
+          .join('\n');
+      final compared = IosRoutePairEvidence.reply(
+        'Flow: R1 10.0.0.1 -> R2 192.0.2.7\n'
+        'R1#show ip route 192.0.2.7\n$forwardText\n'
+        'R2#show ip route 10.0.0.1\n$returnText',
+        arabic: false,
+      );
+      expect(compared, contains('forward lookup selects a discard'));
+      expect(compared, contains('forwarding is not proved'));
+      expect(discarded, contains('Routing entry for 192.0.2.7/32'));
+      expect(discarded, contains('via Null0'));
+      expect(discarded, contains('live forwarding is not verified'));
+      expect(forwarded, contains('Routing entry for 192.0.2.0/24'));
+      expect(forwarded, contains('10.0.0.2'));
+      expect(forwarded, isNot(contains('Null0')));
+      expect(
+        cli.handle('show ip route 192.0.2.999').lines.single,
+        contains('Expected an IPv4'),
+      );
+      expect(
+        cli.handle('show ip route 203.0.113.9').lines.last,
+        contains('No matching route'),
+      );
+    },
+  );
 
   test('CIDR display survives reload without duplicating a floating route', () {
     const cidrRoute = 'ip route 192.0.2.0/24 10.0.0.6 200';

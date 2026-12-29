@@ -792,7 +792,7 @@ class DeviceCliSession {
     'interfaces-status': 'show interfaces status',
     'interfaces-trunk': 'show interfaces trunk',
     'interfaces-switchport': 'show interfaces switchport',
-    'route': 'show ip route [ospf|static|connected]',
+    'route': 'show ip route [IPv4-address|ospf|static|connected]',
     'vlan-brief': 'show vlan brief',
     'clock': 'show clock [detail]',
     'history': 'show history',
@@ -1985,7 +1985,26 @@ class DeviceCliSession {
           ),
         );
       case 'route':
-        return CliReply(_showIpRoute(filter: _routeFilterOf(lower)));
+        final prefixLength = lower.length >= 3 && 'ip'.startsWith(lower[1])
+            ? 3
+            : 2;
+        final args = lower.skip(prefixLength).toList();
+        if (args.isEmpty) return CliReply(_showIpRoute());
+        if (args.length != 1) {
+          return const CliReply([
+            '% Supply one IPv4 destination or one route protocol.',
+          ]);
+        }
+        final argument = args.single;
+        final filter = _routeFilterOf(argument);
+        if (filter != null) return CliReply(_showIpRoute(filter: filter));
+        if (!RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}$').hasMatch(argument) ||
+            NetworkTools.ipToInt(argument) == null) {
+          return const CliReply([
+            '% Expected an IPv4 destination or ospf, static, connected.',
+          ]);
+        }
+        return CliReply(_showIpRoute(destination: argument));
       case 'ip-protocols':
         return CliReply(_showIpProtocols());
       case 'vlan-brief':
@@ -2176,11 +2195,9 @@ class DeviceCliSession {
 
   /// The `ospf`/`static`/`connected` filter token of a route show, if any
   /// (prefix spellings included: `sh ip ro osp` filters to OSPF).
-  String? _routeFilterOf(List<String> lower) {
-    for (final t in lower) {
-      for (final target in const ['ospf', 'static', 'connected']) {
-        if (target.startsWith(t)) return target;
-      }
+  String? _routeFilterOf(String argument) {
+    for (final target in const ['ospf', 'static', 'connected']) {
+      if (target.startsWith(argument)) return target;
     }
     return null;
   }
@@ -2575,7 +2592,7 @@ class DeviceCliSession {
     return null;
   }
 
-  List<String> _showIpRoute({String? filter}) {
+  List<String> _showIpRoute({String? filter, String? destination}) {
     final device = _canonicalDevice;
     final ownRows = [
       for (final r in _addressingFor(device))
@@ -2620,7 +2637,7 @@ class DeviceCliSession {
     final cfg = _typedInstanceFor(device);
     final combinedOspf =
         (cfg?.protocol ?? intent.routing).trim().toLowerCase() == 'ospf' &&
-        LabStaticRoutes.hasMixedOspf(intent);
+        (destination != null || LabStaticRoutes.hasMixedOspf(intent));
     final equalCostPaths =
         <String, Set<({String hop, String port, int cost})>>{};
     final learned = combinedOspf
@@ -2684,7 +2701,10 @@ class DeviceCliSession {
         'rip' => 'R',
         _ => null,
       };
-      if (label != null && !combinedOspf && !(label == 'S' && cfg != null)) {
+      if (destination == null &&
+          label != null &&
+          !combinedOspf &&
+          !(label == 'S' && cfg != null)) {
         final (reachableLower, parent, canonicalOf) = _bfsFrom(device);
         final ownerBySubnet = <String, String>{};
         final subnetInfoByKey = <String, SubnetInfo>{};
@@ -2735,6 +2755,40 @@ class DeviceCliSession {
       }
     }
 
+    if (destination != null) {
+      final selection = routes
+          .where(
+            (r) =>
+                NetworkTools.contains('${r.network}/${r.prefix}', destination),
+          )
+          .toList();
+      const scope =
+          'NetBuilder offline route lookup; live forwarding is not verified.';
+      if (selection.isEmpty) {
+        return [scope, '% No matching route in the modeled table.'];
+      }
+      final longest = selection
+          .map((r) => r.prefix)
+          .reduce((a, b) => a > b ? a : b);
+      final best = selection.where((r) => r.prefix == longest).toList();
+      final first = best.first;
+      final protocol = switch (first.code) {
+        'C' => 'connected',
+        'O' => 'ospf',
+        'S' => 'static',
+        _ => 'modeled',
+      };
+      return [
+        scope,
+        'Routing entry for ${first.network}/${first.prefix}',
+        '  Known via "$protocol"',
+        '  Routing Descriptor Blocks:',
+        for (var index = 0; index < best.length; index++) ...[
+          '  ${index == 0 ? "*" : " "} ${best[index].via ?? "directly connected, via ${best[index].iface}"}',
+          '      Route metric is ${best[index].metric?.split("/").last.replaceAll("]", "") ?? "0"}, traffic share count is 1',
+        ],
+      ];
+    }
     routes.sort((a, b) {
       final byNet = a.netInt.compareTo(b.netInt);
       if (byNet != 0) return byNet;
@@ -2771,7 +2825,9 @@ class DeviceCliSession {
         return '${r.code}$gap$target is directly connected, '
             '${r.iface ?? ''}';
       }
-      final metric = r.metric == null ? '' : ' ${r.metric} via ${r.via}';
+      final metric = r.metric == null
+          ? ''
+          : ' ${r.metric} via ${r.via ?? r.iface}';
       if (r.age != null) {
         return '${r.code}$gap$target$metric, ${r.age}, ${r.iface ?? ''}';
       }
