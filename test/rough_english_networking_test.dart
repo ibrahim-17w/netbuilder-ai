@@ -59,6 +59,94 @@ void main() {
     });
   }
 
+  group('OSPF troubleshooting stays with the named network OS', () {
+    const junos = 'On Junos, OSPF neighbor is stuck in EXSTART';
+    for (final (prompt, command) in [
+      (junos, 'show ospf neighbor'),
+      ('Juniper OSPF exchange stuck', 'show ospf neighbor'),
+      (
+        'On Junos, my OSPFv3 neighbor is stuck in EXSTART',
+        'show ospf3 neighbor',
+      ),
+      (
+        'On Junos, no OSPF neighbors are forming on my link',
+        'show ospf neighbor',
+      ),
+    ]) {
+      test(prompt, () {
+        final reply = ask(prompt, lab: plan);
+        expect(reply.text, contains(command), reason: reply.text);
+        expect(reply.text, isNot(contains('show ip ospf')));
+        expect(reply.intent, isNot('build'));
+      });
+    }
+
+    test('EXSTART does not prove an MTU mismatch', () {
+      final reply = ask(junos);
+      expect(reply.text, contains('show ospf interface detail'));
+      expect(reply.text, contains('not confirmed by the state alone'));
+    });
+
+    test('follow-up does not switch vendors', () {
+      final reply = ask(
+        'still no',
+        lab: plan,
+        history: const [ChatMessage(role: 'user', text: junos)],
+      );
+      expect(reply.text, contains('show ospf neighbor'), reason: reply.text);
+      expect(reply.text, isNot(contains('show ip ospf')));
+    });
+
+    test('a mixed-vendor link asks which OS belongs to each port', () {
+      final reply = ask('OSPF is stuck in EXSTART between Cisco and Junos');
+      expect(reply.text, contains('network OS are on each end'));
+      expect(reply.text, isNot(contains('show ip ospf')));
+    });
+
+    test('a Junos OSPFv2 and OSPFv3 report asks which one is affected', () {
+      final reply = ask('On Junos OSPFv2 and OSPFv3, a neighbor is stuck');
+      expect(reply.text, contains('affected adjacency OSPFv2 or OSPFv3'));
+    });
+
+    test('Cisco EXSTART still uses IOS commands', () {
+      final reply = ask('On Cisco IOS, OSPF neighbor is stuck in EXSTART');
+      expect(reply.text, contains('show ip ospf interface'));
+    });
+  });
+
+  test('an AP cable test question retrieves MPTL instead of wiring advice', () {
+    final reply = ask(
+      'At the office AP, what test applies to a cable terminated directly at an access point?',
+      lab: plan,
+    );
+    expect(reply.text, contains('permanent-link adapter'), reason: reply.text);
+    expect(reply.text, contains('MPTL compliance'));
+  });
+
+  test('a plain cable choice still gives wiring advice', () {
+    final reply = ask('what cable between router and switch?');
+    expect(reply.text.toLowerCase(), contains('straight-through'));
+    expect(reply.text, isNot(contains('MPTL compliance')));
+  });
+
+  test('the bilingual library explains why a more specific route loops', () {
+    expect(
+      ask('How can two routers send the same IPv4 packet back and forth?').text,
+      allOf(contains('192.0.2.10/32'), contains('TTL expires')),
+    );
+    expect(
+      ask('هل يمكن لمسار ثابت أكثر تحديداً أن يسبب حلقة توجيه؟').text,
+      allOf(contains('192.0.2.10/32'), contains('حتى تنتهي قيمة TTL')),
+    );
+  });
+
+  test('the Junos study entry distinguishes both OSPF versions', () {
+    final reply = ask('Which Junos commands distinguish OSPFv2 from OSPFv3?');
+    expect(reply.text, contains('show ospf neighbor'));
+    expect(reply.text, contains('show ospf3 neighbor'));
+    expect(reply.text, isNot(contains('show ip ospf')));
+  });
+
   test('a vague ping names the missing endpoint instead of choosing a PC', () {
     final reply = ask('why cant it ping', lab: plan);
     expect(reply.text, contains('Which two devices'));

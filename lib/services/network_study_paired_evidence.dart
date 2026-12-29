@@ -67,6 +67,35 @@ const List<NetworkStudyEntry> networkStudyPairedEvidence = [
         "حدّد الحزمتين نفسيهما في الاتجاه نفسه باستخدام التدفق وأرقام التسلسل مثلاً. إذا كان الفاصل عند الإرسال 20 مللي ثانية وعند الوصول 34 مللي ثانية فقد استغرقت الثانية في العبور نحو 14 مللي ثانية أكثر من الأولى. هذا فرق بين زمنَي العبور وليس تأخيراً مطلقاً قدره 14 مللي ثانية. عند مقارنة الفترتين يُلغى فرق التوقيت الثابت، لكن اختلاف سرعة الساعتين أو ضبط إحدى الساعتين أثناء القياس أو تغيير موضع الالتقاط أو اختيار حزمتين مختلفتين قد يفسد التقدير. لا تحدد هذه النتيجة وحدها موضع الاختناق.",
     sourceLabel: "https://www.rfc-editor.org/rfc/rfc3393.html#section-5.1",
   ),
+  NetworkStudyEntry(
+    id: "paired-static-prefix-loop",
+    title: "How can two routers send the same IPv4 packet back and forth?",
+    titleAr: "هل يمكن لمسار ثابت أكثر تحديداً أن يسبب حلقة توجيه؟",
+    aliases: [
+      "How can two routers send the same IPv4 packet back and forth",
+      "هل يمكن لمسار ثابت أكثر تحديداً أن يسبب حلقة توجيه",
+    ],
+    english:
+        "Yes. If R1 sends traffic for 192.0.2.0/24 to R2, but R2 selects a 192.0.2.10/32 route back to R1, packets for that host loop until their IPv4 TTL expires. A covering /24 on R2 does not prevent the loop because the installed /32 is more specific. Check the selected next hop for the exact destination on each router, then repeat separately for the return traffic.",
+    arabic:
+        "نعم. إذا أرسل R1 حركة 192.0.2.0/24 إلى R2، لكن R2 اختار المسار 192.0.2.10/32 عائداً إلى R1، تدور حزم ذلك المضيف حتى تنتهي قيمة TTL. وجود مسار /24 على R2 لا يمنع الحلقة لأن المسار المثبّت /32 أكثر تحديداً. تحقّق من القفزة التالية للوجهة الدقيقة على كل موجّه، ثم افحص مسار العودة بصورة مستقلة.",
+    sourceLabel: "https://www.rfc-editor.org/rfc/rfc1812.html#section-5.2.4.3",
+  ),
+  NetworkStudyEntry(
+    id: "paired-junos-ospf-version",
+    title: "Which Junos commands distinguish OSPFv2 from OSPFv3?",
+    titleAr: "ما أوامر Junos التي تميّز بين OSPFv2 وOSPFv3؟",
+    aliases: [
+      "Which Junos commands distinguish OSPFv2 from OSPFv3",
+      "ما أوامر Junos التي تميّز بين OSPFv2 وOSPFv3",
+    ],
+    english:
+        "In Junos operational mode, use show ospf neighbor and show ospf interface detail for OSPFv2. For OSPFv3 use show ospf3 neighbor and show ospf3 interface detail. Match the peer and logical interface before comparing the two sides, and use the correct routing instance if it is not the default. An empty result from the other protocol version does not establish that the intended neighbor is down.",
+    arabic:
+        "في وضع التشغيل على Junos استخدم show ospf neighbor وshow ospf interface detail مع OSPFv2. ومع OSPFv3 استخدم show ospf3 neighbor وshow ospf3 interface detail. حدّد الجار والواجهة المنطقية قبل مقارنة الطرفين، واستخدم نسخة التوجيه الصحيحة إذا لم تكن الافتراضية. النتيجة الفارغة عند فحص إصدار آخر لا تثبت أن الجار المطلوب متوقف.",
+    sourceLabel:
+        "https://www.juniper.net/documentation/us/en/software/junos/ospf/topics/topic-map/configuring-ospf-areas.html",
+  ),
 ];
 
 /// Guard incident matches by requiring evidence from each independent group.

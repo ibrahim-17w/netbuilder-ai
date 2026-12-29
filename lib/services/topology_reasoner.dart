@@ -1689,10 +1689,151 @@ class TopologyReasoner {
       }
     }
 
+    final tables = <String, List<StaticRouteConfig>>{};
+    for (final inst in instances) {
+      tables
+          .putIfAbsent(inst.device.toLowerCase(), () => [])
+          .addAll(LabStaticRoutes.installed(plan, inst));
+    }
+    ReasonStep uncertain(String device, String detail) => ReasonStep(
+      check: 'Routing not modeled',
+      detail: detail,
+      atDevice: device,
+      command: 'show ip route',
+      cannotTell: true,
+    );
+
+    // Follow selected next hops in both directions. A covering route alone
+    // proves neither that the next router is on this path nor that it forwards
+    // toward the endpoint. Only verify traversal over the already checked links.
+    for (final (target, reverse) in [(destCidr, false), (srcCidr, true)]) {
+      final ip = target.split('/').first.trim();
+      final ordered = reverse ? routersOnPath.reversed.toList() : routersOnPath;
+      final direction = reverse ? 'Return' : 'Forward';
+      final seen = <String, String>{};
+      var router = ordered.first;
+      var diverged = false;
+      while (true) {
+        final key = router.toLowerCase();
+        if (seen.containsKey(key)) {
+          return ReasonStep(
+            check: 'Routing',
+            blocked: true,
+            atDevice: router,
+            detail:
+                '$direction static routing loop to $ip: '
+                '${[...seen.values, router].join(" -> ")}.',
+            command: 'show ip route',
+          );
+        }
+        seen[key] = router;
+        final connected = plan.addressing
+            .where(
+              (a) =>
+                  a.node.toLowerCase() == key &&
+                  plan.interfaceConfigFor(a.node, a.iface)?.shutdown != true &&
+                  NetworkTools.contains(a.ipCidr, ip),
+            )
+            .map((a) => NetworkTools.subnet(a.ipCidr)?.prefix ?? -1)
+            .fold(-1, (a, b) => a > b ? a : b);
+        final matches =
+            (tables[key] ?? const <StaticRouteConfig>[])
+                .where(
+                  (r) => NetworkTools.contains(
+                    '${r.prefix}/${r.prefixLength}',
+                    ip,
+                  ),
+                )
+                .toList()
+              ..sort((a, b) {
+                final prefix = b.prefixLength.compareTo(a.prefixLength);
+                return prefix != 0
+                    ? prefix
+                    : (a.administrativeDistance ?? 1).compareTo(
+                        b.administrativeDistance ?? 1,
+                      );
+              });
+        if (connected >= 0 &&
+            (matches.isEmpty || connected >= matches.first.prefixLength)) {
+          if (router == ordered.last &&
+              !diverged &&
+              seen.length == ordered.length) {
+            break;
+          }
+          return uncertain(
+            router,
+            '$direction route to $ip reaches a '
+            'connected subnet outside the verified forwarding path.',
+          );
+        }
+        if (matches.isEmpty) {
+          return uncertain(
+            router,
+            'No unique saved $direction route '
+            'to $ip could be verified at $router.',
+          );
+        }
+        final best = matches.first;
+        final hops = {
+          for (final route in matches)
+            if (route.prefixLength == best.prefixLength &&
+                (route.administrativeDistance ?? 1) ==
+                    (best.administrativeDistance ?? 1))
+              route.nextHop,
+        };
+        if (hops.length != 1) {
+          return uncertain(
+            router,
+            '$direction route to $ip has multiple '
+            'equal-cost next hops at $router; the saved lab does not '
+            'establish which one this flow takes.',
+          );
+        }
+        final port = LabStaticRoutes.egress(plan, router, hops.single);
+        final peers = <({String peer, NetLink link})>[];
+        for (final link in plan.links) {
+          final left = link.a.toLowerCase() == key;
+          if (!left && link.b.toLowerCase() != key) continue;
+          final local = left ? link.aIf : link.bIf;
+          final peer = left ? link.b : link.a;
+          final far = left ? link.bIf : link.aIf;
+          if (port == null ||
+              NetworkIntent.ifaceKey(local) != NetworkIntent.ifaceKey(port) ||
+              plan.interfaceConfigFor(peer, far)?.shutdown == true ||
+              !plan.addressing.any(
+                (a) =>
+                    a.node.toLowerCase() == peer.toLowerCase() &&
+                    NetworkIntent.ifaceKey(a.iface) ==
+                        NetworkIntent.ifaceKey(far) &&
+                    a.ipCidr.split('/').first == hops.single,
+              )) {
+            continue;
+          }
+          peers.add((peer: peer, link: link));
+        }
+        if (peers.length != 1 || !ordered.contains(peers.single.peer)) {
+          return uncertain(
+            router,
+            '$direction next hop ${hops.single} to '
+            '$ip is not a unique peer on the inspected path.',
+          );
+        }
+        final next = peers.single;
+        final position = ordered.indexOf(router);
+        if (position + 1 >= ordered.length ||
+            ordered[position + 1] != next.peer ||
+            !pathLinks.contains(next.link)) {
+          diverged = true;
+        }
+        router = next.peer;
+      }
+    }
+
     final names = stating.map((i) => i.device).join(', ');
     return ReasonStep(
       check: 'Routing',
-      detail: 'Typed static routes cover both directions on the path ($names).',
+      detail:
+          'Typed static routes cover both directions on the verified path ($names).',
       command: 'show ip route',
     );
   }

@@ -157,6 +157,59 @@ class EnglishNetworkingHelp {
         'Devices include ${names.map((name) => '`$name`').join(', ')}.';
   }
 
+  static final _junos = RegExp(r'\b(?:junos|juniper)\b');
+  static final _otherOspfPlatform = RegExp(
+    r'\b(?:cisco|ios(?:-xe|-xr)?|nx-os|eos|arista|frr|routeros|mikrotik|'
+    r'fortios|fortigate|huawei|vrp|vyos|bird)\b',
+  );
+  static final _ospf = RegExp(r'\b(?:ospf(?:[ -]?v?[23])?|exstart|exchange)\b');
+  static final _ospfV3 = RegExp(r'\bospf[ -]?v?3\b');
+  static final _ospfV2 = RegExp(r'\bospf[ -]?v?2\b');
+  static final _dbdState = RegExp(r'\b(?:exstart|exchange)\b');
+
+  static String? _junosOspfCheck(String input, {required bool followup}) {
+    if (!_junos.hasMatch(input) || !_ospf.hasMatch(input)) return null;
+    if (_otherOspfPlatform.hasMatch(input) ||
+        RegExp(r'\bmixed[- ]vendor\b').hasMatch(input)) {
+      return 'Which facing port and network OS are on each end of the OSPF '
+          'link? Paste the neighbor state for each peer separately so the '
+          'next check uses the right commands for each device.';
+    }
+    if (_ospfV2.hasMatch(input) && _ospfV3.hasMatch(input)) {
+      return 'Is the affected adjacency OSPFv2 or OSPFv3? On Junos, '
+          'use `show ospf neighbor` for v2 and `show ospf3 neighbor` for v3. '
+          'Tell me which output shows the affected peer and on which port.';
+    }
+    final protocol = _ospfV3.hasMatch(input) ? 'ospf3' : 'ospf';
+    final neighbor = '`show $protocol neighbor`';
+    final interfaces = '`show $protocol interface detail`';
+    if (_dbdState.hasMatch(input)) {
+      return 'On the Junos router, use $neighbor to identify the affected '
+          'peer and $interfaces to identify its local logical interface. '
+          'Compare the IP MTU and router IDs at both ends; an MTU mismatch '
+          'is one possible cause, not confirmed by the state alone. '
+          'Paste the neighbor state and IP MTU from each facing interface.';
+    }
+    if (followup) {
+      return 'What state does $neighbor show on the Junos router? Paste the '
+          'affected peer line, or say if it is absent.';
+    }
+    return 'On the Junos router, start with $neighbor and $interfaces. '
+        'Is the peer missing, or what state does it show? '
+        'Include the logical interface and routing instance, if applicable.';
+  }
+
+  /// Explicit Junos evidence takes precedence over the IOS-only OSPF ladder.
+  static String? namedOspfCheck(String raw) {
+    if (!applies(raw)) return null;
+    final input = _clean(raw);
+    if (!_junos.hasMatch(input) || _requestChange.hasMatch(input)) return null;
+    if (!_fault.hasMatch(input) && !_dbdState.hasMatch(input)) {
+      return null;
+    }
+    return _junosOspfCheck(input, followup: false);
+  }
+
   /// A first check for a loosely worded fault. Strong CLI and topology
   /// results take precedence in the callers.
   static String? firstCheck(String raw) {
@@ -191,6 +244,8 @@ class EnglishNetworkingHelp {
     if (!hasFault && !hasSlang) {
       return null;
     }
+    final junosOspf = _junosOspfCheck('$input $normalized', followup: false);
+    if (junosOspf != null) return junosOspf;
     if (RegExp(r'\bexstart\b').hasMatch(normalized)) {
       return 'If the OSPF neighbor is stuck in EXSTART, compare the IP MTU '
           'on the two facing interfaces. On Cisco IOS, start with '
@@ -246,6 +301,11 @@ class EnglishNetworkingHelp {
     final topic = _clean(
       SemanticIntentNormalizer.normalize(previous),
     ).replaceAll('gate way', 'gateway').replaceAll('trnik', 'trunk');
+    final junosOspf = _junosOspfCheck(
+      '${_clean(previous)} $topic',
+      followup: true,
+    );
+    if (junosOspf != null) return junosOspf;
     if (RegExp(r'\b(?:ospf|exstart)\b').hasMatch(topic)) {
       return 'What does `show ip ospf neighbor` show on each router? '
           'Paste the state column or tell me if the peer is absent.';

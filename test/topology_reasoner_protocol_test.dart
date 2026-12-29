@@ -278,6 +278,80 @@ void main() {
     );
   });
 
+  test('a more-specific route through the wrong peer forms a modeled loop', () {
+    final base = lab();
+    final plan = base.copyWith(
+      routing: 'none',
+      nodes: [
+        ...base.nodes,
+        const NetNode(name: 'R3', type: 'router', model: '2911'),
+      ],
+      links: [
+        for (final link in base.links)
+          if (link.a != 'R2' || link.b != 'SW2') link,
+        const NetLink(a: 'R2', aIf: 'Gi0/2', b: 'R3', bIf: 'Gi0/1'),
+        const NetLink(a: 'R3', aIf: 'Gi0/0', b: 'SW2', bIf: 'Fa0/1'),
+      ],
+      addressing: [
+        for (final row in base.addressing)
+          if (row.node != 'R2' || row.iface != 'Gi0/0') row,
+        const InterfaceAddr(node: 'R2', iface: 'Gi0/2', ipCidr: '10.0.0.5/30'),
+        const InterfaceAddr(node: 'R3', iface: 'Gi0/1', ipCidr: '10.0.0.6/30'),
+        const InterfaceAddr(
+          node: 'R3',
+          iface: 'Gi0/0',
+          ipCidr: '192.168.2.1/24',
+        ),
+      ],
+      routingInstances: const [
+        RoutingInstanceConfig(
+          device: 'R1',
+          protocol: 'static',
+          staticRoutes: [
+            StaticRouteConfig(prefix: '192.168.2.0', nextHop: '10.0.0.2'),
+          ],
+        ),
+        RoutingInstanceConfig(
+          device: 'R2',
+          protocol: 'static',
+          staticRoutes: [
+            StaticRouteConfig(prefix: '192.168.1.0', nextHop: '10.0.0.1'),
+            StaticRouteConfig(prefix: '192.168.2.0', nextHop: '10.0.0.6'),
+            StaticRouteConfig(
+              prefix: '192.168.2.10',
+              prefixLength: 32,
+              nextHop: '10.0.0.1',
+            ),
+          ],
+        ),
+        RoutingInstanceConfig(
+          device: 'R3',
+          protocol: 'static',
+          staticRoutes: [
+            StaticRouteConfig(prefix: '192.168.1.0', nextHop: '10.0.0.5'),
+          ],
+        ),
+      ],
+    );
+    final verdict = walk(plan);
+    expect(verdict.reachable, isFalse);
+    final blocked = verdict.ladder.firstWhere((step) => step.blocked);
+    expect(blocked.detail, contains('Forward static routing loop'));
+    expect(blocked.detail, contains('R1 -> R2 -> R1'));
+    expect(blocked.fixes, isEmpty);
+    final reverse = TopologyReasoner.explain(
+      plan: plan,
+      from: 'PC2',
+      to: 'PC1',
+      target: 'ping test',
+    );
+    expect(reverse.reachable, isFalse);
+    expect(
+      reverse.ladder.firstWhere((step) => step.blocked).detail,
+      contains('Return static routing loop'),
+    );
+  });
+
   test('a typed dynamic routing instance is accepted over legacy routing', () {
     final plan = lab().copyWith(
       routing: 'none',

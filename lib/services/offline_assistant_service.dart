@@ -1392,12 +1392,16 @@ class OfflineAssistantService {
     final namedBoundary =
         !arabic &&
         NetworkingTriage.scopeIds(t).any((id) => !notABoundary.contains(id));
+    final namedOspfCheck = arabic || responsePreferences.configurationOnly
+        ? null
+        : EnglishNetworkingHelp.namedOspfCheck(originalText);
     final flowId =
         (arabic ||
             cliReport != null ||
             pingNoBrowse ||
             printerWifi ||
-            namedBoundary)
+            namedBoundary ||
+            namedOspfCheck != null)
         ? null
         : TroubleshootFlows.matchStart(t);
     if (flowId != null) {
@@ -1490,7 +1494,7 @@ class OfflineAssistantService {
     }
     final firstCheck = arabic
         ? null
-        : EnglishNetworkingHelp.firstCheck(originalText);
+        : namedOspfCheck ?? EnglishNetworkingHelp.firstCheck(originalText);
     if (firstCheck != null) return AssistantReply(firstCheck, intent: 'howto');
     // ARABIC VAGUE BUILD: "ابني لي شبكة افتراضية" (build me a virtual
     // network) names a build and a network but no devices. Left to the
@@ -1613,6 +1617,25 @@ class OfflineAssistantService {
         (deviceMentions >= 1 ||
             t.contains('between') ||
             t.contains('connect'))) {
+      // A unique measurement topic beats the wiring cheat sheet. Do not
+      // promote loose matches or reinterpret an active design/edit request.
+      final physicalStudy =
+          (activeFlow == null || activeFlow.isEmpty) &&
+              clarifyingQuestions.isEmpty &&
+              !responsePreferences.configurationOnly &&
+              NetworkStudy.isOperationalInquiry(originalText)
+          ? NetworkStudy.find(originalText, canonical: t)
+          : null;
+      if (physicalStudy != null && physicalStudy.id.startsWith('phy-')) {
+        return AssistantReply(
+          _join(
+            opening,
+            NetworkAdviceEvidence.study(physicalStudy, arabic: arabic),
+          ),
+          quickReplies: _nextStepsFor(plan, help: true),
+          intent: 'howto',
+        );
+      }
       final found = OfflineKnowledge.answerFor(t);
       final alreadyAboutCabling =
           found != null &&
