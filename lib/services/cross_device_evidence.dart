@@ -1,5 +1,6 @@
 import 'ios_route_pair_evidence.dart';
 import 'hsrp_snapshot_evidence.dart';
+import 'lacp_layered_evidence.dart';
 import 'dhcp_relay_evidence.dart';
 import 'linked_trunk_evidence.dart';
 import 'paired_route_evidence.dart';
@@ -11,6 +12,10 @@ abstract final class CrossDeviceEvidence {
     required bool arabic,
   }) {
     if (!raw.contains('\n')) return null;
+    final lacp = LacpLayeredEvidence.reply(raw, arabic: arabic);
+    if (lacp != null) {
+      return (command: 'LACP bundle and VLAN evidence', text: lacp);
+    }
     final hsrp = HsrpSnapshotEvidence.reply(raw, arabic: arabic);
     if (hsrp != null) return (command: 'HSRP tracking evidence', text: hsrp);
     final dhcp = DhcpRelayEvidence.reply(raw, arabic: arabic);

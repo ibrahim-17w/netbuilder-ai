@@ -6,8 +6,8 @@ import 'package:net_builder/services/offline_assistant_service.dart';
 
 void main() {
   const entries = networkStudyPairedEvidence;
-  test('seven separately indexed, sourced worked comparisons', () {
-    expect(entries, hasLength(7));
+  test('eight separately indexed, sourced worked comparisons', () {
+    expect(entries, hasLength(8));
     for (final e in entries) {
       expect(NetworkStudy.byId(e.id), same(e));
       expect(Uri.parse(e.sourceLabel!).scheme, 'https');

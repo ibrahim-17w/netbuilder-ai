@@ -114,6 +114,24 @@ const List<NetworkStudyEntry> networkStudyPairedEvidence = [
     sourceLabel:
         "https://www.cisco.com/c/en/us/support/docs/ip/hot-standby-router-protocol-hsrp/13780-6.html",
   ),
+
+  NetworkStudyEntry(
+    id: "paired-lacp-masked-vlan",
+    title: "A down LACP bundle can hide a VLAN restriction",
+    titleAr: "قد يخفي تعطّل حزمة LACP تقييداً مستقلاً لشبكة VLAN",
+    aliases: [
+      "LACP min links masks a separate VLAN allow list fault",
+      "حد روابط LACP يخفي مشكلة مستقلة في قائمة سماح VLAN",
+      "compare bundled members and configured VLAN allowance on both ends",
+      "قارن أعضاء LACP المجمّعين وقائمة سماح VLAN على الطرفين",
+    ],
+    english:
+        "Separate bundle availability from VLAN allowance. Compare the configured min-links with the actual bundled count on both ends. If a required VLAN is omitted from either configured allow-list, restoring the bundle does not restore that VLAN. A threshold shortfall does not identify why a member failed to bundle. Review physical link and LACP peer/member state before changing the minimum; verify the service's intended VLAN and its active, forwarding state on both ends before changing the allow-lists. In NetBuilder, use LACP snapshot vlan=<id> followed by one line per known trunk endpoint: <name> port=Po<id> state=up|down bundled=<count> min-links=<count> allowed=<IDs/ranges/all/none>.",
+    arabic:
+        "افصل بين جاهزية الحزمة والسماح بمرور VLAN. قارن الحد الأدنى min-links بعدد الأعضاء المنضمين فعلياً على الطرفين. إذا غابت VLAN المطلوبة عن قائمة السماح المهيّأة على أحد الطرفين، فعودة الحزمة لا تعيد تمريرها. نقص الأعضاء لا يبيّن سبب عدم انضمام أحدهم؛ افحص حالة الوصلات والنظير في LACP قبل تعديل الحد الأدنى. تحقّق من حاجة الخدمة إلى VLAN ومن كونها نشطة وممرَّرة على الطرفين قبل تعديل قوائم السماح. في NetBuilder استخدم LACP snapshot vlan=<id> ثم سطراً لكل طرف معروف: <name> port=Po<id> state=up|down bundled=<count> min-links=<count> allowed=<IDs/ranges/all/none>.",
+    sourceLabel:
+        "https://www.cisco.com/c/en/us/td/docs/switches/lan/c9000/lyr2-fwd/etherchannel/etherchannel-configuration-guide/m_ethernetchannel.html",
+  ),
 ];
 
 /// Guard incident matches by requiring evidence from each independent group.
