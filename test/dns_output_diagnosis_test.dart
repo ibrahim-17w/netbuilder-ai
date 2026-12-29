@@ -103,4 +103,78 @@ void main() {
       isNull,
     );
   });
+  group('same-status address comparisons', () {
+    String answer(
+      String server,
+      List<String> rows, {
+      String type = 'A',
+      int? count,
+    }) =>
+        capture(
+          'NOERROR',
+          type: type,
+          server: server,
+          count: count ?? rows.length,
+        ).replaceFirst(
+          ';; SERVER:',
+          ';; ANSWER SECTION:\n${rows.join('\n')}\n\n;; SERVER:',
+        );
+
+    test('two successful responses can return different addresses', () {
+      final result = DnsOutputDiagnosis.maybeAnswer(
+        answer('192.0.2.53', ['portal.example. 300 IN A 192.0.2.10']) +
+            answer('192.0.2.54', ['portal.example. 20 IN A 198.51.100.9']),
+        arabic: false,
+      );
+      expect(result, contains('address sets differ'));
+      expect(result, contains('192.0.2.53#53: 192.0.2.10'));
+      expect(result, contains('192.0.2.54#53: 198.51.100.9'));
+      expect(result, contains('does not identify a fault'));
+    });
+
+    test('order, case, IPv6 notation and TTL do not make sets different', () {
+      final first = answer('192.0.2.53', [
+        'Portal.Example. 300 IN AAAA 2001:0db8:0:0:0:0:0:1',
+        'portal.example. 300 IN AAAA 2001:db8::2',
+      ], type: 'AAAA');
+      final second = answer('192.0.2.54', [
+        'portal.example. 20 IN AAAA 2001:DB8::2',
+        'portal.example. 20 IN AAAA 2001:db8::1',
+      ], type: 'AAAA');
+      final result = DnsOutputDiagnosis.maybeAnswer(
+        first + second,
+        arabic: false,
+      );
+      expect(result, contains('address sets match'));
+      expect(result, isNot(contains('address sets differ')));
+    });
+
+    test('truncated sections and aliases do not silently look equal', () {
+      const direct = 'portal.example. 300 IN A 192.0.2.10';
+      final first = answer('192.0.2.53', [direct]);
+      for (final other in [
+        answer('192.0.2.54', [direct], count: 2),
+        answer('192.0.2.54', ['portal.example. 300 IN CNAME target.example.']),
+        answer('192.0.2.54', ['unrelated.example. 300 IN A 192.0.2.10']),
+        answer('192.0.2.54', ['portal.example. 300 IN A 0xC0.0.2.10']),
+      ]) {
+        final result = DnsOutputDiagnosis.maybeAnswer(
+          first + other,
+          arabic: false,
+        );
+        expect(result, contains('do not establish comparable address sets'));
+        expect(result, isNot(contains('address sets match')));
+      }
+    });
+
+    test('empty and positive NOERROR results are kept distinct', () {
+      final result = DnsOutputDiagnosis.maybeAnswer(
+        capture('NOERROR') +
+            answer('192.0.2.54', ['portal.example. 300 IN A 192.0.2.10']),
+        arabic: false,
+      );
+      expect(result, contains('the other is empty'));
+      expect(result, contains('before calling it NODATA'));
+    });
+  });
 }
