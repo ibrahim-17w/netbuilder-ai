@@ -86,7 +86,7 @@ VLAN0001
     );
   });
 
-  test('show interfaces reports climbing CRC and late collisions', () {
+  test('show interfaces reports counts without inferring that they rose', () {
     final report = ShowOutputReader.analyze('''
 GigabitEthernet0/1 is up, line protocol is up
   MTU 1500 bytes, BW 1000000 Kbit/sec
@@ -97,7 +97,29 @@ GigabitEthernet0/1 is up, line protocol is up
     expect(report, isNotNull);
     expect(report!.findings.join('\n'), contains('12 CRC'));
     expect(report.findings.join('\n'), contains('3 late collisions'));
+    expect(report.findings.join('\n'), contains('cumulative counts'));
+    expect(report.findings.join('\n'), contains('both ends'));
     expect(report.nextCommands, contains('show interfaces GigabitEthernet0/1'));
+  });
+
+  test('auto-duplex is not a reported mismatch', () {
+    final report = ShowOutputReader.analyze('''
+GigabitEthernet0/1 is up, line protocol is up
+  Auto-duplex, Auto-speed, media type is 10/100/1000BaseTX
+  0 input errors, 0 CRC, 0 frame, 0 overrun, 0 ignored
+  No duplex mismatch detected
+''')!;
+    expect(report.findings.join('\n'), isNot(contains('mismatch')));
+  });
+
+  test('an explicit mismatch warning still asks to check both ends', () {
+    final report = ShowOutputReader.analyze('''
+FastEthernet0/3 is up, line protocol is up
+  Half-duplex, 100Mb/s
+  Duplex mismatch reported by interface diagnostics
+''')!;
+    expect(report.findings.join('\n'), contains('FastEthernet0/3 reports'));
+    expect(report.findings.join('\n'), contains('both ends'));
   });
 
   test('show access-lists names the busiest deny', () {

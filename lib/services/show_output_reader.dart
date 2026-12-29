@@ -4,7 +4,7 @@
 /// The diagnostic playbooks already name the command that separates a cause
 /// from its alternatives. This turns the output of that command into findings:
 /// which interface is down, which neighbor is stuck, which ACL line is
-/// matching, which errors are climbing. It is pure and offline, so the answer
+/// matching, and which error counters are nonzero. It is pure and offline, so the answer
 /// is the same on a phone with no engine.
 class ShowOutputReport {
   /// The command this output came from, e.g. `show ip interface brief`.
@@ -436,10 +436,13 @@ class ShowOutputReader {
         }
       }
       if (RegExp(
-        r'duplex mismatch|auto-duplex',
+        r'^duplex mismatch (?:detected|reported)\b',
         caseSensitive: false,
       ).hasMatch(t)) {
-        findings.add('$current reports a duplex mismatch.');
+        findings.add(
+          '$current reports a duplex mismatch warning; verify operating '
+          'speed and duplex on both ends.',
+        );
       }
     }
     for (final entry in errors.entries) {
@@ -448,6 +451,13 @@ class ShowOutputReader {
       findings.add(
         '${entry.key}: ${bad.map((e) => '${e.value} ${e.key}').join(', ')}.',
       );
+      if (bad.any((e) => e.key == 'CRC' || e.key == 'late collisions')) {
+        findings.add(
+          'These are cumulative counts, not evidence that errors are rising. '
+          'Compare another sample without clearing counters, and verify '
+          'operating speed and duplex at both ends.',
+        );
+      }
       if (!next.contains('show interfaces ${entry.key}')) {
         next.add('show interfaces ${entry.key}');
       }
