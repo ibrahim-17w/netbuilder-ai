@@ -1,3 +1,4 @@
+import 'dhcp_capacity_evidence.dart';
 import 'subnet_claim_check.dart';
 import '../models/chat_message.dart';
 import 'reasoning_followup.dart';
@@ -46,6 +47,10 @@ abstract final class CrossDeviceEvidence {
     if (hsrp != null) return (command: 'HSRP tracking evidence', text: hsrp);
     final hsrpRaw = HsrpRawEvidence.reply(raw, arabic: arabic);
     if (hsrpRaw != null) return (command: 'show standby', text: hsrpRaw);
+    final capacity = DhcpCapacityEvidence.reply(raw, arabic: arabic);
+    if (capacity != null) {
+      return (command: 'DHCP capacity reasoning', text: capacity);
+    }
     final timeline = DhcpLeaseTimeline.reply(raw, arabic: arabic);
     if (timeline != null) {
       return (command: 'DHCP lease timeline reasoning', text: timeline);

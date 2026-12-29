@@ -1,8 +1,9 @@
+import 'dhcp_capacity_evidence.dart';
 import '../models/chat_message.dart';
 import 'dhcp_lease_timeline.dart';
 import 'route_counterfactual_evidence.dart';
 
-enum _Family { routes, lease }
+enum _Family { routes, lease, pool }
 
 /// Rebuilds an explicitly scoped reasoning case from consecutive user turns.
 /// Conclusions and model-authored text are never replayed as observations.
@@ -15,6 +16,11 @@ abstract final class ReasoningFollowup {
     r'^(?:for (?:that|this|the) lease|dhcp follow-up|\u0644\u0630\u0644\u0643 \u0627\u0644\u0625\u064a\u062c\u0627\u0631)\s*:\s*(.*)$',
     caseSensitive: false,
   );
+  static final _poolPrefix = RegExp(
+    r'^(?:for (?:that|this|the) pool|pool follow-up)\s*:\s*(.*)$',
+    caseSensitive: false,
+  );
+
   static (_Family, String)? _correction(String raw) {
     final text = raw.trim();
     if (text.length > 400 || text.contains('\n')) return null;
@@ -22,6 +28,8 @@ abstract final class ReasoningFollowup {
     if (route != null) return (_Family.routes, route[1]!);
     final lease = _leasePrefix.firstMatch(text);
     if (lease != null) return (_Family.lease, lease[1]!);
+    final pool = _poolPrefix.firstMatch(text);
+    if (pool != null) return (_Family.pool, pool[1]!);
     return null;
   }
 
@@ -36,35 +44,43 @@ abstract final class ReasoningFollowup {
     const command = 'Reasoning follow-up';
     String say(String en, String ar) => arabic ? ar : en;
     final need = say(
-      'I can only revise the active reasoning case in this chat. Paste fresh route candidates or a DHCP timeline first; I did not change your lab.',
+      'I can only revise the active reasoning case in this chat. Paste fresh route candidates, a DHCP timeline, or a capacity snapshot first; I did not change your lab.',
       'يمكنني مراجعة الحالة النشطة في هذه المحادثة فقط. أرسل مسارات مرشّحة أو جدول DHCP حديثاً أولاً؛ لم أغيّر المختبر.',
     );
     final invalid = say(
-      'I could not safely apply this correction to the active case. Use one explicit destination, next-hop state, failure scenario, observation time, or DHCP timer. For a new lease binding, paste a fresh timeline.',
+      'I could not safely apply this correction to the active case. Use one explicit destination, next-hop state, failure scenario, DHCP timestamp, timer, or demand. For a new lease binding, paste a fresh timeline.',
       'تعذّر تطبيق التصحيح بأمان على الحالة الحالية. حدّد وجهة أو حالة قفزة أو فشلاً افتراضياً أو وقت ملاحظة أو مؤقّت DHCP واحداً. لإيجار جديد أرسل جدولاً جديداً.',
     );
+    String? answer(String facts, {void Function()? onValid}) =>
+        switch (family) {
+          _Family.routes => RouteCounterfactualEvidence.reply(
+            facts,
+            arabic: arabic,
+            onValid: onValid,
+          ),
+          _Family.lease => DhcpLeaseTimeline.reply(
+            facts,
+            arabic: arabic,
+            onValid: onValid,
+          ),
+          _Family.pool => DhcpCapacityEvidence.reply(
+            facts,
+            arabic: arabic,
+            onValid: onValid,
+          ),
+        };
+
     bool valid(String facts) {
       var accepted = false;
-      String? answer;
-      if (family == _Family.routes) {
-        answer = RouteCounterfactualEvidence.reply(
-          facts,
-          arabic: arabic,
-          onValid: () => accepted = true,
-        );
-      } else {
-        answer = DhcpLeaseTimeline.reply(
-          facts,
-          arabic: arabic,
-          onValid: () => accepted = true,
-        );
-      }
-      return answer != null && accepted;
+      final result = answer(facts, onValid: () => accepted = true);
+      return result != null && accepted;
     }
 
-    String? revise(String facts, String change) => family == _Family.routes
-        ? RouteCounterfactualEvidence.revise(facts, change)
-        : DhcpLeaseTimeline.revise(facts, change);
+    String? revise(String facts, String change) => switch (family) {
+      _Family.routes => RouteCounterfactualEvidence.revise(facts, change),
+      _Family.lease => DhcpLeaseTimeline.revise(facts, change),
+      _Family.pool => DhcpCapacityEvidence.revise(facts, change),
+    };
 
     final later = <String>[];
     String? facts;
@@ -94,9 +110,7 @@ abstract final class ReasoningFollowup {
     if (updated == null || !valid(updated)) {
       return (command: command, text: invalid);
     }
-    final result = family == _Family.routes
-        ? RouteCounterfactualEvidence.reply(updated, arabic: arabic)!
-        : DhcpLeaseTimeline.reply(updated, arabic: arabic)!;
+    final result = answer(updated)!;
     return (
       command: command,
       text:

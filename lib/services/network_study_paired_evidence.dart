@@ -218,6 +218,23 @@ const List<NetworkStudyEntry> networkStudyPairedEvidence = [
         "فشل محاولة التجديد لا ينهي بمفرده إيجار DHCPv4 الساري. احسب T1 وT2 والانتهاء من بداية الإيجار لدى العميل. قد يغيّر الخياران 58 و59 القيم الاسمية الافتراضية وهي نصف المدة وسبعة أثمانها. إذا عرفت وقت استلام ACK فقط فاعتبره تقديراً لبداية الإيجار، لا وقتاً دقيقاً. في NetBuilder استخدم DHCP timeline ثم Lease start: أو ACK: وLease: وObserved: مع Timers: defaults أو قيم T1 وT2 الصريحة. أدرج التاريخ والمنطقة الزمنية عند عبور منتصف الليل. قد تغيّر رسالة ACK أحدث أو NAK أو تحرير العنوان النتيجة.",
     sourceLabel: "https://www.rfc-editor.org/rfc/rfc2131.html#section-4.4.5",
   ),
+
+  NetworkStudyEntry(
+    id: "infer-dhcp-local-capacity",
+    title:
+        "Calculate DHCP capacity without double-counting or borrowing from a failed peer",
+    titleAr: "احسب سعة DHCP دون تكرار الخصم أو الاقتراض من خادم متعطّل",
+    aliases: [
+      "derive DHCP local pool demand and independent peer outage",
+      "احسب سعة نطاق DHCP المحلي عند تعطل خادم نظير مستقل",
+    ],
+    english:
+        "Start with the local server's assignable host ranges. Clip the pool to its subnet, subtract reserved ranges and any overlap with independent peer ownership, then subtract the union of active bindings and conflicts from the same snapshot. An address listed twice is still one address. A configured size is an upper bound when the current inventory or peer ownership is incomplete. An independent peer going offline does not transfer its scope or terminate active leases. In NetBuilder use DHCP capacity: <subnet/CIDR> and named Pool, Exclusions, Bindings, Conflicts, Demand and Inventory fields. Use inclusive ranges and mark missing inventory unknown. Peer: unavailable non-synchronizing and Peer pool: can describe a split scope. A sufficient count never proves the client can reach the server or receive a lease.",
+    arabic:
+        "ابدأ بنطاقات عناوين المضيفين التي يحق للخادم المحلي توزيعها. احصر النطاق ضمن شبكته الفرعية واطرح المحجوز وأي تداخل مع نطاق النظير المستقل، ثم اطرح اتحاد الإيجارات الفعالة والتعارضات من جرد واحد متزامن. العنوان المكرر يُحسب مرة واحدة. السعة المضبوطة سقف أعلى إذا كان الجرد أو توزيع ملكية النطاق غير مكتمل. تعطل النظير المستقل لا ينقل نطاقه ولا ينهي الإيجارات السارية. في NetBuilder استخدم DHCP capacity: <subnet/CIDR> ثم الحقول Pool وExclusions وBindings وConflicts وDemand وInventory. اكتب النطاقات الشاملة واذكر أن الجرد مجهول عندما يكون ناقصاً. استخدم Peer: unavailable non-synchronizing وPeer pool: لوصف النطاق المقسّم. كفاية العدد لا تثبت وصول العميل إلى الخادم أو استلامه إيجاراً.",
+    sourceLabel:
+        "https://www.cisco.com/c/en/us/td/docs/routers/ios/config/17-x/ip-addressing/b-ip-addressing/m_config-dhcp-server-xe.html",
+  ),
 ];
 
 /// Guard incident matches by requiring evidence from each independent group.
