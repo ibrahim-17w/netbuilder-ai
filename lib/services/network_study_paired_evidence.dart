@@ -168,6 +168,24 @@ const List<NetworkStudyEntry> networkStudyPairedEvidence = [
     sourceLabel:
         "https://www.cisco.com/c/en/us/support/docs/ip/hot-standby-router-protocol-hsrp/13780-6.html",
   ),
+
+  NetworkStudyEntry(
+    id: "read-ios-lacp-with-scope",
+    title: "What Cisco output should I paste to troubleshoot an LACP trunk?",
+    titleAr: "ما مخرجات Cisco المطلوبة لتشخيص وصلة LACP؟",
+    aliases: [
+      "paste Cisco EtherChannel summary and raw port channel configuration",
+      "ألصق ملخص EtherChannel وإعداد حزمة Cisco",
+      "read raw LACP minimum links and VLAN allow list",
+      "اقرأ الحد الأدنى لروابط LACP وقائمة سماح VLAN من المخرجات",
+    ],
+    english:
+        "Identify both ends of the affected trunk and the VLAN before comparing the two captures. In NetBuilder, start with LACP capture VLAN=<id>: <switch> Po<id> <-> <switch> Po<id>. Start each side with Captured <switch> at <YYYY-MM-DDTHH:MM:SSZ>, within 60 seconds of each other. Paste the unfiltered show etherchannel summary and show running-config interface Port-channel<number> output under their device prompts. The bundle state and a configured VLAN restriction are separate findings. If the minimum or allow-list is absent or incomplete, do not infer it from an unrelated port; verify active and forwarding VLANs separately.",
+    arabic:
+        "حدّد طرفَي الوصلة المعنية وشبكة VLAN قبل مقارنة المخرجين. في NetBuilder ابدأ بـ LACP capture VLAN=<id>: <switch> Po<id> <-> <switch> Po<id>. ابدأ كل طرف بـ Captured <switch> at <YYYY-MM-DDTHH:MM:SSZ> بفارق لا يزيد على 60 ثانية. ألصق المخرجات غير المفلترة لأمرَي show etherchannel summary وshow running-config interface Port-channel<number> مع اسم الجهاز. حالة الحزمة وتقييد VLAN في الإعدادات نتيجتان منفصلتان. إذا غاب الحد الأدنى أو قائمة السماح أو كان الناتج ناقصاً، فلا تستنتجه من منفذ آخر؛ تحقّق من الشبكات النشطة والممرَّرة على حدة.",
+    sourceLabel:
+        "https://www.cisco.com/c/en/us/td/docs/switches/lan/c9000/lyr2-fwd/etherchannel/etherchannel-configuration-guide/m_ethernetchannel.html",
+  ),
 ];
 
 /// Guard incident matches by requiring evidence from each independent group.

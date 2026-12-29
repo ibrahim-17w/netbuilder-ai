@@ -1,3 +1,4 @@
+import 'lacp_raw_evidence.dart';
 import 'hsrp_raw_evidence.dart';
 import 'ios_route_pair_evidence.dart';
 import 'hsrp_snapshot_evidence.dart';
@@ -13,6 +14,10 @@ abstract final class CrossDeviceEvidence {
     required bool arabic,
   }) {
     if (!raw.contains('\n')) return null;
+    final lacpRaw = LacpRawEvidence.reply(raw, arabic: arabic);
+    if (lacpRaw != null) {
+      return (command: 'LACP port-channel capture', text: lacpRaw);
+    }
     final lacp = LacpLayeredEvidence.reply(raw, arabic: arabic);
     if (lacp != null) {
       return (command: 'LACP bundle and VLAN evidence', text: lacp);
