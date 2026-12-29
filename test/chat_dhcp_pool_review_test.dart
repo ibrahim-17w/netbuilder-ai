@@ -341,6 +341,28 @@ Gi0/2 1
       expect(linked, contains('VLAN 20'));
       expect(linked, contains('SW2 Gi0/2: not allowed'));
       expect(await planJson(), before);
+
+      final relay = await send('''
+DHCPv4 client-link desk-lan:
+DISCOVER xid=0xab12 chaddr=02:07:01:00:00:29 giaddr=0.0.0.0
+DHCPv4 server-link core-uplink:
+DISCOVER xid=0xab12 chaddr=02:07:01:00:00:29 giaddr=203.0.113.17
+OFFER xid=0xab12 chaddr=02:07:01:00:00:29 giaddr=203.0.113.17 server-id=198.51.100.81 yiaddr=203.0.113.22
+''');
+      expect(relay, contains('no matching OFFER in the client-side snippet'));
+      expect(relay, contains('203.0.113.17'));
+      expect(relay, contains('does not establish packet loss'));
+      expect(await planJson(), before);
+
+      final scoped = await send(r'''
+edge-z# ip route get 203.0.113.22 from 198.51.100.8
+203.0.113.22 from 198.51.100.8 via 198.51.100.1 dev eno1
+edge-y# ip route get 198.51.100.8 from 203.0.113.22
+198.51.100.8 from 203.0.113.22 via 203.0.113.17 dev eno2 linkdown
+''');
+      expect(scoped, contains('eno2, but the route is flagged linkdown'));
+      expect(scoped, isNot(contains('return lookup failed')));
+      expect(await planJson(), before);
     },
   );
 }
