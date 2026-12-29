@@ -73,4 +73,25 @@ void main() {
       expect(reply.repairedFixes, isEmpty);
     },
   );
+  test('accepts a brief question, fences and different field orders', () {
+    final text = pair.replaceFirst(
+      'xid=0x41 chaddr=02:00:00:00:00:41 giaddr=0.0.0.0',
+      'GIADDR=0.0.0.0 CHADDR=02:00:00:00:00:41 XID=0x0041',
+    );
+    final wrapped =
+        'Can you compare these two DHCP captures?\n'
+        '\u0060\u0060\u0060text\n$text\u0060\u0060\u0060';
+    expect(
+      read(wrapped),
+      contains('matching DISCOVER appears at both capture points'),
+    );
+  });
+
+  test('duplicate fields and unknown selectors never get silently merged', () {
+    for (final token in ['xid=0xab', 'giaddr=192.0.2.2', 'vrf=BLUE']) {
+      final text = pair.replaceFirst('giaddr=0.0.0.0', 'giaddr=0.0.0.0 $token');
+      expect(read(text), contains('Supply one named'));
+      expect(read(text), isNot(contains('matching DISCOVER')));
+    }
+  });
 }

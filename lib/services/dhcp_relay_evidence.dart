@@ -7,11 +7,54 @@ abstract final class DhcpRelayEvidence {
     caseSensitive: false,
   );
   static final _packet = RegExp(
-    r'^(?:DHCP)?(DISCOVER|OFFER)\s+xid=(0x[0-9a-f]{1,8})\s+'
-    r'chaddr=([0-9a-f]{2}(?::[0-9a-f]{2}){5})\s+giaddr=([\d.]+)'
-    r'(?:\s+server-id=([\d.]+)\s+yiaddr=([\d.]+))?$',
+    r'^(?:DHCP)?(DISCOVER|OFFER)(?:\s+(.*))?$',
     caseSensitive: false,
   );
+  static final _field = RegExp(r'^(xid|chaddr|giaddr|server-id|yiaddr)=(\S+)$');
+  static final _xid = RegExp(r'^0x[0-9a-f]{1,8}$');
+  static final _mac = RegExp(r'^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$');
+  static final _ipv4 = RegExp(r'^(?:\d{1,3}\.){3}\d{1,3}$');
+  static final _intro = RegExp(
+    r'^(?:please\s+)?(?:compare|check|read|interpret)\b.{0,110}\bdhcp\b',
+    caseSensitive: false,
+  );
+
+  static _DhcpPacket? _readPacket(String line) {
+    final m = _packet.firstMatch(line);
+    if (m == null || m[2] == null) return null;
+    final fields = <String, String>{};
+    for (final token in m[2]!.toLowerCase().split(RegExp(r'\s+'))) {
+      final field = _field.firstMatch(token);
+      if (field == null || fields.containsKey(field[1])) return null;
+      fields[field[1]!] = field[2]!;
+    }
+    final offer = m[1]!.toUpperCase() == 'OFFER';
+    final xid = fields['xid'], mac = fields['chaddr'], relay = fields['giaddr'];
+    final server = fields['server-id'], ip = fields['yiaddr'];
+    if (xid == null ||
+        !_xid.hasMatch(xid) ||
+        mac == null ||
+        !_mac.hasMatch(mac) ||
+        relay == null ||
+        !_ipv4.hasMatch(relay) ||
+        NetworkTools.ipToInt(relay) == null ||
+        (offer
+            ? server == null ||
+                  ip == null ||
+                  !_hostAddress(server) ||
+                  !_hostAddress(ip)
+            : server != null || ip != null)) {
+      return null;
+    }
+    return (
+      offer: offer,
+      xid: int.parse(xid.substring(2), radix: 16),
+      mac: mac,
+      giaddr: relay,
+      server: server,
+      yiaddr: ip,
+    );
+  }
 
   static String? reply(String raw, {required bool arabic}) {
     if (raw.length > 8192) return null;
@@ -22,6 +65,15 @@ abstract final class DhcpRelayEvidence {
           (line) => line.isNotEmpty && !line.startsWith('\u0060\u0060\u0060'),
         )
         .toList();
+    if (lines.length > 1 &&
+        !_header.hasMatch(lines.first) &&
+        _header.hasMatch(lines[1]) &&
+        lines.first.length <= 130 &&
+        (_intro.hasMatch(lines.first) ||
+            lines.first.endsWith('?') ||
+            lines.first.endsWith('\u061f'))) {
+      lines.removeAt(0);
+    }
     if (lines.isEmpty || !_header.hasMatch(lines.first)) return null;
     final format = arabic
         ? '\u0623\u0631\u0633\u0644 \u0645\u0642\u062a\u0637\u0641\u064a\u0646 \u0643\u0627\u0645\u0644\u064a\u0646 \u0645\u0646 \u062c\u0647\u0629 \u0627\u0644\u0639\u0645\u064a\u0644 \u0648\u062c\u0647\u0629 \u0627\u0644\u062e\u0627\u062f\u0645. \u0623\u062f\u0631\u062c xid \u0648chaddr \u0648giaddr \u0644\u0643\u0644 \u0631\u0633\u0627\u0644\u0629\u060c \u0648\u0645\u0639\u0631\u0651\u0641 \u0627\u0644\u062e\u0627\u062f\u0645 \u0648\u0639\u0646\u0648\u0627\u0646 \u0627\u0644\u0639\u0631\u0636 \u0644\u0643\u0644 OFFER.'
@@ -38,25 +90,9 @@ abstract final class DhcpRelayEvidence {
         scopes[active] = (name: header[2]!, rows: []);
         continue;
       }
-      final m = _packet.firstMatch(line);
-      if (active == null || m == null) return format;
-      final offer = m[1]!.toUpperCase() == 'OFFER';
-      final giaddr = m[4]!, server = m[5], yiaddr = m[6];
-      final xid = int.parse(m[2]!.substring(2), radix: 16);
-      if (NetworkTools.ipToInt(giaddr) == null ||
-          offer != (server != null) ||
-          (server != null &&
-              (!_hostAddress(server) || !_hostAddress(yiaddr!)))) {
-        return format;
-      }
-      scopes[active]!.rows.add((
-        offer: offer,
-        xid: xid,
-        mac: m[3]!.toLowerCase(),
-        giaddr: giaddr,
-        server: server,
-        yiaddr: yiaddr,
-      ));
+      final packet = _readPacket(line);
+      if (active == null || packet == null) return format;
+      scopes[active]!.rows.add(packet);
     }
     final client = scopes['client-link'], server = scopes['server-link'];
     if (client == null ||
@@ -144,6 +180,7 @@ abstract final class DhcpRelayEvidence {
   }
 
   static bool _hostAddress(String ip) {
+    if (!_ipv4.hasMatch(ip)) return false;
     final parsed = NetworkTools.ipToInt(ip);
     if (parsed == null) return false;
     final octet = parsed >> 24;
