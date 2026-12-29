@@ -8,6 +8,7 @@ class UnifiedCliReport {
   final String command;
   final String vendor;
   final List<String> findings;
+  final List<String>? arabicFindings;
   final List<String> nextCommands;
   final Set<String> factTags;
   final List<Map<String, dynamic>> fixes;
@@ -18,6 +19,7 @@ class UnifiedCliReport {
     required this.command,
     required this.vendor,
     required this.findings,
+    this.arabicFindings,
     required this.nextCommands,
     this.factTags = const {},
     this.fixes = const [],
@@ -46,7 +48,7 @@ class UnifiedCliReport {
       if (renderedText.isNotEmpty) {
         b.writeln(renderedText);
       } else {
-        for (final f in findings) {
+        for (final f in arabicFindings ?? findings) {
           b.writeln('- $f');
         }
       }
@@ -412,6 +414,7 @@ class UnifiedCliAnalyzer {
     if (!hasPool && !hasBindings) return null;
 
     final findings = <String>[];
+    final arabicFindings = <String>[];
     if (hasPool) {
       final prompt = RegExp(
         r'^[ \t]*[a-z0-9][\w.()/-]*[>#][^\r\n]*$',
@@ -450,6 +453,9 @@ class UnifiedCliAnalyzer {
             'DHCP pool $name: counters are incomplete or inconsistent; '
             'no capacity conclusion.',
           );
+          arabicFindings.add(
+            'نطاق DHCP ‏$name: العدادات ناقصة أو متعارضة، ولا يمكن تحديد السعة المتاحة.',
+          );
         } else if (leased == total ||
             (excluded != null && excluded == total - leased)) {
           final extra = excluded == null ? '' : ', $excluded excluded';
@@ -458,10 +464,20 @@ class UnifiedCliAnalyzer {
             '$leased leased$extra out of $total total. '
             'Confirm this is the client subnet.',
           );
+          final excludedText = excluded == null ? '' : ' و$excluded مستثناة';
+          arabicFindings.add(
+            'نفدت عناوين نطاق DHCP ‏$name بحسب العدادات: '
+            '$leased مؤجرة$excludedText من أصل $total. '
+            'تأكد أن النطاق يخص شبكة العميل.',
+          );
         } else if (excluded == null) {
           findings.add(
             'DHCP pool $name shows $leased of $total leased; this capture '
             'does not list exclusions, so usable headroom is not established.',
+          );
+          arabicFindings.add(
+            'نطاق DHCP ‏$name: ‏$leased عنواناً مؤجراً من أصل $total. '
+            'لا يعرض هذا المقتطف الاستثناءات، فلا يمكن تأكيد السعة المتاحة.',
           );
         } else {
           final remaining = total - leased - excluded;
@@ -470,6 +486,10 @@ class UnifiedCliAnalyzer {
             'excluded in these counters. Check conflicts and policy before '
             'assuming they are all allocatable.',
           );
+          arabicFindings.add(
+            'نطاق DHCP ‏$name: ‏$remaining عنواناً غير مؤجر وغير مستثنى بحسب العدادات. '
+            'افحص تعارضات العناوين وسياسة التخصيص قبل اعتبارها جميعاً متاحة.',
+          );
         }
       }
     } else {
@@ -477,11 +497,16 @@ class UnifiedCliAnalyzer {
         'DHCP bindings show recorded leases, not pool capacity. '
         'Read the counters for the client subnet to check capacity.',
       );
+      arabicFindings.add(
+        'يعرض جدول DHCP الإيجارات المسجلة، لا سعة النطاق. '
+        'اقرأ عدادات نطاق شبكة العميل للتحقق من السعة.',
+      );
     }
     return UnifiedCliReport(
       command: hasPool ? 'show ip dhcp pool' : 'show ip dhcp binding',
       vendor: 'Cisco IOS',
       findings: findings,
+      arabicFindings: arabicFindings,
       nextCommands: [
         if (!hasPool) 'show ip dhcp pool',
         'show ip dhcp conflict',

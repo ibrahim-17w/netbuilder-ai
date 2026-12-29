@@ -1,0 +1,135 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:net_builder/models/chat_message.dart';
+import 'package:net_builder/screens/chat_screen.dart';
+import 'package:net_builder/services/memory_service.dart';
+import 'package:net_builder/services/settings_service.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+class _OfflineSettings extends SettingsService {
+  @override
+  Future<String?> getApiKey() async => '';
+  @override
+  Future<String?> getOpenAiKey() async => '';
+}
+
+class _TrackingMemory extends MemoryService {
+  _TrackingMemory(Database db) : super(injected: db);
+
+  int completedStateWrites = 0;
+  int pendingStateWrites = 0;
+
+  @override
+  Future<void> setSessionState(String conversation, String stateJson) async {
+    pendingStateWrites++;
+    try {
+      await super.setSessionState(conversation, stateJson);
+      completedStateWrites++;
+    } finally {
+      pendingStateWrites--;
+    }
+  }
+}
+
+void main() {
+  sqfliteFfiInit();
+  testWidgets(
+    'Arabic DHCP evidence stays attached to the correct pool and preserves the saved plan',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final memory = (await tester.runAsync(() async {
+        final db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+        addTearDown(db.close);
+        await MemoryService.createSchema(db);
+        return _TrackingMemory(db);
+      }))!;
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<SettingsService>(
+              create: (_) => _OfflineSettings(),
+            ),
+            ChangeNotifierProvider<MemoryService>.value(value: memory),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(body: ChatScreen(initialProject: 'default')),
+          ),
+        ),
+      );
+
+      Future<void> tick() async {
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 12)),
+        );
+      }
+
+      Future<List<ChatMessage>> history() async => (await tester.runAsync(
+        () => memory.recentChat(conversation: 'default'),
+      ))!;
+
+      Future<String> send(String text, {int stateWrites = 1}) async {
+        final count = (await history()).where((row) => !row.isUser).length;
+        final originalWrites = memory.completedStateWrites;
+        final composer = find.byWidgetPredicate(
+          (w) => w is TextField && w.decoration?.labelText == 'Message',
+        );
+        await tester.enterText(composer, text);
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+        final deadline = Stopwatch()..start();
+        while (deadline.elapsed < const Duration(seconds: 15)) {
+          await tick();
+          final replies = (await history())
+              .where((row) => !row.isUser)
+              .toList();
+          if (replies.length > count &&
+              memory.pendingStateWrites == 0 &&
+              memory.completedStateWrites >= originalWrites + stateWrites) {
+            expect(replies, hasLength(count + 1));
+            return replies.last.text;
+          }
+        }
+        fail('Could not find the saved assistant reply.');
+      }
+
+      Future<String?> planJson() async => tester.runAsync<String?>(() async {
+        final meta = await memory.conversationMeta('default');
+        final raw = meta?['stateJson'];
+        if (raw is! String || raw.isEmpty) return null;
+        return (jsonDecode(raw) as Map)['intentJson'] as String?;
+      });
+
+      for (var i = 0; i < 20; i++) {
+        await tick();
+      }
+      await send('Build a network with 1 router, 1 switch and 2 PCs');
+      final before = await planJson();
+      expect(before, isNotEmpty);
+
+      final result = await send('''
+حلّل نتيجة DHCP
+R1#show ip dhcp pool
+Pool STAFF :
+ Total addresses : 62
+ Leased addresses : 58
+ Excluded addresses : 4
+Pool GUEST :
+ Total addresses : 126
+ Leased addresses : 20
+ Excluded addresses : 6
+R1#
+''', stateWrites: 2);
+      expect(result, contains('نفدت عناوين نطاق DHCP'));
+      expect(result, contains('58 مؤجرة و4 مستثناة من أصل 62'));
+      expect(result, contains('GUEST'));
+      expect(result, contains('100 عنواناً غير مؤجر'));
+      expect(result, contains('show ip dhcp conflict'));
+      expect(result, isNot(contains('is exhausted')));
+      expect(await planJson(), before);
+    },
+  );
+}

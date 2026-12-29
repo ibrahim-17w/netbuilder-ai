@@ -444,7 +444,13 @@ extension _ChatScreenSend on _ChatScreenState {
       _status = 'Reading the command output...';
       _quickReplies = const [];
     });
-    final body = StringBuffer(report.toText(priorChecks: prior.checks.length));
+    final body = StringBuffer(
+      report.toText(
+        priorChecks: prior.checks.length,
+        arabic:
+            report.arabicFindings != null && CountedAddition.usesArabic(text),
+      ),
+    );
     final correlations = updated.correlate();
     if (correlations.isNotEmpty) {
       body

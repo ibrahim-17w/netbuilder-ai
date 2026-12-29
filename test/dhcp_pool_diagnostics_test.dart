@@ -29,6 +29,12 @@ R1#
     expect(report.findings.last, contains('Check conflicts and policy'));
     expect(report.nextCommands, contains('show ip dhcp conflict'));
     expect(report.fixes, isEmpty);
+    final arabic = report.toText(arabic: true);
+    expect(arabic, contains('نفدت عناوين نطاق DHCP'));
+    expect(arabic, contains('58 مؤجرة و4 مستثناة من أصل 62'));
+    expect(arabic, contains('100 عنواناً غير مؤجر'));
+    expect(arabic, contains('show ip dhcp conflict'));
+    expect(arabic, isNot(contains('is exhausted')));
   });
 
   test('missing exclusions do not imply free capacity', () {
