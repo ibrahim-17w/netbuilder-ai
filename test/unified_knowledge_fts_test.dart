@@ -90,15 +90,19 @@ void main() {
       expect(ftsHits, isNotEmpty);
       expect(ftsHits.first.body, contains('contoso-edge-07'));
 
-      // OfflineAssistantService synchronous lookup via UnifiedKnowledgeIndex
+      // Production Chat passes a source-scoped user note to the responder.
+      const paraphrase =
+          'how are contoso branch appliances named by building floor';
+      final concept = await env.mem.retrieveConcepts(paraphrase);
+      expect(concept?.known.single.origin, 'user');
       final reply = OfflineAssistantService.reply(
-        rawText: 'how are contoso branch appliances named by building floor',
-        normalized: CasualEnglish.normalize(
-          'how are contoso branch appliances named by building floor',
-        ),
+        rawText: paraphrase,
+        normalized: CasualEnglish.normalize(paraphrase),
         target: 'packet-tracer',
+        conceptKnowledge: concept,
       );
       expect(reply.text, contains('contoso-edge-07'));
+      expect(reply.text, contains('not independently verified'));
       expect(reply.intent, 'learned');
 
       // Web lookup saves answer, removes queue item, and becomes searchable
@@ -127,6 +131,15 @@ void main() {
       );
       expect(srv6Hits, isNotEmpty);
       expect(srv6Hits.first.body, contains('Segment Routing Header'));
+      const webParaphrase =
+          'explain the SRv6 network programming segment routing header';
+      expect(await env.mem.bestLearnedAnswer(webParaphrase), isNull);
+      final grounded = await env.mem.retrieveConcepts(webParaphrase);
+      expect(
+        grounded?.known.where((note) => note.origin == 'web') ?? [],
+        isEmpty,
+        reason: 'a searchable web result does not become trusted grounding',
+      );
     },
   );
 

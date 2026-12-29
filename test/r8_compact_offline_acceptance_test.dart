@@ -224,8 +224,12 @@ void main() {
         );
         await tap(find.text('Save device'));
 
-        expect(find.text('Save'), findsOneWidget);
-        await tester.tap(find.text('Save'));
+        final compactSave = find.byKey(const ValueKey('topology-compact-save'));
+        final save = compactSave.evaluate().isNotEmpty
+            ? compactSave
+            : find.text(arabic ? 'حفظ' : 'Save');
+        expect(save, findsOneWidget);
+        await tap(save);
         // Drive real SQLite I/O without blocking the widget's draft scheduler.
         for (var tick = 0; tick < 100 && row == null; tick++) {
           await tester.pump(const Duration(milliseconds: 20));

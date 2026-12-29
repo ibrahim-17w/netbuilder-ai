@@ -552,27 +552,27 @@ class ChatComposer extends StatelessWidget {
                         icon: const Icon(Icons.grid_view_rounded, size: 19),
                         onPressed: busy ? null : onOpenTools,
                       );
-                final lookup = showLookup
-                    ? Tooltip(
-                        message: onLookup == null
-                            ? say(
-                                'Look up online (Cloud mode required)',
-                                'البحث على الإنترنت يتطلب الوضع السحابي',
-                              )
-                            : say('Look up online', 'البحث على الإنترنت'),
-                        child:
-                            phoneComposer &&
-                                (width < 370 ||
-                                    MediaQuery.textScalerOf(context).scale(10) >
-                                        13)
-                            ? IconButton(
-                                icon: const Icon(
-                                  Icons.travel_explore,
-                                  size: 19,
-                                ),
-                                onPressed: busy || editing ? null : onLookup,
-                              )
-                            : narrow
+                final lookupTip = onLookup == null
+                    ? say(
+                        'Look up online (Cloud mode required)',
+                        'البحث على الإنترنت يتطلب الوضع السحابي',
+                      )
+                    : say('Look up online', 'البحث على الإنترنت');
+                final lookupIconOnly =
+                    phoneComposer &&
+                    (width < 370 ||
+                        MediaQuery.textScalerOf(context).scale(10) > 13);
+                final lookup = !showLookup
+                    ? null
+                    : lookupIconOnly
+                    ? IconButton(
+                        tooltip: lookupTip,
+                        icon: const Icon(Icons.travel_explore, size: 19),
+                        onPressed: busy || editing ? null : onLookup,
+                      )
+                    : Tooltip(
+                        message: lookupTip,
+                        child: narrow
                             ? TextButton(
                                 style: TextButton.styleFrom(
                                   minimumSize: const Size(50, 48),
@@ -598,8 +598,7 @@ class ChatComposer extends StatelessWidget {
                                 ),
                                 label: Text(say('Look up', 'بحث')),
                               ),
-                      )
-                    : null;
+                      );
                 final voice = voiceAvailable && onToggleVoice != null
                     ? IconButton(
                         tooltip: listening
@@ -610,6 +609,9 @@ class ChatComposer extends StatelessWidget {
                         ),
                         color: listening ? scheme.primary : null,
                         onPressed: busy ? null : onToggleVoice,
+                        onLongPress: busy || listening
+                            ? null
+                            : onChooseVoiceLanguage,
                       )
                     : null;
                 final submit = ValueListenableBuilder<TextEditingValue>(

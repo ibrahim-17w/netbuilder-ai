@@ -152,15 +152,44 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pageBack();
     await tester.pumpAndSettle();
-    final selections = find.byType(Checkbox);
-    await tester.ensureVisible(selections.at(0));
-    await tester.tap(selections.at(0));
+    final saved = (await tester.runAsync(() => memory.recentBuilds()))!;
+    final classroom = saved
+        .where((row) => row.projectName == 'Classroom Plan')
+        .toList();
+    expect(classroom, hasLength(2));
+    final projects = find
+        .descendant(
+          of: find.byType(HomeScreen),
+          matching: find.byType(ListView),
+        )
+        .first;
+    final projectsScroll = find
+        .descendant(of: projects, matching: find.byType(Scrollable))
+        .first;
+    await tester.drag(projects, const Offset(0, 950));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(selections.at(1));
-    await tester.tap(selections.at(1));
+    for (final record in classroom) {
+      final selection = find.byKey(ValueKey('saved-compare-${record.id}'));
+      if (selection.evaluate().isEmpty) {
+        await tester.scrollUntilVisible(
+          selection,
+          170,
+          scrollable: projectsScroll,
+        );
+      } else {
+        await tester.ensureVisible(selection);
+      }
+      await tester.pumpAndSettle();
+      expect(selection.hitTestable(), findsOneWidget);
+      expect(tester.widget<Checkbox>(selection).value, isFalse);
+      await tester.tap(selection);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Checkbox>(selection).value, isTrue);
+    }
+    await tester.drag(projects, const Offset(0, 950));
     await tester.pumpAndSettle();
     final compare = find.text('Compare versions');
-    await tester.ensureVisible(compare);
+    expect(compare.hitTestable(), findsOneWidget);
     await tester.tap(compare);
     await tester.pumpAndSettle();
     expect(find.text('Plan version comparison'), findsOneWidget);

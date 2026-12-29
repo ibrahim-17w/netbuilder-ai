@@ -99,11 +99,12 @@ void main() {
         expect(cfg, contains('router rip'));
         expect(cfg, contains('version 2'));
         expect(cfg, contains('no auto-summary'));
-        expect(cfg, contains('network 10.0.0.0 0.0.0.3'));
+        expect(cfg.split('\n'), contains(' network 10.0.0.0'));
+        expect(cfg, isNot(contains('network 10.0.0.0 0.0.0.3')));
         expect(cfg, isNot(contains('router ospf')));
       }
-      expect(r1, contains('network 192.168.1.0 0.0.0.255'));
-      expect(r2, contains('network 192.168.2.0 0.0.0.255'));
+      expect(r1.split('\n'), contains(' network 192.168.1.0'));
+      expect(r2.split('\n'), contains(' network 192.168.2.0'));
       // Switches never speak RIP.
       expect(rendered['SW1'], isNot(contains('router rip')));
     });

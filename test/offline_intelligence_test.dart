@@ -297,7 +297,15 @@ void main() {
       );
       expect(second.intent, 'troubleshoot');
       expect(second.text.toLowerCase(), contains('down/down'));
-      expect(second.text.toLowerCase(), contains('layer 1'));
+      expect(second.text.toLowerCase(), contains('check both endpoints'));
+      expect(
+        second.text.toLowerCase(),
+        contains('before changing ip settings'),
+      );
+      expect(
+        second.text.toLowerCase(),
+        contains('does not prove the cable is bad'),
+      );
       expect(second.flowState, isEmpty, reason: 'a finished flow clears');
     });
 

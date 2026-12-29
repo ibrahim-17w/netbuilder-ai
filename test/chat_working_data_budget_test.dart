@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -27,7 +28,7 @@ void main() {
       late MemoryService memory;
       await tester.runAsync(() async {
         final db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
-        addTearDown(db.close);
+        addTearDown(() => db.close().timeout(const Duration(seconds: 10)));
         await MemoryService.createSchema(db);
         memory = MemoryService(injected: db);
       });
@@ -44,20 +45,55 @@ void main() {
           ),
         ),
       );
+      Future<void> tick() async {
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+      }
+
       Future<void> settle() async {
         for (var i = 0; i < 30; i++) {
-          await tester.pump(const Duration(milliseconds: 250));
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 10)),
-          );
+          await tick();
         }
       }
 
-      Future<List<String>> savedReplies() async {
-        final history = await tester.runAsync<List<ChatMessage>>(
-          () => memory.recentChat(conversation: 'default'),
+      Future<T> readWhilePumping<T>(String label, Future<T> operation) async {
+        // A query may queue behind a widget's SQLite write. Pump until
+        // both have made progress rather than blocking that write on the
+        // same fake-async scheduler.
+        late T value;
+        Object? error;
+        StackTrace? trace;
+        var complete = false;
+        unawaited(
+          operation.then<void>(
+            (result) {
+              value = result;
+              complete = true;
+            },
+            onError: (Object problem, StackTrace stack) {
+              error = problem;
+              trace = stack;
+              complete = true;
+            },
+          ),
         );
-        return history!.where((m) => !m.isUser).map((m) => m.text).toList();
+        final timer = Stopwatch()..start();
+        while (!complete && timer.elapsed < const Duration(seconds: 15)) {
+          await tick();
+        }
+        if (!complete) fail('Timed out waiting for $label');
+        if (error != null) Error.throwWithStackTrace(error!, trace!);
+        return value;
+      }
+
+      Future<List<String>> savedReplies() async {
+        final history = await readWhilePumping<List<ChatMessage>>(
+          'saved replies',
+          memory.recentChat(conversation: 'default'),
+        );
+        return history.where((m) => !m.isUser).map((m) => m.text).toList();
       }
 
       Future<String> send(String text) async {
@@ -85,31 +121,37 @@ void main() {
       }
 
       Future<NetworkIntent?> recorded() async {
-        NetworkIntent? plan;
-        await tester.runAsync(() async {
-          final row = await memory.conversationMeta('default');
-          final raw = (row?['stateJson'] ?? '').toString();
-          if (raw.isEmpty) return;
-          final state = jsonDecode(raw) as Map;
-          final stored = (state['intentJson'] ?? '').toString();
-          if (stored.isEmpty) return;
-          plan = NetworkIntent.fromJson(
-            Map<String, dynamic>.from(jsonDecode(stored) as Map),
-          );
-        });
-        return plan;
+        final row = await readWhilePumping(
+          'saved plan state',
+          memory.conversationMeta('default'),
+        );
+        final raw = (row?['stateJson'] ?? '').toString();
+        if (raw.isEmpty) return null;
+        final state = jsonDecode(raw) as Map;
+        final stored = (state['intentJson'] ?? '').toString();
+        if (stored.isEmpty) return null;
+        return NetworkIntent.fromJson(
+          Map<String, dynamic>.from(jsonDecode(stored) as Map),
+        );
       }
 
       await settle();
       await send('Build a network with 1 router, 1 switch and 2 PCs');
-      final before = await recorded();
-      expect(before?.nodes, hasLength(4));
+      NetworkIntent? initial;
+      final stateTimer = Stopwatch()..start();
+      while (initial == null &&
+          stateTimer.elapsed < const Duration(seconds: 15)) {
+        initial = await recorded();
+        if (initial == null) await tick();
+      }
+      expect(initial?.nodes, hasLength(4));
+      final before = initial!;
       final oversized = await send(
         'Create a new Packet Tracer network with 950000 switches',
       );
       expect(oversized, contains('950000 switches'));
       expect(oversized, contains('working-data budget'));
-      expect((await recorded())?.buildRevision, before!.buildRevision);
+      expect((await recorded())?.buildRevision, before.buildRevision);
 
       final capacity = await send(
         'Create a new Packet Tracer network with 1 router, 1 switch and 6 PCs on LAN 192.168.8.0/29.',

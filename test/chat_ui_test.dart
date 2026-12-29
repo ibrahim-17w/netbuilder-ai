@@ -5172,7 +5172,11 @@ Gi0/1       10,30
       // thumb through every conversation.
       await tester.tap(find.byTooltip('Tools: run, capture, and integrations'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Clear this conversation'));
+      final clearRow = find.text('Clear this conversation');
+      await tester.ensureVisible(clearRow);
+      await tester.pumpAndSettle();
+      expect(clearRow.hitTestable(), findsOneWidget);
+      await tester.tap(clearRow);
       await tester.pumpAndSettle();
       await tester.pumpAndSettle();
       // The confirmation now says what is removed: the transcript, its saved
@@ -5873,7 +5877,11 @@ Gi0/1       10,30
 
       await tester.tap(find.byTooltip('Tools: run, capture, and integrations'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Context report'));
+      final reportRow = find.text('Context report');
+      await tester.ensureVisible(reportRow);
+      await tester.pumpAndSettle();
+      expect(reportRow.hitTestable(), findsOneWidget);
+      await tester.tap(reportRow);
       await tester.pumpAndSettle();
 
       // The inspector says what the request carried. With no request sent yet

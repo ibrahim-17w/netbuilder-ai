@@ -51,14 +51,15 @@ void main() {
     // drifted to 1.2.0 while pubspec said 1.2.1, with nothing noticing.
     final changelog = File('CHANGELOG.md').readAsStringSync();
     final heading = RegExp(
-      r'^##\s+(.+)$',
+      r'^##\s+(\d+\.\d+\.\d+(?:[+ -].*)?)$',
       multiLine: true,
     ).firstMatch(changelog);
     expect(heading, isNotNull, reason: 'CHANGELOG.md has no version section');
     expect(
       heading!.group(1),
       startsWith(release),
-      reason: 'CHANGELOG.md newest section must name the pubspec release',
+      reason:
+          'CHANGELOG.md newest released section must name the pubspec release',
     );
   });
 }

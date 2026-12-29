@@ -59,7 +59,11 @@ void main() {
       expect(concept, isNotNull, reason: wording);
       final reply = ask(wording, concept: concept);
       expect(reply.text, contains('renews every 30 days'), reason: wording);
-      expect(reply.text, contains('you taught me'), reason: wording);
+      expect(
+        reply.text,
+        contains('From your saved notes (not independently verified).'),
+        reason: wording,
+      );
     }
   });
 

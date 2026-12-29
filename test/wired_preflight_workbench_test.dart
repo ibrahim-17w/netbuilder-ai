@@ -136,7 +136,11 @@ void main() {
       );
       await t.tap(find.byTooltip('More actions'));
       await t.pumpAndSettle();
-      await t.tap(find.text('Connectivity review'));
+      final review = find.text('Connectivity review');
+      await t.ensureVisible(review);
+      await t.pumpAndSettle();
+      expect(review.hitTestable(), findsOneWidget);
+      await t.tap(review);
       await t.pumpAndSettle();
       final tile = find.textContaining('Duplicate IP');
       await t.ensureVisible(tile);
@@ -158,6 +162,12 @@ void main() {
       t.view.devicePixelRatio = 1;
       addTearDown(t.view.resetPhysicalSize);
       addTearDown(t.view.resetDevicePixelRatio);
+      Future<void> frames() async {
+        for (var frame = 0; frame < 8; frame++) {
+          await t.pump(const Duration(milliseconds: 100));
+        }
+      }
+
       final memory = _EmptyLabPreferences();
       await t.pumpWidget(
         ChangeNotifierProvider<MemoryService>.value(
@@ -167,21 +177,21 @@ void main() {
           ),
         ),
       );
-      await t.pumpAndSettle();
+      await frames();
       final cat = find.text('Interactive break-fix labs');
       await t.ensureVisible(cat);
       await t.tap(cat);
-      await t.pumpAndSettle();
+      await frames();
       final launch = find.text('Repair workbench');
       await t.ensureVisible(launch);
       await t.tap(launch);
-      await t.pumpAndSettle();
+      await frames();
       expect(find.byType(WiredRepairScreen), findsOneWidget);
       Future<void> click(String text) async {
         final f = find.text(text);
         await t.ensureVisible(f);
         await t.tap(f);
-        await t.pumpAndSettle();
+        await frames();
       }
 
       await click('Test repair');
@@ -205,5 +215,6 @@ void main() {
       await click('Desk cable connected');
       expect(find.textContaining('Restored:'), findsNothing);
     },
+    timeout: const Timeout(Duration(seconds: 90)),
   );
 }

@@ -71,7 +71,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.textContaining('Tap the workspace to place 1841'),
+      find.text('Tap to place 1841'),
       findsOneWidget,
       reason: 'tap-to-place survives the long-press drag change',
     );

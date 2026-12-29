@@ -89,9 +89,16 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('More actions'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Search topology'));
+    final search = find.text('Search topology');
+    await tester.ensureVisible(search);
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), '192.168.4.1');
+    expect(search.hitTestable(), findsOneWidget);
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('topology-lookup-query')),
+      '192.168.4.1',
+    );
     await tester.pumpAndSettle();
     final dialog = find.byType(AlertDialog);
     expect(

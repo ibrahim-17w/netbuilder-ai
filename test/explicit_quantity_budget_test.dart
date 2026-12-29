@@ -35,6 +35,7 @@ void main() {
     () {
       for (final request in [
         'Build 950000 switches',
+        'Create a new Packet Tracer network with 950000 switches',
         'PCs: 1234567890123456789012345',
       ]) {
         final plan = NetworkIntent.parseSimple('budget guard', request);

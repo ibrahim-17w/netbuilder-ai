@@ -103,6 +103,10 @@ void main() {
         findsOneWidget,
       );
       await _incoming(channel, replacement);
+      await tester.pump();
+      expect(find.text(name), findsOneWidget);
+      expect(find.text(replacement), findsNothing);
+      await tester.binding.handlePopRoute();
       await _loaded(tester, replacement);
       expect(tester.takeException(), isNull);
       expect(viewer, findsOneWidget);

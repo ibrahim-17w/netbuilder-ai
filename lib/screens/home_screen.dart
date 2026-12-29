@@ -722,6 +722,7 @@ class _HomeScreenState extends State<HomeScreen> {
             children: [
               if (record.id != null)
                 Checkbox(
+                  key: ValueKey('saved-compare-${record.id}'),
                   semanticLabel: _historyText(
                     context,
                     'Select ${record.projectName} for comparison',

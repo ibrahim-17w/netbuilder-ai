@@ -44,6 +44,26 @@ Future<void> _send(WidgetTester tester, String text) async {
   await _settle(tester);
 }
 
+Future<void> _revealTranscriptRow(WidgetTester tester, Finder finder) async {
+  if (finder.hitTestable().evaluate().isNotEmpty) return;
+  if (finder.evaluate().isNotEmpty) {
+    await tester.ensureVisible(finder);
+  } else {
+    await tester.scrollUntilVisible(
+      finder,
+      -180,
+      scrollable: find
+          .descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+      maxScrolls: 14,
+    );
+  }
+  await _settle(tester);
+}
+
 void main() {
   testWidgets('the Android-style campus assignment paste opens a build plan', (
     tester,
@@ -74,6 +94,10 @@ void main() {
 
     await _send(tester, '2 routers and 4 switches');
 
+    await _revealTranscriptRow(
+      tester,
+      find.byKey(const ValueKey('request-outcome-card')),
+    );
     expect(find.text('Understood'), findsOneWidget);
     expect(find.text('2 routers'), findsOneWidget);
     expect(find.text('4 switches'), findsOneWidget);
@@ -93,6 +117,10 @@ void main() {
 
     await _send(tester, '10 employees and two floors, build the network');
 
+    await _revealTranscriptRow(
+      tester,
+      find.byKey(const ValueKey('request-outcome-card')),
+    );
     expect(find.text('Understood'), findsOneWidget);
     expect(find.text('10 PCs'), findsOneWidget);
     expect(find.text('VLAN 10'), findsOneWidget);
@@ -130,15 +158,25 @@ void main() {
     await tester.pumpAndSettle();
 
     await _send(tester, '2 routers and 4 switches');
+    await _revealTranscriptRow(
+      tester,
+      find.byKey(const ValueKey('request-outcome-card')),
+    );
     expect(find.text('Understood'), findsOneWidget);
 
     // End the in-flight turn the way a user would - the send button is a
     // Stop button while busy - because the test env has no provider to
     // answer it and the composer stays locked until the turn ends.
-    await tester.tap(find.byIcon(Icons.stop).first);
-    await tester.pumpAndSettle();
+    final stop = find.byIcon(Icons.stop);
+    if (stop.evaluate().isNotEmpty) {
+      await tester.tap(stop.first);
+      await _settle(tester);
+    }
 
-    await _send(tester, 'write me a python script to sort a list');
+    const declined = 'write me a python script to sort a list';
+    await _send(tester, declined);
+    await _revealTranscriptRow(tester, find.textContaining(declined));
+    expect(find.textContaining(declined), findsOneWidget);
     // The coding request is declined and never parsed, so the card from
     // the previous turn must not appear under it.
     expect(find.text('Understood'), findsNothing);

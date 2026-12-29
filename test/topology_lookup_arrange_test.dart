@@ -73,16 +73,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final more = find.text('More');
-      final toolbar = find
-          .ancestor(of: more, matching: find.byType(SingleChildScrollView))
-          .last;
-      await tester.drag(toolbar, const Offset(300, 0));
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(more);
-      await tester.tap(more);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Select a device group'));
+      final select = find.byKey(const ValueKey('topology-quick-group'));
+      expect(select.hitTestable(), findsOneWidget);
+      await tester.tap(select);
       await tester.pumpAndSettle();
       TopologyCanvas canvas() => tester.widget(find.byType(TopologyCanvas));
       canvas().onMarqueeSelected!({'R1', 'SW1'});
