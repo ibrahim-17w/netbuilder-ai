@@ -1,9 +1,89 @@
+import 'package:net_builder/services/pkt/cli_output_diagnostics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/services/show_output_reader.dart';
 
 /// The show-output readers: the command an engineer already ran becomes
 /// findings and the next read-only command, deterministically and offline.
 void main() {
+  test('imported file review uses the same read-only VRF route diagnosis', () {
+    final report = CliOutputDiagnostics.analyze('''
+R1#show ip route vrf SALES
+Routing Table: SALES
+Gateway of last resort is not set
+O IA 192.0.2.0/24 [110/20] via 10.0.0.2, Gi0/0
+''')!;
+    expect(report.text, contains('show ip route vrf SALES <destination>'));
+    expect(
+      report.text,
+      contains('More-specific routes can still carry traffic'),
+    );
+    expect(report.text, isNot(contains('add a default')));
+    expect(report.fixes, isEmpty);
+  });
+
+  test(
+    'show ip route does not count notes as routes or infer off-subnet failure',
+    () {
+      final report = ShowOutputReader.analyze('''
+R1#show ip route
+Codes: L - local, C - connected, S - static
+C    10.0.0.0/24 is directly connected, Gi0/0
+NOTE hardware counters not included
+O IA 192.0.2.0/24 [110/20] via 10.0.0.2, Gi0/0
+S    198.51.100.0/24 [1/0] via 10.0.0.3
+''')!;
+      expect(
+        report.findings.join(' '),
+        contains('1 connected, 1 static, 1 learned dynamically'),
+      );
+      expect(
+        report.findings.join(' '),
+        contains('More-specific routes can still carry traffic'),
+      );
+      expect(report.findings.join(' '), isNot(contains('nowhere to go')));
+    },
+  );
+
+  test(
+    'show ip route keeps VRF context and detects contradictory default evidence',
+    () {
+      final report = ShowOutputReader.analyze('''
+R1#show ip route vrf GUEST
+Routing Table: GUEST
+Gateway of last resort is not set
+S*   0.0.0.0/0 [1/0] via 192.0.2.1
+''')!;
+      expect(report.command, 'show ip route vrf GUEST');
+      expect(report.findings.join(' '), contains('conflicting'));
+      expect(report.nextCommands, contains('show ip route vrf GUEST 0.0.0.0'));
+      expect(report.nextCommands, isNot(contains('show ip route 0.0.0.0')));
+      expect(report.factTags, isNot(contains('no_default_route')));
+    },
+  );
+
+  test(
+    'filtered or mixed routing captures do not claim absence of a default',
+    () {
+      final filtered = ShowOutputReader.analyze('''
+R1#show ip route static
+Codes: L - local, C - connected, S - static
+S 198.51.100.0/24 [1/0] via 192.0.2.1
+''')!;
+      expect(filtered.findings.join(' '), contains('filtered'));
+      expect(filtered.factTags, isNot(contains('no_default_route')));
+      final mixed = ShowOutputReader.analyze('''
+Routing Table: BLUE
+Gateway of last resort is not set
+C 192.0.2.0/24 is directly connected, Gi0/1
+Routing Table: RED
+Gateway of last resort is 192.0.2.1 to network 0.0.0.0
+S* 0.0.0.0/0 [1/0] via 192.0.2.1
+''')!;
+      expect(mixed.findings.single, contains('one routing table'));
+      expect(mixed.factTags, isEmpty);
+    },
+  );
+
   test('a prose message is not mistaken for command output', () {
     expect(
       ShowOutputReader.analyze(

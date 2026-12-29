@@ -1,3 +1,4 @@
+import '../show_output_reader.dart';
 import 'pkt_engine_builder.dart';
 
 /// Deterministic offline analyzer for pasted live CLI/OS diagnostic outputs
@@ -468,49 +469,9 @@ class CliOutputDiagnostics {
     String summary,
   })?
   _analyzeShowIpRoute(String text) {
-    final hasHeader = RegExp(
-      r'Gateway\s+of\s+last\s+resort|Codes:\s*[A-Z]\s*-\s*connected',
-      caseSensitive: false,
-    ).hasMatch(text);
-    final routeLines = RegExp(
-      r'^[CSORDB\*]\s+[^\n]+',
-      multiLine: true,
-    ).allMatches(text).toList();
-    if (!hasHeader && routeLines.length < 2) return null;
-
-    final noDefault = RegExp(
-      r'Gateway\s+of\s+last\s+resort\s+is\s+not\s+set',
-      caseSensitive: false,
-    ).hasMatch(text);
-    final hasOspf = RegExp(r'^O', multiLine: true).hasMatch(text);
-    final hasStatic = RegExp(r'^S', multiLine: true).hasMatch(text);
-    final connectedCount = RegExp(
-      r'^C\s+',
-      multiLine: true,
-    ).allMatches(text).length;
-
-    final b = StringBuffer()
-      ..writeln('**`show ip route` Diagnosis**')
-      ..writeln()
-      ..writeln('- **Connected subnets (`C`):** $connectedCount')
-      ..writeln(
-        '- **Static / Dynamic:** '
-        '${hasStatic ? 'static routes present' : 'no static routes'}, '
-        '${hasOspf ? 'OSPF routes present' : 'no OSPF (`O`) routes learned'}',
-      );
-    if (noDefault) {
-      b.writeln(
-        '- **Warning:** `Gateway of last resort is not set` — add a default '
-        'route (`ip route 0.0.0.0 0.0.0.0 <next-hop>`) or verify '
-        '`default-information originate` if this router needs upstream exit.',
-      );
-    }
-    return (
-      text: b.toString().trimRight(),
-      fixes: const [],
-      preview: '',
-      summary: '',
-    );
+    final report = ShowOutputReader.analyzeRouteTable(text);
+    if (report == null) return null;
+    return (text: report.toText(), fixes: const [], preview: '', summary: '');
   }
 
   static ({

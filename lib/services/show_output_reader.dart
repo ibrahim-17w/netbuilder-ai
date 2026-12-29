@@ -76,9 +76,8 @@ class ShowOutputReader {
     ])) {
       return _ipBrief(lines);
     }
-    if (_hasAny(raw, ['Gateway of last resort', 'Codes: L - local'])) {
-      return _routes(lines);
-    }
+    final routeTable = analyzeRouteTable(raw);
+    if (routeTable != null) return routeTable;
     if (nonEmpty
         .take(10)
         .any((line) => _hasAll(line, ['Neighbor ID', 'State', 'Dead Time']))) {
@@ -199,63 +198,186 @@ class ShowOutputReader {
 
   // --- show ip route --------------------------------------------------------
 
+  /// Shared read-only route-table reader for chat and imported file review.
+  static ShowOutputReport? analyzeRouteTable(String text) {
+    final lines = text.trim().split('\n');
+    final command = lines
+        .take(10)
+        .any(
+          (line) => RegExp(
+            r'^(?:[^\s#>]+[#>][ \t]*)?show\s+ip\s+route(?:\s|$)',
+            caseSensitive: false,
+          ).hasMatch(line.trim()),
+        );
+    final hasMarker = lines.any(
+      (line) => RegExp(
+        r'^\s*(?:Gateway of last resort is\b|Codes:\s*[LC]\s*-\s*(?:local|connected)\b)',
+        caseSensitive: false,
+      ).hasMatch(line),
+    );
+    final sampleRow = RegExp(
+      r'^\s*(?:[LCSORDMBHUi]\*?)(?:\s+(?:IA|E[12]|N[12]|EX|L[12]))?'
+      r'\s+\d{1,3}(?:\.\d{1,3}){3}/\d{1,2}(?:\s|$)',
+    );
+    final twoRows = lines.where(sampleRow.hasMatch).take(2).length == 2;
+    if (!hasMarker &&
+        !twoRows &&
+        !(command &&
+            lines.any(
+              (line) => line.trimLeft().startsWith('Routing Table:'),
+            ))) {
+      return null;
+    }
+    return _routes(lines);
+  }
+
   static ShowOutputReport _routes(List<String> lines) {
     final findings = <String>[];
+    final ar = <String>[];
     final next = <String>[];
-    final gateway = lines.firstWhere(
-      (line) => line.contains('Gateway of last resort is'),
-      orElse: () => '',
+    final facts = <String>{};
+    final commandPattern = RegExp(
+      r'^(?:[^\s#>]+[#>][ \t]*)?show\s+ip\s+route(?:\s+(.*))?$',
+      caseSensitive: false,
     );
-    if (gateway.contains('not set')) {
-      findings.add(
-        'There is no default route: the router has no gateway of last resort.',
-      );
-      next.add('show ip route 0.0.0.0');
-      next.add('show running-config | include ip route|default-information');
-    } else if (gateway.isNotEmpty) {
-      findings.add(gateway.trim());
-    }
-    var connected = 0;
-    var staticRoutes = 0;
-    var dynamic = 0;
-    var defaultRoute = false;
+    final tablePattern = RegExp(
+      r'^Routing Table:\s*(\S+)\s*$',
+      caseSensitive: false,
+    );
+    final vrfPattern = RegExp(
+      r'^vrf\s+([A-Za-z0-9_.:-]+)(?:\s+(.*))?$',
+      caseSensitive: false,
+    );
+    final gatewayPattern = RegExp(
+      r'^Gateway of last resort is\b',
+      caseSensitive: false,
+    );
+    final tables = <String>{};
+    final commands = <String>[];
+    final gateways = <String>[];
     for (final line in lines) {
       final t = line.trim();
-      final match = RegExp(r'^([A-Z*][A-Z0-9* ]{0,4})\s+').firstMatch(t);
-      if (match == null) continue;
-      final code = match.group(1)!.trim();
-      if (code.startsWith('C')) connected++;
-      if (code.startsWith('S')) staticRoutes++;
-      if (code.startsWith('O') ||
-          code.startsWith('D') ||
-          code.startsWith('B')) {
-        dynamic++;
-      }
-      if (t.contains('0.0.0.0/0') || RegExp(r'\s0\.0\.0\.0,').hasMatch(t)) {
-        defaultRoute = true;
-      }
+      final table = tablePattern.firstMatch(t);
+      if (table != null) tables.add(table.group(1)!);
+      final command = commandPattern.firstMatch(t);
+      if (command != null) commands.add(command.group(1) ?? '');
+      if (gatewayPattern.hasMatch(t)) gateways.add(t);
     }
-    if (connected + staticRoutes + dynamic == 0) {
-      findings.add('No route entries were read from this output.');
-    } else {
-      findings.add(
-        'Routes read: $connected connected, $staticRoutes static, '
-        '$dynamic learned dynamically.',
-      );
-      if (!defaultRoute && gateway.isEmpty) {
-        findings.add(
-          'No default route appears in the table, so off-subnet traffic has '
-          'nowhere to go unless a summary covers it.',
-        );
-      }
+    final qualifier = commands.length == 1 ? commands.single : '';
+    final explicitVrf = vrfPattern.firstMatch(qualifier);
+    final vrf =
+        explicitVrf?.group(1) ?? (tables.length == 1 ? tables.single : null);
+    final isMixed =
+        tables.length > 1 ||
+        commands.length > 1 ||
+        gateways.length > 1 ||
+        (explicitVrf != null &&
+            tables.isNotEmpty &&
+            !tables.contains(explicitVrf.group(1)));
+    // Do not echo pasted CLI suffixes into a command or hand out a context
+    // name that did not pass the same lexical check as the command parser.
+    final contextKnown =
+        vrf == null || RegExp(r'^[A-Za-z0-9_.:-]+$').hasMatch(vrf);
+    final cmd = !isMixed && vrf != null && contextKnown
+        ? 'show ip route vrf $vrf'
+        : 'show ip route';
+    void add(String en, String arabic) {
+      findings.add(en);
+      ar.add(arabic);
     }
-    next.add('show ip protocols');
-    next.add('show ip route summary');
-    return ShowOutputReport(
-      command: 'show ip route',
+
+    ShowOutputReport result() => ShowOutputReport(
+      command: cmd,
       findings: findings,
+      arabicFindings: ar,
+      factTags: facts,
       nextCommands: next,
     );
+    if (isMixed || !contextKnown) {
+      add(
+        'The capture mixes contexts or does not identify a usable table name. Paste the command and output for one routing table at a time.',
+        'تجمع اللقطة سياقات مختلفة أو لا تعرض اسم جدول واضحاً. أرسل الأمر ومخرجات جدول توجيه واحد في كل مرة.',
+      );
+      return result();
+    }
+    final filtered =
+        (explicitVrf?.group(2) ?? (explicitVrf != null ? '' : qualifier))
+            .isNotEmpty;
+    final route = RegExp(
+      r'^(L|C|S|R|B|D(?:\s+EX)?|O(?:\s+(?:IA|E[12]|N[12]))?|'
+      r'i(?:\s+(?:L[12]|ia|su))?|M|H|U)\*?\s+'
+      r'(\d{1,3}(?:\.\d{1,3}){3})(?:/(\d{1,2}))?(?=\s|,|$)',
+    );
+    int local = 0, connected = 0, statics = 0, dynamic = 0, other = 0;
+    var defaultRoute = false;
+    for (final line in lines) {
+      final entry = route.firstMatch(line.trim());
+      if (entry == null) continue;
+      final addr = entry.group(2)!;
+      final length = int.tryParse(entry.group(3) ?? '');
+      if (addr.split('.').any((octet) => int.parse(octet) > 255) ||
+          (length != null && length > 32)) {
+        continue;
+      }
+      final proto = entry.group(1)![0];
+      switch (proto) {
+        case 'L':
+          local++;
+        case 'C':
+          connected++;
+        case 'S':
+          statics++;
+        case 'R' || 'B' || 'D' || 'O' || 'i':
+          dynamic++;
+        default:
+          other++;
+      }
+      if (addr == '0.0.0.0' && length == 0) defaultRoute = true;
+    }
+    final gateway = gateways.singleOrNull;
+    final noGateway = gateway?.toLowerCase().contains('not set') ?? false;
+    if (noGateway && defaultRoute) {
+      add(
+        'The default-route row and gateway-of-last-resort line are conflicting. Repeat the lookup in the same routing table.',
+        'يوجد تعارض بين صف المسار الافتراضي وسطر بوابة الملاذ الأخير. أعد البحث في جدول التوجيه نفسه.',
+      );
+    } else if (filtered) {
+      add(
+        'This is a filtered route view. It cannot establish what the complete routing table contains.',
+        'هذه مخرجات مفلترة ولا تكفي لمعرفة محتويات جدول التوجيه الكامل.',
+      );
+    } else if (noGateway) {
+      add(
+        'There is no default route indicated in this capture (Gateway of last resort is not set). More-specific routes can still carry traffic.',
+        'لا يشير سطر بوابة الملاذ الأخير إلى مسار افتراضي في هذه اللقطة. لا تزال المسارات الأكثر تحديداً قادرة على تمرير الحركة.',
+      );
+      if (vrf == null) facts.add('no_default_route');
+    } else if (gateway != null) {
+      add(gateway, 'تشير المخرجات إلى بوابة ملاذ أخير: $gateway.');
+    } else if (defaultRoute) {
+      add(
+        'A default-route row is visible; this does not verify forwarding.',
+        'يظهر صف لمسار افتراضي؛ هذا لا يثبت نجاح التمرير.',
+      );
+    } else {
+      add(
+        'No default route is visible in the pasted rows. More-specific routes can still carry traffic; absence from this capture does not prove absence from the table.',
+        'لا يظهر مسار افتراضي في الصفوف المرسلة. يمكن للمسارات الأكثر تحديداً تمرير الحركة، ولا يثبت غياب المسار من اللقطة غيابه من الجدول.',
+      );
+    }
+    if (local + connected + statics + dynamic + other == 0) {
+      add(
+        'No route entries were read from this output.',
+        'تعذّر قراءة أي صف مسار من هذه المخرجات.',
+      );
+    } else {
+      add(
+        'Routes read: $connected connected, $statics static, $dynamic learned dynamically, $local local, $other other.',
+        'المسارات المقروءة: $connected متصلة، $statics ثابتة، $dynamic متعلّمة ديناميكياً، $local محلية، و$other أخرى.',
+      );
+    }
+    next.addAll(['$cmd 0.0.0.0', '$cmd <destination>', '$cmd summary']);
+    return result();
   }
 
   // --- show ip ospf neighbor ------------------------------------------------

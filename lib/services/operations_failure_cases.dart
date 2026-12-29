@@ -2,6 +2,43 @@ part of 'wired_failure_knowledge.dart';
 
 final _operationsFailureCases = <WiredFailureCase>[
   WiredFailureCase(
+    id: 'wired-case-no-default-specific-routes-work',
+    title: _l(
+      'No default route, but some remote networks still work',
+      'لا يوجد مسار افتراضي لكن بعض الشبكات البعيدة تعمل',
+    ),
+    signals: [
+      'no default route but specific routes still work',
+      'no gateway of last resort but remote subnets work',
+      'لا يوجد مسار افتراضي لكن بعض الشبكات البعيدة تعمل',
+    ],
+    symptom: _l(
+      'A missing default route only removes the catch-all choice. A destination can still match a connected, static, or learned route with a more specific prefix.',
+      'غياب المسار الافتراضي يعني غياب خيار عام فقط. قد تتطابق الوجهة مع مسار متصل أو ثابت أو متعلّم ذي بادئة أكثر تحديداً.',
+    ),
+    lookalikes: _l(
+      'An existing route with an unresolved next hop, a missing return route, or a lookup in the wrong VRF can also cause failure.',
+      'قد يحدث الفشل أيضاً عند وجود مسار بقفزة تالية غير محلولة، أو غياب مسار العودة، أو البحث ضمن VRF غير صحيح.',
+    ),
+    observe: _l(
+      'Compare `show ip route <destination>` for a working and failing address. If the source is in a VRF, use `show ip route vrf <name> <destination>` in that exact table, then check the next hop and return path.',
+      'قارن `show ip route <destination>` لعنوان يعمل وآخر يفشل. إذا كان المصدر ضمن VRF فاستخدم `show ip route vrf <name> <destination>` في الجدول الصحيح، ثم افحص القفزة التالية ومسار العودة.',
+    ),
+    example: _l(
+      '192.0.2.10 can use a learned 192.0.2.0/24 route even if an unlisted destination has no route at all.',
+      'يمكن للعنوان 192.0.2.10 استخدام المسار المتعلّم 192.0.2.0/24 حتى إذا لم يوجد أي مسار لوجهة غير مدرجة.',
+    ),
+    fix: _l(
+      'Restore the intended route and return path. Add a default only if the routing design calls for a catch-all in that table.',
+      'استعد المسار المطلوب ومسار العودة. لا تضف مساراً افتراضياً إلا إذا كان تصميم التوجيه يتطلب خياراً عاماً في ذلك الجدول.',
+    ),
+    verify: _l(
+      'Repeat the lookup for the exact destination and verify the intended next hop and end-to-end traffic.',
+      'كرر البحث عن الوجهة المحددة، وتحقق من القفزة التالية المقصودة ومن مرور الحركة بين الطرفين.',
+    ),
+    source: 'https://www.rfc-editor.org/rfc/rfc1812.html#section-5.2.4.3',
+  ),
+  WiredFailureCase(
     id: 'wired-case-nat-translation-but-no-reply',
     title: _l(
       'A NAT mapping exists but replies never arrive',

@@ -13,6 +13,13 @@ typedef Trial = (
 
 const trials = <Trial>[
   (
+    'no-default-specific-routes-work',
+    'There is no default route but specific routes still work. How do I check?',
+    'لا يوجد مسار افتراضي لكن بعض الشبكات البعيدة تعمل',
+    'show ip route <destination>',
+    '192.0.2.0/24',
+  ),
+  (
     'nat-translation-but-no-reply',
     'The NAT translation exists but no reply arrives. What should I check?',
     'ترجمة nat موجودة لكن الردود لا تصل',
@@ -348,7 +355,7 @@ void main() {
         WiredFailureKnowledge.find("Only VLAN 204 doesn't cross the trunk")?.id,
         'wired-case-trunk-one-vlan',
       );
-      expect(WiredFailureKnowledge.cases, hasLength(22));
+      expect(WiredFailureKnowledge.cases, hasLength(23));
     },
   );
 

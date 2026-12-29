@@ -153,7 +153,8 @@ class UnifiedCliAnalyzer {
         arabicFindings: showReport.arabicFindings,
         nextCommands: showReport.nextCommands,
         factTags: {
-          ..._extractFactTags(showReport.command, showReport.findings, text),
+          if (!showReport.command.startsWith('show ip route'))
+            ..._extractFactTags(showReport.command, showReport.findings, text),
           ...showReport.factTags,
         },
         fixes: pktDiag?.fixes ?? const [],
