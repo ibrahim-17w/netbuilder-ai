@@ -13,6 +13,21 @@ typedef Trial = (
 
 const trials = <Trial>[
   (
+    'route-global-not-client-vrf',
+    'The route is in the global table but missing in the VRF. What should I inspect?',
+    'المسار موجود في الجدول العام لكنه غير موجود في VRF. ماذا أفحص؟',
+    'show ip route vrf <name> <destination>',
+    '198.51.100.10',
+  ),
+  (
+    'mac-flap-loop-or-move',
+    'The same MAC keeps moving between two ports in the same VLAN. Is it a loop?',
+    'عنوان MAC نفسه يتنقل باستمرار بين منفذين في نفس VLAN. ماذا أفحص؟',
+    'show mac address-table address <mac> vlan <vlan>',
+    'show spanning-tree vlan <vlan>',
+  ),
+
+  (
     'dhcp-lease-wrong-options',
     'A PC got an IP from DHCP but learned the wrong DNS server. Why?',
     'يحصل على عنوان DHCP لكن البوابة خاطئة. ماذا أفحص؟',
@@ -128,6 +143,47 @@ const trials = <Trial>[
 ];
 
 void main() {
+  test('natural mixed-language symptoms are usable without taking over builds', () {
+    const known = {
+      'My laptop obtained an IP via DHCP but the default gateway is wrong.':
+          'wired-case-dhcp-lease-wrong-options',
+      'The PC got an IP from DCHP but the DNS server is wrong.':
+          'wired-case-dhcp-lease-wrong-options',
+      'الجهاز أخد IP من DHCP بس الـ gateway غلط':
+          'wired-case-dhcp-lease-wrong-options',
+      'The interface is up and the FCS counter keeps going up.':
+          'wired-case-link-errors-duplex-or-medium',
+      'The port is up but CRC keeps going up.':
+          'wired-case-link-errors-duplex-or-medium',
+      'اللينك شغال بس أخطاء CRC عم تزيد':
+          'wired-case-link-errors-duplex-or-medium',
+    };
+    for (final pair in known.entries) {
+      expect(
+        WiredFailureKnowledge.find(pair.key)?.id,
+        pair.value,
+        reason: pair.key,
+      );
+      final reply = OfflineAssistantService.reply(
+        rawText: pair.key,
+        normalized: pair.key,
+        target: 'packet-tracer',
+      );
+      expect(reply.intent, 'troubleshoot', reason: pair.key);
+      expect(reply.readOnlyDiagnostics, isTrue, reason: pair.key);
+      expect(reply.repairedPlan, isNull, reason: pair.key);
+    }
+    for (final text in [
+      'Build a lab where the interface is up and the FCS counter keeps going up',
+      'What is FCS when the interface is up and the FCS counter keeps going up?',
+      'The port is up and its old CRC count is high',
+      'The PC got an IP from DHCP but I do not know the settings',
+      'Create a sample where the PC got an IP from DHCP but the gateway is wrong',
+    ]) {
+      expect(WiredFailureKnowledge.find(text), isNull, reason: text);
+    }
+  });
+
   test('TCP symptom facts can arrive in a different order without guessing', () {
     expect(
       WiredFailureKnowledge.find(
@@ -264,7 +320,7 @@ void main() {
         WiredFailureKnowledge.find("Only VLAN 204 doesn't cross the trunk")?.id,
         'wired-case-trunk-one-vlan',
       );
-      expect(WiredFailureKnowledge.cases, hasLength(16));
+      expect(WiredFailureKnowledge.cases, hasLength(18));
     },
   );
 

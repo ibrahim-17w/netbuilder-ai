@@ -2,6 +2,94 @@ part of 'wired_failure_knowledge.dart';
 
 final _operationsFailureCases = <WiredFailureCase>[
   WiredFailureCase(
+    id: 'wired-case-route-global-not-client-vrf',
+    title: _l(
+      'A route exists globally but the client uses a different routing table',
+      'المسار موجود في جدول التوجيه العام لكن العميل في VRF مختلفة',
+    ),
+    signals: [
+      'route is in the global table but missing in the vrf',
+      'global ping works but ping from the vrf fails',
+      'المسار موجود في الجدول العام لكنه غير موجود في vrf',
+    ],
+    requiredSignalGroups: [
+      ['vrf'],
+      ['global routing table', 'global table', 'جدول التوجيه العام'],
+      ['route is missing', 'missing route', 'no route', 'المسار غير موجود'],
+    ],
+    symptom: _l(
+      'A global-table lookup or ping does not exercise the route table that forwards traffic for a client interface in a VRF.',
+      'البحث في الجدول العام أو نجاح Ping منه لا يختبر جدول التوجيه الذي يستخدمه منفذ العميل داخل VRF.',
+    ),
+    lookalikes: _l(
+      'A missing usable route in the client VRF is different from a route in that VRF with unresolved next hop or a missing return route. Compare the exact destination, not just whether a default route appears somewhere.',
+      'غياب مسار قابل للاستخدام داخل VRF العميل يختلف عن وجوده فيها مع تعذّر حل القفزة التالية أو غياب مسار العودة. قارن الوجهة نفسها، لا مجرد ظهور مسار افتراضي في أحد الجداول.',
+    ),
+    observe: _l(
+      'On IOS XE, use `show ip vrf interfaces` to identify the client-facing interface context. Compare `show ip route <destination>` with `show ip route vrf <name> <destination>` for exactly the same IP. If the VRF has a route, check next-hop resolution and the return path in the intended context.',
+      'على IOS XE استخدم `show ip vrf interfaces` لتحديد سياق واجهة العميل. قارن `show ip route <destination>` مع `show ip route vrf <name> <destination>` للعنوان نفسه. إذا وجد مسار في VRF، افحص القفزة التالية ومسار العودة ضمن السياق المقصود.',
+    ),
+    example: _l(
+      'The global table has a route for 198.51.100.10, but the GUEST VRF has no match or usable default. A successful global ping is not evidence that GUEST can reach that destination.',
+      'يوجد مسار عام إلى 198.51.100.10، لكن VRF المسماة GUEST لا تحتوي مساراً مطابقاً ولا افتراضياً قابلاً للاستخدام. نجاح Ping من الجدول العام لا يعني أن GUEST يمكنها الوصول إلى الوجهة.',
+    ),
+    fix: _l(
+      'Confirm whether the destination is meant to be reachable in that VRF. If it is, restore only the approved route and return path. Do not leak routes or move interfaces between tables just to make a global ping succeed.',
+      'تأكد أولاً أن الوجهة مسموحة من هذه الـ VRF. إذا كانت كذلك، أعد فقط المسار المعتمد ومسار العودة. لا تسرّب المسارات ولا تنقل الواجهات بين الجداول لمجرد إنجاح Ping.',
+    ),
+    verify: _l(
+      'Repeat the lookup in the client VRF and test from a representative client. Where available, use `ping vrf <name> <destination>` as a separate router-side check.',
+      'أعد البحث في VRF العميل واختبر من جهاز عميل مناسب. إن كان الأمر متاحاً، استخدم `ping vrf <name> <destination>` للتحقق بشكل منفصل من الراوتر.',
+    ),
+    source:
+        'https://www.cisco.com/c/en/us/td/docs/routers/ios/config/17-x/ip-routing/b-ip-routing/m_ir-vrf-tunnels.html',
+  ),
+  WiredFailureCase(
+    id: 'wired-case-mac-flap-loop-or-move',
+    title: _l(
+      'The same MAC keeps moving between switch ports in one VLAN',
+      'عنوان MAC نفسه ينتقل باستمرار بين منافذ ضمن VLAN واحدة',
+    ),
+    signals: [
+      'same mac keeps flapping between two ports in the same vlan',
+      'same mac keeps moving between two ports in the same vlan',
+      'عنوان mac نفسه يتنقل باستمرار بين منفذين في نفس vlan',
+    ],
+    requiredSignalGroups: [
+      ['mac'],
+      ['keeps flapping', 'keeps moving', 'flaps repeatedly', 'يتنقل باستمرار'],
+      ['same vlan', 'one vlan', 'نفس vlan'],
+      ['two ports', 'between ports', 'بين منفذين'],
+    ],
+    symptom: _l(
+      'Repeated learning of a source MAC on different ports in one VLAN is worth investigating. One move after a known failover or client move does not prove a loop.',
+      'تكرار تعلّم عنوان MAC على منافذ مختلفة في VLAN واحدة يستدعي الفحص. انتقال واحد بعد تبديل معروف للمسار أو انتقال العميل لا يثبت وجود حلقة.',
+    ),
+    lookalikes: _l(
+      'A rapid sequence with rising broadcast counters may indicate a loop. Steady moves between two endpoints can also indicate duplicate use of the address; a brief move synchronized with an approved failover can be expected.',
+      'قد يشير التبدل السريع مع ارتفاع عدادات البث إلى حلقة. وقد يشير التبدل بين جهازين إلى استخدام العنوان نفسه. أما التبدل القصير المتزامن مع انتقال احتياطي معتمد فقد يكون متوقعاً.',
+    ),
+    observe: _l(
+      'Record timestamp, MAC, VLAN and both ports from repeated log entries. On supported Catalyst switches, read `show mac address-table address <mac> vlan <vlan>` and `show spanning-tree vlan <vlan>`. Check whether both ports lead back to the same downstream segment, or whether two distinct endpoints are sourcing that MAC.',
+      'سجّل الوقت وعنوان MAC والـ VLAN والمنفذين من رسائل السجل المتكررة. على Catalyst المدعوم اقرأ `show mac address-table address <mac> vlan <vlan>` و`show spanning-tree vlan <vlan>`. تحقّق هل يصل المنفذان إلى القطاع نفسه أم يرسل جهازان مختلفان بعنوان MAC نفسه.',
+    ),
+    example: _l(
+      'A lab switch sees the same VLAN 30 MAC alternate every second between two links to one downstream switch. That points to checking redundancy and STP on those links first, not to assuming every MAC move indicates a loop.',
+      'يرى سويتش مختبري عنوان MAC واحداً في VLAN 30 يتبدل كل ثانية بين رابطين لسويتش أدنى واحد. يبدأ الفحص من التكرار وSTP على الرابطين، وليس من اعتبار كل انتقال للعنوان حلقة.',
+    ),
+    fix: _l(
+      'Correct a confirmed cabling, aggregation or STP fault according to the approved topology. For a verified duplicate MAC, fix the duplicate source. Do not disable the logged ports until you know their role and impact.',
+      'أصلح خلل التوصيل أو التجميع أو STP بعد تأكيده وفق المخطط المعتمد. إذا تأكد تكرار MAC فأصلح مصدر التكرار. لا تعطل المنافذ المذكورة قبل معرفة دورها وتأثيرها.',
+    ),
+    verify: _l(
+      'Observe the same MAC and VLAN during comparable traffic. Confirm the unauthorized moves stop and the intended redundant path still behaves as designed.',
+      'راقب عنوان MAC والـ VLAN نفسيهما أثناء مرور حركة مماثلة. تأكد من توقف التنقل غير المتوقع ومن استمرار المسار الاحتياطي المقصود بالعمل كما صُمم.',
+    ),
+    source:
+        'https://www.cisco.com/c/en/us/support/docs/ip/syslog/221140-troubleshoot-mac-address-flap-notificati.html',
+  ),
+
+  WiredFailureCase(
     id: 'wired-case-dhcp-lease-wrong-options',
     title: _l(
       'The client gets a DHCP lease but learns the wrong settings',
@@ -14,9 +102,25 @@ final _operationsFailureCases = <WiredFailureCase>[
       'يحصل على عنوان dhcp لكن خادم dns خاطئ',
     ],
     requiredSignalGroups: [
-      ['dhcp'],
-      ['gets a lease', 'got a lease', 'got an ip', 'حصل على عنوان'],
-      ['wrong gateway', 'wrong dns server', 'بوابة خاطئة', 'خادم dns خاطئ'],
+      ['dhcp', 'dchp'],
+      [
+        'gets a lease',
+        'got a lease',
+        'got an ip',
+        'obtained an ip',
+        'receives a lease',
+        'حصل على عنوان',
+        'أخد ip',
+      ],
+      [
+        'wrong gateway',
+        'gateway is wrong',
+        'wrong dns server',
+        'dns server is wrong',
+        'بوابة خاطئة',
+        'خادم dns خاطئ',
+        'gateway غلط',
+      ],
     ],
     symptom: _l(
       'Getting an IPv4 address does not prove the default router or DNS settings are correct. Compare what the client learned with the approved settings for its subnet.',
@@ -57,9 +161,25 @@ final _operationsFailureCases = <WiredFailureCase>[
       'المنفذ يعمل لكن late collisions تزداد',
     ],
     requiredSignalGroups: [
-      ['link is up', 'link stays up', 'port stays up', 'الرابط يعمل'],
+      [
+        'link is up',
+        'link stays up',
+        'port stays up',
+        'interface is up',
+        'port is up',
+        'still has link',
+        'الرابط يعمل',
+        'اللينك شغال',
+      ],
       ['crc', 'fcs', 'late collisions'],
-      ['increasing', 'rising', 'climbing', 'تزداد'],
+      [
+        'increasing',
+        'rising',
+        'climbing',
+        'keeps going up',
+        'تزداد',
+        'عم تزيد',
+      ],
     ],
     symptom: _l(
       'A link can maintain carrier while dropping frames. A counter rising during the problem is more useful than a large number accumulated before it.',
