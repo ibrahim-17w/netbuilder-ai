@@ -13,6 +13,13 @@ typedef Trial = (
 
 const trials = <Trial>[
   (
+    'ospf-two-way-different-roles',
+    'Is OSPF 2WAY DROTHER normal?',
+    'هل حالة 2-way في ospf طبيعية',
+    'show ip ospf interface <iface>',
+    'DROTHER',
+  ),
+  (
     'bgp-established-zero-prefixes',
     'BGP is established but receives zero prefixes. What do I check?',
     'جلسة bgp قائمة لكن لا تستقبل أي بادئات',
@@ -334,7 +341,7 @@ void main() {
         WiredFailureKnowledge.find("Only VLAN 204 doesn't cross the trunk")?.id,
         'wired-case-trunk-one-vlan',
       );
-      expect(WiredFailureKnowledge.cases, hasLength(20));
+      expect(WiredFailureKnowledge.cases, hasLength(21));
     },
   );
 

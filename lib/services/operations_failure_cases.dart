@@ -2,6 +2,44 @@ part of 'wired_failure_knowledge.dart';
 
 final _operationsFailureCases = <WiredFailureCase>[
   WiredFailureCase(
+    id: 'wired-case-ospf-two-way-different-roles',
+    title: _l(
+      'OSPF 2-WAY is not always a failed adjacency',
+      'حالة 2-WAY في OSPF لا تعني دائماً فشل الجيرة',
+    ),
+    signals: [
+      'ospf stays 2-way between two drothers',
+      'ospf 2way drother normal',
+      'ospf 2-way on a point-to-point link',
+      'هل حالة 2-way في ospf طبيعية',
+    ],
+    symptom: _l(
+      '2-WAY shows bidirectional hellos. Whether these peers should form a full adjacency depends on the network type and their roles.',
+      'تعني 2-WAY أن رسائل Hello تمر في الاتجاهين. ويتوقف وجوب قيام جيرة كاملة على نوع الشبكة ودور كل طرف.',
+    ),
+    lookalikes: _l(
+      'On a broadcast segment, two DROTHER routers can remain in 2-WAY with each other. A pair involving the DR or BDR, or a point-to-point pair, is expected to form an adjacency.',
+      'على شبكة بث، قد يبقى موجهان من نوع DROTHER في حالة 2-WAY فيما بينهما. أما الزوج الذي يضم DR أو BDR، أو الزوج على وصلة نقطة إلى نقطة، فمن المتوقع أن يشكل جيرة كاملة.',
+    ),
+    observe: _l(
+      'On both routers, compare `show ip ospf interface <iface>` with `show ip ospf neighbor` for the same link. The neighbor’s role in the summary is not the local router’s role.',
+      'على الموجّهين، قارن `show ip ospf interface <iface>` مع `show ip ospf neighbor` للوصلة نفسها. دور الجار في الملخص ليس دور الموجّه المحلي.',
+    ),
+    example: _l(
+      'Two DROTHER routers can each be FULL with the DR while staying 2-WAY with one another.',
+      'يمكن أن يكون موجهان من نوع DROTHER في حالة FULL مع DR وفي حالة 2-WAY فيما بينهما.',
+    ),
+    fix: _l(
+      'If 2-WAY is expected for that pair, leave it alone. If a full adjacency is expected, verify roles and configured network type on both ends before changing either.',
+      'إذا كانت 2-WAY متوقعة لهذا الزوج فلا تعدل شيئاً. وإذا كانت الجيرة الكاملة متوقعة فتحقق من الأدوار ونوع الشبكة المهيأ على الطرفين قبل تعديل أي منهما.',
+    ),
+    verify: _l(
+      'Confirm the required adjacencies are FULL and verify that the expected routes are learned.',
+      'تأكد من أن علاقات الجيرة المطلوبة في حالة FULL، وتحقق من تعلّم المسارات المتوقعة.',
+    ),
+    source: 'https://www.rfc-editor.org/rfc/rfc2328.html#section-10.4',
+  ),
+  WiredFailureCase(
     id: 'wired-case-bgp-established-zero-prefixes',
     title: _l(
       'BGP is established but shows zero prefixes',

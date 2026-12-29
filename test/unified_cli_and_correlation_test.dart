@@ -6,6 +6,51 @@ import 'package:net_builder/services/unified_cli_analyzer.dart';
 
 void main() {
   test(
+    'OSPF reads rows after the pasted command and avoids inventing an MTU mismatch',
+    () {
+      final result = UnifiedCliAnalyzer.analyze('''
+What does this mean?
+R1#show ip ospf neighbor
+Neighbor ID Pri State Dead Time Address Interface
+2.2.2.2 1 EXSTART/DR 00:00:38 192.0.2.2 Gi0/1
+3.3.3.3 1 2-WAY/DROTHER 00:00:35 192.0.2.3 Gi0/2
+''')!;
+      expect(result.command, 'show ip ospf neighbor');
+      expect(result.findings.join(' '), contains('2.2.2.2 on Gi0/1'));
+      expect(
+        result.findings.join(' '),
+        contains('both routers are neither DR nor BDR'),
+      );
+      expect(result.findings.join(' '), contains('compare IP MTU'));
+      expect(result.findings.join(' '), isNot(contains('almost always')));
+      expect(result.factTags, contains('ospf_stuck_exstart'));
+      expect(result.factTags, isNot(contains('mtu_mismatch')));
+      expect(result.arabicFindings!.join(' '), contains('لا تثبت السبب'));
+      expect(result.nextCommands, everyElement(startsWith('show ')));
+    },
+  );
+
+  test('OSPF a header with no readable rows does not diagnose a neighbor', () {
+    final result = UnifiedCliAnalyzer.analyze('''
+R1#show ip ospf neighbor
+Neighbor ID Pri State Dead Time Address Interface
+R1#
+''')!;
+    expect(result.findings.single, contains('no readable'));
+    expect(result.findings.single, isNot(contains('not answering')));
+    expect(result.factTags, isEmpty);
+  });
+
+  test('An interface MTU value alone is not a mismatch', () {
+    final result = UnifiedCliAnalyzer.analyze('''
+Gi0/1 is up, line protocol is up
+  MTU 1500 bytes, BW 1000000 Kbit/sec
+  0 input errors, 0 CRC, 0 frame
+''')!;
+    expect(result.factTags, isNot(contains('mtu_mismatch')));
+  });
+
+  test(
     'BGP summary separates administrative shutdown, limit, and zero prefixes',
     () {
       final report = UnifiedCliAnalyzer.analyze('''
@@ -350,7 +395,7 @@ Gi0/1       1,10
       );
       expect(
         ospfCase.correlate().single.title,
-        'OSPF EXSTART confirmed as MTU mismatch',
+        'OSPF EXSTART and MTU mismatch reported separately',
       );
     },
   );

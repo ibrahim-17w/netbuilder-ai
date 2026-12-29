@@ -13,6 +13,8 @@ class ShowOutputReport {
   /// What the output proves, one finding per line. Positive findings are
   /// included: \"all 24 interfaces are up/up\" is evidence too.
   final List<String> findings;
+  final List<String>? arabicFindings;
+  final Set<String> factTags;
 
   /// Read-only commands that would separate what remains.
   final List<String> nextCommands;
@@ -20,6 +22,8 @@ class ShowOutputReport {
   const ShowOutputReport({
     required this.command,
     required this.findings,
+    this.arabicFindings,
+    this.factTags = const {},
     required this.nextCommands,
   });
 
@@ -75,7 +79,9 @@ class ShowOutputReader {
     if (_hasAny(raw, ['Gateway of last resort', 'Codes: L - local'])) {
       return _routes(lines);
     }
-    if (_hasAll(nonEmpty.first, ['Neighbor ID', 'State', 'Dead Time'])) {
+    if (nonEmpty
+        .take(10)
+        .any((line) => _hasAll(line, ['Neighbor ID', 'State', 'Dead Time']))) {
       return _ospfNeighbors(lines);
     }
     if (_hasAll(nonEmpty.first, ['vlan', 'name', 'status', 'ports'])) {
@@ -256,53 +262,90 @@ class ShowOutputReader {
 
   static ShowOutputReport _ospfNeighbors(List<String> lines) {
     final findings = <String>[];
-    final next = <String>[
+    final ar = <String>[];
+    final next = <String>{};
+    final facts = <String>{};
+    var count = 0;
+    final row = RegExp(
+      r'^(\d{1,3}(?:\.\d{1,3}){3})\s+\d+\s+'
+      r'(FULL|2-?WAY|EXSTART|EXCHANGE|LOADING|INIT|ATTEMPT|DOWN)(?:/(\S+))?\s+'
+      r'\S+\s+\d{1,3}(?:\.\d{1,3}){3}\s+(\S+)$',
+      caseSensitive: false,
+    );
+    void add(String en, String arabic) {
+      findings.add(en);
+      ar.add(arabic);
+    }
+
+    final prompt = RegExp(r'^\S+[#>](?:\s|$)');
+    for (final line
+        in lines
+            .skipWhile(
+              (line) => !_hasAll(line, ['Neighbor ID', 'State', 'Dead Time']),
+            )
+            .skip(1)) {
+      if (prompt.hasMatch(line.trim())) break;
+      final match = row.firstMatch(line.trim());
+      if (match == null) continue;
+      count++;
+      final peer = match.group(1)!;
+      final state = match.group(2)!.toUpperCase();
+      final role = match.group(3)?.toUpperCase();
+      final iface = match.group(4)!;
+      final label = role == null ? state : '$state/$role';
+      final prefix = 'Neighbor $peer on $iface is $label';
+      final prefixAr = 'الجار $peer على $iface في الحالة $label';
+      if (state == 'FULL') {
+        add(
+          '$prefix: adjacency formed in this capture.',
+          '$prefixAr: الجيرة مكتملة في هذه اللقطة.',
+        );
+      } else if (state == '2WAY' || state == '2-WAY') {
+        add(
+          '$prefix: two-way hellos do not by themselves mean a fault. This can be normal on a broadcast segment if both routers are neither DR nor BDR. Check the local role and network type.',
+          '$prefixAr: استقبال رسائل Hello في الاتجاهين لا يثبت وجود عطل. قد تكون هذه الحالة طبيعية على شبكة بث إذا لم يكن أي من الطرفين DR أو BDR. تحقق من دور الجهاز المحلي ونوع الشبكة.',
+        );
+        next.add('show ip ospf interface $iface');
+      } else if (state == 'EXSTART' || state == 'EXCHANGE') {
+        facts.add('ospf_stuck_exstart');
+        add(
+          '$prefix: database exchange is not complete in this capture. If it persists, compare IP MTU and router IDs at both ends and check for packet loss. This state is not proof of an IP MTU mismatch.',
+          '$prefixAr: لم يكتمل تبادل قاعدة البيانات في هذه اللقطة، وهي لا تثبت السبب. إذا استمرت الحالة، قارن قيمة IP MTU ومعرّف الموجّه على الطرفين وافحص فقد الحزم.',
+        );
+        next.addAll([
+          'show ip ospf interface $iface',
+          'show interfaces $iface',
+        ]);
+      } else if (state == 'INIT') {
+        add(
+          '$prefix: the local router received a hello but did not see its own router ID in it. If this persists, check whether the remote side receives the local hellos.',
+          '$prefixAr: استلم الموجّه المحلي رسالة Hello لكنها لم تتضمن معرّفه. إذا استمرت الحالة، تحقق من وصول رسائل Hello المحلية إلى الطرف الآخر.',
+        );
+        next.add('show ip ospf interface $iface');
+      } else {
+        add(
+          '$prefix: no full adjacency shown for this peer in this capture.',
+          '$prefixAr: لا تظهر جيرة مكتملة لهذا الجار في هذه اللقطة.',
+        );
+        next.add('show ip ospf interface $iface');
+      }
+    }
+    if (count == 0) {
+      add(
+        'The capture contains no readable OSPF neighbor rows. Paste the full table and check whether the relevant interface participates in OSPF.',
+        'لا توجد صفوف جيران OSPF قابلة للقراءة في هذه اللقطة. أرسل الجدول كاملاً وتحقق من مشاركة الواجهة المطلوبة في OSPF.',
+      );
+    }
+    next.addAll([
       'show ip ospf neighbor detail',
       'show ip ospf interface brief',
-    ];
-    final states = <String, int>{};
-    String? firstStuck;
-    for (final line in lines) {
-      final match = RegExp(
-        r'^(\d{1,3}(?:\.\d{1,3}){3})\s+(\d+)\s+(\S+)\s+(\S+)\s+'
-        r'(\d{1,3}(?:\.\d{1,3}){3})\s+(\S+)$',
-      ).firstMatch(line.trim());
-      if (match == null) continue;
-      final state = match.group(3)!.toUpperCase();
-      final base = state.split('/').first;
-      states[base] = (states[base] ?? 0) + 1;
-      if (base != 'FULL' && base != '2WAY') {
-        findings.add(
-          'Neighbor ${match.group(1)} on ${match.group(6)} is $state - the '
-          'adjacency has not completed.',
-        );
-        firstStuck ??= match.group(6);
-      }
-    }
-    if (states.isEmpty) {
-      findings.add(
-        'No OSPF neighbors are listed: the interface may not be in OSPF, or '
-        'the neighbor is not answering.',
-      );
-    } else {
-      final full = states['FULL'] ?? 0;
-      final twoWay = states['2WAY'] ?? 0;
-      findings.insert(0, '$full neighbor(s) FULL, $twoWay in 2WAY.');
-      if (twoWay > 0) {
-        findings.add(
-          '2WAY is normal on a broadcast segment for a non-DR/BDR router; '
-          'on a point-to-point link it is not.',
-        );
-      }
-    }
-    if (firstStuck != null) {
-      next.insert(0, 'show ip ospf interface $firstStuck');
-      next.insert(1, 'show running-config interface $firstStuck');
-    }
+    ]);
     return ShowOutputReport(
       command: 'show ip ospf neighbor',
       findings: findings,
-      nextCommands: next,
+      arabicFindings: ar,
+      factTags: facts,
+      nextCommands: next.toList(),
     );
   }
 

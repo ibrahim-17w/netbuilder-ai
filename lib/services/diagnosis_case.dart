@@ -149,11 +149,14 @@ class DiagnosisCase {
         facts.contains('mtu_mismatch')) {
       out.add(
         const DiagnosisCorrelation(
-          title: 'OSPF EXSTART confirmed as MTU mismatch',
+          title: 'OSPF EXSTART and MTU mismatch reported separately',
           explanation:
-              'OSPF neighbor is stuck in EXSTART/EXCHANGE alongside an MTU '
-              'discrepancy, preventing DBD packet exchange.',
-          nextCommands: ['show ip ospf interface', 'ip mtu 1500'],
+              'Verify the recurrence and compare the IP MTU on both ends of '
+              'the same affected link before associating these observations.',
+          nextCommands: [
+            'show ip ospf interface <iface>',
+            'show interfaces <iface>',
+          ],
         ),
       );
     }

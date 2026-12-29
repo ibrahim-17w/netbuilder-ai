@@ -242,9 +242,8 @@ class CliOutputDiagnostics {
             '$ospfState: the adjacency is fully formed.';
       }
       return 'OSPF neighbour $id ($address on $iface) is only in state '
-          '$ospfState. EXSTART or EXCHANGE usually means an MTU mismatch, '
-          '2WAY without a DR is normal on broadcast links, and anything '
-          'lower means hellos are not getting through.';
+          '$ospfState in this capture. Compare both ends and confirm that the '
+          'state persists before diagnosing a fault.';
     }
 
     final reply = _replyFrom.firstMatch(line);
@@ -425,9 +424,9 @@ class CliOutputDiagnostics {
         case 'EXCHANGE':
           issues++;
           b.writeln(
-            '- Neighbor `$nbrId` on `$iface` stuck in **$state** — almost '
-            'always an **IP MTU mismatch** (`show interface $iface` / `ip mtu`) '
-            'or duplicate Router ID.',
+            '- Neighbor `$nbrId` on `$iface` in **$state** in this capture. If it persists, check for an '
+            '**IP MTU mismatch** with `show interfaces $iface`, duplicate '
+            'Router IDs, or packet loss; the state alone does not prove a cause.',
           );
         case 'INIT':
           issues++;

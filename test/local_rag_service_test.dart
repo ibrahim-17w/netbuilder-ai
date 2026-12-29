@@ -64,7 +64,7 @@ void main() {
       expect(bundle.promptBlock, contains('ACTIVE TROUBLESHOOTING CASE'));
       expect(
         bundle.promptBlock,
-        contains('OSPF EXSTART confirmed as MTU mismatch'),
+        contains('OSPF EXSTART and MTU mismatch reported separately'),
       );
       expect(bundle.promptBlock, contains('branch.pkt'));
       expect(bundle.promptBlock, isNot(contains('TopSecret99!')));

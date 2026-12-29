@@ -141,21 +141,6 @@ class UnifiedCliAnalyzer {
     // 2. Existing structured ShowOutputReader (when multi-line Cisco show headers match).
     final showReport = ShowOutputReader.analyze(text);
     if (showReport != null) {
-      // The older OSPF diagnosis names the MTU hypothesis for EXSTART /
-      // EXCHANGE; keep that insight when the structured reader summarizes the
-      // same neighbours ("adjacency has not completed" alone is not a fix).
-      final findings = List<String>.from(showReport.findings);
-      if (RegExp(
-            r'\b(?:EXSTART|EXCHANGE)\b',
-            caseSensitive: false,
-          ).hasMatch(text) &&
-          !findings.any((f) => f.toLowerCase().contains('mtu'))) {
-        findings.add(
-          'EXSTART/EXCHANGE almost always means an IP MTU mismatch - compare '
-          '`show interface` / `ip mtu` on both ends, and check for a duplicate '
-          'Router ID.',
-        );
-      }
       // If active `.pkt` analysis exists and CliOutputDiagnostics can generate
       // surgical `.pkt` fixes for the same output, attach those fixes!
       final pktDiag = analysis != null
@@ -164,9 +149,13 @@ class UnifiedCliAnalyzer {
       return UnifiedCliReport(
         command: showReport.command,
         vendor: 'Cisco IOS',
-        findings: findings,
+        findings: showReport.findings,
+        arabicFindings: showReport.arabicFindings,
         nextCommands: showReport.nextCommands,
-        factTags: _extractFactTags(showReport.command, findings, text),
+        factTags: {
+          ..._extractFactTags(showReport.command, showReport.findings, text),
+          ...showReport.factTags,
+        },
         fixes: pktDiag?.fixes ?? const [],
         summary: pktDiag?.summary ?? '',
       );
@@ -823,8 +812,6 @@ class UnifiedCliAnalyzer {
         (joined.contains('match') || joined.contains('dropping traffic'))) {
       tags.add('acl_deny_hits');
     }
-    if (joined.contains('exstart')) tags.add('ospf_stuck_exstart');
-    if (joined.contains('mtu')) tags.add('mtu_mismatch');
     if (joined.contains('port-security') && joined.contains('violation')) {
       tags.add('port_security_violation');
     }

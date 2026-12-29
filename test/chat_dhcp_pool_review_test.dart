@@ -153,6 +153,16 @@ Neighbor V AS MsgRcvd MsgSent TblVer InQ OutQ Up/Down State/PfxRcd
       expect(bgp, contains('متوقفة إدارياً'));
       expect(bgp, contains('show bgp ipv6 unicast neighbors 2001:db8::7'));
       expect(await planJson(), before);
+
+      final ospf = await send('''
+شو وضع جيرة OSPF هون؟
+R1#show ip ospf neighbor
+Neighbor ID Pri State Dead Time Address Interface
+2.2.2.2 1 EXSTART/DR 00:00:38 192.0.2.2 Gi0/1
+''', stateWrites: 2);
+      expect(ospf, contains('لا تثبت السبب'));
+      expect(ospf, contains('show ip ospf interface Gi0/1'));
+      expect(await planJson(), before);
     },
   );
 }
