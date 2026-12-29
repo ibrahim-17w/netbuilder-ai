@@ -85,11 +85,6 @@ class AppSidebar extends StatelessWidget {
                     _SidebarTile(
                       destination: destination,
                       selected: destination == current.navDestination,
-                      // The workspace needs a build to open, and says so
-                      // instead of pretending to be available.
-                      enabled:
-                          destination != AppDestination.execution ||
-                          onOpenWorkspace != null,
                       onTap: () => onSelect(destination),
                     ),
                 ],
@@ -194,23 +189,19 @@ class _HubButton extends StatelessWidget {
 class _SidebarTile extends StatelessWidget {
   final AppDestination destination;
   final bool selected;
-  final bool enabled;
   final VoidCallback onTap;
 
   const _SidebarTile({
     required this.destination,
     required this.selected,
     required this.onTap,
-    this.enabled = true,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final color = !enabled
-        ? scheme.onSurfaceVariant.withValues(alpha: 0.5)
-        : (selected ? scheme.primary : scheme.onSurface);
+    final color = selected ? scheme.primary : scheme.onSurface;
     return Padding(
       padding: const EdgeInsets.only(bottom: 1),
       child: Material(
@@ -220,7 +211,7 @@ class _SidebarTile extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppTheme.rMd),
         child: InkWell(
           borderRadius: BorderRadius.circular(AppTheme.rMd),
-          onTap: enabled ? onTap : null,
+          onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: AppTheme.s10,
@@ -468,7 +459,6 @@ class AppRail extends StatelessWidget {
   final ValueChanged<AppDestination> onSelect;
   final VoidCallback onHub;
   final VoidCallback onToolkit;
-  final bool hasPlan;
 
   const AppRail({
     super.key,
@@ -476,7 +466,6 @@ class AppRail extends StatelessWidget {
     required this.onSelect,
     required this.onHub,
     required this.onToolkit,
-    this.hasPlan = false,
   });
 
   @override
@@ -518,12 +507,11 @@ class AppRail extends StatelessWidget {
                 ),
                 child: Column(
                   children: [
-                    for (final destination in AppDestination.primary.where(
-                      (d) => d != AppDestination.execution || hasPlan,
-                    ))
+                    for (final destination in AppDestination.primary)
                       _RailAction(
                         icon: destination.icon,
-                        label: destination.titleFor(l10nOf(context)),
+                        label: destination.shortTitleFor(l10nOf(context)),
+                        tooltip: destination.titleFor(l10nOf(context)),
                         selected: destination == current.navDestination,
                         onTap: () => onSelect(destination),
                       ),
@@ -560,12 +548,14 @@ class _RailAction extends StatelessWidget {
   final String label;
   final VoidCallback onTap;
   final bool selected;
+  final String? tooltip;
 
   const _RailAction({
     required this.icon,
     required this.label,
     required this.onTap,
     this.selected = false,
+    this.tooltip,
   });
 
   @override
@@ -573,37 +563,40 @@ class _RailAction extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final color = selected ? scheme.primary : scheme.onSurfaceVariant;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: AppTheme.s2),
-      child: Material(
-        color: selected
-            ? scheme.primary.withValues(alpha: 0.12)
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(AppTheme.rMd),
-        child: InkWell(
+    return Tooltip(
+      message: tooltip ?? label,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: AppTheme.s2),
+        child: Material(
+          color: selected
+              ? scheme.primary.withValues(alpha: 0.12)
+              : Colors.transparent,
           borderRadius: BorderRadius.circular(AppTheme.rMd),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppTheme.s4,
-              vertical: AppTheme.s8,
-            ),
-            child: Column(
-              children: [
-                Icon(icon, size: 19, color: color),
-                const SizedBox(height: AppTheme.s4),
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: selected ? scheme.primary : scheme.onSurface,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                    letterSpacing: 0.2,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(AppTheme.rMd),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppTheme.s4,
+                vertical: AppTheme.s8,
+              ),
+              child: Column(
+                children: [
+                  Icon(icon, size: 19, color: color),
+                  const SizedBox(height: AppTheme.s4),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: selected ? scheme.primary : scheme.onSurface,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                      letterSpacing: 0.2,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

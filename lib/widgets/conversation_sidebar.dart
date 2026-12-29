@@ -535,6 +535,7 @@ class ChatWelcome extends StatelessWidget {
   /// Nested scrollables with the same axis fight each other, and the outer
   /// one is the one that has to move.
   final bool embedded;
+  final bool compact;
 
   const ChatWelcome({
     super.key,
@@ -542,12 +543,11 @@ class ChatWelcome extends StatelessWidget {
     this.hasProject = false,
     this.project = '',
     this.embedded = false,
+    this.compact = false,
   });
 
-  /// The five fixed openers. The TITLE is what tapping sends (it is a real
-  /// prompt the offline assistant answers), so the titles stay put; the
-  /// SUBTITLE is display only, and says what the app will do with the answer
-  /// rather than restating the title in different words.
+  /// The five fixed openers. Titles are stable action IDs, not sent messages.
+  /// Their display subtitles are brief cues, and examples fill a draft.
   static const suggestions = <(IconData, String, String)>[
     (
       Icons.search,
@@ -623,108 +623,167 @@ class ChatWelcome extends StatelessWidget {
     day.day,
   ).difference(DateTime.utc(day.year)).inDays;
 
+  static (String, String) _arabicCopy(String title) => switch (title) {
+    'Create a network' => ('إنشاء شبكة', 'ابدأ بمسودة لخطة شبكة.'),
+    'Open a .pkt project' => (
+      'فتح ملف Packet Tracer',
+      'اختر ملف شبكة محفوظًا.',
+    ),
+    'Analyze a network' => ('تحليل شبكة', 'ابدأ بوصف الشبكة والمشكلة.'),
+    'Troubleshoot connectivity' => (
+      'استكشاف مشكلة اتصال',
+      'اسأل عن الاتصال بين جهازين.',
+    ),
+    'Check a configuration' => (
+      'مراجعة إعداد',
+      'ألصق إعداد الجهاز في المسودة.',
+    ),
+    'How many hosts does a /28 subnet support' => (
+      'كم جهازًا يدعم نطاق ‎/28؟',
+      'مثال لحساب عناوين الشبكة.',
+    ),
+    'What is the wildcard mask for /27' => (
+      'ما قناع Wildcard لنطاق ‎/27؟',
+      'مثال لحساب قناع المطابقة.',
+    ),
+    'How do I enable port security on a switch' => (
+      'كيف أفعّل أمان منافذ المحوّل؟',
+      'مثال لحماية منافذ المستخدمين.',
+    ),
+    'What is router-on-a-stick' => (
+      'ما التوجيه بين VLAN بموجّه واحد؟',
+      'مثال على التوجيه عبر الوصلات الفرعية.',
+    ),
+    _ => (title, ''),
+  };
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final arabic = Localizations.localeOf(context).languageCode == 'ar';
+    String say(String english, String translated) =>
+        arabic ? translated : english;
+
+    Widget pill((IconData, String, String) action) {
+      final (icon, title, subtitle) = action;
+      final (visibleTitle, visibleSubtitle) = arabic
+          ? _arabicCopy(title)
+          : (title, subtitle);
+      return _SuggestionChip(
+        icon: icon,
+        title: visibleTitle,
+        subtitle: visibleSubtitle,
+        onTap: () => onSuggestion(title),
+      );
+    }
+
     final body = ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 720),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // THE MARK. An opening screen that starts with bare text reads as
-          // a placeholder; a small brand anchor with a soft glow gives the
-          // eye somewhere to land and says "this is the app talking to you"
-          // before a word is read.
-          Container(
-            width: 128,
-            height: 96,
-            decoration: BoxDecoration(
-              gradient: RadialGradient(
-                colors: [
-                  scheme.primary.withValues(alpha: 0.16),
-                  scheme.primary.withValues(alpha: 0.0),
-                ],
+          if (!compact) ...[
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: scheme.primaryContainer,
+                borderRadius: BorderRadius.circular(AppTheme.rLg),
               ),
-            ),
-            child: Center(
-              child: Container(
-                width: 46,
-                height: 46,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(AppTheme.rLg),
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [scheme.primary, scheme.tertiary],
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: scheme.primary.withValues(alpha: 0.35),
-                      blurRadius: 18,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: const Icon(
+              child: SizedBox(
+                width: 52,
+                height: 52,
+                child: Icon(
                   Icons.lan_outlined,
-                  color: Colors.white,
-                  size: 24,
+                  color: scheme.onPrimaryContainer,
                 ),
               ),
             ),
-          ),
-          const SizedBox(height: AppTheme.s4),
-          Text(
-            'What are we building today?',
-            textAlign: TextAlign.center,
-            style: theme.textTheme.headlineSmall?.copyWith(
-              fontWeight: FontWeight.w600,
+            const SizedBox(height: AppTheme.s12),
+          ],
+          Semantics(
+            header: true,
+            child: Text(
+              say(
+                'What are we building today?',
+                'ما الشبكة التي تريد العمل عليها؟',
+              ),
+              textAlign: TextAlign.center,
+              style:
+                  (compact
+                          ? theme.textTheme.titleLarge
+                          : theme.textTheme.headlineSmall)
+                      ?.copyWith(fontWeight: FontWeight.w700),
             ),
           ),
           const SizedBox(height: AppTheme.s8),
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
+            constraints: const BoxConstraints(maxWidth: 530),
             child: Text(
               hasProject && project.isNotEmpty
-                  ? 'This conversation is about $project. Describe a problem, '
-                        'attach a screenshot, or paste a configuration.'
-                  : 'Describe a lab, attach a screenshot, or drop in a .pkt '
-                        'save - I plan it, audit it and prove it with you. '
-                        'Nothing changes until you approve it.',
+                  ? say(
+                      'Working on $project. Describe a change or ask what to check next.',
+                      'تعمل على $project. صف التغيير المطلوب أو اسأل عمّا ينبغي فحصه.',
+                    )
+                  : say(
+                      'Start with a network idea or open a Packet Tracer file. You decide what to send or change.',
+                      'ابدأ بفكرة لشبكة أو افتح ملف Packet Tracer. أنت من يقرّر ما يُرسل أو يُغيَّر.',
+                    ),
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: scheme.onSurfaceVariant,
               ),
             ),
           ),
-          const SizedBox(height: AppTheme.s20),
-          // Prompt chips, not cards. Five bordered tiles on an empty screen
-          // read as a menu to browse; five pills read as things to say, and
-          // they take a third of the space.
+          const SizedBox(height: AppTheme.s16),
           Wrap(
+            key: const ValueKey('chat-primary-starters'),
             alignment: WrapAlignment.center,
             spacing: AppTheme.s8,
             runSpacing: AppTheme.s8,
             children: [
-              for (final (icon, title, subtitle) in suggestions)
-                _SuggestionChip(
-                  icon: icon,
-                  title: title,
-                  subtitle: subtitle,
-                  onTap: () => onSuggestion(title),
+              FilledButton.tonalIcon(
+                onPressed: () => onSuggestion('Create a network'),
+                icon: const Icon(Icons.add_road_outlined),
+                label: Text(say('Create a network', 'إنشاء شبكة')),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => onSuggestion('Open a .pkt project'),
+                icon: const Icon(Icons.folder_open_outlined),
+                label: Text(
+                  say('Open a .pkt project', 'فتح ملف Packet Tracer'),
                 ),
-              // Two openers that change with the day, after the fixed
-              // five: the front door stays where it is, and a returning
-              // user still finds one new thing to tap.
-              for (final (icon, title, subtitle) in rotatingFor(DateTime.now()))
-                _SuggestionChip(
-                  icon: icon,
-                  title: title,
-                  subtitle: subtitle,
-                  onTap: () => onSuggestion(title),
-                ),
+              ),
             ],
+          ),
+          const SizedBox(height: AppTheme.s16),
+          Text(
+            say('Start with a question', 'ابدأ بسؤال'),
+            style: theme.textTheme.labelLarge,
+          ),
+          const SizedBox(height: AppTheme.s6),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: AppTheme.s8,
+            runSpacing: AppTheme.s6,
+            children: [
+              pill(suggestions[0]),
+              pill(suggestions[1]),
+              pill(suggestions[3]),
+            ],
+          ),
+          const SizedBox(height: AppTheme.s12),
+          Text(
+            say('Try an example', 'جرّب مثالًا'),
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: AppTheme.s4),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: AppTheme.s8,
+            runSpacing: AppTheme.s6,
+            children: rotatingFor(DateTime.now()).map(pill).toList(),
           ),
         ],
       ),

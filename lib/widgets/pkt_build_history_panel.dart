@@ -18,8 +18,9 @@ import 'pkt_verification_status.dart';
 /// tools, so history is easy to find without adding another navigation item.
 class PktBuildHistoryPanel extends StatefulWidget {
   final ValueChanged<BuildRecord>? onOpenPlan;
+  final Widget? empty;
 
-  const PktBuildHistoryPanel({super.key, this.onOpenPlan});
+  const PktBuildHistoryPanel({super.key, this.onOpenPlan, this.empty});
 
   @override
   State<PktBuildHistoryPanel> createState() => _PktBuildHistoryPanelState();
@@ -83,7 +84,9 @@ class _PktBuildHistoryPanelState extends State<PktBuildHistoryPanel> {
             children: [LinearProgressIndicator(minHeight: 2)],
           );
         }
-        if (jobs.history.isEmpty) return const SizedBox.shrink();
+        if (jobs.history.isEmpty) {
+          return widget.empty ?? const SizedBox.shrink();
+        }
         final shown = _showAll ? jobs.history : jobs.history.take(5).toList();
         return AppPanel(
           icon: Icons.inventory_2_outlined,

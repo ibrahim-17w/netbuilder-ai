@@ -117,6 +117,52 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'the laptop and phone can open a plan workspace without an existing plan',
+    (tester) async {
+      tester.view.physicalSize = const Size(1000, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(_app());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Plan workspace'));
+      await tester.pumpAndSettle();
+      expect(find.text('Start a network plan'), findsOneWidget);
+      expect(find.text('Blank canvas'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      tester.view.physicalSize = const Size(350, 700);
+      await tester.pumpAndSettle();
+      final nav = tester.widget<NavigationBar>(
+        find.byKey(const ValueKey('phone-navigation')),
+      );
+      expect(nav.destinations.length, 5);
+      expect(
+        nav.labelBehavior,
+        NavigationDestinationLabelBehavior.onlyShowSelected,
+      );
+      expect(find.text('Start a network plan'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('opening the feature hub does not summon the phone keyboard', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(350, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(_app());
+    await _settle(tester);
+    await tester.tap(find.byTooltip('Search actions (Ctrl+K)'));
+    await _settle(tester);
+    final search = tester.widget<TextField>(_hubSearch());
+    expect(search.focusNode?.hasFocus, isFalse);
+    expect(find.text('Quick start'), findsOneWidget);
+    expect(find.byKey(const ValueKey('hub-quick-plan.new')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('chat, saved networks, and settings open from one shell', (
     tester,
   ) async {

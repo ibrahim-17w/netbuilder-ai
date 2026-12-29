@@ -740,7 +740,7 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
   /// reads as moving between places rather than as the window repainting.
   /// The outgoing screen stays mounted for the length of the fade, so a
   /// half-finished list still paints instead of flashing empty.
-  Widget _shellBody() {
+  Widget _shellBody(BuildContext context) {
     return AnimatedSwitcher(
       duration: AppTheme.motionFast,
       switchInCurve: Curves.easeOutCubic,
@@ -756,7 +756,7 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
         ),
       ),
       child: _workspaceKnown
-          ? KeyedSubtree(key: ValueKey(_destination), child: _screen())
+          ? KeyedSubtree(key: ValueKey(_destination), child: _screen(context))
           : const Center(
               key: ValueKey('workspace-startup'),
               child: SizedBox.square(
@@ -767,7 +767,7 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
     );
   }
 
-  Widget _screen() {
+  Widget _screen(BuildContext context) {
     switch (_destination) {
       case AppDestination.history:
         return HomeScreen(
@@ -843,35 +843,35 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
             onOpenAnalyze: () => _go(AppDestination.analyze),
           );
         }
+        final ar = Localizations.localeOf(context).languageCode == 'ar';
+        String say(String en, String localized) => ar ? localized : en;
         return AppEmptyState(
           icon: AppDestination.execution.icon,
-          title: 'No plan is open yet',
-          body:
-              'Plan a network, or open one from your saved networks, and '
-              'this is where it runs and gets proven.',
+          title: say('Start a network plan', 'ابدأ مخطط شبكة'),
+          body: say(
+            'Describe your network, start with a blank canvas, or open work you already saved.',
+            'صِف شبكتك أو ابدأ بلوحة فارغة أو افتح عملاً محفوظاً.',
+          ),
           actions: [
             FilledButton.icon(
-              onPressed: () => _openChat(
-                project: _activeProject,
-                prefill: 'Describe the network you want to design and build.',
-              ),
-              icon: const Icon(Icons.add_circle_outline),
-              label: const Text('Plan a network'),
+              onPressed: () => _openChat(project: _activeProject),
+              icon: const Icon(Icons.forum_outlined),
+              label: Text(say('Plan in chat', 'التخطيط بالمحادثة')),
+            ),
+            OutlinedButton.icon(
+              onPressed: _openBlankCanvas,
+              icon: const Icon(Icons.dashboard_customize_outlined),
+              label: Text(say('Blank canvas', 'لوحة فارغة')),
             ),
             OutlinedButton.icon(
               onPressed: () => _go(AppDestination.history),
               icon: const Icon(Icons.history),
-              label: const Text('Saved networks'),
-            ),
-            OutlinedButton.icon(
-              onPressed: () => _go(AppDestination.analyze),
-              icon: const Icon(Icons.troubleshoot),
-              label: const Text('Analyze and fix'),
+              label: Text(say('Saved networks', 'الشبكات المحفوظة')),
             ),
             OutlinedButton.icon(
               onPressed: () => _go(AppDestination.importPkts),
               icon: const Icon(Icons.manage_search),
-              label: const Text('Open & inspect .pkt'),
+              label: Text(say('Open a .pkt file', 'افتح ملف .pkt')),
             ),
           ],
         );
@@ -958,7 +958,8 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
                           // status stays available in the feature hub; the two
                           // primary controls remain visible at every width.
                           final compact =
-                              MediaQuery.sizeOf(context).width < 520;
+                              MediaQuery.sizeOf(context).width < 560 ||
+                              MediaQuery.textScalerOf(context).scale(14) > 18;
                           return Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -1020,7 +1021,7 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
                             // drawer and the hub on a phone. This is how "every screen is
                             // reachable" is visible rather than merely true.
                             final width = constraints.maxWidth;
-                            if (width < 700) return _shellBody();
+                            if (width < 700) return _shellBody(context);
                             final expanded = width >= 1240;
                             return Row(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1061,12 +1062,11 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
                                         onSavePlan: _savePlanEdit,
                                       ),
                                     ),
-                                    hasPlan: _openIntent != null,
                                   ),
                                 // The sidebar and the rail carry their own edge; the
                                 // content starts with a clean line instead of a second
                                 // divider a pixel away from the first.
-                                Expanded(child: _shellBody()),
+                                Expanded(child: _shellBody(context)),
                               ],
                             );
                           },
@@ -1101,13 +1101,20 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
     final items = AppDestination.primary;
     final nav = _destination.navDestination;
     final selected = items.contains(nav) ? items.indexOf(nav) : 0;
+    final compactLabels =
+        MediaQuery.sizeOf(context).width < 370 ||
+        MediaQuery.textScalerOf(context).scale(12) > 15;
     return NavigationBar(
       key: const ValueKey('phone-navigation'),
+      labelBehavior: compactLabels
+          ? NavigationDestinationLabelBehavior.onlyShowSelected
+          : NavigationDestinationLabelBehavior.alwaysShow,
       selectedIndex: selected,
       onDestinationSelected: (index) => _go(items[index]),
       destinations: [
         for (final destination in items)
           NavigationDestination(
+            tooltip: destination.titleFor(l10nOf(context)),
             icon: Icon(destination.icon),
             selectedIcon: Icon(destination.icon),
             label: destination.shortTitleFor(l10nOf(context)),
@@ -1160,20 +1167,26 @@ class _AiPill extends StatelessWidget {
     }
     final l = l10nOf(context);
     final (detail, tone, tooltip) = switch ((
-      settings.privateMode,
-      settings.aiKeyPresent,
+      settings.privacyMode,
+      settings.canUseCurrentModel,
     )) {
-      (true, true) => (
+      (PrivacyMode.offlineOnly, _) => (
         l.aiStatusOfflinePrivate,
         AppTone.info,
-        l.aiPillPrivatePausedKeyTooltip,
+        settings.aiKeyPresent
+            ? l.aiPillPrivatePausedKeyTooltip
+            : l.aiPillPrivateOnlyTooltip,
       ),
-      (true, false) => (
-        l.aiStatusOfflinePrivate,
+      (PrivacyMode.localOnly, _) => (
+        Localizations.localeOf(context).languageCode == 'ar'
+            ? 'محلي فقط'
+            : 'Local only',
         AppTone.info,
-        l.aiPillPrivateOnlyTooltip,
+        Localizations.localeOf(context).languageCode == 'ar'
+            ? 'مزودات السحابة متوقفة في هذا الوضع.'
+            : 'Cloud providers are blocked in this mode.',
       ),
-      (false, true) => (
+      (PrivacyMode.cloudAllowed, true) => (
         l.aiStatusOnline,
         AppTone.success,
         l.aiPillOnlineTooltip(
@@ -1182,7 +1195,7 @@ class _AiPill extends StatelessWidget {
               : 'Google Gemini',
         ),
       ),
-      (false, false) => (
+      (PrivacyMode.cloudAllowed, false) => (
         l.aiStatusOffline,
         AppTone.neutral,
         l.aiPillOfflineTooltip,
@@ -1190,7 +1203,12 @@ class _AiPill extends StatelessWidget {
     };
     return Tooltip(
       message: tooltip,
-      child: AppStatusPill(label: l.aiStatusLabel, detail: detail, tone: tone),
+      child: AppStatusPill(
+        key: const ValueKey('shell-assistant-mode'),
+        label: l.aiStatusLabel,
+        detail: detail,
+        tone: tone,
+      ),
     );
   }
 }

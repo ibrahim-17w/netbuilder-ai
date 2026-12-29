@@ -58,6 +58,7 @@ enum _SettingsSection {
   drawing,
   automation,
   appearance,
+  updates,
   about,
 }
 
@@ -68,6 +69,7 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  final _settingsSearch = TextEditingController();
   final _key = TextEditingController();
   final _gns3 = TextEditingController();
   final _gns3User = TextEditingController();
@@ -123,6 +125,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void dispose() {
     _detectDebounce?.cancel();
+    _settingsSearch.dispose();
     _key.dispose();
     _gns3.dispose();
     _gns3User.dispose();
@@ -523,67 +526,163 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// The settings landing: the questions, in order, one row each. Tapping a
   /// row opens that group's page; nothing was removed, the seven groups are
   /// just no longer one long scroll.
-  Widget _sectionList() {
+  bool get _arabicSettings =>
+      Localizations.localeOf(context).languageCode == 'ar';
+
+  String _settingsText(String english, String arabic) =>
+      _arabicSettings ? arabic : english;
+
+  String _privacyLabel(PrivacyMode mode) => switch (mode) {
+    PrivacyMode.cloudAllowed => _settingsText(
+      'Cloud allowed',
+      'السحابة مسموحة',
+    ),
+    PrivacyMode.localOnly => _settingsText(
+      'Local AI only',
+      'الذكاء الاصطناعي المحلي فقط',
+    ),
+    PrivacyMode.offlineOnly => _settingsText('Offline only', 'دون اتصال فقط'),
+  };
+
+  String _updateTitle() => _settingsText('App updates', 'تحديثات التطبيق');
+
+  void _openSettings(_SettingsSection section) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _section = section);
+  }
+
+  static String _settingsSearchKey(String text) => text
+      .toLowerCase()
+      .replaceAll(RegExp(r'[\u064b-\u065f\u0670\u0640]'), '')
+      .replaceAll(RegExp('[أإآ]'), 'ا')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+
+  Widget _sectionList(SettingsService s) {
     final l = l10nOf(context);
-    Widget row(
-      IconData icon,
-      String title,
-      String subtitle,
-      _SettingsSection section,
-    ) => AppRowTile(
-      icon: icon,
-      title: title,
-      subtitle: subtitle,
-      dense: true,
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => setState(() => _section = section),
-    );
+    final entries = [
+      (
+        Icons.smart_toy_outlined,
+        l.settingsSectionModelTitle,
+        l.settingsSectionModelSubtitle,
+        _SettingsSection.model,
+        'provider connection network Gemini Ollama LM Studio API key model '
+            'اتصال الشبكة مزود نموذج مفتاح جيميني',
+      ),
+      (
+        Icons.format_align_left_outlined,
+        l.settingsSectionAssistantTitle,
+        l.settingsSectionAssistantSubtitle,
+        _SettingsSection.assistant,
+        'voice tone replies assistant answers أسلوب نبرة صوت الإجابات المساعد',
+      ),
+      (
+        Icons.place_outlined,
+        l.settingsSectionTargetsTitle,
+        l.settingsSectionTargetsSubtitle,
+        _SettingsSection.targets,
+        'GNS3 network connection Packet Tracer build engine output server '
+            'اتصال الشبكة خادم محرك ملفات الحفظ',
+      ),
+      (
+        Icons.dashboard_customize_outlined,
+        l.settingsSectionDrawingTitle,
+        l.settingsSectionDrawingSubtitle,
+        _SettingsSection.drawing,
+        'drawing layout canvas topology رسم مخطط تخطيط',
+      ),
+      (
+        Icons.shield_outlined,
+        l.settingsSectionAutomationTitle,
+        l.settingsSectionAutomationSubtitle,
+        _SettingsSection.automation,
+        'privacy offline cloud lookup web permission recap data automation search '
+            'خصوصية بيانات أذونات ويب بحث إنترنت وضع دون اتصال سجل',
+      ),
+      (
+        Icons.palette_outlined,
+        l.settingsSectionAppearanceTitle,
+        l.settingsSectionAppearanceSubtitle,
+        _SettingsSection.appearance,
+        'appearance language theme color dark font مظهر لغة لون خط داكن',
+      ),
+      (
+        Icons.system_update_outlined,
+        _updateTitle(),
+        _settingsText(
+          'Installed version and manual update check.',
+          'الإصدار المثبّت والتحقق اليدوي من التحديثات.',
+        ),
+        _SettingsSection.updates,
+        'app update updates version release download تحديث الإصدار تحميل',
+      ),
+      (
+        Icons.info_outline,
+        l.settingsSectionAboutTitle,
+        l.settingsSectionAboutSubtitle,
+        _SettingsSection.about,
+        'about help support requirements feedback حول مساعدة دعم متطلبات',
+      ),
+    ];
+    final query = _settingsSearchKey(_settingsSearch.text);
+    final visible = entries.where((row) {
+      final search = _settingsSearchKey('${row.$2} ${row.$3} ${row.$5}');
+      return query.isEmpty || query.split(' ').every(search.contains);
+    }).toList();
     return AppPanel(
       icon: Icons.tune,
-      title: l10nOf(context).settingsConfigure,
+      title: l.settingsConfigure,
       children: [
-        row(
-          Icons.smart_toy_outlined,
-          l.settingsSectionModelTitle,
-          l.settingsSectionModelSubtitle,
-          _SettingsSection.model,
+        TextField(
+          key: const ValueKey('settings-search'),
+          controller: _settingsSearch,
+          textInputAction: TextInputAction.search,
+          decoration: InputDecoration(
+            labelText: _settingsText('Find a setting', 'ابحث عن إعداد'),
+            hintText: _settingsText(
+              'Privacy, GNS3 or updates',
+              'الخصوصية أو GNS3 أو التحديثات',
+            ),
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: _settingsSearch.text.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: _settingsText(
+                      'Clear settings search',
+                      'مسح البحث في الإعدادات',
+                    ),
+                    onPressed: () => setState(_settingsSearch.clear),
+                    icon: const Icon(Icons.clear),
+                  ),
+          ),
+          onChanged: (_) => setState(() {}),
+          onSubmitted: (_) {
+            if (visible.length == 1) _openSettings(visible.single.$4);
+          },
         ),
-        row(
-          Icons.format_align_left_outlined,
-          l.settingsSectionAssistantTitle,
-          l.settingsSectionAssistantSubtitle,
-          _SettingsSection.assistant,
-        ),
-        row(
-          Icons.place_outlined,
-          l.settingsSectionTargetsTitle,
-          l.settingsSectionTargetsSubtitle,
-          _SettingsSection.targets,
-        ),
-        row(
-          Icons.dashboard_customize_outlined,
-          l.settingsSectionDrawingTitle,
-          l.settingsSectionDrawingSubtitle,
-          _SettingsSection.drawing,
-        ),
-        row(
-          Icons.shield_outlined,
-          l.settingsSectionAutomationTitle,
-          l.settingsSectionAutomationSubtitle,
-          _SettingsSection.automation,
-        ),
-        row(
-          Icons.palette_outlined,
-          l.settingsSectionAppearanceTitle,
-          l.settingsSectionAppearanceSubtitle,
-          _SettingsSection.appearance,
-        ),
-        row(
-          Icons.info_outline,
-          l.settingsSectionAboutTitle,
-          l.settingsSectionAboutSubtitle,
-          _SettingsSection.about,
-        ),
+        if (visible.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              _settingsText(
+                'No matching settings. Try a shorter search.',
+                'لا توجد إعدادات مطابقة. جرّب كلمة أقصر.',
+              ),
+              key: const ValueKey('settings-no-results'),
+            ),
+          ),
+        for (final (icon, title, subtitle, section, _) in visible)
+          AppRowTile(
+            key: ValueKey('settings-section-${section.name}'),
+            icon: icon,
+            title: title,
+            subtitle: section == _SettingsSection.automation && s.loaded
+                ? '${_privacyLabel(s.privacyMode)} · $subtitle'
+                : subtitle,
+            dense: true,
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _openSettings(section),
+          ),
       ],
     );
   }
@@ -591,7 +690,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _settingsBack() => Align(
     alignment: AlignmentDirectional.centerStart,
     child: TextButton.icon(
-      onPressed: () => setState(() => _section = _SettingsSection.home),
+      onPressed: () => _openSettings(_SettingsSection.home),
       icon: const Icon(Icons.arrow_back),
       label: Text(l10nOf(context).settingsAll),
     ),
@@ -602,6 +701,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final s = context.watch<SettingsService>();
     final l = l10nOf(context);
     return AppPage(
+      key: ValueKey(_section),
       maxWidth: 900,
       header: AppPageHeader(
         hideHeadingInAppBar: true,
@@ -616,7 +716,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             icon: _statusTone == AppTone.info ? Icons.sync : null,
             message: _status,
           ),
-        if (_section == _SettingsSection.home) _sectionList(),
+        if (_section == _SettingsSection.home) _sectionList(s),
         if (_section != _SettingsSection.home) _settingsBack(),
         if (_section == _SettingsSection.model) _modelPanel(s),
         if (_section == _SettingsSection.assistant) _assistantStylePanel(s),
@@ -624,6 +724,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         if (_section == _SettingsSection.drawing) _drawingStylePanel(),
         if (_section == _SettingsSection.automation) _automationPanel(s),
         if (_section == _SettingsSection.appearance) _appearancePanel(s),
+        if (_section == _SettingsSection.updates) _updatesPanel(s),
         if (_section == _SettingsSection.about) _aboutPanel(s),
       ],
     );
@@ -1509,38 +1610,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
       children: [
         AppPanel(
           icon: Icons.lock_outline,
-          title: 'Privacy mode',
+          title: _settingsText('Privacy mode', 'وضع الخصوصية'),
           subtitle: switch (s.privacyMode) {
-            PrivacyMode.cloudAllowed =>
+            PrivacyMode.cloudAllowed => _settingsText(
               'Cloud: cloud models, local servers, and scoped networking lookup allowed.',
-            PrivacyMode.localOnly =>
+              'السحابة: يُسمح بالنماذج السحابية والخوادم المحلية والبحث المخصص للشبكات.',
+            ),
+            PrivacyMode.localOnly => _settingsText(
               'Local AI: localhost models (Ollama / LM Studio) allowed; zero cloud calls or web lookups.',
-            PrivacyMode.offlineOnly =>
+              'الذكاء الاصطناعي المحلي: يُسمح بنماذج Ollama أو LM Studio على الجهاز، دون اتصال سحابي أو بحث عبر الويب.',
+            ),
+            PrivacyMode.offlineOnly => _settingsText(
               'Offline: rule-based offline engine only; zero model or network calls.',
+              'دون اتصال: يُستخدم المحرك المحلي القائم على القواعد فقط، دون استدعاء نماذج أو اتصال بالشبكة.',
+            ),
           },
           children: [
-            SegmentedButton<PrivacyMode>(
-              segments: const [
-                ButtonSegment(
-                  value: PrivacyMode.cloudAllowed,
-                  label: Text('Cloud'),
-                  icon: Icon(Icons.cloud_outlined, size: 16),
-                ),
-                ButtonSegment(
-                  value: PrivacyMode.localOnly,
-                  label: Text('Local AI'),
-                  icon: Icon(Icons.computer_outlined, size: 16),
-                ),
-                ButtonSegment(
-                  value: PrivacyMode.offlineOnly,
-                  label: Text('Offline'),
-                  icon: Icon(Icons.lock_outline, size: 16),
-                ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final (mode, icon, label) in [
+                  (
+                    PrivacyMode.cloudAllowed,
+                    Icons.cloud_outlined,
+                    _settingsText('Cloud', 'السحابة'),
+                  ),
+                  (
+                    PrivacyMode.localOnly,
+                    Icons.computer_outlined,
+                    _settingsText('Local AI', 'ذكاء محلي'),
+                  ),
+                  (
+                    PrivacyMode.offlineOnly,
+                    Icons.lock_outline,
+                    _settingsText('Offline', 'دون اتصال'),
+                  ),
+                ])
+                  ChoiceChip(
+                    avatar: Icon(icon, size: 18),
+                    label: Text(label),
+                    selected: s.privacyMode == mode,
+                    onSelected: (selected) {
+                      if (selected) s.setPrivacyMode(mode);
+                    },
+                  ),
               ],
-              selected: {s.privacyMode},
-              onSelectionChanged: (selection) {
-                if (selection.isNotEmpty) s.setPrivacyMode(selection.first);
-              },
             ),
             const AppDivider(),
             _SwitchRow(
@@ -1759,6 +1874,53 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   // --- about ---------------------------------------------------------------
 
+  Widget _updatesLink() => AppRowTile(
+    icon: Icons.system_update_outlined,
+    title: _updateTitle(),
+    subtitle: _settingsText(
+      'Installed version and manual update check.',
+      'الإصدار المثبّت والتحقق اليدوي من التحديثات.',
+    ),
+    trailing: const Icon(Icons.chevron_right),
+    onTap: () => _openSettings(_SettingsSection.updates),
+  );
+
+  Widget _updatesPanel(SettingsService s) => AppSection(
+    title: _updateTitle(),
+    subtitle: _settingsText(
+      'Installed version: ${AppVersion.full}',
+      'الإصدار المثبّت: ${AppVersion.full}',
+    ),
+    children: [
+      if (!s.loaded)
+        Text(
+          _settingsText(
+            'Loading saved privacy settings…',
+            'جارٍ تحميل إعدادات الخصوصية المحفوظة…',
+          ),
+        )
+      else if (s.allowsCloud)
+        const UpdateNotice(manual: true)
+      else ...[
+        AppBanner(
+          tone: AppTone.info,
+          icon: Icons.lock_outline,
+          message: _settingsText(
+            'Online update checks are disabled in ${_privacyLabel(s.privacyMode)} mode. Opening this page makes no network request.',
+            'التحقق من التحديثات عبر الإنترنت متوقف في وضع ${_privacyLabel(s.privacyMode)}. فتح هذه الصفحة لا يرسل أي طلب عبر الشبكة.',
+          ),
+        ),
+        TextButton.icon(
+          onPressed: () => _openSettings(_SettingsSection.automation),
+          icon: const Icon(Icons.shield_outlined),
+          label: Text(
+            _settingsText('Review privacy settings', 'راجع إعدادات الخصوصية'),
+          ),
+        ),
+      ],
+    ],
+  );
+
   Widget _aboutPanel(SettingsService s) {
     final scheme = Theme.of(context).colorScheme;
     if (SettingsService.isMobile) {
@@ -1766,7 +1928,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         title: l10nOf(context).settingsSectionAboutTitle,
         subtitle: l10nOf(context).settingsPanelAboutMobileSubtitle,
         children: [
-          if (s.loaded && s.allowsCloud) const UpdateNotice(manual: true),
+          _updatesLink(),
           AppPanel(
             icon: Icons.phone_android_outlined,
             tone: AppTone.success,
@@ -1823,7 +1985,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       title: l10nOf(context).settingsSectionAboutTitle,
       subtitle: l10nOf(context).settingsPanelAboutDesktopSubtitle,
       children: [
-        if (s.loaded && s.allowsCloud) const UpdateNotice(manual: true),
+        _updatesLink(),
         AppPanel(
           title: 'NetBuilder AI',
           children: [

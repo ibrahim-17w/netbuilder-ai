@@ -88,7 +88,9 @@ class _ActionHubPanelState extends State<ActionHubPanel> {
     // Ctrl+K opens this, so the keyboard should already be in the field:
     // the fastest path through the hub is three letters and Enter.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _focus.requestFocus();
+      if (mounted && MediaQuery.sizeOf(context).width >= 760) {
+        _focus.requestFocus();
+      }
     });
   }
 
@@ -163,6 +165,9 @@ class _ActionHubPanelState extends State<ActionHubPanel> {
     final ar = Localizations.localeOf(context).languageCode == 'ar';
     final matches = _matches();
     final searching = _query.trim().isNotEmpty;
+    final compact = MediaQuery.sizeOf(context).width < 760;
+    final changelogSettings = searching ? null : _settingsOrNull(context);
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     final runnable = _runnable();
     final selected = runnable.isEmpty
         ? null
@@ -199,7 +204,7 @@ class _ActionHubPanelState extends State<ActionHubPanel> {
                       child: TextField(
                         controller: _search,
                         focusNode: _focus,
-                        autofocus: true,
+                        autofocus: !compact,
                         textInputAction: TextInputAction.go,
                         onChanged: (value) => setState(() {
                           _query = value;
@@ -243,18 +248,20 @@ class _ActionHubPanelState extends State<ActionHubPanel> {
                             ? 'عدد النتائج ${matches.length}'
                             : searching
                             ? '${HumanLanguage.count(matches.length, 'feature')} match "$_query"'
-                            : '${matches.length} features, grouped. '
-                                  'Up/Down to choose, Enter to run the highlighted '
-                                  'one.',
+                            : compact
+                            ? 'Choose a quick action or browse by category.'
+                            : '${matches.length} features. Use Up/Down to choose and Enter to open.',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
                       ),
                     ),
-                    if (widget.host.intent != null)
-                      AppStatusPill(
-                        label: ar ? 'الخطة مفتوحة' : 'Plan open',
-                        detail: widget.host.project,
+                    if (!compact && widget.host.intent != null)
+                      Tooltip(
+                        message: widget.host.project,
+                        child: AppStatusPill(
+                          label: ar ? 'الخطة مفتوحة' : 'Plan open',
+                        ),
                       ),
                   ],
                 ),
@@ -277,8 +284,32 @@ class _ActionHubPanelState extends State<ActionHubPanel> {
                           horizontal: AppTheme.s8,
                         ),
                         children: [
-                          if (!searching && _settingsOrNull(context) != null)
-                            ChangelogCard(settings: _settingsOrNull(context)!),
+                          if (!searching) _quickStart(context, runnable),
+                          if (changelogSettings != null)
+                            if (compact)
+                              ListenableBuilder(
+                                listenable: changelogSettings,
+                                builder: (context, _) =>
+                                    kChangelogEntries.isEmpty ||
+                                        changelogSettings.seenChangelog ==
+                                            kChangelogEntries.first.version
+                                    ? const SizedBox.shrink()
+                                    : ExpansionTile(
+                                        leading: const Icon(
+                                          Icons.auto_awesome_outlined,
+                                        ),
+                                        title: Text(
+                                          ar ? 'ما الجديد' : 'What’s new',
+                                        ),
+                                        children: [
+                                          ChangelogCard(
+                                            settings: changelogSettings,
+                                          ),
+                                        ],
+                                      ),
+                              )
+                            else
+                              ChangelogCard(settings: changelogSettings),
                           for (final group in CapabilityRegistry.groupOrder)
                             if (matches.any((a) => a.group == group))
                               _group(context, group, [
@@ -288,40 +319,91 @@ class _ActionHubPanelState extends State<ActionHubPanel> {
                         ],
                       ),
               ),
-              const Divider(height: 1),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppTheme.s16,
-                  AppTheme.s8,
-                  AppTheme.s16,
-                  AppTheme.s12,
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.keyboard_outlined,
-                      size: 14,
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: AppTheme.s6),
-                    Expanded(
-                      child: Text(
-                        ar
-                            ? 'Ctrl+K للفتح، Esc للإغلاق، الأسهم للاختيار و Enter للتنفيذ'
-                            : 'Ctrl+K opens this anywhere. Esc closes it. '
-                                  'Up/Down moves the highlight; Enter runs only what is '
-                                  'highlighted.',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
+              if (!compact && !keyboardOpen) const Divider(height: 1),
+              if (!compact && !keyboardOpen)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppTheme.s16,
+                    AppTheme.s8,
+                    AppTheme.s16,
+                    AppTheme.s12,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.keyboard_outlined,
+                        size: 14,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: AppTheme.s6),
+                      Expanded(
+                        child: Text(
+                          ar
+                              ? 'Ctrl+K للفتح، Esc للإغلاق، الأسهم للاختيار و Enter للتنفيذ'
+                              : 'Ctrl+K opens this anywhere. Esc closes it. '
+                                    'Up/Down moves the highlight; Enter runs only what is '
+                                    'highlighted.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _quickStart(BuildContext context, List<AppAction> runnable) {
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    final theme = Theme.of(context);
+    final choices = <String, String>{
+      'plan.new': ar ? 'خطّط لشبكة' : 'Plan a network',
+      'import.inspect': ar ? 'افتح ملف .pkt' : 'Open a .pkt',
+      'labs.open': ar ? 'ابدأ التدريب' : 'Practice a lab',
+      'tools.subnet': ar ? 'احسب شبكة فرعية' : 'Calculate a subnet',
+    };
+    return Container(
+      margin: const EdgeInsets.fromLTRB(
+        AppTheme.s8,
+        AppTheme.s4,
+        AppTheme.s8,
+        AppTheme.s12,
+      ),
+      padding: const EdgeInsets.all(AppTheme.s12),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.primaryContainer.withValues(alpha: .35),
+        borderRadius: BorderRadius.circular(AppTheme.rLg),
+        border: Border.all(color: theme.colorScheme.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            ar ? 'بدء سريع' : 'Quick start',
+            style: theme.textTheme.titleSmall,
+          ),
+          const SizedBox(height: AppTheme.s6),
+          Wrap(
+            spacing: AppTheme.s8,
+            runSpacing: AppTheme.s4,
+            children: [
+              for (final entry in choices.entries)
+                if (runnable.where((item) => item.id == entry.key).firstOrNull
+                    case final action?)
+                  ActionChip(
+                    key: ValueKey('hub-quick-${entry.key}'),
+                    avatar: Icon(action.icon, size: 17),
+                    label: Text(entry.value),
+                    onPressed: () => _run(action),
+                  ),
+            ],
+          ),
+        ],
       ),
     );
   }

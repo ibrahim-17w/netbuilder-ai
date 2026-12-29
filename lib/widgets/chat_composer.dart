@@ -14,47 +14,51 @@ class _ExpandedPromptDraft extends StatelessWidget {
   final TextEditingController input;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('Edit draft'),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Done'),
-        ),
-      ],
-    ),
-    body: SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: ValueListenableBuilder<TextEditingValue>(
-          valueListenable: input,
-          builder: (_, value, child) => Directionality(
-            textDirection: BidiText.isRtl(value.text)
-                ? TextDirection.rtl
-                : TextDirection.ltr,
-            child: child!,
+  Widget build(BuildContext context) {
+    final arabic = Localizations.localeOf(context).languageCode == 'ar';
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(arabic ? 'تعديل المسودة' : 'Edit draft'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(arabic ? 'تم' : 'Done'),
           ),
-          child: TextField(
-            key: const ValueKey('expanded-prompt-input'),
-            controller: input,
-            autofocus: true,
-            expands: true,
-            maxLines: null,
-            minLines: null,
-            textAlignVertical: TextAlignVertical.top,
-            keyboardType: TextInputType.multiline,
-            textInputAction: TextInputAction.newline,
-            decoration: const InputDecoration(
-              labelText: 'Message',
-              alignLabelWithHint: true,
+        ],
+      ),
+      body: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: ValueListenableBuilder<TextEditingValue>(
+            valueListenable: input,
+            builder: (_, value, child) => Directionality(
+              textDirection:
+                  (value.text.isEmpty ? arabic : BidiText.isRtl(value.text))
+                  ? TextDirection.rtl
+                  : TextDirection.ltr,
+              child: child!,
+            ),
+            child: TextField(
+              key: const ValueKey('expanded-prompt-input'),
+              controller: input,
+              autofocus: true,
+              expands: true,
+              maxLines: null,
+              minLines: null,
+              textAlignVertical: TextAlignVertical.top,
+              keyboardType: TextInputType.multiline,
+              textInputAction: TextInputAction.newline,
+              decoration: InputDecoration(
+                labelText: arabic ? 'الرسالة' : 'Message',
+                alignLabelWithHint: true,
+              ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// The message box and the suggestions that sit directly above it.
@@ -144,9 +148,19 @@ class ChatComposer extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) => _buildAtWidth(
+      context,
+      bounds.hasBoundedWidth
+          ? bounds.maxWidth
+          : MediaQuery.sizeOf(context).width,
+    ),
+  );
+
+  Widget _buildAtWidth(BuildContext context, double width) {
     final scheme = Theme.of(context).colorScheme;
-    final width = MediaQuery.sizeOf(context).width;
+    final arabic = Localizations.localeOf(context).languageCode == 'ar';
+    String say(String en, String ar) => arabic ? ar : en;
     final narrow = width < 600;
     // The real platform capability, not defaultTargetPlatform: the widget-test
     // binding reports android for every test. This is the same switch the
@@ -160,7 +174,7 @@ class ChatComposer extends StatelessWidget {
     final keyboardOpen =
         MediaQuery.viewInsetsOf(context).bottom > 0 ||
         (View.maybeOf(context)?.viewInsets.bottom ?? 0) > 0;
-    final phoneComposer = mobile && narrow;
+    final phoneComposer = (mobile && narrow) || width < 465;
     // A landscape phone leaves the opening screen about a hundred pixels for
     // the box. Suggestion chips there cost more than they give: the welcome
     // screen above already carries them and scrolls.
@@ -212,7 +226,10 @@ class ChatComposer extends StatelessWidget {
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
-                                      'Editing a draft. Sending opens a new chat from before this message.',
+                                      say(
+                                        'Editing a draft. Sending opens a new chat from before this message.',
+                                        'أنت تعدّل مسودة. يؤدي الإرسال إلى بدء محادثة جديدة من قبل هذه الرسالة.',
+                                      ),
                                       style: TextStyle(
                                         color: scheme.onSecondaryContainer,
                                         fontSize: 12,
@@ -221,7 +238,7 @@ class ChatComposer extends StatelessWidget {
                                   ),
                                   TextButton(
                                     onPressed: onCancelEdit,
-                                    child: const Text('Cancel'),
+                                    child: Text(say('Cancel', 'إلغاء')),
                                   ),
                                 ],
                               ),
@@ -357,7 +374,7 @@ class ChatComposer extends StatelessWidget {
               builder: (context, _) {
                 final focused = focusNode.hasFocus;
                 final attach = PopupMenuButton<String>(
-                  tooltip: 'Attach',
+                  tooltip: say('Attach', 'إضافة مرفق'),
                   icon: const Icon(Icons.add_circle_outline),
                   onSelected: (value) {
                     if (value == 'image') {
@@ -370,37 +387,51 @@ class ChatComposer extends StatelessWidget {
                       onPaste();
                     }
                   },
-                  itemBuilder: (context) => const [
+                  itemBuilder: (context) => [
                     PopupMenuItem(
                       value: 'image',
                       child: ListTile(
                         dense: true,
-                        leading: Icon(Icons.add_photo_alternate_outlined),
-                        title: Text('Photo or image file'),
+                        leading: const Icon(Icons.add_photo_alternate_outlined),
+                        title: Text(
+                          say('Photo or image file', 'صورة أو ملف صورة'),
+                        ),
                       ),
                     ),
                     PopupMenuItem(
                       value: 'screenshot',
                       child: ListTile(
                         dense: true,
-                        leading: Icon(Icons.photo_library_outlined),
-                        title: Text('Screenshot from the run'),
+                        leading: const Icon(Icons.photo_library_outlined),
+                        title: Text(
+                          say(
+                            'Screenshot from the run',
+                            'لقطة شاشة من التشغيل',
+                          ),
+                        ),
                       ),
                     ),
                     PopupMenuItem(
                       value: 'pkt',
                       child: ListTile(
                         dense: true,
-                        leading: Icon(Icons.router_outlined),
-                        title: Text('Packet Tracer save (.pkt)'),
+                        leading: const Icon(Icons.router_outlined),
+                        title: Text(
+                          say(
+                            'Packet Tracer save (.pkt)',
+                            'ملف Packet Tracer ‏(.pkt)',
+                          ),
+                        ),
                       ),
                     ),
                     PopupMenuItem(
                       value: 'paste',
                       child: ListTile(
                         dense: true,
-                        leading: Icon(Icons.content_paste),
-                        title: Text('Paste clipboard text'),
+                        leading: const Icon(Icons.content_paste),
+                        title: Text(
+                          say('Paste clipboard text', 'لصق نص من الحافظة'),
+                        ),
                       ),
                     ),
                   ],
@@ -411,7 +442,10 @@ class ChatComposer extends StatelessWidget {
                   // sentence being typed, so an Arabic brief gets a
                   // right-aligned caret and an English one stays LTR.
                   builder: (context, value, child) => Directionality(
-                    textDirection: BidiText.isRtl(value.text)
+                    textDirection:
+                        (value.text.isEmpty
+                            ? arabic
+                            : BidiText.isRtl(value.text))
                         ? TextDirection.rtl
                         : TextDirection.ltr,
                     child: child!,
@@ -464,7 +498,7 @@ class ChatComposer extends StatelessWidget {
                       decoration: InputDecoration(
                         // labelText gives the field a real accessible
                         // name; the hint teaches the shortcuts.
-                        labelText: 'Message',
+                        labelText: say('Message', 'الرسالة'),
                         contentPadding: phoneComposer
                             ? const EdgeInsets.fromLTRB(12, 8, 12, 5)
                             : null,
@@ -473,9 +507,14 @@ class ChatComposer extends StatelessWidget {
                         // what the app is for and what it will do with
                         // the sentence.
                         hintText: narrow || mobile
-                            ? 'Ask about a lab'
-                            : 'Describe the lab you want, or ask me anything '
-                                  '(Enter sends - Shift+Enter = new line)',
+                            ? say(
+                                'Describe a lab or ask a question',
+                                'صف مختبرًا أو اطرح سؤالًا',
+                              )
+                            : say(
+                                'Describe a lab or ask a question (Enter sends - Shift+Enter = new line)',
+                                'صف مختبرًا أو اطرح سؤالًا (Enter للإرسال، وShift+Enter لسطر جديد)',
+                              ),
                         // The capsule IS the field's surface: the fill and
                         // outline are removed so the input melts into it.
                         filled: false,
@@ -492,16 +531,35 @@ class ChatComposer extends StatelessWidget {
                     ),
                   ),
                 );
-                final tools = IconButton(
-                  tooltip: 'Tools: run, capture, and integrations',
-                  icon: const Icon(Icons.tune),
-                  onPressed: busy ? null : onOpenTools,
+                final toolsTip = say(
+                  'Tools: run, capture, and integrations',
+                  'أدوات المحادثة وملفات المختبر',
                 );
+                final showToolLabel =
+                    width >= 680 &&
+                    MediaQuery.textScalerOf(context).scale(12) < 16;
+                final tools = showToolLabel
+                    ? Tooltip(
+                        message: toolsTip,
+                        child: TextButton.icon(
+                          icon: const Icon(Icons.grid_view_rounded, size: 18),
+                          label: Text(say('Tools', 'الأدوات')),
+                          onPressed: busy ? null : onOpenTools,
+                        ),
+                      )
+                    : IconButton(
+                        tooltip: toolsTip,
+                        icon: const Icon(Icons.grid_view_rounded, size: 19),
+                        onPressed: busy ? null : onOpenTools,
+                      );
                 final lookup = showLookup
                     ? Tooltip(
                         message: onLookup == null
-                            ? 'Look up online (Cloud mode required)'
-                            : 'Look up online',
+                            ? say(
+                                'Look up online (Cloud mode required)',
+                                'البحث على الإنترنت يتطلب الوضع السحابي',
+                              )
+                            : say('Look up online', 'البحث على الإنترنت'),
                         child:
                             phoneComposer &&
                                 (width < 370 ||
@@ -521,13 +579,13 @@ class ChatComposer extends StatelessWidget {
                                   padding: EdgeInsets.zero,
                                 ),
                                 onPressed: busy || editing ? null : onLookup,
-                                child: const Column(
+                                child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Icon(Icons.travel_explore, size: 19),
+                                    const Icon(Icons.travel_explore, size: 19),
                                     Text(
-                                      'Look up',
-                                      style: TextStyle(fontSize: 10),
+                                      say('Look up', 'بحث'),
+                                      style: const TextStyle(fontSize: 10),
                                     ),
                                   ],
                                 ),
@@ -538,15 +596,15 @@ class ChatComposer extends StatelessWidget {
                                   Icons.travel_explore,
                                   size: 19,
                                 ),
-                                label: const Text('Look up'),
+                                label: Text(say('Look up', 'بحث')),
                               ),
                       )
                     : null;
                 final voice = voiceAvailable && onToggleVoice != null
                     ? IconButton(
                         tooltip: listening
-                            ? 'Stop voice input'
-                            : 'Speak your message',
+                            ? say('Stop voice input', 'إيقاف الإدخال الصوتي')
+                            : say('Speak your message', 'إملاء الرسالة'),
                         icon: Icon(
                           listening ? Icons.mic : Icons.mic_none_outlined,
                         ),
@@ -579,11 +637,14 @@ class ChatComposer extends StatelessWidget {
                       child: IconButton.filled(
                         tooltip: busy
                             ? canCancelWhileBusy
-                                  ? 'Stop generating'
-                                  : 'Saving requested change'
+                                  ? say('Stop generating', 'إيقاف الرد')
+                                  : say(
+                                      'Saving requested change',
+                                      'جارٍ حفظ التغيير المطلوب',
+                                    )
                             : editing
-                            ? 'Update message'
-                            : 'Send',
+                            ? say('Update message', 'تحديث الرسالة')
+                            : say('Send', 'إرسال'),
                         style: IconButton.styleFrom(
                           backgroundColor: Colors.transparent,
                           foregroundColor: busy || hasText
@@ -650,7 +711,7 @@ class ChatComposer extends StatelessWidget {
                                 IconButton(
                                   key: const ValueKey('expand-prompt-draft'),
                                   icon: const Icon(Icons.open_in_full),
-                                  tooltip: 'Expand draft',
+                                  tooltip: say('Expand draft', 'توسيع المسودة'),
                                   onPressed: () => _expandDraft(context),
                                 ),
                                 Expanded(

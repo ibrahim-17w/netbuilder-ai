@@ -155,7 +155,9 @@ extension _ChatScreenUi on _ChatScreenState {
           ),
         Expanded(
           child: empty
-              ? _openingScreen()
+              ? (phoneTyping && compact
+                    ? const SizedBox.shrink()
+                    : _openingScreen(compact: compact))
               : Stack(
                   children: [
                     Semantics(
@@ -214,38 +216,76 @@ extension _ChatScreenUi on _ChatScreenState {
     );
   }
 
-  Widget _openingScreen() => Align(
-    alignment: Alignment.bottomCenter,
+  Widget _openingScreen({required bool compact}) => Align(
+    alignment: compact ? Alignment.bottomCenter : const Alignment(0, 0.28),
     child: SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      child: _welcomeHead,
+      child: ChatWelcome(
+        embedded: true,
+        compact: compact,
+        // A raw conversation ID is not a project name.
+        hasProject:
+            _project.text.trim().isNotEmpty &&
+            _project.text.trim() != 'default' &&
+            !ConversationTitles.isRawId(_project.text.trim()),
+        project: ConversationTitles.display(_project.text.trim()),
+        onSuggestion: _chooseChatStarter,
+      ),
     ),
   );
 
-  Widget get _welcomeHead => ChatWelcome(
-    embedded: true,
-    // A raw storage id ("chat 0:1228") is not a project name: the welcome
-    // line only names REAL projects, otherwise it reads machine-speak.
-    hasProject:
-        _project.text.trim().isNotEmpty &&
-        _project.text.trim() != 'default' &&
-        !ConversationTitles.isRawId(_project.text.trim()),
-    project: ConversationTitles.display(_project.text.trim()),
-    onSuggestion: (suggestion) {
-      // A chip writes the question into the box (and submits it) rather than
-      // sending a canned string: the user keeps the words and can edit them
-      // first.
-      _input.text = _suggestionPrompt(suggestion);
-      _input.selection = TextSelection.collapsed(offset: _input.text.length);
-      _composerFocus.requestFocus();
-      if (suggestion != 'Create a network' &&
-          suggestion != 'Open a .pkt project' &&
-          suggestion != 'Analyze a network') {
-        _send();
+  Future<void> _chooseChatStarter(String suggestion) async {
+    if (_busy || _editingMessage != null) return;
+    if (suggestion == 'Open a .pkt project') {
+      await _pickPkt();
+      return;
+    }
+
+    final arabic = Localizations.localeOf(context).languageCode == 'ar';
+    final next = _suggestionPrompt(suggestion, arabic: arabic);
+    final before = _input.text;
+    final conversation = _conversation;
+    if (before.trim().isNotEmpty && before != next) {
+      final replace = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(
+            arabic ? 'هل تريد استبدال المسودة؟' : 'Replace your draft?',
+          ),
+          content: Text(
+            arabic
+                ? 'اختيار هذا المثال يستبدل ما كتبته. لن تُرسل أي رسالة الآن.'
+                : 'This starter replaces what you typed. Nothing is sent.',
+          ),
+          actions: [
+            TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(arabic ? 'الاحتفاظ بالمسودة' : 'Keep draft'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(arabic ? 'استبدال المسودة' : 'Replace draft'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted ||
+          replace != true ||
+          _busy ||
+          _editingMessage != null ||
+          _conversation != conversation ||
+          _input.text != before) {
+        return;
       }
-    },
-  );
+    }
+    _input.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: next.length),
+    );
+    _composerFocus.requestFocus();
+  }
 
   /// Everything in the transcript shares one centred reading measure, so a
   /// maximised window does not stretch a sentence across 2,000 pixels.
@@ -265,13 +305,26 @@ extension _ChatScreenUi on _ChatScreenState {
     return '';
   }
 
-  static String _suggestionPrompt(String suggestion) => switch (suggestion) {
-    'Analyze a network' => 'Analyze my network and tell me what is wrong.',
-    'Troubleshoot connectivity' => 'Can PC1 reach Server0? If not, why?',
-    'Open a .pkt project' => 'Open my saved .pkt project and summarize it.',
-    'Check a configuration' => 'Check this configuration for mistakes:\n\n',
+  static String _suggestionPrompt(
+    String suggestion, {
+    required bool arabic,
+  }) => switch (suggestion) {
+    'Analyze a network' =>
+      arabic
+          ? 'راجع شبكتي وحدد المشكلة. هذه تفاصيل الشبكة:\n\n'
+          : 'Analyze my network and tell me what is wrong. Here are the details:\n\n',
+    'Troubleshoot connectivity' =>
+      arabic
+          ? 'هل يستطيع PC1 الوصول إلى Server0؟ وإن لم يستطع، فما السبب؟'
+          : 'Can PC1 reach Server0? If not, why?',
+    'Check a configuration' =>
+      arabic
+          ? 'راجع هذا الإعداد وابحث عن الأخطاء:\n\n'
+          : 'Check this configuration for mistakes:\n\n',
     'Create a network' =>
-      'Build a small office network: 2 routers, 2 switches and 4 PCs.',
+      arabic
+          ? 'صمّم شبكة مكتب صغير: موجّهان ومحوّلان وأربعة حواسيب.'
+          : 'Build a small office network: 2 routers, 2 switches and 4 PCs.',
     _ => suggestion,
   };
 
@@ -392,6 +445,8 @@ extension _ChatScreenUi on _ChatScreenState {
   Widget _conversationHeader(bool roomForSidebar) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final arabic = Localizations.localeOf(context).languageCode == 'ar';
+    String say(String en, String ar) => arabic ? ar : en;
     final buttonStyle = TextButton.styleFrom(
       visualDensity: VisualDensity.compact,
       padding: const EdgeInsets.symmetric(
@@ -461,9 +516,12 @@ extension _ChatScreenUi on _ChatScreenState {
               // over the chat, so this is the only way in.
               if (!roomForSidebar || !_sidebarOpen)
                 headerAction(
-                  tooltip: 'Show the conversation list',
+                  tooltip: say(
+                    'Show the conversation list',
+                    'عرض قائمة المحادثات',
+                  ),
                   icon: const Icon(Icons.view_sidebar_outlined, size: 18),
-                  label: 'Chats',
+                  label: say('Chats', 'المحادثات'),
                   showLabel: showLabels,
                   onPressed: () => _setState(() => _sidebarOpen = true),
                 )
@@ -474,42 +532,47 @@ extension _ChatScreenUi on _ChatScreenState {
                   color: scheme.onSurfaceVariant,
                 ),
               const SizedBox(width: AppTheme.s8),
-              Flexible(
+              Expanded(
                 child: Text(
                   _activeConversationTitle(),
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.titleSmall,
                 ),
               ),
-              const Spacer(),
               // The optional network panel: real topology, addressing and
               // validator findings for the plan on the table. A panel toggle is
               // the one non-essential control worth a permanent place - the
               // panel is the app's second surface, not a detail.
               headerAction(
                 tooltip: _inspectorOpen
-                    ? 'Hide the network inspector'
-                    : 'Show the network inspector',
+                    ? say('Hide the network inspector', 'إخفاء لوحة الشبكة')
+                    : say('Show the network inspector', 'عرض لوحة الشبكة'),
                 icon: Icon(
                   _inspectorOpen ? Icons.lan : Icons.lan_outlined,
                   size: 18,
                 ),
-                label: 'Inspector',
+                label: say('Inspector', 'لوحة الشبكة'),
                 selected: _inspectorOpen,
                 showLabel: showLabels,
                 onPressed: () =>
                     _setState(() => _inspectorOpen = !_inspectorOpen),
               ),
               headerAction(
-                tooltip: 'Search in this conversation',
+                tooltip: say(
+                  'Search in this conversation',
+                  'البحث في هذه المحادثة',
+                ),
                 icon: const Icon(Icons.search, size: 18),
-                label: 'Find',
+                label: say('Find', 'بحث'),
                 showLabel: showLabels,
                 onPressed: _openSearch,
               ),
               if (showExport)
                 headerAction(
-                  tooltip: 'Export all chats for training',
+                  tooltip: say(
+                    'Export all chats for training',
+                    'تصدير جميع المحادثات للتدريب',
+                  ),
                   icon: _exportingChats
                       ? const SizedBox(
                           width: 16,
@@ -517,7 +580,7 @@ extension _ChatScreenUi on _ChatScreenState {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.download_outlined, size: 18),
-                  label: 'Export',
+                  label: say('Export', 'تصدير'),
                   showLabel: showLabels,
                   onPressed: _exportingChats
                       ? null
@@ -526,16 +589,19 @@ extension _ChatScreenUi on _ChatScreenState {
               if (showReport &&
                   _messages.any((m) => !m.isError && m.text.isNotEmpty))
                 headerAction(
-                  tooltip: 'Report this chat to NetBuilder',
+                  tooltip: say(
+                    'Report this chat to NetBuilder',
+                    'إبلاغ NetBuilder عن المحادثة',
+                  ),
                   icon: const Icon(Icons.flag_outlined, size: 18),
-                  label: 'Report',
+                  label: say('Report', 'إبلاغ'),
                   showLabel: showLabels,
                   onPressed: _reportCurrentChat,
                 ),
               headerAction(
-                tooltip: 'New chat',
+                tooltip: say('New chat', 'محادثة جديدة'),
                 icon: const Icon(Icons.add_comment_outlined, size: 18),
-                label: 'New chat',
+                label: say('New chat', 'محادثة جديدة'),
                 showLabel: showLabels,
                 onPressed: _busy ? null : _startNewChat,
               ),
@@ -1021,233 +1087,264 @@ extension _ChatScreenUi on _ChatScreenState {
     );
   }
 
-  /// The two capture actions, and a way through to everything else.
-  ///
-  /// Run controls, the ledger, GNS3, live context and the project name are not
-  /// touched while chatting, so they live in Settings now; this sheet keeps only
-  /// what a person actually reaches for mid-conversation.
+  /// Work actions come first; setup and technical details stay available.
   void _openTools() {
     final theme = Theme.of(context);
+    final arabic = Localizations.localeOf(context).languageCode == 'ar';
+    String say(String en, String ar) => arabic ? ar : en;
 
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
+      useSafeArea: true,
       isScrollControlled: true,
-      builder: (sheetContext) => SafeArea(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (_lastIntent != null)
-                ListTile(
-                  leading: const Icon(Icons.edit_note),
-                  title: const Text('Edit current design brief'),
-                  subtitle: const Text(
-                    'Review site, device count, routing and segmentation before applying.',
-                  ),
-                  enabled: !_busy,
-                  onTap: () {
-                    Navigator.of(sheetContext).pop();
-                    _editCurrentBrief();
-                  },
-                ),
-              _sheetHeader(theme, 'Capture'),
-              ListTile(
-                key: const ValueKey('open-design-comparison'),
-                leading: const Icon(Icons.compare_arrows),
-                title: Text(
-                  Localizations.localeOf(context).languageCode == 'ar'
-                      ? 'مقارنة التصاميم'
-                      : 'Compare designs',
-                ),
-                subtitle: Text(
-                  Localizations.localeOf(context).languageCode == 'ar'
-                      ? 'لقطتان محفوظتان محلياً'
-                      : 'Compare two saved local plan snapshots',
-                ),
-                onTap: () {
-                  final current = _lastIntent;
+      builder: (sheetContext) {
+        Widget action(
+          IconData icon,
+          String title,
+          String subtitle,
+          VoidCallback run, {
+          Key? key,
+          bool enabled = true,
+        }) => ListTile(
+          key: key,
+          leading: Icon(icon),
+          title: Text(title),
+          subtitle: Text(subtitle),
+          onTap: enabled
+              ? () {
                   Navigator.of(sheetContext).pop();
-                  Navigator.of(context).push(
+                  run();
+                }
+              : null,
+          enabled: enabled,
+        );
+
+        final aiStatusText = _aiStatus.short;
+        return SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Column(
+              key: const ValueKey('chat-tools-sheet'),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Semantics(
+                        header: true,
+                        child: Text(
+                          say('Chat tools', 'أدوات المحادثة'),
+                          style: theme.textTheme.titleLarge,
+                        ),
+                      ),
+                      Text(
+                        say(
+                          'Open a lab, start a diagnosis, or manage this chat.',
+                          'افتح مختبرًا أو ابدأ تشخيصًا أو أدِر هذه المحادثة.',
+                        ),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                _sheetHeader(
+                  theme,
+                  say('Plan and troubleshoot', 'التخطيط واستكشاف المشكلات'),
+                ),
+                action(
+                  Icons.assignment_outlined,
+                  say('Diagnostic templates', 'قوالب التشخيص'),
+                  say(
+                    'Start a formatted evidence draft without sending it',
+                    'ابدأ مسودة منظّمة للأدلة دون إرسالها',
+                  ),
+                  _openDiagnosticTemplates,
+                  key: const ValueKey('open-diagnostic-templates'),
+                ),
+                if (_lastIntent != null)
+                  action(
+                    Icons.edit_note,
+                    say(
+                      'Edit current design brief',
+                      'تعديل وصف التصميم الحالي',
+                    ),
+                    say(
+                      'Review site, device count, routing and segmentation before applying.',
+                      'راجع المواقع وعدد الأجهزة والتوجيه والتقسيم قبل تطبيق التغييرات.',
+                    ),
+                    _editCurrentBrief,
+                    enabled: !_busy,
+                  ),
+                action(
+                  Icons.compare_arrows,
+                  say('Compare designs', 'مقارنة التصاميم'),
+                  say(
+                    'Compare two saved local plan snapshots',
+                    'قارن نسختين محليتين محفوظتين من تصميم شبكة',
+                  ),
+                  () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
                       builder: (_) => DesignComparisonScreen(
-                        currentPlan: current,
+                        currentPlan: _lastIntent,
                         projectScope: 'chat:$_conversation',
                       ),
                     ),
-                  );
-                },
-              ),
-
-              ListTile(
-                leading: const Icon(Icons.build_circle_outlined),
-                title: const Text('Build a .pkt from the current plan'),
-                subtitle: const Text(
-                  'Offline - no Packet Tracer, no key '
-                  'needed',
+                  ),
+                  key: const ValueKey('open-design-comparison'),
                 ),
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  _buildCurrentPlan();
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.router_outlined),
-                title: const Text('Analyze a .pkt'),
-                subtitle: const Text('Decrypt, audit and propose fixes'),
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  _pickPkt();
-                },
-              ),
-              const Divider(height: 1),
-              _sheetHeader(theme, 'On this device'),
-              // The phone route. The sidecar needs Python and a reachable
-              // PC; on Android neither exists, so the app builds the save
-              // itself from a template seed the user imports once.
-              ListTile(
-                leading: const Icon(Icons.download_outlined),
-                title: const Text('Import a seed .pkt'),
-                subtitle: Text(
-                  _seedHint ?? 'Teach this device which hardware it can build',
+                const Divider(height: 1),
+                _sheetHeader(
+                  theme,
+                  say('Packet Tracer files', 'ملفات Packet Tracer'),
                 ),
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  _importSeedPkt();
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.phone_iphone),
-                title: const Text('Build a .pkt on this device'),
-                subtitle: const Text(
-                  'No PC, no server - writes the file to the app',
+                action(
+                  Icons.folder_open_outlined,
+                  say('Analyze a .pkt', 'تحليل ملف ‎.pkt'),
+                  say(
+                    'Open a saved lab and review its findings',
+                    'افتح مختبرًا محفوظًا وراجع نتائج الفحص',
+                  ),
+                  _pickPkt,
                 ),
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  _buildOnDevice();
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.ios_share_outlined),
-                title: const Text('Share the last .pkt'),
-                subtitle: Text(
+                action(
+                  Icons.build_circle_outlined,
+                  say(
+                    'Build a .pkt from the current plan',
+                    'إنشاء ملف ‎.pkt من الخطة الحالية',
+                  ),
+                  say(
+                    'Create a file offline without opening Packet Tracer',
+                    'أنشئ ملفًا دون اتصال أو تشغيل Packet Tracer',
+                  ),
+                  _buildCurrentPlan,
+                ),
+                action(
+                  Icons.download_outlined,
+                  say('Import a seed .pkt', 'استيراد ملف ‎.pkt كقالب'),
+                  _seedHint ??
+                      say(
+                        'Choose a compatible template for building on this device',
+                        'اختر قالبًا متوافقًا ليتمكن هذا الجهاز من إنشاء الملفات',
+                      ),
+                  _importSeedPkt,
+                ),
+                action(
+                  Icons.phone_iphone,
+                  say(
+                    'Build a .pkt on this device',
+                    'إنشاء ملف ‎.pkt على هذا الجهاز',
+                  ),
+                  say(
+                    'Write a lab file locally without a PC or server',
+                    'احفظ ملف المختبر محليًا دون حاسوب آخر أو خادم',
+                  ),
+                  _buildOnDevice,
+                ),
+                action(
+                  Icons.ios_share_outlined,
+                  say('Share the last .pkt', 'مشاركة آخر ملف ‎.pkt'),
                   _artifactName.isEmpty
-                      ? 'Send a built file to a PC or a friend'
+                      ? say(
+                          'Share the last lab file you built',
+                          'شارك آخر ملف مختبر أنشأته',
+                        )
                       : _artifactName,
+                  _shareArtifact,
                 ),
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  _shareArtifact();
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.forum_outlined),
-                title: const Text('Share the transcript'),
-                subtitle: const Text('This conversation as markdown'),
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  _shareTranscript();
-                },
-              ),
-              const Divider(height: 1),
-              if (_messages.any((m) => !m.isError && m.text.isNotEmpty))
+                const Divider(height: 1),
+                _sheetHeader(theme, say('This conversation', 'هذه المحادثة')),
+                if (_messages.any((m) => !m.isError && m.text.isNotEmpty))
+                  action(
+                    Icons.flag_outlined,
+                    say(
+                      'Report this chat to NetBuilder',
+                      'إبلاغ NetBuilder عن هذه المحادثة',
+                    ),
+                    say(
+                      'Review and confirm the text before sending',
+                      'راجع النص وأكّد الإرسال',
+                    ),
+                    _reportCurrentChat,
+                  ),
+                action(
+                  Icons.forum_outlined,
+                  say('Share the transcript', 'مشاركة نص المحادثة'),
+                  say(
+                    'Share this conversation as a text file (Markdown)',
+                    'شارك هذه المحادثة كملف نصي (Markdown)',
+                  ),
+                  _shareTranscript,
+                ),
+                action(
+                  Icons.download_outlined,
+                  say(
+                    'Export all chats for training',
+                    'تصدير جميع المحادثات للتدريب',
+                  ),
+                  say(
+                    'Save a file on this device; nothing is uploaded.',
+                    'احفظ ملفًا على هذا الجهاز دون رفعه إلى الإنترنت.',
+                  ),
+                  _exportAllChatsForTraining,
+                  enabled: !_exportingChats,
+                ),
+                action(
+                  Icons.delete_sweep_outlined,
+                  say('Clear this conversation', 'مسح هذه المحادثة'),
+                  say(
+                    'Review what will be removed before confirming',
+                    'راجع ما سيُحذف قبل التأكيد',
+                  ),
+                  _clearChat,
+                ),
+                const Divider(height: 1),
+                _sheetHeader(theme, say('App details', 'تفاصيل التطبيق')),
                 ListTile(
-                  leading: const Icon(Icons.flag_outlined),
+                  leading: const Icon(Icons.psychology_outlined),
                   title: Text(
-                    Localizations.localeOf(context).languageCode == 'ar'
-                        ? 'إرسال بلاغ المحادثة'
-                        : 'Report this chat to NetBuilder',
+                    say(
+                      'AI backend: $aiStatusText',
+                      'خدمة الذكاء الاصطناعي: $aiStatusText',
+                    ),
                   ),
                   subtitle: Text(
-                    Localizations.localeOf(context).languageCode == 'ar'
-                        ? 'راجع النص ووافق قبل الإرسال'
-                        : 'Review and confirm the text before sending',
+                    _aiStatus.detail.isEmpty
+                        ? say('Running locally.', 'يعمل على هذا الجهاز.')
+                        : _aiStatus.detail,
                   ),
-                  onTap: () {
-                    Navigator.of(sheetContext).pop();
-                    _reportCurrentChat();
-                  },
                 ),
-              ListTile(
-                leading: const Icon(Icons.download_outlined),
-                title: const Text('Export all chats for training'),
-                subtitle: const Text(
-                  'Save a file on this device; nothing is uploaded.',
+                action(
+                  Icons.memory_outlined,
+                  say('Context report', 'تقرير سياق المحادثة'),
+                  say(
+                    'See what the last request included and how much space it used',
+                    'اطّلع على ما تضمّنه الطلب الأخير والمساحة التي استخدمها',
+                  ),
+                  _showContextReport,
                 ),
-                enabled: !_exportingChats,
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  _exportAllChatsForTraining();
-                },
-              ),
-              const Divider(height: 1),
-              _sheetHeader(theme, 'Diagnostics'),
-              ListTile(
-                key: const ValueKey('open-diagnostic-templates'),
-                leading: const Icon(Icons.assignment_outlined),
-                title: Text(
-                  Localizations.localeOf(context).languageCode == 'ar'
-                      ? 'قوالب التشخيص'
-                      : 'Diagnostic templates',
-                ),
-                subtitle: Text(
-                  Localizations.localeOf(context).languageCode == 'ar'
-                      ? 'ابدأ بمسودة منظمة للأدلة من دون إرسالها'
-                      : 'Start a formatted evidence draft without sending it',
-                ),
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  _openDiagnosticTemplates();
-                },
-              ),
-              // The model's state and the token report used to live in the
-              // header and above the composer. As permanent furniture they
-              // made the chat look like a console; as answers to "why did
-              // that happen" they are exactly the right place.
-              ListTile(
-                leading: const Icon(Icons.psychology_outlined),
-                title: Text('AI backend: ${_aiStatus.short}'),
-                subtitle: Text(
-                  _aiStatus.detail.isEmpty
-                      ? 'Running locally.'
-                      : _aiStatus.detail,
-                ),
-              ),
-              ListTile(
-                leading: const Icon(Icons.memory_outlined),
-                title: const Text('Context report'),
-                subtitle: const Text(
-                  'What the last request carried, and how much of '
-                  'the window it used',
-                ),
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  _showContextReport();
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.delete_sweep_outlined),
-                title: const Text('Clear this conversation'),
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  _clearChat();
-                },
-              ),
-              const SizedBox(height: 8),
-            ],
+              ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
   Widget _sheetHeader(ThemeData theme, String label) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
-    child: Align(
-      alignment: Alignment.centerLeft,
+    padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
+    child: Semantics(
+      header: true,
       child: Text(
         label,
         style: theme.textTheme.labelLarge?.copyWith(
+          color: theme.colorScheme.primary,
           fontWeight: FontWeight.w700,
         ),
       ),

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/main.dart';
+import 'package:net_builder/widgets/update_notice.dart';
 import 'package:net_builder/services/layout_preference_service.dart';
 import 'package:net_builder/services/memory_service.dart';
 import 'package:net_builder/services/file_dialogs.dart';
@@ -121,10 +122,94 @@ void main() {
 
       await tester.tap(find.text('All settings'));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Appearance'));
       await tester.tap(find.text('Appearance'));
       await tester.pumpAndSettle();
       expect(find.text('APPEARANCE'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('narrow settings filters English and Arabic keywords locally', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final settings = SettingsService();
+    addTearDown(settings.dispose);
+    await tester.pumpWidget(_settingsApp(settings));
+    await tester.pumpAndSettle();
+    final search = find.byKey(const ValueKey('settings-search'));
+    await tester.enterText(search, '  GNS3  ');
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('settings-section-targets')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('settings-section-automation')),
+      findsNothing,
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(find.text('Packet Tracer compatibility'), findsOneWidget);
+    await tester.tap(find.text('All settings'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(search).controller!.text, '  GNS3  ');
+
+    await tester.enterText(search, 'خُصوصية');
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('settings-section-automation')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('settings-section-targets')),
+      findsNothing,
+    );
+    await tester.enterText(search, 'not an available setting');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('settings-no-results')), findsOneWidget);
+    await tester.tap(find.byTooltip('Clear settings search'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+    expect(find.byKey(const ValueKey('settings-no-results')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'offline updates show policy without mounting the network updater',
+    (tester) async {
+      final settings = SettingsService();
+      addTearDown(settings.dispose);
+      await tester.runAsync(() async {
+        await settings.load();
+        await settings.setPrivacyMode(PrivacyMode.offlineOnly);
+      });
+      await tester.pumpWidget(_settingsApp(settings));
+      await tester.pumpAndSettle();
+      final search = find.byKey(const ValueKey('settings-search'));
+      await tester.enterText(search, 'updates');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('settings-section-updates')));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Online update checks are disabled'),
+        findsOneWidget,
+      );
+      expect(find.byType(UpdateNotice), findsNothing);
+      expect(settings.privacyMode, PrivacyMode.offlineOnly);
+
+      await tester.tap(find.text('Review privacy settings'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Offline'))
+            .selected,
+        isTrue,
+      );
+      expect(settings.privacyMode, PrivacyMode.offlineOnly);
     },
   );
 

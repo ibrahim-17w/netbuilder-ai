@@ -74,6 +74,20 @@ class _LabsScreenState extends State<LabsScreen> {
   bool _arabic = false;
   int? _routedDraftStage;
   _LabsView _view = _LabsView.home;
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _showView(_LabsView next) {
+    if (_view == next) return;
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    setState(() => _view = next);
+  }
+
   final Map<String, Map<String, dynamic>> _progress = {};
   List<GradedLab> _customLabs = const [];
   final Map<String, List<LabAttempt>> _attempts = {};
@@ -397,22 +411,24 @@ class _LabsScreenState extends State<LabsScreen> {
   String _t(String en, String ar) => _arabic ? ar : en;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Directionality(
+    textDirection: _arabic ? TextDirection.rtl : TextDirection.ltr,
+    child: _buildPage(context),
+  );
+
+  Widget _buildPage(BuildContext context) {
     final challenges = [...GradedLabCatalog.all, ..._customLabs];
+    final home = _view == _LabsView.home ? _homeSummary(challenges) : null;
     return AppPage(
+      controller: _scroll,
       maxWidth: 1050,
       header: AppPageHeader(
         hideHeadingInAppBar: true,
-        eyebrow: _t('Practice', 'التدريب'),
-        title: _t(
-          'Labs and graded challenges',
-          'المختبرات والتمارين المُقيَّمة',
-        ),
+        eyebrow: _t('Practice', 'التدرّب'),
+        title: _t('Labs and graded challenges', 'المختبرات والتحديات المقيّمة'),
         description: _t(
-          'Build or repair a network in Cisco Packet Tracer, submit the saved '
-              '.pkt, and see exactly which outcomes your file proves.',
-          'ابنِ شبكة أو أصلحها في Cisco Packet Tracer، سلّم ملف .pkt المحفوظ، '
-              'واعرف بالضبط أي النتائج يثبتها ملفك.',
+          'Build a network, diagnose a fault, or check what you know.',
+          'أنشئ شبكة، أو شخّص عطلاً، أو اختبر معلوماتك.',
         ),
         actions: [
           TextButton.icon(
@@ -443,74 +459,83 @@ class _LabsScreenState extends State<LabsScreen> {
         ],
       ),
       children: [
-        AppBanner(
-          tone: AppTone.info,
-          dense: true,
-          message: _t(
-            'Graded from the exact bytes of your submitted .pkt; anything '
-                'not provable from the file counts as not checked, never passed.',
-            'يُقيَّم من البايتات الدقيقة لملف .pkt المُسلَّم؛ وما لا يمكن '
-                'إثباته يُحتسب «لم يُفحص» ولا يُحتسب ناجحًا أبدًا.',
-          ),
-        ),
-        const SizedBox(height: AppTheme.s10),
-        Wrap(
-          spacing: AppTheme.s8,
-          runSpacing: AppTheme.s8,
-          children: [
-            FilledButton.icon(
-              onPressed: _openPracticeExam,
-              icon: const Icon(Icons.timer_outlined, size: 18),
-              label: Text(_t('CCNA practice exam', 'اختبار CCNA التدريبي')),
-            ),
-            OutlinedButton.icon(
-              onPressed: _openStudy,
-              icon: const Icon(Icons.quiz_outlined, size: 18),
-              label: Text(_t('Study questions', 'أسئلة الدراسة')),
-            ),
-            OutlinedButton.icon(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => LabFileWorkspace(arabic: _arabic),
-                ),
-              ),
-              icon: const Icon(Icons.find_in_page_outlined),
-              label: Text(
-                _t('Packet Tracer file workspace', 'مساحة ملفات Packet Tracer'),
-              ),
-            ),
-            OutlinedButton.icon(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => PredictNetworkScreen(arabic: _arabic),
-                ),
-              ),
-              icon: const Icon(Icons.psychology_outlined),
-              label: Text(_t('Predict before reveal', 'توقّع قبل الكشف')),
-            ),
-            OutlinedButton.icon(
-              key: const Key('open-output-practice'),
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) =>
-                      SimulatorOutputPracticeScreen(arabic: _arabic),
-                ),
-              ),
-              icon: const Icon(Icons.fact_check_outlined),
-              label: Text(_t('Read simulator output', 'اقرأ مخرجات المحاكاة')),
-            ),
-            OutlinedButton.icon(
-              onPressed: _openCustom,
-              icon: const Icon(Icons.tune, size: 18),
-              label: Text(_t('Custom assignment', 'تمرين مخصص')),
-            ),
-          ],
-        ),
-        const SizedBox(height: AppTheme.s16),
         if (_view == _LabsView.home) ...[
-          _progressDashboard(challenges),
+          home!.next,
+          const SizedBox(height: AppTheme.s12),
+          AppPanel(
+            dense: true,
+            icon: Icons.quiz_outlined,
+            title: _t('Questions and tools', 'الأسئلة والأدوات'),
+            subtitle: _t(
+              'Study with explanations, try a timed exam, or work with an existing file.',
+              'ادرس مع شرح الإجابات، أو جرّب اختباراً محدّد الوقت، أو افتح ملفاً موجوداً.',
+            ),
+            children: [
+              Wrap(
+                spacing: AppTheme.s8,
+                runSpacing: AppTheme.s8,
+                children: [
+                  FilledButton.icon(
+                    onPressed: _openPracticeExam,
+                    icon: const Icon(Icons.timer_outlined, size: 18),
+                    label: Text(
+                      _t('CCNA practice exam', 'اختبار CCNA التدريبي'),
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _openStudy,
+                    icon: const Icon(Icons.quiz_outlined, size: 18),
+                    label: Text(_t('Study questions', 'أسئلة الدراسة')),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => LabFileWorkspace(arabic: _arabic),
+                      ),
+                    ),
+                    icon: const Icon(Icons.find_in_page_outlined),
+                    label: Text(
+                      _t(
+                        'Packet Tracer file workspace',
+                        'مساحة ملفات Packet Tracer',
+                      ),
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => PredictNetworkScreen(arabic: _arabic),
+                      ),
+                    ),
+                    icon: const Icon(Icons.psychology_outlined),
+                    label: Text(_t('Predict before reveal', 'توقّع قبل الكشف')),
+                  ),
+                  OutlinedButton.icon(
+                    key: const Key('open-output-practice'),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            SimulatorOutputPracticeScreen(arabic: _arabic),
+                      ),
+                    ),
+                    icon: const Icon(Icons.fact_check_outlined),
+                    label: Text(
+                      _t('Read simulator output', 'اقرأ مخرجات المحاكاة'),
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _openCustom,
+                    icon: const Icon(Icons.tune, size: 18),
+                    label: Text(_t('Custom assignment', 'تمرين مخصص')),
+                  ),
+                ],
+              ),
+            ],
+          ),
           const SizedBox(height: AppTheme.s12),
           _labsLanding(challenges),
+          const SizedBox(height: AppTheme.s12),
+          home.progress,
         ],
         if (_view != _LabsView.home) _labsBack(),
         if (_view == _LabsView.breakFix) ...[
@@ -658,6 +683,15 @@ class _LabsScreenState extends State<LabsScreen> {
           ),
         ],
         if (_view == _LabsView.challenges) ...[
+          AppBanner(
+            tone: AppTone.info,
+            dense: true,
+            message: _t(
+              'Grades use the exact bytes of your submitted .pkt. A goal not provable from the file does not count as passed.',
+              'يُقيَّم ملف ‎.pkt الذي تسلّمه. لا يُعد الهدف ناجحاً إذا تعذّر إثباته من الملف.',
+            ),
+          ),
+          const SizedBox(height: AppTheme.s10),
           Text(
             _t('Graded challenges', 'تمارين مُقيَّمة'),
             style: Theme.of(context).textTheme.titleMedium,
@@ -698,11 +732,8 @@ class _LabsScreenState extends State<LabsScreen> {
     );
   }
 
-  /// Where the learner stands across every lab kind, from the progress and
-  /// attempts already loaded for the cards below - no new storage. The
-  /// recommendation is the next useful action: finish a started guided lab,
-  /// retry the weakest challenge, then work through what is untouched.
-  Widget _progressDashboard(List<GradedLab> challenges) {
+  // Summarize existing local progress without doing new storage reads.
+  ({Widget next, Widget progress}) _homeSummary(List<GradedLab> challenges) {
     bool guidedDone(GuidedLab lab) {
       final p = _progress[lab.id];
       if (p == null) return false;
@@ -766,36 +797,93 @@ class _LabsScreenState extends State<LabsScreen> {
     });
 
     final String recommendation;
+    final String reason;
     final VoidCallback recommendationAction;
-    if (guidedContinue != null) {
-      recommendation = _t(
-        'Continue ${guidedContinue.title}',
-        'أكمل ${guidedContinue.title}',
+    final draftStage = _routedDraftStage;
+    final nextRepair = BreakFixScenarios.all.where((scenario) {
+      final passed = _progress['breakfix:${scenario.id}']?['passed'];
+      return passed is! num || passed <= 0;
+    }).firstOrNull;
+    if (draftStage != null && draftStage < FirstRoutedLab.stageCount) {
+      recommendation = _t('Resume your routing lab', 'استأنف مختبر التوجيه');
+      reason = _t(
+        'Your work is saved. Pick up at step ${draftStage + 1} of ${FirstRoutedLab.stageCount}.',
+        'عملك محفوظ. تابع من الخطوة ${draftStage + 1} من ${FirstRoutedLab.stageCount}.',
       );
-      recommendationAction = () => _continue(guidedContinue);
+      recommendationAction = _openRoutedLab;
     } else if (examRecommended.isNotEmpty) {
       final lab = examRecommended.first;
-      recommendation = _t(
-        'From your last exam: ${_arabic ? lab.titleAr : lab.title}',
-        'من آخر اختبار: ${_arabic ? lab.titleAr : lab.title}',
+      recommendation = _arabic ? lab.titleAr : lab.title;
+      reason = _t(
+        'Recommended from your last completed exam.',
+        'اقتراح بناءً على آخر اختبار أكملته.',
       );
       recommendationAction = () => _openChallenge(lab);
-    } else if (weakest != null) {
-      final w = weakest;
-      recommendation = _t(
-        'Retry ${_arabic ? w.titleAr : w.title}',
-        'أعد محاولة ${_arabic ? w.titleAr : w.title}',
+    } else if (guidedContinue != null) {
+      recommendation = guidedContinue.title;
+      reason = _t(
+        'Finish the guided plan you already started.',
+        'أكمل المخطط الموجّه الذي بدأت العمل عليه.',
       );
-      recommendationAction = () => setState(() => _view = _LabsView.challenges);
-    } else if (_breakFixPassed < BreakFixScenarios.all.length) {
-      recommendation = _t('Next break-fix lab', 'مختبر الأعطال التالي');
-      recommendationAction = () => setState(() => _view = _LabsView.breakFix);
+      recommendationAction = () => _continue(guidedContinue);
+    } else if (weakest != null) {
+      final retry = weakest;
+      recommendation = _arabic ? retry.titleAr : retry.title;
+      reason = _t(
+        'Retry a file challenge with a goal you have not passed yet.',
+        'أعِد محاولة تحدي ملف فيه هدف لم تحقّقه بعد.',
+      );
+      recommendationAction = () => _openChallenge(retry);
+    } else if (draftStage == null &&
+        guidedStarted == 0 &&
+        totalAttempts == 0 &&
+        finishedExams.isEmpty &&
+        _breakFixPassed == 0) {
+      recommendation = _t('Build a small network', 'أنشئ شبكة صغيرة');
+      reason = _t(
+        'Connect two LANs through a router, with guidance at every step. Works offline.',
+        'اربط شبكتين محليتين عبر موجّه باتباع خطوات واضحة. يعمل دون اتصال.',
+      );
+      recommendationAction = _openRoutedLab;
+    } else if (nextRepair != null) {
+      recommendation = _t('Trace and repair a fault', 'تتبّع عطلاً وأصلحه');
+      reason = _t(
+        'Open the first repair scenario you have not passed yet.',
+        'افتح أول تمرين إصلاح لم تجتزه بعد.',
+      );
+      recommendationAction = () => _openBreakFix(nextRepair);
     } else {
-      recommendation = _t('Start a graded challenge', 'ابدأ تمريناً مُقيَّماً');
-      recommendationAction = () => setState(() => _view = _LabsView.challenges);
+      recommendation = _t(
+        'Prove it in a .pkt file',
+        'أثبت النتيجة في ملف ‎.pkt',
+      );
+      reason = _t(
+        'Try a hands-on challenge graded from the file you submit.',
+        'جرّب تحدياً عملياً يُقيَّم من الملف الذي تسلّمه.',
+      );
+      recommendationAction = () => _showView(_LabsView.challenges);
     }
 
-    return AppPanel(
+    final next = AppPanel(
+      key: const ValueKey('labs-recommended-next'),
+      tone: AppTone.accent,
+      filled: true,
+      icon: Icons.route_outlined,
+      title: _t('Recommended next', 'الخطوة المقترحة'),
+      subtitle: reason,
+      children: [
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: FilledButton.icon(
+            key: const ValueKey('labs-open-recommendation'),
+            onPressed: recommendationAction,
+            icon: const Icon(Icons.arrow_forward, size: 18),
+            label: Text(recommendation),
+          ),
+        ),
+      ],
+    );
+    final progress = AppPanel(
       icon: Icons.insights_outlined,
       title: _t('Your progress', 'تقدّمك'),
       children: [
@@ -841,17 +929,9 @@ class _LabsScreenState extends State<LabsScreen> {
             ),
           ],
         ),
-        const SizedBox(height: AppTheme.s12),
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: FilledButton.icon(
-            onPressed: recommendationAction,
-            icon: const Icon(Icons.arrow_forward, size: 18),
-            label: Text(recommendation),
-          ),
-        ),
       ],
     );
+    return (next: next, progress: progress);
   }
 
   /// The Practice landing: the four kinds of lab as four rows a person can
@@ -867,7 +947,7 @@ class _LabsScreenState extends State<LabsScreen> {
           subtitle: subtitle,
           dense: true,
           trailing: const Icon(Icons.chevron_right),
-          onTap: () => setState(() => _view = view),
+          onTap: () => _showView(view),
         );
     return AppPanel(
       icon: Icons.school_outlined,
@@ -989,7 +1069,7 @@ class _LabsScreenState extends State<LabsScreen> {
   Widget _labsBack() => Align(
     alignment: AlignmentDirectional.centerStart,
     child: TextButton.icon(
-      onPressed: () => setState(() => _view = _LabsView.home),
+      onPressed: () => _showView(_LabsView.home),
       icon: const Icon(Icons.arrow_back),
       label: Text(_t('All labs', 'كل المختبرات')),
     ),

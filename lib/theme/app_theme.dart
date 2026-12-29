@@ -192,6 +192,28 @@ class AppTheme {
         shape: Border(bottom: BorderSide(color: hairline)),
         toolbarHeight: 60,
       ),
+      navigationBarTheme: base.navigationBarTheme.copyWith(
+        backgroundColor: AppPalette.panel(scheme),
+        surfaceTintColor: Colors.transparent,
+        indicatorColor: scheme.primaryContainer,
+        indicatorShape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(rLg),
+        ),
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return text.labelSmall?.copyWith(
+            color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          );
+        }),
+        iconTheme: WidgetStateProperty.resolveWith(
+          (states) => IconThemeData(
+            color: states.contains(WidgetState.selected)
+                ? scheme.onPrimaryContainer
+                : scheme.onSurfaceVariant,
+          ),
+        ),
+      ),
       cardTheme: base.cardTheme.copyWith(
         color: AppPalette.panel(scheme),
         // A whisper of depth on light surfaces only: shadows on dark read as

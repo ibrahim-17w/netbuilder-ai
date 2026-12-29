@@ -1334,8 +1334,8 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
                       'أنشئ ملف البداية واحفظه. تظهر الدرجة ونصائح الإصلاح بعد الاختبار.',
                     )
                   : _t(
-                      'Compare saved configurations and decide what to verify in Packet Tracer.',
-                      'قارن الإعدادات المحفوظة وحدّد ما ستتحقق منه في Packet Tracer.',
+                      'Open a .pkt to inspect its saved settings. Compare a separate repair or save a copy for Packet Tracer.',
+                      'افتح ملف .pkt لفحص إعداداته المحفوظة، ثم قارنه بنسخة إصلاح مستقلة أو احفظ نسخة لفتحها في Packet Tracer.',
                     ),
             ),
             if (guide != null)
@@ -1372,6 +1372,27 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
                 runSpacing: AppTheme.s8,
                 children: [
                   if (!widget.starterOnly)
+                    if (source == null)
+                      FilledButton.icon(
+                        key: const Key('lab-file-open-pkt'),
+                        onPressed: _busy
+                            ? null
+                            : () => _pick(comparison: false),
+                        icon: const Icon(Icons.folder_open_outlined),
+                        label: Text(_t('Open .pkt', 'افتح ملف .pkt')),
+                      )
+                    else
+                      OutlinedButton.icon(
+                        key: const Key('lab-file-open-pkt'),
+                        onPressed: _busy
+                            ? null
+                            : () => _pick(comparison: false),
+                        icon: const Icon(Icons.folder_open_outlined),
+                        label: Text(
+                          _t('Open another .pkt', 'افتح ملف .pkt آخر'),
+                        ),
+                      ),
+                  if (!widget.starterOnly)
                     OutlinedButton.icon(
                       onPressed: _busy ? null : _showSavedCases,
                       icon: const Icon(Icons.bookmarks_outlined, size: 18),
@@ -1407,11 +1428,6 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
                       label: Text(
                         _t('Generate starting .pkt', 'أنشئ ملف .pkt للبداية'),
                       ),
-                    ),
-                  if (!widget.starterOnly)
-                    OutlinedButton(
-                      onPressed: _busy ? null : () => _pick(comparison: false),
-                      child: Text(_t('Open .pkt', 'افتح ملف .pkt')),
                     ),
                   if (!widget.starterOnly &&
                       source != null &&
@@ -1545,35 +1561,33 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
             if (source != null && comparison != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: AppTheme.s10),
-                child: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: SegmentedButton<LabCaseSide>(
-                    segments: [
-                      ButtonSegment(
-                        value: LabCaseSide.original,
-                        icon: const Icon(Icons.description_outlined, size: 18),
-                        label: Text(_t('Original', 'الأصلية')),
+                child: Wrap(
+                  key: const Key('lab-file-revision-switcher'),
+                  spacing: AppTheme.s8,
+                  runSpacing: AppTheme.s8,
+                  children: [
+                    for (final side in LabCaseSide.values)
+                      ChoiceChip(
+                        selected: _view == side,
+                        label: Text(
+                          side == LabCaseSide.original
+                              ? _t('Original', 'الأصلي')
+                              : _t('Repaired', 'المُصلح'),
+                        ),
+                        onSelected: _busy
+                            ? null
+                            : (selected) {
+                                if (!selected || _view == side) return;
+                                setState(() {
+                                  _view = side;
+                                  _answer = null;
+                                  _savedPath = null;
+                                  _question.clear();
+                                  _loadActiveEvidence();
+                                });
+                              },
                       ),
-                      ButtonSegment(
-                        value: LabCaseSide.repaired,
-                        icon: const Icon(Icons.build_outlined, size: 18),
-                        label: Text(_t('Repaired', 'المُصلحة')),
-                      ),
-                    ],
-                    selected: {_view},
-                    onSelectionChanged: _busy
-                        ? null
-                        : (selection) {
-                            if (selection.isEmpty) return;
-                            setState(() {
-                              _view = selection.first;
-                              _answer = null;
-                              _savedPath = null;
-                              _question.clear();
-                              _loadActiveEvidence();
-                            });
-                          },
-                  ),
+                  ],
                 ),
               ),
             if (active != null) ...[
@@ -1584,6 +1598,88 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
                 subtitle:
                     '${_t('SHA-256 revision', 'بصمة SHA-256')} · ${active.hash.substring(0, 12)}',
                 children: [
+                  Text(
+                    key: const Key('lab-file-active-source'),
+                    _activePath != null
+                        ? _t(
+                            'Opened file • Saved snapshot, not a live test',
+                            'ملف مفتوح • لقطة محفوظة وليست اختباراً حياً',
+                          )
+                        : _view == LabCaseSide.repaired
+                        ? _t(
+                            'Repair draft • Save a copy to open it in Packet Tracer',
+                            'مسودة إصلاح • احفظ نسخة لفتحها في Packet Tracer',
+                          )
+                        : _t(
+                            'Generated starter • Save a copy to open it in Packet Tracer',
+                            'ملف بداية مُنشأ • احفظ نسخة لفتحها في Packet Tracer',
+                          ),
+                  ),
+                  Wrap(
+                    spacing: AppTheme.s8,
+                    runSpacing: AppTheme.s8,
+                    children: [
+                      if (!widget.retest || _view == LabCaseSide.repaired)
+                        FilledButton.icon(
+                          key: const Key('lab-file-save-copy'),
+                          onPressed: _busy ? null : () => _save(active),
+                          icon: const Icon(Icons.save_alt_outlined),
+                          label: Text(_t('Save a .pkt copy', 'احفظ نسخة .pkt')),
+                        ),
+                      if (widget.retest && source != null)
+                        OutlinedButton(
+                          onPressed: _busy
+                              ? null
+                              : () => _writeWorkingCopy(source),
+                          child: Text(
+                            _t('Create working copy', 'أنشئ نسخة عمل'),
+                          ),
+                        ),
+                      if (!widget.starterOnly && source != null)
+                        OutlinedButton.icon(
+                          key: const Key('lab-file-open-repaired'),
+                          onPressed: _busy
+                              ? null
+                              : () => _pick(comparison: true),
+                          icon: const Icon(Icons.compare_arrows_outlined),
+                          label: Text(
+                            widget.retest
+                                ? _t(
+                                    'Retest saved copy',
+                                    'أعد اختبار النسخة المحفوظة',
+                                  )
+                                : _t(
+                                    'Open repaired .pkt',
+                                    'افتح ملف .pkt المُصلح',
+                                  ),
+                          ),
+                        ),
+                      if (_savedPath case final path?)
+                        OutlinedButton(
+                          onPressed: _busy
+                              ? null
+                              : () => _run(() async {
+                                  await Process.start('explorer.exe', [
+                                    File(path).parent.path,
+                                  ]);
+                                }),
+                          child: Text(_t('Open location', 'افتح موقع الملف')),
+                        ),
+                    ],
+                  ),
+                  if (!widget.retest)
+                    Text(
+                      _t(
+                        'To keep the original, choose a new name or folder when saving.',
+                        'للاحتفاظ بالأصل، اختر اسماً جديداً أو مجلداً آخر عند الحفظ.',
+                      ),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  if (widget.retest && _workingPath != null)
+                    SelectableText(
+                      _workingPath!,
+                      textDirection: TextDirection.ltr,
+                    ),
                   Text(
                     _t(
                       '${active.evidence.devices.length} devices · ${active.evidence.links.length} cables',
@@ -1611,16 +1707,6 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
                     spacing: 8,
                     runSpacing: 6,
                     children: [
-                      if (!widget.retest || _view == LabCaseSide.repaired)
-                        FilledButton(
-                          onPressed: _busy ? null : () => _save(active),
-                          child: Text(
-                            _t(
-                              'Save ${_view == LabCaseSide.repaired ? 'repaired' : 'original'} .pkt',
-                              'احفظ ملف .pkt ${_view == LabCaseSide.repaired ? 'المُصلح' : 'الأصلي'}',
-                            ),
-                          ),
-                        ),
                       if (_activePath != null &&
                           !widget.starterOnly &&
                           !widget.retest)
@@ -1717,17 +1803,6 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
                                   }
                                 }),
                         ),
-                      if (_savedPath case final path?)
-                        OutlinedButton(
-                          onPressed: _busy
-                              ? null
-                              : () => _run(() async {
-                                  await Process.start('explorer.exe', [
-                                    File(path).parent.path,
-                                  ]);
-                                }),
-                          child: Text(_t('Open location', 'افتح موقع الملف')),
-                        ),
                     ],
                   ),
                   if (_handoff case final receipt?
@@ -1802,50 +1877,17 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
                     _t('Lab acceptance review', 'مراجعة اختبارات المختبر'),
                   ),
                 ),
-                AppPanel(
-                  title: widget.retest
-                      ? _t('Fix and retest a copy', 'أصلح نسخةً وأعد اختبارها')
-                      : _t('Compare a repaired copy', 'قارن نسخة مُصلحة'),
-                  children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: [
-                        if (widget.retest)
-                          OutlinedButton(
-                            onPressed: _busy
-                                ? null
-                                : () => _writeWorkingCopy(source),
-                            child: Text(
-                              _t('Create working copy', 'أنشئ نسخة عمل'),
-                            ),
-                          ),
-                        OutlinedButton(
-                          onPressed: _busy
-                              ? null
-                              : () => _pick(comparison: true),
-                          child: Text(
-                            widget.retest
-                                ? _t(
-                                    'Retest saved copy',
-                                    'أعد اختبار النسخة المحفوظة',
-                                  )
-                                : _t(
-                                    'Open repaired .pkt',
-                                    'افتح ملف .pkt المُصلح',
-                                  ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (widget.retest && _workingPath != null)
-                      SelectableText(
-                        _workingPath!,
-                        textDirection: TextDirection.ltr,
-                      ),
-                    if (comparison != null) ...[
+                if (comparison != null)
+                  AppPanel(
+                    title: _t('Compare revisions', 'قارن النسختين'),
+                    children: [
                       Text(
-                        '${source.name} (${source.hash.substring(0, 12)}) → ${comparison.name} (${comparison.hash.substring(0, 12)})',
+                        '${_t('Original revision', 'النسخة الأصلية')}: '
+                        '${source.name} (${source.hash.substring(0, 12)})',
+                      ),
+                      Text(
+                        '${_t('Repaired revision', 'النسخة المُصلحة')}: '
+                        '${comparison.name} (${comparison.hash.substring(0, 12)})',
                       ),
                       for (final change in {
                         ..._changes,
@@ -1853,8 +1895,7 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
                       })
                         Text('• $change'),
                     ],
-                  ],
-                ),
+                  ),
                 if (grade != null)
                   AppPanel(
                     title: _t(

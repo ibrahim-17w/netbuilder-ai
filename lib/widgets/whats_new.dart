@@ -506,6 +506,7 @@ class ChangelogCard extends StatelessWidget {
       return const SizedBox.shrink();
     }
     final theme = Theme.of(context);
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
     return Card(
       margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
       child: Padding(
@@ -521,13 +522,16 @@ class ChangelogCard extends StatelessWidget {
                   color: theme.colorScheme.primary,
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  'New in ${latest.version} (${latest.date})',
-                  style: theme.textTheme.titleSmall,
+                Expanded(
+                  child: Text(
+                    ar
+                        ? 'الجديد في ${latest.version}'
+                        : 'New in ${latest.version}',
+                    style: theme.textTheme.titleSmall,
+                  ),
                 ),
-                const Spacer(),
                 IconButton(
-                  tooltip: 'Dismiss',
+                  tooltip: ar ? 'تجاهل' : 'Dismiss',
                   icon: const Icon(Icons.close, size: 18),
                   onPressed: () => settings.markChangelogSeen(latest.version),
                 ),

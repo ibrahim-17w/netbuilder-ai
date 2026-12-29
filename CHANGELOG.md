@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Chat has clearer start actions, Saved Networks has direct file access and filters, and the phone canvas keeps its main editing tools in view. Practice points to the next useful activity, while searchable Settings makes privacy and updates easier to find.
+
 - Chat Tools includes diagnostic templates for interface counters, DHCP, optics, DNS, OSPF, discovery and incident timelines. Inserting a template never sends it; existing drafts can be kept by copying instead.
 - Offline diagnostics compare supported captures, preserve same-incident DHCP observations across chat turns, and show evidence gaps without changing the open plan. Topology save previews compare supported saved checks before and after an edit.
 - Chat reports show a text-only consent preview, redact common credentials and emails locally, and remain unavailable in Local AI and Offline modes. Sending reports requires the updated NetBuilder website; the transcript is private to signed-in administrators.

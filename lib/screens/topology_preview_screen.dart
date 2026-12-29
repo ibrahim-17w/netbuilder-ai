@@ -3727,11 +3727,335 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     icon: const Icon(Icons.search),
   );
 
+  void _toggleCanvasConnect() => setState(() {
+    _mode = _connecting ? _PreviewMode.edit : _PreviewMode.connect;
+    _connectFrom = null;
+  });
+
+  void _toggleCanvasNote() => setState(() {
+    _mode = _noting ? _PreviewMode.edit : _PreviewMode.note;
+    _placingChoice = null;
+    _rectCorner = null;
+    _connectFrom = null;
+  });
+
+  void _toggleCanvasRectangle() => setState(() {
+    _mode = _recting ? _PreviewMode.edit : _PreviewMode.rect;
+    _placingChoice = null;
+    _rectCorner = null;
+    _connectFrom = null;
+  });
+
+  void _beginCanvasGroup() => setState(() {
+    _mode = _PreviewMode.group;
+    _selectedGroup.clear();
+    _connectFrom = null;
+  });
+
+  String _canvasCounts({bool details = false}) {
+    final totals = _draftText(
+      '${_intent.nodes.length} devices · ${_intent.links.length} cables',
+      '${_intent.nodes.length} أجهزة · ${_intent.links.length} كبلات',
+    );
+    if (!details) return totals;
+    final routing = _intent.routing.trim().isEmpty
+        ? ''
+        : ' · ${_intent.routing.toUpperCase()}';
+    final vlans = _intent.vlans.isEmpty
+        ? ''
+        : ' · ${_intent.vlans.length} VLANs';
+    return '$totals$routing$vlans';
+  }
+
+  String _canvasModeHint() {
+    final name = _connectFrom;
+    final model = _placingChoice?.device.model;
+    return switch (_mode) {
+      _PreviewMode.place => _draftText(
+        model == null ? 'Tap to place a device' : 'Tap to place $model',
+        model == null ? 'المس لوضع جهاز' : 'المس لوضع $model',
+      ),
+      _PreviewMode.note => _draftText(
+        'Tap the workspace to add a note',
+        'المس مساحة العمل لإضافة ملاحظة',
+      ),
+      _PreviewMode.rect =>
+        _rectCorner == null
+            ? _draftText('Tap the first corner', 'المس الزاوية الأولى')
+            : _draftText('Tap the opposite corner', 'المس الزاوية المقابلة'),
+      _PreviewMode.group =>
+        _selectedGroup.isEmpty
+            ? _draftText(
+                'Tap or lasso devices',
+                'المس الأجهزة أو حدّدها بالسحب',
+              )
+            : _draftText(
+                '${_selectedGroup.length} selected · tap again to deselect',
+                '${_selectedGroup.length} محددة · المس مجدداً لإلغاء تحديد جهاز',
+              ),
+      _PreviewMode.remove => _draftText(
+        'Select a device to remove',
+        'اختر الجهاز الذي تريد إزالته',
+      ),
+      _PreviewMode.connect =>
+        name == null
+            ? _draftText('Select the first device', 'اختر الجهاز الأول')
+            : _draftText(
+                '$name → Select the second device',
+                'من $name: اختر الجهاز الثاني',
+              ),
+      _PreviewMode.edit => _draftText(
+        'Tap to edit a device; drag to move it',
+        'المس الجهاز لتعديله واسحبه لنقله',
+      ),
+      _PreviewMode.view => _draftText(
+        'Pinch to zoom, drag canvas, tap for details',
+        'كبّر بإصبعين واسحب المخطط والمس لعرض التفاصيل',
+      ),
+    };
+  }
+
+  /// A fixed phone toolbar: essential actions don't scroll off-screen.
+  Widget _compactCanvasTools() {
+    Widget label(IconData icon, String title) => Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 18),
+        const SizedBox(height: 2),
+        Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ],
+    );
+    Widget action(
+      String id,
+      IconData icon,
+      String title,
+      String details,
+      VoidCallback? callback,
+    ) => Expanded(
+      child: Tooltip(
+        message: details,
+        // The visible text is short; announce the full action only once.
+        excludeFromSemantics: true,
+        child: Semantics(
+          label: details,
+          child: TextButton(
+            key: ValueKey('topology-quick-$id'),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+              minimumSize: const Size(0, 48),
+              textStyle: Theme.of(context).textTheme.labelSmall,
+            ),
+            onPressed: _saving ? null : callback,
+            child: ExcludeSemantics(child: label(icon, title)),
+          ),
+        ),
+      ),
+    );
+    return Row(
+      children: _selectingGroup
+          ? [
+              action(
+                'finish',
+                Icons.done,
+                _draftText('Finish', 'إنهاء'),
+                _draftText('Finish group selection', 'إنهاء تحديد المجموعة'),
+                _finishGroupSelection,
+              ),
+              action(
+                'duplicate',
+                Icons.copy_outlined,
+                _draftText('Copy', 'نسخ'),
+                _draftText(
+                  'Duplicate selected devices',
+                  'تكرار الأجهزة المحددة',
+                ),
+                _selectedGroup.isEmpty ? null : _duplicateSelectedGroup,
+              ),
+              action(
+                'wire',
+                Icons.cable_outlined,
+                _draftText('Auto-wire', 'توصيل'),
+                _draftText(
+                  'Auto-wire selected devices',
+                  'توصيل الأجهزة المحددة تلقائياً',
+                ),
+                _selectedGroup.length < 2 ? null : _autoWireSelectedGroup,
+              ),
+              action(
+                'block',
+                Icons.bookmark_add_outlined,
+                _draftText('Block', 'قالب'),
+                _draftText('Save selection as a block', 'حفظ المجموعة كقالب'),
+                _selectedGroup.isEmpty ? null : _saveSelectedBlock,
+              ),
+            ]
+          : [
+              action(
+                'add',
+                Icons.add,
+                _draftText('Add', 'إضافة'),
+                _draftText('Add device', 'إضافة جهاز'),
+                _addDevice,
+              ),
+              action(
+                'connect',
+                _connecting ? Icons.close : Icons.cable_outlined,
+                _connecting
+                    ? _draftText('Cancel', 'إلغاء')
+                    : _draftText('Connect', 'توصيل'),
+                _connecting
+                    ? _draftText('Cancel cable connection', 'إلغاء توصيل الكبل')
+                    : _draftText('Connect cable', 'توصيل كبل'),
+                _toggleCanvasConnect,
+              ),
+              action(
+                'group',
+                Icons.select_all,
+                _draftText('Select', 'تحديد'),
+                _draftText('Select a device group', 'تحديد مجموعة أجهزة'),
+                _beginCanvasGroup,
+              ),
+              Expanded(child: _canvasToolsMenu(compact: true)),
+            ],
+    );
+  }
+
+  Widget _canvasToolsMenu({bool compact = false}) => PopupMenuButton<String>(
+    tooltip: 'More network tools',
+    enabled: !_saving,
+    padding: EdgeInsets.zero,
+    onSelected: (value) {
+      switch (value) {
+        case 'connections':
+          _manageCables();
+          break;
+        case 'catalog':
+          PacketTracerCatalogSheet.show(context);
+          break;
+        case 'devices':
+          _openDeviceList();
+          break;
+        case 'select':
+          _beginCanvasGroup();
+          break;
+        case 'note':
+          _toggleCanvasNote();
+          break;
+        case 'rect':
+          _toggleCanvasRectangle();
+          break;
+        case 'remove':
+          setState(() {
+            _mode = _removing ? _PreviewMode.edit : _PreviewMode.remove;
+            _connectFrom = null;
+          });
+          break;
+        case 'path':
+          _openPathExplorer();
+          break;
+        case 'blocks':
+          _openReusableBlocks();
+          break;
+        case 'snap':
+          setState(() => _snapToGrid = !_snapToGrid);
+          break;
+        case 'labels':
+          setState(() => _showLabels = !_showLabels);
+          break;
+        case 'grid':
+          setState(() => _showGrid = !_showGrid);
+          break;
+      }
+    },
+    itemBuilder: (context) => [
+      if (compact) ...[
+        PopupMenuItem(
+          value: 'note',
+          child: Text(_draftText('Add note', 'إضافة ملاحظة')),
+        ),
+        PopupMenuItem(
+          value: 'rect',
+          child: Text(_draftText('Draw rectangle', 'رسم مستطيل')),
+        ),
+        const PopupMenuDivider(),
+      ],
+      const PopupMenuItem(
+        value: 'connections',
+        child: Text('Manage connections'),
+      ),
+      const PopupMenuItem(
+        value: 'catalog',
+        child: Text('Device and cable catalog'),
+      ),
+      const PopupMenuItem(value: 'devices', child: Text('Device list')),
+      const PopupMenuDivider(),
+      const PopupMenuItem(
+        value: 'select',
+        child: Text('Select a device group'),
+      ),
+      const PopupMenuItem(value: 'remove', child: Text('Remove a device')),
+      const PopupMenuItem(value: 'path', child: Text('Explore a network path')),
+      const PopupMenuItem(
+        value: 'blocks',
+        child: Text('Reusable network blocks'),
+      ),
+      const PopupMenuDivider(),
+      CheckedPopupMenuItem(
+        value: 'snap',
+        checked: _snapToGrid,
+        child: const Text('Snap to grid'),
+      ),
+      CheckedPopupMenuItem(
+        value: 'labels',
+        checked: _showLabels,
+        child: const Text('Device labels'),
+      ),
+      CheckedPopupMenuItem(
+        value: 'grid',
+        checked: _showGrid,
+        child: const Text('Dot grid'),
+      ),
+    ],
+    child: compact
+        ? Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.tune, size: 18),
+                const SizedBox(height: 2),
+                Text(
+                  _draftText('More', 'المزيد'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
+              ],
+            ),
+          )
+        : const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.tune, size: 18),
+                SizedBox(width: 6),
+                Text('More'),
+              ],
+            ),
+          ),
+  );
+
   @override
   Widget build(BuildContext context) {
     _ensureDerivedPlanCaches();
     final traceHops = _traversableHops(_activeTrace);
-    final compactToolbar = MediaQuery.sizeOf(context).width < 460;
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    final compactToolbar = viewportWidth < 460;
+    final iconOnlySave =
+        compactToolbar &&
+        (viewportWidth < 340 ||
+            MediaQuery.textScalerOf(context).scale(14) > 20);
     final blockingHardware = _cachedHardwareIssues
         .where((i) => i.blocking)
         .toList(growable: false);
@@ -3792,22 +4116,35 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                     )
                   : null,
               title: Text(
-                '${_intent.projectName} - topology',
+                _draftText(
+                  '${_intent.projectName} - topology',
+                  'مخطط ${_intent.projectName}',
+                ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
               actions: [
                 if (!compactToolbar || _immersive) _canvasFindButton(),
                 if (_recoveryCandidate != null && !_dirty)
-                  TextButton(
-                    onPressed: _recoverDraft,
-                    child: Text(
-                      _draftText(
+                  if (compactToolbar)
+                    IconButton(
+                      tooltip: _draftText(
                         'Recover local draft',
                         'استعادة المسودة المحلية',
                       ),
+                      onPressed: _recoverDraft,
+                      icon: const Icon(Icons.restore_outlined),
+                    )
+                  else
+                    TextButton(
+                      onPressed: _recoverDraft,
+                      child: Text(
+                        _draftText(
+                          'Recover local draft',
+                          'استعادة المسودة المحلية',
+                        ),
+                      ),
                     ),
-                  ),
                 if (_dirty &&
                     _draftStatus != null &&
                     _draftStatus != DraftWrite.saved)
@@ -3839,15 +4176,28 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       _selectedGroup.clear();
                       _connectFrom = null;
                     }),
-                    child: const Text('Done'),
+                    child: Text(_draftText('Done', 'تم')),
                   )
                 else
                   TextButton.icon(
                     onPressed: () => setState(() => _mode = _PreviewMode.edit),
                     icon: const Icon(Icons.edit_outlined),
-                    label: const Text('Edit'),
+                    label: Text(_draftText('Edit', 'تعديل')),
                   ),
-                if (_dirty)
+                if (_dirty && iconOnlySave)
+                  IconButton(
+                    key: const ValueKey('topology-compact-save'),
+                    tooltip: _draftText('Save changes', 'حفظ التغييرات'),
+                    onPressed: _saving ? null : _save,
+                    icon: _saving
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.save_outlined),
+                  )
+                else if (_dirty)
                   FilledButton.icon(
                     onPressed: _saving ? null : _save,
                     icon: _saving
@@ -3857,7 +4207,11 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.save_outlined),
-                    label: Text(_saving ? 'Saving' : 'Save'),
+                    label: Text(
+                      _saving
+                          ? _draftText('Saving', 'جارٍ الحفظ')
+                          : _draftText('Save', 'حفظ'),
+                    ),
                   ),
                 PopupMenuButton<String>(
                   tooltip: 'More actions',
@@ -4313,46 +4667,41 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                     // second row of canvas height on phones.
                     leading: Row(
                       children: [
-                        Flexible(
-                          child: Text(
-                            '${_intent.nodes.length} devices · '
-                            '${_intent.links.length} cables'
-                            '${_intent.routing.trim().isEmpty ? '' : ' · ${_intent.routing.toUpperCase()}'}'
-                            '${_intent.vlans.isEmpty ? '' : ' · ${_intent.vlans.length} VLANs'}',
-                            style: Theme.of(context).textTheme.labelLarge,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                        if (!compactToolbar)
+                          Flexible(
+                            child: Text(
+                              _canvasCounts(details: true),
+                              style: Theme.of(context).textTheme.labelLarge,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: AppTheme.s6),
+                        if (!compactToolbar) const SizedBox(width: AppTheme.s8),
                         Expanded(
-                          child: Text(
-                            _editing
-                                ? (_placing
-                                      ? 'Tap the workspace to place ${_placingChoice?.device.model ?? 'device'} · Done to stop'
-                                      : _noting
-                                      ? 'Tap the workspace to add a note'
-                                      : _recting
-                                      ? (_rectCorner == null
-                                            ? 'Tap one corner of the rectangle'
-                                            : 'Tap the opposite corner')
-                                      : _selectingGroup
-                                      ? 'Tap or lasso devices; align tools tidy the group'
-                                      : _removing
-                                      ? 'Select a device to remove'
-                                      : _connecting
-                                      ? (_connectFrom == null
-                                            ? 'Select the first device'
-                                            : 'Select the second device')
-                                      : 'Select a device to edit')
-                                : 'Pinch to zoom, drag canvas, tap for details',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodySmall,
+                          child: Semantics(
+                            liveRegion: _editing,
+                            child: Text(
+                              key: const ValueKey('topology-mode-status'),
+                              compactToolbar && !_editing
+                                  ? _canvasCounts()
+                                  : _canvasModeHint(),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: compactToolbar
+                                  ? Theme.of(context).textTheme.labelLarge
+                                  : Theme.of(context).textTheme.bodySmall,
+                            ),
                           ),
                         ),
-                        // Leave Edit, Save and More on the top bar. On compact
-                        // widths, Find stays one tap away beside the board.
+                        if (_placing || _noting || _recting || _removing)
+                          IconButton(
+                            tooltip: _draftText(
+                              'Cancel current tool',
+                              'إلغاء الأداة الحالية',
+                            ),
+                            onPressed: _saving ? null : _escapeMode,
+                            icon: const Icon(Icons.close),
+                          ),
                         if (compactToolbar) _canvasFindButton(),
                       ],
                     ),
@@ -4386,15 +4735,20 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       ],
                     ),
                   ),
-                if (!_immersive && _editing)
+                if (!_immersive && _editing && compactToolbar)
                   Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: AppTheme.s12,
                       vertical: AppTheme.s6,
                     ),
-                    // One horizontally scrolling row, never a wrapped
-                    // second row: on a phone the wrap cost the canvas a
-                    // full button row of height.
+                    child: _compactCanvasTools(),
+                  ),
+                if (!_immersive && _editing && !compactToolbar)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppTheme.s12,
+                      vertical: AppTheme.s6,
+                    ),
                     child: SizedBox(
                       height: 44,
                       child: SingleChildScrollView(
@@ -4442,26 +4796,14 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                                     label: const Text('Add device'),
                                   ),
                                   OutlinedButton.icon(
-                                    onPressed: () => setState(() {
-                                      _mode = _connecting
-                                          ? _PreviewMode.edit
-                                          : _PreviewMode.connect;
-                                      _connectFrom = null;
-                                    }),
+                                    onPressed: _toggleCanvasConnect,
                                     icon: const Icon(Icons.cable_outlined),
                                     label: Text(
                                       _connecting ? 'Cancel' : 'Connect cable',
                                     ),
                                   ),
                                   OutlinedButton.icon(
-                                    onPressed: () => setState(() {
-                                      _mode = _noting
-                                          ? _PreviewMode.edit
-                                          : _PreviewMode.note;
-                                      _placingChoice = null;
-                                      _rectCorner = null;
-                                      _connectFrom = null;
-                                    }),
+                                    onPressed: _toggleCanvasNote,
                                     icon: const Icon(
                                       Icons.sticky_note_2_outlined,
                                     ),
@@ -4475,14 +4817,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                                         : null,
                                   ),
                                   OutlinedButton.icon(
-                                    onPressed: () => setState(() {
-                                      _mode = _recting
-                                          ? _PreviewMode.edit
-                                          : _PreviewMode.rect;
-                                      _placingChoice = null;
-                                      _rectCorner = null;
-                                      _connectFrom = null;
-                                    }),
+                                    onPressed: _toggleCanvasRectangle,
                                     icon: const Icon(Icons.crop_free_outlined),
                                     label: const Text('Rectangle'),
                                     style: _recting
@@ -4493,120 +4828,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                                           )
                                         : null,
                                   ),
-                                  PopupMenuButton<String>(
-                                    tooltip: 'More network tools',
-                                    onSelected: (value) {
-                                      switch (value) {
-                                        case 'connections':
-                                          _manageCables();
-                                          break;
-                                        case 'catalog':
-                                          PacketTracerCatalogSheet.show(
-                                            context,
-                                          );
-                                          break;
-                                        case 'devices':
-                                          _openDeviceList();
-                                          break;
-                                        case 'select':
-                                          setState(() {
-                                            _mode = _PreviewMode.group;
-                                            _selectedGroup.clear();
-                                          });
-                                          break;
-                                        case 'remove':
-                                          setState(() {
-                                            _mode = _removing
-                                                ? _PreviewMode.edit
-                                                : _PreviewMode.remove;
-                                            _connectFrom = null;
-                                          });
-                                          break;
-                                        case 'path':
-                                          _openPathExplorer();
-                                          break;
-                                        case 'blocks':
-                                          _openReusableBlocks();
-                                          break;
-                                        case 'snap':
-                                          setState(
-                                            () => _snapToGrid = !_snapToGrid,
-                                          );
-                                          break;
-                                        case 'labels':
-                                          setState(
-                                            () => _showLabels = !_showLabels,
-                                          );
-                                          break;
-                                        case 'grid':
-                                          setState(
-                                            () => _showGrid = !_showGrid,
-                                          );
-                                          break;
-                                      }
-                                    },
-                                    itemBuilder: (context) => [
-                                      const PopupMenuItem(
-                                        value: 'connections',
-                                        child: Text('Manage connections'),
-                                      ),
-                                      const PopupMenuItem(
-                                        value: 'catalog',
-                                        child: Text('Device and cable catalog'),
-                                      ),
-                                      const PopupMenuItem(
-                                        value: 'devices',
-                                        child: Text('Device list'),
-                                      ),
-                                      const PopupMenuDivider(),
-                                      const PopupMenuItem(
-                                        value: 'select',
-                                        child: Text('Select a device group'),
-                                      ),
-                                      const PopupMenuItem(
-                                        value: 'remove',
-                                        child: Text('Remove a device'),
-                                      ),
-                                      const PopupMenuItem(
-                                        value: 'path',
-                                        child: Text('Explore a network path'),
-                                      ),
-                                      const PopupMenuItem(
-                                        value: 'blocks',
-                                        child: Text('Reusable network blocks'),
-                                      ),
-                                      const PopupMenuDivider(),
-                                      CheckedPopupMenuItem(
-                                        value: 'snap',
-                                        checked: _snapToGrid,
-                                        child: const Text('Snap to grid'),
-                                      ),
-                                      CheckedPopupMenuItem(
-                                        value: 'labels',
-                                        checked: _showLabels,
-                                        child: const Text('Device labels'),
-                                      ),
-                                      CheckedPopupMenuItem(
-                                        value: 'grid',
-                                        checked: _showGrid,
-                                        child: const Text('Dot grid'),
-                                      ),
-                                    ],
-                                    child: const Padding(
-                                      padding: EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                        vertical: 8,
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(Icons.tune, size: 18),
-                                          SizedBox(width: 6),
-                                          Text('More'),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
+                                  _canvasToolsMenu(),
                                 ],
                         ),
                       ),

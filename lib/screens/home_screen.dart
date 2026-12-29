@@ -28,6 +28,44 @@ import '../theme/app_theme.dart';
 import '../widgets/topology_canvas.dart';
 import '../widgets/pkt_build_history_panel.dart';
 
+String _historyText(BuildContext context, String english, String arabic) =>
+    Localizations.localeOf(context).languageCode == 'ar' ? arabic : english;
+
+String _statusLabel(BuildContext context, String status) =>
+    _historyText(context, status, switch (status) {
+      'verified' => 'تم التحقق',
+      'corrected' => 'مصحح',
+      'planned' => 'مخطط',
+      'failed' => 'فشل',
+      'checkpoint' => 'نقطة حفظ',
+      _ => status,
+    });
+
+String _targetLabel(String target) => switch (target) {
+  'packet-tracer' => 'Packet Tracer',
+  'gns3' => 'GNS3',
+  'cisco-ssh' => 'Cisco SSH',
+  'aws' => 'AWS',
+  _ => target,
+};
+
+final _historyMarks = RegExp(r'[\u0610-\u061a\u0640\u064b-\u065f\u0670]');
+final _historyAlefs = RegExp(r'[أإآٱ]');
+final _historySeparators = RegExp(r'[-_./:,\s]+');
+final _historyArabicDigits = RegExp(r'[٠-٩۰-۹]');
+
+String _historySearchKey(String value) => value
+    .toLowerCase()
+    .replaceAll(_historyMarks, '')
+    .replaceAll(_historyAlefs, 'ا')
+    .replaceAll('ى', 'ي')
+    .replaceAllMapped(_historyArabicDigits, (m) {
+      final digit = m[0]!.codeUnitAt(0);
+      return (digit - (digit >= 0x06f0 ? 0x06f0 : 0x0660)).toString();
+    })
+    .replaceAll(_historySeparators, ' ')
+    .trim();
+
 /// Every network this app has built.
 ///
 /// The list is the app's own memory of its work: what was asked, which target
@@ -83,7 +121,8 @@ class _HomeScreenState extends State<HomeScreen> {
   MemoryService? _memoryRef;
   bool _memoryReadyHandled = false;
   String _query = '';
-  String _statusFilter = 'all';
+  String? _statusFilter;
+  String? _targetFilter;
   _HistorySort _sort = _HistorySort.newest;
   final Set<int> _selectedForCompare = {};
 
@@ -161,7 +200,7 @@ class _HomeScreenState extends State<HomeScreen> {
   /// nothing else competing with the list. Blueprints, package import and
   /// sorting are all still here, one tap away.
   Widget _moreMenu() => PopupMenuButton<String>(
-    tooltip: 'More actions',
+    tooltip: _historyText(context, 'More actions', 'إجراءات أخرى'),
     icon: const Icon(Icons.more_vert),
     onSelected: (value) {
       switch (value) {
@@ -253,18 +292,23 @@ class _HomeScreenState extends State<HomeScreen> {
     ],
   );
 
-  List<BuildRecord> get _visible {
-    final q = _query.trim().toLowerCase();
+  List<BuildRecord> _visible(BuildContext context) {
+    final terms = _historySearchKey(
+      _query,
+    ).split(' ').where((s) => s.isNotEmpty).toList();
     bool matches(BuildRecord item) {
-      if (_statusFilter != 'all' &&
-          item.status.toLowerCase() != _statusFilter) {
+      if (_statusFilter != null &&
+          item.status.trim().toLowerCase() != _statusFilter) {
         return false;
       }
-      if (q.isEmpty) return true;
-      final haystack =
-          '${item.projectName} ${item.instruction} '
-          '${item.target} ${item.status}';
-      return haystack.toLowerCase().contains(q);
+      final target = item.target.trim().toLowerCase();
+      if (_targetFilter != null && target != _targetFilter) return false;
+      if (terms.isEmpty) return true;
+      final haystack = _historySearchKey(
+        '${item.projectName} ${item.instruction} ${item.target} '
+        '${item.status} ${_statusLabel(context, item.status)}',
+      );
+      return terms.every(haystack.contains);
     }
 
     final rows = _items.where(matches).toList();
@@ -275,9 +319,9 @@ class _HomeScreenState extends State<HomeScreen> {
         rows.sort((a, b) => a.createdAt.compareTo(b.createdAt));
       case _HistorySort.name:
         rows.sort(
-          (a, b) => a.projectName.toLowerCase().compareTo(
-            b.projectName.toLowerCase(),
-          ),
+          (a, b) => _historySearchKey(
+            a.projectName,
+          ).compareTo(_historySearchKey(b.projectName)),
         );
       case _HistorySort.status:
         rows.sort((a, b) {
@@ -286,6 +330,29 @@ class _HomeScreenState extends State<HomeScreen> {
         });
     }
     return rows;
+  }
+
+  List<String> get _targets {
+    final targets = _items
+        .map((item) => item.target.trim().toLowerCase())
+        .where((value) => value.isNotEmpty)
+        .toSet()
+        .toList();
+    return targets..sort();
+  }
+
+  bool get _hasFilters =>
+      _query.trim().isNotEmpty ||
+      _statusFilter != null ||
+      _targetFilter != null;
+
+  void _clearFilters() {
+    _search.clear();
+    setState(() {
+      _query = '';
+      _statusFilter = null;
+      _targetFilter = null;
+    });
   }
 
   /// Which statuses actually exist in the history, so the filter row offers
@@ -302,32 +369,219 @@ class _HomeScreenState extends State<HomeScreen> {
     return [...known, ...rest];
   }
 
+  List<Widget> _fileActions(BuildContext context) => [
+    if (widget.onInspectPkt != null)
+      OutlinedButton.icon(
+        key: const ValueKey('saved-inspect-pkt'),
+        onPressed: widget.onInspectPkt,
+        icon: const Icon(Icons.manage_search),
+        label: Text(_historyText(context, 'Inspect a .pkt', 'فحص ملف .pkt')),
+      ),
+    if (widget.onOpenFiles != null)
+      OutlinedButton.icon(
+        key: const ValueKey('saved-pkt-files'),
+        onPressed: widget.onOpenFiles,
+        icon: const Icon(Icons.folder_open_outlined),
+        label: Text(
+          _historyText(context, 'Packet Tracer files', 'ملفات Packet Tracer'),
+        ),
+      ),
+  ];
+
+  Future<void> _openGeneratedFiles() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (pageContext) => Scaffold(
+          appBar: AppBar(
+            title: Text(
+              _historyText(pageContext, 'Generated files', 'الملفات المنشأة'),
+            ),
+          ),
+          body: AppPage(
+            maxWidth: 1000,
+            children: [
+              PktBuildHistoryPanel(
+                empty: AppEmptyState(
+                  icon: Icons.file_present_outlined,
+                  title: _historyText(
+                    pageContext,
+                    'No generated .pkt files yet',
+                    'لم يتم إنشاء ملفات .pkt بعد',
+                  ),
+                  body: _historyText(
+                    pageContext,
+                    'Export a saved plan to find its file and linked version here.',
+                    'صدّر مخططاً محفوظاً لتجد ملفه ونسخته المرتبطة هنا.',
+                  ),
+                ),
+                onOpenPlan: (record) {
+                  Navigator.pop(pageContext);
+                  if (mounted) widget.onOpen(record);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _quickActions(BuildContext context) => Wrap(
+    spacing: AppTheme.s8,
+    runSpacing: AppTheme.s8,
+    children: [
+      if (widget.onNewBuild != null)
+        FilledButton.icon(
+          onPressed: widget.onNewBuild,
+          icon: const Icon(Icons.add),
+          label: Text(
+            _historyText(context, 'Plan in chat', 'التخطيط في المحادثة'),
+          ),
+        ),
+      ..._fileActions(context),
+      OutlinedButton.icon(
+        key: const ValueKey('saved-generated-files'),
+        onPressed: _openGeneratedFiles,
+        icon: const Icon(Icons.history_outlined),
+        label: Text(
+          _historyText(context, 'Generated files', 'الملفات المنشأة'),
+        ),
+      ),
+      OutlinedButton.icon(
+        onPressed: _importPackage,
+        icon: const Icon(Icons.file_open_outlined),
+        label: Text(_historyText(context, 'Import project', 'استيراد مشروع')),
+      ),
+    ],
+  );
+
+  Widget _controls(BuildContext context, int count) {
+    String t(String english, String arabic) =>
+        _historyText(context, english, arabic);
+    final total = _items.length;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppTheme.s12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: AppTheme.s8,
+            runSpacing: AppTheme.s6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _HistoryFilter(
+                key: const ValueKey('saved-filter-status'),
+                tooltip: t('Filter by status', 'تصفية حسب الحالة'),
+                icon: Icons.filter_alt_outlined,
+                allLabel: t('All statuses', 'كل الحالات'),
+                value: _statusFilter,
+                values: _statuses,
+                labelFor: (value) => _statusLabel(context, value),
+                onChanged: (value) => setState(() => _statusFilter = value),
+              ),
+              _HistoryFilter(
+                key: const ValueKey('saved-filter-target'),
+                tooltip: t('Filter by platform', 'تصفية حسب المنصة'),
+                icon: Icons.devices_outlined,
+                allLabel: t('All platforms', 'كل المنصات'),
+                value: _targetFilter,
+                values: _targets,
+                labelFor: _targetLabel,
+                onChanged: (value) => setState(() => _targetFilter = value),
+              ),
+              IconButton(
+                tooltip: t('Refresh', 'تحديث'),
+                onPressed: _refresh,
+                icon: const Icon(Icons.refresh),
+              ),
+              _moreMenu(),
+              if (_hasFilters)
+                TextButton(
+                  key: const ValueKey('saved-reset-filters'),
+                  onPressed: _clearFilters,
+                  child: Text(
+                    t('Reset search and filters', 'إعادة ضبط البحث والتصفية'),
+                  ),
+                ),
+            ],
+          ),
+          Wrap(
+            spacing: AppTheme.s12,
+            runSpacing: AppTheme.s6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  t(
+                    '$count of $total saved versions',
+                    '$count من $total نسخة محفوظة',
+                  ),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+              if (_selectedForCompare.isNotEmpty) ...[
+                if (_selectedForCompare.length == 2)
+                  OutlinedButton.icon(
+                    onPressed: _compareSelected,
+                    icon: const Icon(Icons.compare_arrows, size: 17),
+                    label: Text(t('Compare versions', 'مقارنة النسخ')),
+                  )
+                else
+                  Text(
+                    t(
+                      'Select another version to compare.',
+                      'اختر نسخة أخرى للمقارنة.',
+                    ),
+                  ),
+                TextButton(
+                  onPressed: () => setState(_selectedForCompare.clear),
+                  child: Text(t('Clear selection', 'إلغاء التحديد')),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    String t(String english, String arabic) =>
+        _historyText(context, english, arabic);
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
-    // A failed read is not an empty list. Saying "No networks yet" after an
-    // error tells the user their work is gone, which is both untrue and
-    // unrecoverable-looking.
+    // A failed read must never masquerade as an empty history. File browsing
+    // stays available when it does not depend on the local memory database.
     if (_loadError != null) {
-      return AppEmptyState(
-        icon: Icons.error_outline,
-        danger: true,
-        title: 'Saved networks could not be read',
-        body: '$_loadError',
-        actions: [
-          FilledButton.icon(
-            onPressed: _refresh,
-            icon: const Icon(Icons.refresh),
-            label: const Text('Try again'),
-          ),
-          if (widget.onNewBuild != null)
-            OutlinedButton.icon(
-              onPressed: widget.onNewBuild,
-              icon: const Icon(Icons.add_circle_outline),
-              label: const Text('Plan in chat'),
+      return AppPage(
+        maxWidth: 1000,
+        children: [
+          AppEmptyState(
+            icon: Icons.error_outline,
+            danger: true,
+            title: t(
+              'Saved networks could not be read',
+              'تعذرت قراءة الشبكات المحفوظة',
             ),
+            body: '$_loadError',
+            actions: [
+              FilledButton.icon(
+                onPressed: _refresh,
+                icon: const Icon(Icons.refresh),
+                label: Text(t('Try again', 'إعادة المحاولة')),
+              ),
+              if (widget.onNewBuild != null)
+                OutlinedButton.icon(
+                  onPressed: widget.onNewBuild,
+                  icon: const Icon(Icons.forum_outlined),
+                  label: Text(t('Plan in chat', 'التخطيط في المحادثة')),
+                ),
+              ..._fileActions(context),
+            ],
+          ),
         ],
       );
     }
@@ -337,115 +591,114 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           AppEmptyState(
             icon: Icons.hub_outlined,
-            title: 'No saved plans yet',
-            body:
-                'Describe a network in chat to create a design. Its plan and generated .pkt file will be linked here.',
+            title: t('No saved plans yet', 'لا توجد مخططات محفوظة بعد'),
+            body: t(
+              'Start with a description in chat or bring a project from another device. If you already have a Packet Tracer file, inspect it without creating a plan.',
+              'ابدأ بوصف شبكة في المحادثة أو استورد مشروعاً من جهاز آخر. إذا كان لديك ملف Packet Tracer، يمكنك فحصه من دون إنشاء مخطط.',
+            ),
             actions: [
-              if (widget.onNewBuild != null)
-                FilledButton.icon(
-                  onPressed: widget.onNewBuild,
-                  icon: const Icon(Icons.forum_outlined),
-                  label: const Text('Plan in chat'),
-                ),
+              _quickActions(context),
               OutlinedButton.icon(
                 onPressed: _blueprints,
                 icon: const Icon(Icons.copy_all_outlined),
-                label: const Text('Your blueprints'),
-              ),
-              OutlinedButton.icon(
-                onPressed: _importPackage,
-                icon: const Icon(Icons.file_open_outlined),
-                label: const Text('Import project'),
+                label: Text(t('Your blueprints', 'قوالبك')),
               ),
               if (widget.onBlankCanvas != null)
                 OutlinedButton.icon(
                   onPressed: widget.onBlankCanvas,
                   icon: const Icon(Icons.dashboard_customize_outlined),
-                  label: const Text('Blank canvas'),
+                  label: Text(t('Blank canvas', 'لوحة فارغة')),
                 ),
-              OutlinedButton.icon(
+              TextButton.icon(
+                key: const ValueKey('saved-open-archive'),
+                onPressed: _openArchive,
+                icon: const Icon(Icons.archive_outlined),
+                label: Text(t('Archived projects', 'المشاريع المؤرشفة')),
+              ),
+              TextButton.icon(
                 onPressed: _refresh,
                 icon: const Icon(Icons.refresh),
-                label: const Text('Refresh'),
+                label: Text(t('Refresh', 'تحديث')),
               ),
             ],
           ),
-          // Generated-file history sits below the empty state, not above it:
-          // a first-run user came here for saved plans, not job history.
-          // The panel hides itself when there is no job history.
-          PktBuildHistoryPanel(onOpenPlan: widget.onOpen),
         ],
       );
     }
 
-    final visible = _visible;
+    final visible = _visible(context);
+    final gutter = AppTheme.gutter(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        AppToolbar(
-          search: AppSearchField(
-            controller: _search,
-            label: 'Search your networks',
-            hint: 'project, instruction or target',
-            onChanged: (value) => setState(() => _query = value),
+        Padding(
+          padding: EdgeInsets.fromLTRB(
+            gutter,
+            AppTheme.s10,
+            gutter,
+            AppTheme.s8,
           ),
-          filters: [
-            _StatusFilter(
-              value: _statusFilter,
-              statuses: _statuses,
-              onChanged: (value) => setState(() => _statusFilter = value),
-            ),
-            if (_selectedForCompare.length == 2)
-              OutlinedButton.icon(
-                onPressed: _compareSelected,
-                icon: const Icon(Icons.compare_arrows, size: 17),
-                label: const Text('Compare versions'),
-              ),
-            IconButton(
-              tooltip: 'Refresh',
-              onPressed: _refresh,
-              icon: const Icon(Icons.refresh),
-            ),
-            _moreMenu(),
-          ],
-          count:
-              '${visible.length} of ${HumanLanguage.count(_items.length, 'network')}',
+          child: AppSearchField(
+            key: const ValueKey('saved-search'),
+            controller: _search,
+            label: t('Search your networks', 'البحث في شبكاتك'),
+            hint: t('Project, brief or platform', 'المشروع أو الوصف أو المنصة'),
+            onChanged: (value) => setState(() => _query = value),
+            trailing: _search.text.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: t('Clear search', 'مسح البحث'),
+                    icon: const Icon(Icons.close, size: 18),
+                    onPressed: () {
+                      _search.clear();
+                      setState(() => _query = '');
+                    },
+                  ),
+          ),
         ),
         Expanded(
-          child: AppPage(
-            maxWidth: 1000,
-            padding: EdgeInsets.fromLTRB(
-              AppTheme.gutter(context),
-              AppTheme.s16,
-              AppTheme.gutter(context),
-              AppTheme.s24,
-            ),
-            children: [
-              PktBuildHistoryPanel(onOpenPlan: widget.onOpen),
-              const SizedBox(height: AppTheme.s8),
-              if (_statusFilter == 'all' && _query.trim().isEmpty)
-                HistoryDashboard(items: _items),
-              const SizedBox(height: AppTheme.s8),
-              if (visible.isEmpty)
-                const AppEmptyState(
-                  icon: Icons.search_off,
-                  title: 'Nothing matches that',
-                  body:
-                      'Try part of the project name, the words you used when '
-                      'you asked for it, or clear the filters.',
-                )
-              else
-                RefreshIndicator(
-                  onRefresh: _refresh,
-                  child: ListView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: visible.length,
-                    itemBuilder: (context, index) =>
-                        _row(context, visible[index]),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // One lazily-built list rather than shrink-wrapping every saved
+              // version inside another scroll view. Keep tools scrollable
+              // when the keyboard or accessibility text consumes space.
+              final horizontal = ((constraints.maxWidth - 1000) / 2).clamp(
+                gutter,
+                double.infinity,
+              );
+              final header = <Widget>[
+                _controls(context, visible.length),
+                if (!_hasFilters) ...[
+                  _quickActions(context),
+                  const SizedBox(height: AppTheme.s12),
+                  HistoryDashboard(items: _items),
+                  const SizedBox(height: AppTheme.s12),
+                ],
+                if (visible.isEmpty)
+                  AppEmptyState(
+                    icon: Icons.search_off,
+                    title: t('Nothing matches that', 'لا توجد نتائج مطابقة'),
+                    body: t(
+                      'Search by any words from the project, brief or platform, or try removing a filter.',
+                      'ابحث بأي كلمات من اسم المشروع أو الوصف أو المنصة، أو أزل أحد عوامل التصفية.',
+                    ),
                   ),
+              ];
+              return ListView.builder(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: EdgeInsets.fromLTRB(
+                  horizontal,
+                  AppTheme.s8,
+                  horizontal,
+                  AppTheme.s24,
                 ),
-            ],
+                itemCount: header.length + visible.length,
+                itemBuilder: (context, index) => index < header.length
+                    ? header[index]
+                    : _row(context, visible[index - header.length]),
+              );
+            },
           ),
         ),
       ],
@@ -455,6 +708,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _row(BuildContext context, BuildRecord record) {
     final theme = Theme.of(context);
     final status = _status(record, theme);
+    final compact = MediaQuery.sizeOf(context).width < 600;
     return Padding(
       padding: const EdgeInsets.only(bottom: AppTheme.s8),
       child: AppPanel(
@@ -468,6 +722,11 @@ class _HomeScreenState extends State<HomeScreen> {
             children: [
               if (record.id != null)
                 Checkbox(
+                  semanticLabel: _historyText(
+                    context,
+                    'Select ${record.projectName} for comparison',
+                    'تحديد ${record.projectName} للمقارنة',
+                  ),
                   value: _selectedForCompare.contains(record.id),
                   onChanged: (selected) => setState(() {
                     if (selected == true) {
@@ -480,8 +739,10 @@ class _HomeScreenState extends State<HomeScreen> {
                     }
                   }),
                 ),
-              AppIconBubble(icon: status.icon, tone: status.tone, size: 34),
-              const SizedBox(width: AppTheme.s12),
+              if (!compact) ...[
+                AppIconBubble(icon: status.icon, tone: status.tone, size: 34),
+                const SizedBox(width: AppTheme.s12),
+              ],
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -503,11 +764,14 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ),
                         AppTag(
-                          label: status.label,
+                          label: _statusLabel(context, status.label),
                           tone: status.tone,
                           icon: status.icon,
                         ),
-                        AppTag(label: record.target, tone: AppTone.neutral),
+                        AppTag(
+                          label: _targetLabel(record.target),
+                          tone: AppTone.neutral,
+                        ),
                       ],
                     ),
                     const SizedBox(height: AppTheme.s6),
@@ -529,46 +793,60 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ],
                     const SizedBox(height: AppTheme.s8),
-                    Row(
+                    Wrap(
+                      spacing: AppTheme.s10,
+                      runSpacing: AppTheme.s4,
                       children: [
-                        Icon(
-                          Icons.schedule,
-                          size: 12,
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: AppTheme.s4),
-                        // The relative stamp is for scanning; the exact minute
-                        // is here, because "that one" needs a real time.
-                        Tooltip(
-                          message: _whenFull(record.createdAt),
-                          child: Text(
-                            _when(record.createdAt),
-                            style: theme.textTheme.labelSmall?.copyWith(
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.schedule,
+                              size: 12,
                               color: theme.colorScheme.onSurfaceVariant,
-                              letterSpacing: 0.2,
                             ),
-                          ),
-                        ),
-                        if ((record.fix ?? '').trim().isNotEmpty) ...[
-                          const SizedBox(width: AppTheme.s10),
-                          Icon(
-                            Icons.build_circle_outlined,
-                            size: 12,
-                            color: AppPalette.warning(theme.colorScheme),
-                          ),
-                          const SizedBox(width: AppTheme.s4),
-                          Flexible(
-                            child: Text(
-                              record.fix!,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: AppPalette.warning(theme.colorScheme),
-                                letterSpacing: 0.2,
+                            const SizedBox(width: AppTheme.s4),
+                            Flexible(
+                              child: Tooltip(
+                                message: _whenFull(record.createdAt),
+                                child: Text(
+                                  _when(record.createdAt),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                    letterSpacing: 0.2,
+                                  ),
+                                ),
                               ),
                             ),
+                          ],
+                        ),
+                        if ((record.fix ?? '').trim().isNotEmpty)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.build_circle_outlined,
+                                size: 12,
+                                color: AppPalette.warning(theme.colorScheme),
+                              ),
+                              const SizedBox(width: AppTheme.s4),
+                              Flexible(
+                                child: Text(
+                                  record.fix!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: AppPalette.warning(
+                                      theme.colorScheme,
+                                    ),
+                                    letterSpacing: 0.2,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
                       ],
                     ),
                   ],
@@ -577,12 +855,12 @@ class _HomeScreenState extends State<HomeScreen> {
               const SizedBox(width: AppTheme.s8),
               Column(
                 children: [
-                  Icon(
-                    Icons.chevron_right,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
                   PopupMenuButton<String>(
-                    tooltip: 'Row actions',
+                    tooltip: _historyText(
+                      context,
+                      'Row actions',
+                      'إجراءات النسخة',
+                    ),
                     iconSize: 16,
                     padding: EdgeInsets.zero,
                     onSelected: (value) => _rowAction(value, record),
@@ -1087,36 +1365,43 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-/// The status filter: a chip that opens the statuses actually present in the
-/// history. A fixed menu would offer "verified" to someone who has never
-/// verified anything.
-class _StatusFilter extends StatelessWidget {
-  final String value;
-  final List<String> statuses;
-  final ValueChanged<String> onChanged;
+/// Menu choices are restricted to values present in this local history.
+class _HistoryFilter extends StatelessWidget {
+  final String? value;
+  final List<String> values;
+  final String tooltip;
+  final String allLabel;
+  final IconData icon;
+  final String Function(String) labelFor;
+  final ValueChanged<String?> onChanged;
 
-  const _StatusFilter({
+  const _HistoryFilter({
+    super.key,
     required this.value,
-    required this.statuses,
+    required this.values,
+    required this.tooltip,
+    required this.allLabel,
+    required this.icon,
+    required this.labelFor,
     required this.onChanged,
   });
 
   @override
   Widget build(BuildContext context) {
-    final selected = value != 'all';
+    final selection = value;
     return PopupMenuButton<String>(
-      tooltip: 'Filter by status',
-      initialValue: value,
-      onSelected: onChanged,
+      tooltip: tooltip,
+      initialValue: selection ?? '',
+      onSelected: (choice) => onChanged(choice.isEmpty ? null : choice),
       itemBuilder: (context) => [
-        const PopupMenuItem(value: 'all', child: Text('All statuses')),
-        for (final status in statuses)
-          PopupMenuItem(value: status, child: Text('Status: $status')),
+        PopupMenuItem(value: '', child: Text(allLabel)),
+        for (final item in values)
+          PopupMenuItem(value: item, child: Text(labelFor(item))),
       ],
       child: _MenuChip(
-        icon: Icons.filter_alt_outlined,
-        label: selected ? 'Status: $value' : 'All statuses',
-        active: selected,
+        icon: icon,
+        label: selection == null ? allLabel : labelFor(selection),
+        active: selection != null,
       ),
     );
   }
@@ -1163,7 +1448,13 @@ class _MenuChip extends StatelessWidget {
         children: [
           Icon(icon, size: 17, color: fg),
           const SizedBox(width: AppTheme.s6),
-          Text(label, style: theme.textTheme.labelLarge?.copyWith(color: fg)),
+          Flexible(
+            child: Text(
+              label,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelLarge?.copyWith(color: fg),
+            ),
+          ),
           const SizedBox(width: AppTheme.s4),
           Icon(Icons.expand_more, size: 16, color: fg),
         ],
@@ -1194,25 +1485,25 @@ class HistoryDashboard extends StatelessWidget {
 
     final cells = [
       (
-        label: 'Builds',
+        label: _historyText(context, 'Builds', 'التصاميم'),
         value: '$total',
         icon: Icons.inventory_2_outlined,
         color: theme.colorScheme.primary,
       ),
       (
-        label: 'Verified rate',
+        label: _historyText(context, 'Verified rate', 'نسبة التحقق'),
         value: '$rate%',
         icon: Icons.verified_outlined,
         color: AppPalette.success(theme.colorScheme),
       ),
       (
-        label: 'Needs attention',
+        label: _historyText(context, 'Needs attention', 'تتطلب الانتباه'),
         value: '$failed',
         icon: Icons.report_gmailerrorred_outlined,
         color: failed > 0 ? theme.colorScheme.error : theme.colorScheme.outline,
       ),
       (
-        label: 'Last 7 days',
+        label: _historyText(context, 'Last 7 days', 'آخر ٧ أيام'),
         value: '$recent',
         icon: Icons.trending_up,
         color: theme.colorScheme.tertiary,
@@ -1222,7 +1513,11 @@ class HistoryDashboard extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         const gap = AppTheme.s8;
-        final columns = (constraints.maxWidth / 150).floor().clamp(2, 4);
+        final nominalWidth = 150.0 * MediaQuery.textScalerOf(context).scale(1);
+        final columns = (constraints.maxWidth / nominalWidth).floor().clamp(
+          1,
+          4,
+        );
         final tileWidth =
             (constraints.maxWidth - gap * (columns - 1)) / columns;
         return Wrap(

@@ -80,28 +80,120 @@ class _LabStudyScreenState extends State<LabStudyScreen> {
     });
   }
 
-  void _setFilter({
-    String? topic,
-    bool clearTopic = false,
-    String? level,
-    bool clearLevel = false,
-  }) {
+  Future<bool> _confirmReset() async {
+    if (_answers.isEmpty || _finished) return true;
+    return await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => Directionality(
+            textDirection: _ar ? TextDirection.rtl : TextDirection.ltr,
+            child: AlertDialog(
+              title: Text(
+                _t('Start a different question set?', 'بدء مجموعة أسئلة أخرى؟'),
+              ),
+              content: Text(
+                _t(
+                  'Changing the format or filters clears answers in this set. Your saved study history is kept.',
+                  'تغيير الوضع أو التصفية يمسح إجابات المجموعة الحالية. يبقى سجل دراستك محفوظاً.',
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: Text(_t('Keep this set', 'احتفظ بهذه المجموعة')),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  child: Text(_t('Change set', 'غيّر المجموعة')),
+                ),
+              ],
+            ),
+          ),
+        ) ??
+        false;
+  }
+
+  Future<void> _setMode(bool exam) async {
+    if (exam == _exam || !await _confirmReset() || !mounted) return;
+    setState(() => _exam = exam);
+    _restart();
+  }
+
+  Future<void> _setFilters({
+    required String? topic,
+    required String? level,
+  }) async {
+    if ((topic == _topic && level == _level) ||
+        !await _confirmReset() ||
+        !mounted) {
+      return;
+    }
     setState(() {
-      if (clearTopic) {
-        _topic = null;
-      } else if (topic != null) {
-        _topic = topic;
-      }
-      if (clearLevel) {
-        _level = null;
-      } else if (level != null) {
-        _level = level;
-      }
-      _index = 0;
-      _finished = false;
-      _answers.clear();
-      _recordedFirstAnswers.clear();
+      _topic = topic;
+      _level = level;
     });
+    _restart();
+  }
+
+  String _topicLabel(String topic) => _ar ? _topicAr(topic) : topic;
+  String _levelLabel(String level) => level == StudyPack.ccnpPilot
+      ? _t('CCNP pilot', 'أسئلة CCNP تجريبية')
+      : level;
+
+  Widget _filters(int count, ThemeData theme) {
+    final summary = [
+      if (_topic != null) _topicLabel(_topic!),
+      if (_level != null) _levelLabel(_level!),
+      _t('$count matching questions', 'عدد الأسئلة المطابقة: $count'),
+    ].join(' · ');
+
+    Widget group(String title, List<Widget> children) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: theme.textTheme.labelLarge),
+        const SizedBox(height: AppTheme.s6),
+        Wrap(spacing: AppTheme.s6, runSpacing: AppTheme.s6, children: children),
+      ],
+    );
+    return AppPanel(
+      dense: true,
+      child: ExpansionTile(
+        key: const PageStorageKey('study-question-filters'),
+        tilePadding: EdgeInsets.zero,
+        childrenPadding: const EdgeInsets.only(bottom: AppTheme.s8),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        title: Text(_t('Topic and difficulty', 'الموضوع والمستوى')),
+        subtitle: Text(summary),
+        children: [
+          group(_t('Topic', 'الموضوع'), [
+            ChoiceChip(
+              label: Text(_t('All topics', 'كل المواضيع')),
+              selected: _topic == null,
+              onSelected: (_) => _setFilters(topic: null, level: _level),
+            ),
+            for (final topic in StudyPack.topics)
+              ChoiceChip(
+                label: Text(_topicLabel(topic)),
+                selected: _topic == topic,
+                onSelected: (_) => _setFilters(topic: topic, level: _level),
+              ),
+          ]),
+          const SizedBox(height: AppTheme.s12),
+          group(_t('Difficulty', 'المستوى'), [
+            ChoiceChip(
+              label: Text(_t('All levels', 'كل المستويات')),
+              selected: _level == null,
+              onSelected: (_) => _setFilters(topic: _topic, level: null),
+            ),
+            for (final level in StudyPack.levels)
+              ChoiceChip(
+                label: Text(_levelLabel(level)),
+                selected: _level == level,
+                onSelected: (_) => _setFilters(topic: _topic, level: level),
+              ),
+          ]),
+        ],
+      ),
+    );
   }
 
   int get _correct => _questions
@@ -143,26 +235,17 @@ class _LabStudyScreenState extends State<LabStudyScreen> {
                   runSpacing: AppTheme.s8,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    SegmentedButton<bool>(
-                      segments: [
-                        ButtonSegment(
-                          value: false,
-                          label: Text(_t('Study', 'دراسة')),
-                          icon: const Icon(Icons.school_outlined, size: 16),
-                        ),
-                        ButtonSegment(
-                          value: true,
-                          label: Text(_t('Exam', 'اختبار')),
-                          icon: const Icon(Icons.quiz_outlined, size: 16),
-                        ),
-                      ],
-                      selected: {_exam},
-                      onSelectionChanged: (values) {
-                        setState(() {
-                          _exam = values.single;
-                          _restart();
-                        });
-                      },
+                    ChoiceChip(
+                      selected: !_exam,
+                      avatar: const Icon(Icons.school_outlined, size: 16),
+                      label: Text(_t('Study', 'دراسة')),
+                      onSelected: (_) => _setMode(false),
+                    ),
+                    ChoiceChip(
+                      selected: _exam,
+                      avatar: const Icon(Icons.quiz_outlined, size: 16),
+                      label: Text(_t('Exam', 'اختبار')),
+                      onSelected: (_) => _setMode(true),
                     ),
                     if (_exam)
                       Text(
@@ -180,58 +263,24 @@ class _LabStudyScreenState extends State<LabStudyScreen> {
             ),
             const SizedBox(height: AppTheme.s10),
             if (widget.assignedQuestions == null)
-              AppPanel(
-                title: _t('Topic', 'الموضوع'),
-                subtitle: _t(
-                  'All questions are original. Topic tags name the exam domain '
-                      'each item covers.',
-                  'جميع الأسئلة أصلية. وسوم الموضوع تسمّي نطاق الاختبار الذي '
-                      'يغطيه كل سؤال.',
-                ),
-                children: [
-                  Wrap(
-                    spacing: AppTheme.s6,
-                    runSpacing: AppTheme.s6,
-                    children: [
-                      ChoiceChip(
-                        label: Text(_t('All topics', 'كل المواضيع')),
-                        selected: _topic == null,
-                        onSelected: (_) => _setFilter(clearTopic: true),
-                      ),
-                      for (final topic in StudyPack.topics)
-                        ChoiceChip(
-                          label: Text(_ar ? _topicAr(topic) : topic),
-                          selected: _topic == topic,
-                          onSelected: (_) => _setFilter(topic: topic),
-                        ),
-                      const SizedBox(width: AppTheme.s8),
-                      ChoiceChip(
-                        label: Text(_t('All levels', 'كل المستويات')),
-                        selected: _level == null,
-                        onSelected: (_) => _setFilter(clearLevel: true),
-                      ),
-                      for (final level in StudyPack.levels)
-                        ChoiceChip(
-                          label: Text(
-                            level == StudyPack.ccnpPilot && _ar
-                                ? 'CCNP تجريبي'
-                                : level,
-                          ),
-                          selected: _level == level,
-                          onSelected: (_) => _setFilter(level: level),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
+              _filters(_questions.length, theme),
             const SizedBox(height: AppTheme.s12),
             if (_questions.isEmpty)
-              AppBanner(
-                tone: AppTone.info,
-                message: _t(
+              AppPanel(
+                title: _t(
                   'No question matches these filters.',
-                  'لا يوجد سؤال يطابق هذه المرشحات.',
+                  'لا توجد أسئلة مطابقة لهذه التصفية.',
                 ),
+                children: [
+                  if (_topic != null || _level != null)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: OutlinedButton(
+                        onPressed: () => _setFilters(topic: null, level: null),
+                        child: Text(_t('Clear filters', 'امسح التصفية')),
+                      ),
+                    ),
+                ],
               )
             else if (_finished)
               _results(theme)
