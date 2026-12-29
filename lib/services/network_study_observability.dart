@@ -851,4 +851,47 @@ const List<NetworkStudyEntry> networkStudyObservability = [
         "اعرض الرصدين مع التاريخ والطريقة. قد يكون الأحدث أقل مرجعية للحقل المقصود. اطلب تثبيت الربط قبل استبدال قيمة الجرد المعتمدة.",
     sourceLabel: "NIST SP 800-53 CM-8 Asset Inventory",
   ),
+  NetworkStudyEntry(
+    id: "observability-counter-interval-continuity",
+    title: "Compare interface counter snapshots across one verified interval",
+    titleAr: "مقارنة لقطتي عدادات الواجهة ضمن فترة واحدة موثقة",
+    aliases: [
+      "How do I compare interface counter snapshots without mistaking a reset for errors?",
+      "كيف أقارن لقطتي عدادات واجهة بدون الخلط بين التصفير والأخطاء؟",
+    ],
+    english:
+        "Use the same stable device, interface identity, counter type and verified continuity interval. High lifetime CRC alone says nothing about current growth. A discontinuity or an unexplained drop invalidates a simple delta. In chat, start with Interface counter trend: then Elapsed seconds: and rows like Core01/Gi1/2 crc 12 18 epoch1 epoch1. Use a new epoch when counters are cleared or the interface changes; write unknown when continuity is not verified.",
+    arabic:
+        "استخدم معرّف الجهاز والواجهة ونوع العداد نفسه وفترة متصلة موثقة. ارتفاع إجمالي CRC التاريخي لا يثبت تزايد الأخطاء حالياً. التصفير أو الانخفاض غير المفسر يمنع حساب الفرق. في المحادثة ابدأ بـ Interface counter trend: ثم Elapsed seconds: ثم سطراً مثل Core01/Gi1/2 crc 12 18 epoch1 epoch1. غيّر رمز الفترة عند التصفير أو تغير الواجهة واكتب unknown إذا لم تتحقق من الاستمرارية.",
+    sourceLabel: "https://www.rfc-editor.org/rfc/rfc2863.html#section-3.1.6",
+  ),
+  NetworkStudyEntry(
+    id: "observability-dhcp-next-discriminating-observation",
+    title: "Choose the next DHCP observation after VLAN and capacity checks",
+    titleAr: "اختيار فحص DHCP التالي بعد التحقق من VLAN والسعة",
+    aliases: [
+      "Which DHCP evidence should I collect next after confirming a forwarding trunk and available leases?",
+      "ما فحص DHCP التالي بعد التأكد من تمرير الوصلة وتوفر العناوين؟",
+    ],
+    english:
+        "Choose the next observation by the latest matching message, not by repeating checks already verified. If the server saw the matching DISCOVER, look for the server decision; if it sent an OFFER, look for that OFFER at the client or relay. In chat use DHCP next evidence: followed by Transaction:, Evidence transaction:, Trunk: forwarding/blocked/unknown, Selected pool: has-room/exhausted/unknown, and Server view: unknown/no-matching-discover/matched-discover/matched-offer. Match both the client and transaction before using an observation.",
+    arabic:
+        "اختر الفحص التالي بحسب آخر رسالة مطابقة بدلاً من تكرار الاختبارات المحسومة. إذا شاهد الخادم DISCOVER المطابق، فابحث عن قراره؛ وإذا أرسل OFFER، فابحث عن وصوله إلى المرحّل أو العميل. في المحادثة ابدأ بـ DHCP next evidence: ثم Transaction: وEvidence transaction: وTrunk: وSelected pool: وServer view:. طابق العميل ومعرّف المعاملة قبل استخدام الأدلة.",
+    sourceLabel: "https://www.rfc-editor.org/rfc/rfc2131.html#section-3.1",
+  ),
+  NetworkStudyEntry(
+    id: "observability-lane-optics-with-error-interval",
+    title: "Match optical receive lanes and error counters at both ends",
+    titleAr: "مطابقة قنوات الاستقبال الضوئية وعدّادات الأخطاء عند الطرفين",
+    aliases: [
+      "How do I compare per-lane optical levels with fresh FEC counters?",
+      "كيف أقارن القدرة الضوئية لكل قناة مع عدادات FEC الحديثة؟",
+    ],
+    english:
+        "Map the receive lanes explicitly; matching lane numbers are not enough. Use each installed module’s comparable low and high Rx thresholds, and pair two error counter readings from the same mapped receive lane and counter generation. In NetBuilder chat start with Optic lanes: West Eth1/17 lane=2 <-> East Eth2/14 lane=4 and As of: in UTC. Add Rx: for each endpoint with module, power, low, high, dBm, and at. Add two Counter: rows for a lane with module, kind, unit, generation, count, and at. An out-of-range sample and corrected FEC growth can coexist without proving loss or that one caused the other.",
+    arabic:
+        "حدّد تطابق قنوات الاستقبال صراحةً؛ تشابه الأرقام غير كافٍ. استخدم عتبات القدرة الدنيا والعليا للوحدة المركّبة وقراءتين لعداد الأخطاء من قناة الاستقبال نفسها ومن فترة عدّ متصلة. في محادثة NetBuilder ابدأ بـ Optic lanes: ثم رابط الطرفين والقناتين وAs of: بتوقيت UTC. أضف سطر Rx: لكل طرف وسطرين Counter: للقناة المراد تحليلها. تزامن قراءة خارج النطاق وزيادة تصحيحات FEC لا يثبت فقد الحزم أو علاقة سببية.",
+    sourceLabel:
+        "https://www.juniper.net/documentation/us/en/software/junos/cli-reference/topics/ref/command/show-interfaces-diagnostics-optics-ex-series.html",
+  ),
 ];

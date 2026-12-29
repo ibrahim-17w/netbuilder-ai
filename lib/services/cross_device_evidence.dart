@@ -1,3 +1,6 @@
+import 'optic_lane_evidence.dart';
+import 'interface_counter_trend.dart';
+import 'targeted_evidence_check.dart';
 import 'ipv6_ping_mtu_output.dart';
 import 'ipv6_mtu_evidence.dart';
 import 'dhcp_capacity_evidence.dart';
@@ -33,6 +36,14 @@ abstract final class CrossDeviceEvidence {
     final claim = SubnetClaimCheck.reply(raw, arabic: arabic);
     if (claim != null) return (command: 'Subnet claim check', text: claim);
     if (!raw.contains('\n')) return null;
+    final optics = OpticLaneEvidence.reply(raw, arabic: arabic);
+    if (optics != null) {
+      return (command: 'Optical receive-lane evidence', text: optics);
+    }
+    final trend = InterfaceCounterTrend.reply(raw, arabic: arabic);
+    if (trend != null) return (command: 'Interface counter trend', text: trend);
+    final next = TargetedEvidenceCheck.reply(raw, arabic: arabic);
+    if (next != null) return (command: 'DHCP next evidence', text: next);
     final pingMtu = Ipv6PingMtuOutput.reply(raw, arabic: arabic);
     if (pingMtu != null) {
       return (command: 'IPv6 ping size evidence', text: pingMtu);
