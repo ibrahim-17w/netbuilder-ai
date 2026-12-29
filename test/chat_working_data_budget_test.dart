@@ -53,13 +53,35 @@ void main() {
         }
       }
 
-      Future<void> send(String text) async {
+      Future<List<String>> savedReplies() async {
+        final history = await tester.runAsync<List<ChatMessage>>(
+          () => memory.recentChat(conversation: 'default'),
+        );
+        return history!.where((m) => !m.isUser).map((m) => m.text).toList();
+      }
+
+      Future<String> send(String text) async {
+        final before = (await savedReplies()).length;
         final composer = find.byWidgetPredicate(
           (w) => w is TextField && w.decoration?.labelText == 'Message',
         );
         await tester.enterText(composer, text);
         await tester.testTextInput.receiveAction(TextInputAction.send);
-        await settle();
+        // Pump animations, but wait on the durable reply instead of assuming
+        // that a fixed number of frames also finishes asynchronous database IO.
+        final wait = Stopwatch()..start();
+        while (wait.elapsed < const Duration(seconds: 15)) {
+          await tester.pump(const Duration(milliseconds: 250));
+          final replies = await savedReplies();
+          if (replies.length > before) {
+            expect(replies, hasLength(before + 1));
+            return replies.last;
+          }
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+        }
+        fail('No persisted reply for: $text');
       }
 
       Future<NetworkIntent?> recorded() async {
@@ -82,24 +104,19 @@ void main() {
       await send('Build a network with 1 router, 1 switch and 2 PCs');
       final before = await recorded();
       expect(before?.nodes, hasLength(4));
-      await send('Create a new Packet Tracer network with 950000 switches');
-      await send(
+      final oversized = await send(
+        'Create a new Packet Tracer network with 950000 switches',
+      );
+      expect(oversized, contains('950000 switches'));
+      expect(oversized, contains('working-data budget'));
+      expect((await recorded())?.buildRevision, before!.buildRevision);
+
+      final capacity = await send(
         'Create a new Packet Tracer network with 1 router, 1 switch and 6 PCs on LAN 192.168.8.0/29.',
       );
-      final after = await recorded();
-      expect(after?.buildRevision, before!.buildRevision);
-      List<ChatMessage> history = [];
-      await tester.runAsync(
-        () async => history = await memory.recentChat(conversation: 'default'),
-      );
-      final replies = history
-          .where((m) => !m.isUser)
-          .map((m) => m.text)
-          .join('\n');
-      expect(replies, contains('950000 switches'));
-      expect(replies, contains('7 are required'));
-      expect(replies, contains('working-data budget'));
-      expect(replies, contains('The plan is unchanged'));
+      expect(capacity, contains('7 are required'));
+      expect('$oversized\n$capacity', contains('The plan is unchanged'));
+      expect((await recorded())?.buildRevision, before.buildRevision);
     },
   );
 }
