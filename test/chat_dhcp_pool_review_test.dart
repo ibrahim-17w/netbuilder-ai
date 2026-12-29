@@ -38,7 +38,7 @@ class _TrackingMemory extends MemoryService {
 void main() {
   sqfliteFfiInit();
   testWidgets(
-    'Arabic DHCP evidence stays attached to the correct pool and preserves the saved plan',
+    'Arabic DHCP and EtherChannel evidence preserves the saved plan',
     (tester) async {
       SharedPreferences.setMockInitialValues({});
       final memory = (await tester.runAsync(() async {
@@ -129,6 +129,19 @@ R1#
       expect(result, contains('100 عنواناً غير مؤجر'));
       expect(result, contains('show ip dhcp conflict'));
       expect(result, isNot(contains('is exhausted')));
+      expect(await planJson(), before);
+
+      final etherChannel = await send('''
+شو وضع الوصلات هون؟
+SW1#show etherchannel summary
+Group Port-channel Protocol Ports
+1 Po1(SU) LACP Gi0/1(P) Gi0/2(H) Gi0/3(s)
+SW1#
+''', stateWrites: 2);
+      expect(etherChannel, contains('قيد الاستخدام'));
+      expect(etherChannel, contains('Gi0/2: في وضع الاستعداد'));
+      expect(etherChannel, contains('Gi0/3: معلّق'));
+      expect(etherChannel, contains('show lacp 1 neighbor'));
       expect(await planJson(), before);
     },
   );

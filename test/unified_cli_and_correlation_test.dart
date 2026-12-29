@@ -5,6 +5,84 @@ import 'package:net_builder/services/offline_assistant_service.dart';
 import 'package:net_builder/services/unified_cli_analyzer.dart';
 
 void main() {
+  test('EtherChannel separates bundle state from individual member state', () {
+    final report = UnifiedCliAnalyzer.analyze('''
+SW#show etherchannel summary
+Group  Port-channel  Protocol    Ports
+1      Po1(SU)       LACP        Gi0/1(P) Gi0/2(s)
+                                 Gi0/3(H) Gi0/4(I)
+2      Po2(RM)       LACP        Gi0/5(P) Gi0/6(D)
+3      Po3(SD)       -           Gi0/7(w) Gi0/8(u)
+''')!;
+    final findings = report.findings.join('\n');
+    expect(findings, contains('Po1 (LACP): in use'));
+    expect(findings, contains('Gi0/1: bundled'));
+    expect(findings, contains('Gi0/2: suspended'));
+    expect(findings, contains('Gi0/3: hot standby'));
+    expect(findings, contains('Gi0/4: stand-alone'));
+    expect(findings, contains('Po2 (LACP): minimum links not met'));
+    expect(findings, contains('Gi0/6: down'));
+    expect(findings, contains('Po3: down'));
+    expect(findings, contains('Gi0/7: waiting to bundle'));
+    expect(findings, contains('Gi0/8: unsuitable for bundling'));
+    expect(report.factTags, contains('etherchannel_suspended'));
+    expect(report.nextCommands, contains('show lacp 1 neighbor'));
+    expect(report.fixes, isEmpty);
+    expect(report.arabicFindings!.join(' '), contains('وضع الاستعداد'));
+  });
+
+  test(
+    'EtherChannel does not mistake hot standby, down bundles or missing data for suspension',
+    () {
+      final standby = UnifiedCliAnalyzer.analyze(
+        '9 Po9(SU) LACP Gi0/1(P/bndl) Gi0/2(H)',
+      )!;
+      expect(standby.factTags, isNot(contains('etherchannel_suspended')));
+      expect(standby.findings.join(' '), contains('hot standby'));
+      final down = UnifiedCliAnalyzer.analyze('2 Po2(SD) - Gi0/1(D)')!;
+      expect(down.factTags, isNot(contains('etherchannel_suspended')));
+      expect(down.nextCommands, isNot(contains('show lacp 2 neighbor')));
+      final empty = UnifiedCliAnalyzer.analyze(
+        'Number of channel-groups in use: 0\nGroup Port-channel Protocol Ports',
+      )!;
+      expect(empty.findings.single, contains('0 channel groups'));
+      final simulator = UnifiedCliAnalyzer.analyze(
+        'SW#show etherchannel summary\n% No EtherChannel groups are configured',
+      )!;
+      expect(simulator.findings.single, contains('0 channel groups'));
+      final clipped = UnifiedCliAnalyzer.analyze(
+        'Group Port-channel Protocol Ports\n7 Po7(SU) LACP',
+      )!;
+      expect(
+        clipped.findings.join(' '),
+        contains('no member status was visible'),
+      );
+      expect(
+        clipped.findings.join(' '),
+        isNot(contains('members appear active')),
+      );
+    },
+  );
+
+  test(
+    'offline chat reads specific EtherChannel rows before generic advice',
+    () {
+      const raw =
+          'SW#show etherchannel summary\n'
+          'Group Port-channel Protocol Ports\n'
+          '1 Po1(SU) LACP Gi0/1(P) Gi0/2(H)';
+      final reply = OfflineAssistantService.reply(
+        rawText: raw,
+        normalized: CasualEnglish.normalize(raw),
+        target: 'packet-tracer',
+      );
+      expect(reply.intent, 'howto');
+      expect(reply.text, contains('Gi0/2: hot standby'));
+      expect(reply.text, contains('Po1 (LACP): in use'));
+      expect(reply.repairedPlan, isNull);
+    },
+  );
+
   test(
     'UnifiedCliAnalyzer parses NAT, BGP, EtherChannel, Port-Security, and DHCP pool',
     () {

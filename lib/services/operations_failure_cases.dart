@@ -271,8 +271,8 @@ final _operationsFailureCases = <WiredFailureCase>[
       'على طرفي IOS XE، قارن `show etherchannel summary` مع `show lacp neighbor` إن توفر. سجّل حالة العضو المحدد والشريك والقناة ثم قارن إعدادات الأعضاء دون تعديل.',
     ),
     example: _l(
-      'If one member is marked P and another is marked s in the same summary, the first is bundled while the second is suspended. Link LEDs alone cannot tell you why the second member is suspended.',
-      'إذا ظهر عضو بالحالة P وآخر بالحالة s في الملخص نفسه، فالأول ضمن الحزمة والثاني معلق. أضواء الوصلة وحدها لا تكشف سبب تعليق العضو الثاني.',
+      'If one member is marked P and another is marked s in the same summary, the first is bundled while the second is suspended. Link LEDs alone cannot tell you why the second member is suspended. A member marked H is hot standby, not suspended. If the bundle shows M, check its minimum-links requirement separately.',
+      'إذا ظهر عضو بالحالة P وآخر بالحالة s في الملخص نفسه، فالأول ضمن الحزمة والثاني معلق. أضواء الوصلة وحدها لا تكشف سبب تعليق العضو الثاني. العضو بعلامة H في وضع الاستعداد وليس معلّقاً. وإذا ظهرت العلامة M على الحزمة، فتحقق من الحد الأدنى للوصلات المطلوبة بشكل منفصل.',
     ),
     fix: _l(
       'If both intended peers are passive and neither initiates LACP, coordinate making one active. If there is a member mismatch, align that member with the approved channel design instead. Do not force static aggregation as a shortcut.',

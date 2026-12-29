@@ -212,6 +212,170 @@ class UnifiedCliAnalyzer {
     return null;
   }
 
+  // IOS XE "show etherchannel summary": the port-channel and its member
+  // columns have separate, case-sensitive flag sets. The legend is not data.
+  static UnifiedCliReport? _etherChannelSummary(String text) {
+    final heading = RegExp(
+      r'^\s*Group[ \t]+Port-channel[ \t]+Protocol[ \t]+Ports\b',
+      caseSensitive: false,
+      multiLine: true,
+    );
+    final count = RegExp(
+      r'^\s*Number of channel-groups in use:[ \t]*(\d+)',
+      caseSensitive: false,
+      multiLine: true,
+    );
+    final row = RegExp(
+      r'^\s*(\d+)[ \t]+(Po\d+)\(([A-Za-z]+)\)'
+      r'(?:[ \t]+(LACP|PAgP|-)(?=[ \t]|$))?(.*)$',
+      caseSensitive: false,
+    );
+    final member = RegExp(
+      r'([A-Za-z][A-Za-z-]*\d+(?:/\d+)*)\(([A-Za-z]+(?:/[A-Za-z]+)?)\)',
+    );
+    final wrapped = RegExp(
+      r'^[ \t]+(?:[A-Za-z][A-Za-z-]*\d+(?:/\d+)*\([A-Za-z]+(?:/[A-Za-z]+)?\)[ \t]*)+$',
+    );
+    final findings = <String>[];
+    final ar = <String>[];
+    final facts = <String>{};
+    final next = <String>{};
+    final counts = count.allMatches(text).toList();
+    final noGroups = RegExp(
+      r'^%[ \t]+No EtherChannel groups are configured[ \t]*\r?$',
+      caseSensitive: false,
+      multiLine: true,
+    ).hasMatch(text);
+    final declaredGroups = counts.length == 1
+        ? int.tryParse(counts.single.group(1)!)
+        : null;
+    if (!heading.hasMatch(text) &&
+        counts.isEmpty &&
+        !noGroups &&
+        !text.split('\n').any((line) => row.hasMatch(line.trimRight()))) {
+      return null;
+    }
+    void add(String english, String arabic) {
+      findings.add(english);
+      ar.add(arabic);
+    }
+
+    Match? current;
+    var memberText = '';
+    var parsedGroups = 0;
+    void finishRow() {
+      final group = current;
+      if (group == null) return;
+      parsedGroups++;
+      final number = group.group(1)!;
+      final name = group.group(2)!;
+      final flags = group.group(3)!;
+      final protocol = group.group(4);
+      final label = protocol == null || protocol == '-'
+          ? name
+          : '$name ($protocol)';
+      final isLacp = protocol?.toLowerCase() == 'lacp';
+      final members = member.allMatches(memberText).toList();
+      final (bundleEn, bundleAr) = switch (true) {
+        _
+            when flags.contains('U') &&
+                (flags.contains('M') ||
+                    flags.contains('D') ||
+                    flags.contains('f')) =>
+          ('conflicting bundle flags', 'علامات الحزمة متعارضة'),
+        _ when flags.contains('M') => (
+          'minimum links not met',
+          'لم يتحقق الحد الأدنى لعدد الوصلات',
+        ),
+        _ when flags.contains('D') => ('down', 'متوقفة'),
+        _ when flags.contains('f') => (
+          'could not allocate an aggregator',
+          'تعذّر تخصيص مجمّع',
+        ),
+        _ when flags.contains('U') => ('in use', 'قيد الاستخدام'),
+        _ => (
+          'operational state not established by these flags',
+          'هذه العلامات لا تحدد حالة التشغيل',
+        ),
+      };
+      final missingEn = members.isEmpty ? '; no member status was visible' : '';
+      final missingAr = members.isEmpty ? '؛ لا تظهر حالة أي منفذ عضو' : '';
+      add(
+        '$label: $bundleEn ($flags)$missingEn.',
+        '$label: $bundleAr ($flags)$missingAr.',
+      );
+      for (final m in members) {
+        final port = m.group(1)!;
+        final status = m.group(2)!;
+        final (en, arabic) = switch (status) {
+          'P' || 'P/bndl' => ('bundled', 'منضم للحزمة'),
+          's' || 's/susp' || 'S/susp' => ('suspended', 'معلّق'),
+          'I' => ('stand-alone (not bundled)', 'يعمل بشكل مستقل خارج الحزمة'),
+          'D' => ('down', 'متوقف'),
+          'H' => (
+            'hot standby (not an active member)',
+            'في وضع الاستعداد وليس عضواً نشطاً',
+          ),
+          'w' => ('waiting to bundle', 'بانتظار الانضمام للحزمة'),
+          'u' => ('unsuitable for bundling', 'غير مؤهل للانضمام للحزمة'),
+          'f' => ('could not allocate an aggregator', 'تعذّر تخصيص مجمّع'),
+          _ => ('unrecognized member status', 'حالة العضو غير معروفة'),
+        };
+        if (status == 's' || status == 's/susp' || status == 'S/susp') {
+          facts.add('etherchannel_suspended');
+        }
+        add('$port: $en ($status).', '$port: $arabic ($status).');
+      }
+      if (next.isEmpty) next.add('show etherchannel detail');
+      if (isLacp && !next.any((command) => command.startsWith('show lacp '))) {
+        next.add('show lacp $number neighbor');
+      }
+    }
+
+    for (final input in text.split('\n')) {
+      final line = input.trimRight();
+      final match = row.firstMatch(line);
+      if (match != null) {
+        finishRow();
+        current = match;
+        memberText = match.group(5)!;
+      } else if (current != null && wrapped.hasMatch(line)) {
+        memberText += ' $line';
+      } else {
+        finishRow();
+        current = null;
+      }
+    }
+    finishRow();
+    if (parsedGroups == 0 && (declaredGroups == 0 || noGroups)) {
+      add(
+        'This switch reports 0 channel groups.',
+        'يعرض هذا المبدّل أن عدد مجموعات EtherChannel هو 0.',
+      );
+    } else if (parsedGroups == 0 ||
+        (declaredGroups != null && declaredGroups != parsedGroups)) {
+      add(
+        'The capture is incomplete or inconsistent. Paste the full summary from one switch before concluding which groups are working.',
+        'المخرجات ناقصة أو غير متطابقة. أرسل الملخص الكامل من مبدّل واحد قبل تحديد الحزم التي تعمل.',
+      );
+      next.add('show etherchannel summary');
+    }
+    if (facts.contains('etherchannel_suspended')) {
+      add(
+        'A suspended member does not prove that the whole bundle is down or explain why the member was suspended.',
+        'تعليق منفذ عضو لا يعني أن الحزمة كلها متوقفة، ولا يحدد سبب التعليق.',
+      );
+    }
+    return UnifiedCliReport(
+      command: 'show etherchannel summary',
+      vendor: 'Cisco IOS',
+      findings: findings,
+      arabicFindings: ar,
+      nextCommands: next.toList(),
+      factTags: facts,
+    );
+  }
+
   static UnifiedCliReport? _analyzeExtendedCisco(String text) {
     final lower = text.toLowerCase();
 
@@ -314,39 +478,8 @@ class UnifiedCliAnalyzer {
       );
     }
 
-    // show etherchannel summary
-    if (lower.contains('group  port-channel') ||
-        lower.contains('number of channel-groups in use') ||
-        RegExp(
-          r'^\d+\s+po\d+\(',
-          multiLine: true,
-          caseSensitive: false,
-        ).hasMatch(text)) {
-      final findings = <String>[];
-      final facts = <String>{};
-      final suspended = RegExp(r'\([A-Za-z]*[IsD][A-Za-z]*\)').allMatches(text);
-      if (suspended.isNotEmpty ||
-          lower.contains('(sd)') ||
-          lower.contains('(d)')) {
-        facts.add('etherchannel_suspended');
-        findings.add(
-          'EtherChannel has down or suspended member ports (`D`/`I`/`s`) — '
-          'verify matching speed/duplex, trunk allowed VLANs, and LACP mode.',
-        );
-      } else {
-        findings.add('EtherChannel bundle members appear active (`SU` / `P`).');
-      }
-      return UnifiedCliReport(
-        command: 'show etherchannel summary',
-        vendor: 'Cisco IOS',
-        findings: findings,
-        nextCommands: const [
-          'show etherchannel detail',
-          'show interfaces trunk',
-        ],
-        factTags: facts,
-      );
-    }
+    final etherChannel = _etherChannelSummary(text);
+    if (etherChannel != null) return etherChannel;
 
     // show port-security
     if (lower.contains('secure port') ||

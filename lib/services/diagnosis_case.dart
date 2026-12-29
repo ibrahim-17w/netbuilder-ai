@@ -191,10 +191,10 @@ class DiagnosisCase {
         facts.contains('trunk_mismatch')) {
       out.add(
         const DiagnosisCorrelation(
-          title: 'EtherChannel suspended due to trunk parameter mismatch',
+          title: 'EtherChannel suspension and trunk mismatch both reported',
           explanation:
-              'Member ports are suspended alongside a trunk mismatch; native '
-              'VLAN, allowed VLANs, speed, and duplex must match across all bundled links.',
+              'Check whether the trunk mismatch is on the affected bundle and '
+              'its peer before treating the mismatch as the cause.',
           nextCommands: ['show etherchannel detail', 'show interfaces trunk'],
         ),
       );
