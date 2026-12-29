@@ -13,6 +13,21 @@ typedef Trial = (
 
 const trials = <Trial>[
   (
+    'dhcp-lease-wrong-options',
+    'A PC got an IP from DHCP but learned the wrong DNS server. Why?',
+    'يحصل على عنوان DHCP لكن البوابة خاطئة. ماذا أفحص؟',
+    'ipconfig /all',
+    'option 6',
+  ),
+  (
+    'link-errors-duplex-or-medium',
+    'The switch link is up but CRC errors keep increasing. What should I check?',
+    'الرابط يعمل لكن أخطاء CRC تزداد. ما السبب؟',
+    'show interfaces <interface>',
+    'late collisions',
+  ),
+
+  (
     'trunk-one-vlan',
     'My same VLAN works locally but not across switches. What should I inspect first?',
     'الفيلان: VLAN واحدة لا تعبر الترنك. شو افحص؟',
@@ -249,7 +264,7 @@ void main() {
         WiredFailureKnowledge.find("Only VLAN 204 doesn't cross the trunk")?.id,
         'wired-case-trunk-one-vlan',
       );
-      expect(WiredFailureKnowledge.cases, hasLength(14));
+      expect(WiredFailureKnowledge.cases, hasLength(16));
     },
   );
 

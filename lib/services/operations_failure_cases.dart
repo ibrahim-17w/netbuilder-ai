@@ -2,6 +2,94 @@ part of 'wired_failure_knowledge.dart';
 
 final _operationsFailureCases = <WiredFailureCase>[
   WiredFailureCase(
+    id: 'wired-case-dhcp-lease-wrong-options',
+    title: _l(
+      'The client gets a DHCP lease but learns the wrong settings',
+      'يحصل العميل على عنوان DHCP لكن بإعدادات خاطئة',
+    ),
+    signals: [
+      'dhcp gives an ip but the gateway is wrong',
+      'dhcp gives an ip but dns is wrong',
+      'يحصل على عنوان dhcp لكن البوابة خاطئة',
+      'يحصل على عنوان dhcp لكن خادم dns خاطئ',
+    ],
+    requiredSignalGroups: [
+      ['dhcp'],
+      ['gets a lease', 'got a lease', 'got an ip', 'حصل على عنوان'],
+      ['wrong gateway', 'wrong dns server', 'بوابة خاطئة', 'خادم dns خاطئ'],
+    ],
+    symptom: _l(
+      'Getting an IPv4 address does not prove the default router or DNS settings are correct. Compare what the client learned with the approved settings for its subnet.',
+      'الحصول على عنوان IPv4 لا يثبت صحة إعدادات البوابة أو DNS. قارن الإعدادات التي تلقاها العميل بما هو معتمد لشبكته الفرعية.',
+    ),
+    lookalikes: _l(
+      'A correct on-link gateway and working access to a known remote IP but failed name lookups point toward DNS, not pool exhaustion. A wrong gateway can break off-subnet access even when the client can resolve a name.',
+      'إذا كانت البوابة صحيحة ويمكن الوصول إلى عنوان بعيد معروف لكن يفشل حل الأسماء، فافحص DNS بدل افتراض نفاد العناوين. قد تمنع بوابة خاطئة الوصول خارج الشبكة حتى لو نجح حل الأسماء.',
+    ),
+    observe: _l(
+      'Read `ipconfig /all` on Windows. Compare the DHCP server, subnet mask, router option 3 and DNS option 6 with the expected scope. If the current lease differs from that scope, compare the DHCPACK for this client in an authorized capture, including its server identifier.',
+      'اقرأ `ipconfig /all` على Windows. قارن خادم DHCP وقناع الشبكة وخيار البوابة option 3 وخيار DNS المسمى option 6 بإعدادات النطاق المتوقع. عند وجود اختلاف، قارن رسالة DHCPACK الخاصة بالعميل ومعرّف خادمها في التقاط مأذون.',
+    ),
+    example: _l(
+      'A lab PC leases 192.0.2.40/24 and can reach a known remote IP, but was given 192.0.2.53 as DNS instead of the documented .54 resolver. That isolates the next check to the DNS setting, not the number of free leases.',
+      'يحصل حاسوب في مختبر على 192.0.2.40/24 ويصل إلى عنوان بعيد معروف، لكنه يتلقى 192.0.2.53 لإعداد DNS بدلاً من الخادم الموثق الذي ينتهي بـ .54. هنا يبدأ الفحص من إعداد DNS لا من عدد العناوين المتاحة.',
+    ),
+    fix: _l(
+      'Correct only the confirmed option on the intended scope. If the ACK was correct but the client configuration differs, inspect a client override, an older lease, or another active adapter before changing the server.',
+      'صحّح فقط الخيار الذي ثبت خطؤه في النطاق المقصود. إذا كانت رسالة ACK صحيحة وإعدادات الجهاز مختلفة، فافحص الإعداد اليدوي أو مدة صلاحية الإيجار القديم أو وجود واجهة نشطة أخرى قبل تغيير الخادم.',
+    ),
+    verify: _l(
+      'Renew a test client under your control, then verify its gateway, a known remote IP and a DNS lookup separately.',
+      'جدّد إيجار جهاز اختبار تملكه، ثم تحقّق بشكل مستقل من البوابة والوصول إلى عنوان بعيد معروف وحل اسم DNS.',
+    ),
+    source: 'https://datatracker.ietf.org/doc/html/rfc2132#section-3.5',
+  ),
+  WiredFailureCase(
+    id: 'wired-case-link-errors-duplex-or-medium',
+    title: _l(
+      'An Ethernet link stays up while errors keep rising',
+      'يبقى اتصال Ethernet قائماً بينما تزداد الأخطاء',
+    ),
+    signals: [
+      'link is up but crc errors keep increasing',
+      'port stays up but late collisions keep increasing',
+      'الرابط يعمل لكن أخطاء crc تزداد',
+      'المنفذ يعمل لكن late collisions تزداد',
+    ],
+    requiredSignalGroups: [
+      ['link is up', 'link stays up', 'port stays up', 'الرابط يعمل'],
+      ['crc', 'fcs', 'late collisions'],
+      ['increasing', 'rising', 'climbing', 'تزداد'],
+    ],
+    symptom: _l(
+      'A link can maintain carrier while dropping frames. A counter rising during the problem is more useful than a large number accumulated before it.',
+      'قد يبقى الرابط متصلاً رغم فقد الإطارات. ارتفاع العداد أثناء المشكلة أهم من قيمة كبيرة تراكمت قبل حدوثها.',
+    ),
+    lookalikes: _l(
+      'Rising CRC or FCS errors alone do not prove a duplex mismatch; suspect the cable, optics or interface too. Late collisions on one end plus different operating duplex on the two verified peers supports a mismatch.',
+      'ارتفاع CRC أو FCS وحده لا يثبت اختلاف وضع الازدواجية؛ افحص الكابل أو الوحدة الضوئية أو الواجهة أيضاً. ارتفاع late collisions في طرف مع اختلاف وضع الازدواجية الفعلي في الطرفين يدعم فرضية عدم التطابق.',
+    ),
+    observe: _l(
+      'On both endpoints, read `show interfaces <interface>` or the equivalent status. Confirm they are connected peers, compare operating speed and duplex, then read CRC/FCS and late collisions twice over a short interval without clearing the counters.',
+      'اقرأ `show interfaces <interface>` أو الأمر المكافئ على الطرفين. تأكد أنهما متصلان مباشرة، وقارن السرعة ووضع الازدواجية الفعليين، ثم اقرأ عدادات CRC/FCS وlate collisions مرتين خلال فترة قصيرة دون تصفيرها.',
+    ),
+    example: _l(
+      'One peer reports half duplex and increasing late collisions while the opposite peer reports full duplex. That supports a duplex mismatch. If both are full duplex and only CRC climbs, that evidence does not support the same conclusion.',
+      'إذا أظهر طرف وضع half duplex مع زيادة late collisions وأظهر الطرف المقابل وضع full duplex، فهذا يدعم عدم التطابق. أما إذا كان الطرفان full duplex وارتفع CRC فقط، فلا تكفي النتيجة للوصول إلى الاستنتاج نفسه.',
+    ),
+    fix: _l(
+      'Coordinate compatible link settings on both ends only if mismatch is confirmed. Otherwise isolate the suspected cable, optic or port using a known-good substitute and an approved maintenance window.',
+      'نسّق إعدادات متوافقة على الطرفين فقط بعد تأكيد عدم التطابق. وإلا فاعزل الكابل أو الوحدة الضوئية أو المنفذ المشتبه به باستخدام بديل سليم وفي وقت صيانة معتمد.',
+    ),
+    verify: _l(
+      'Compare fresh counter deltas on both ends under comparable traffic, and confirm the original symptom no longer occurs.',
+      'قارن تغير العدادات على الطرفين تحت حمل مماثل، وتأكد من اختفاء المشكلة الأصلية.',
+    ),
+    source:
+        'https://www.cisco.com/c/en/us/support/docs/switches/catalyst-6500-series-switches/12027-53.html',
+  ),
+
+  WiredFailureCase(
     id: 'wired-case-dns-different-response-codes',
     title: _l(
       'DNS resolvers disagree: NXDOMAIN versus SERVFAIL',
