@@ -71,6 +71,18 @@ void main() {
     expect(msg, contains('Both ports list VLAN 20 as forwarding'));
     expect(msg, contains('does not prove end-to-end delivery'));
   });
+  test('calls out when disagreement applies to the selected VLAN', () {
+    final msg = _ask('Compare VLAN 20', _cap('SW-A', 'Gi0/1', native: '20'), b);
+    expect(msg, contains('VLAN 20 is native only on SW-A Gi0/1'));
+    expect(msg, contains('verify native tagging at both endpoints'));
+    expect(msg, contains('Both ports list VLAN 20 as forwarding'));
+    final unrelated = _ask(
+      'Compare VLAN 20',
+      a,
+      _cap('SW-B', 'Gi0/7', native: '99'),
+    );
+    expect(unrelated, isNot(contains('VLAN 20 is native only')));
+  });
   test('native-only query and status-only captures', () {
     String state(String device, int vid) =>
         '$device#show interfaces trunk\nPort Mode Encapsulation Status Native vlan\nGi0/1 on 802.1q trunking $vid';

@@ -196,6 +196,18 @@ abstract final class LinkedTrunkEvidence {
     if (target == null) {
       return '$nativeStatement\n${say('Name one VLAN to compare its allowed, active and forwarding state on this declared link.', 'حدّد VLAN واحدة لمقارنة السماح والنشاط والتمرير على طرفَي الوصلة المذكورة.')}';
     }
+    final nativeEnd = a != null && b != null && (a == target) != (b == target)
+        ? (a == target ? left : right)
+        : null;
+    final selectedNativeWarning = nativeEnd == null
+        ? null
+        : say(
+            'VLAN $target is native only on $nativeEnd. Even if both tables '
+                'list it as forwarding, verify native tagging at both endpoints '
+                'before treating this service as working or changing the allow-list.',
+            'VLAN $target \u0623\u0635\u0644\u064a\u0629 \u0639\u0644\u0649 $nativeEnd \u0641\u0642\u0637. '
+                '\u062a\u062d\u0642\u0642 \u0645\u0646 \u0627\u0644\u0648\u0633\u0645 \u0639\u0644\u0649 \u0627\u0644\u0637\u0631\u0641\u064a\u0646 \u0642\u0628\u0644 \u0627\u0639\u062a\u0628\u0627\u0631 \u0627\u0644\u062e\u062f\u0645\u0629 \u0633\u0644\u064a\u0645\u0629.',
+          );
     final idx = states.indexWhere((s) => s != TrunkObservationState.forwarding);
     final conclusion = idx == -1
         ? say(
@@ -231,6 +243,7 @@ abstract final class LinkedTrunkEvidence {
       'VLAN $target',
       ...summaries,
       nativeStatement,
+      ?selectedNativeWarning,
       conclusion,
       if (next.isNotEmpty)
         say('Next read-only checks: $next', 'خطوات التحقق للقراءة فقط: $next'),
