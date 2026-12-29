@@ -5,6 +5,51 @@ import 'package:net_builder/services/show_output_reader.dart';
 /// The show-output readers: the command an engineer already ran becomes
 /// findings and the next read-only command, deterministically and offline.
 void main() {
+  test('spanning tree keeps each VLAN root and blocked port separate', () {
+    final r = ShowOutputReader.analyze('''
+SW1#show spanning-tree
+VLAN0010
+ Spanning tree enabled protocol rstp
+ Root ID    Priority    32778
+             Address     aaaa.bbbb.cccc
+             This bridge is the root
+ Bridge ID  Priority    32778
+             Address     aaaa.bbbb.cccc
+ Interface        Role Sts Cost      Prio.Nbr Type
+ Gi0/1            Desg FWD 4         128.1    P2p
+VLAN0020
+ Spanning tree enabled protocol rstp
+ Root ID    Priority    24596
+             Address     dddd.eeee.ffff
+ Bridge ID  Priority    32788
+             Address     aaaa.bbbb.cccc
+ Interface        Role Sts Cost      Prio.Nbr Type
+ Gi0/2            Altn BLK 4         128.2    P2p
+ Number of topology changes 4
+''')!;
+    final text = r.findings.join(' ');
+    expect(text, contains('VLAN 10: this switch is the root bridge'));
+    expect(text, contains('VLAN 20: another bridge is root'));
+    expect(text, contains('VLAN 20: Gi0/2 is alternate / blocking'));
+    expect(text, contains('4 topology changes'));
+    expect(text, isNot(contains('is the fault')));
+    expect(r.nextCommands, contains('show spanning-tree vlan 20'));
+  });
+
+  test('an incomplete MST capture does not claim another switch is root', () {
+    final r = ShowOutputReader.analyze('''
+MST1
+ Spanning tree enabled protocol mstp
+ Root ID    Priority    32769
+ Interface        Role Sts Cost      Prio.Nbr Type
+ Gi0/3            Boun BLK 4         128.3    P2p
+''')!;
+    final text = r.findings.join(' ');
+    expect(text, contains('MST 1: root ownership is not confirmed'));
+    expect(text, contains('Gi0/3'));
+    expect(text, isNot(contains('another bridge is root')));
+  });
+
   test('imported file review uses the same read-only VRF route diagnosis', () {
     final report = CliOutputDiagnostics.analyze('''
 R1#show ip route vrf SALES

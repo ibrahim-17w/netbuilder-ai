@@ -518,44 +518,196 @@ class ShowOutputReader {
 
   static ShowOutputReport _spanningTree(List<String> lines) {
     final findings = <String>[];
-    final next = <String>['show spanning-tree detail'];
-    final root = lines.any((line) => line.contains('This bridge is the root'));
-    final blocked = <String>[];
-    var topologyChanges = '';
+    final ar = <String>[];
+    final next = <String>{};
+    final seen = <String>{};
+    final scopeRow = RegExp(
+      r'^(VLAN|MST)[ \t]*0*(\d+)\b',
+      caseSensitive: false,
+    );
+    final identifiers = RegExp(
+      r'^(Root|Bridge)\s+ID\s+Priority\s+(\d+)\b',
+      caseSensitive: false,
+    );
+    final addr = RegExp(r'^Address\s+([0-9a-f.:-]+)\b', caseSensitive: false);
+    final port = RegExp(
+      r'^([A-Za-z][A-Za-z0-9./:_-]*)\s+(Root|Desg|Altn|Back|Boun|Mstr|Mast)\s+'
+      r'(FWD|BLK|DSC|LRN|LIS|BKN|DIS)\*?(?=\s|$)',
+      caseSensitive: false,
+    );
+    var scope = 'Unlabeled tree';
+    var scopeAr = 'مثيل غير محدد';
+    String? scopeCommand;
+    var roleId = '';
+    final priorities = <String, String>{};
+    final addresses = <String, String>{};
+    final changes = <String>{};
+    final ports = <(String, String, String)>{};
+    var rootMarker = false;
+    var sections = 0;
+
+    void add(String english, String arabic) {
+      findings.add(english);
+      ar.add(arabic);
+    }
+
+    void flush() {
+      if (!rootMarker &&
+          priorities.isEmpty &&
+          addresses.isEmpty &&
+          ports.isEmpty &&
+          changes.isEmpty) {
+        return;
+      }
+      sections++;
+      final ra = addresses['root'];
+      final ba = addresses['bridge'];
+      final rp = priorities['root'];
+      final bp = priorities['bridge'];
+      final elsewhere =
+          ra != null &&
+          ba != null &&
+          (ra != ba || (rp != null && bp != null && rp != bp));
+      final same = ra != null && ra == ba && rp != null && rp == bp;
+      if (!seen.add(scope)) {
+        add(
+          '$scope: this instance appears more than once. Compare one capture at a time.',
+          '$scopeAr: يظهر هذا المثيل أكثر من مرة. قارن لقطة واحدة في كل مرة.',
+        );
+      } else if (rootMarker && elsewhere) {
+        add(
+          '$scope: conflicting root information. Verify the full instance output.',
+          '$scopeAr: معلومات الجذر متعارضة. تحقق من المخرجات الكاملة لهذا المثيل.',
+        );
+      } else if (rootMarker || same) {
+        add(
+          '$scope: this switch is the root bridge in the pasted capture.',
+          '$scopeAr: هذا المبدّل هو الجسر الجذري في اللقطة المرسلة.',
+        );
+      } else if (elsewhere) {
+        add(
+          '$scope: another bridge is root in the pasted capture.',
+          '$scopeAr: جسر آخر هو الجذر في اللقطة المرسلة.',
+        );
+      } else {
+        add(
+          '$scope: root ownership is not confirmed by these rows.',
+          '$scopeAr: هذه الصفوف لا تؤكد أي جسر هو الجذر.',
+        );
+      }
+      if (scopeCommand != null) next.add(scopeCommand);
+      for (final (name, role, state) in ports.take(30)) {
+        final (roleEn, roleAr) = switch (role) {
+          'ALTN' => ('alternate', 'بديل'),
+          'BACK' => ('backup', 'احتياطي'),
+          'ROOT' => ('root', 'جذري'),
+          'DESG' => ('designated', 'معيّن'),
+          'BOUN' => ('boundary', 'حدّي'),
+          _ => ('master', 'رئيسي'),
+        };
+        final (stateEn, stateAr) = switch (state) {
+          'BLK' => ('blocking', 'محجوب'),
+          'DSC' => ('discarding', 'يسقط الإطارات'),
+          'FWD' => ('forwarding', 'يمرّر الإطارات'),
+          'LRN' => ('learning', 'في مرحلة التعلّم'),
+          'LIS' => ('listening', 'في مرحلة الاستماع'),
+          'BKN' => ('inconsistent or broken', 'في حالة عدم اتساق أو خلل'),
+          _ => ('disabled', 'معطّل'),
+        };
+        add(
+          '$scope: $name is $roleEn / $stateEn.',
+          '$scopeAr: ‏$name منفذ $roleAr وحالته $stateAr.',
+        );
+        if (const {'BLK', 'DSC', 'BKN'}.contains(state) && next.length < 12) {
+          next.add('show spanning-tree interface $name detail');
+        }
+      }
+      if (ports.length > 30) {
+        add(
+          '$scope: only the first 30 port rows are shown.',
+          '$scopeAr: عُرض أول 30 صف منفذ فقط.',
+        );
+      }
+      if (ports.any(
+        (row) =>
+            const {'ALTN', 'BACK'}.contains(row.$2) &&
+            const {'BLK', 'DSC'}.contains(row.$3),
+      )) {
+        add(
+          '$scope: an alternate or backup path can be blocked normally; verify the intended forwarding path before calling it a fault.',
+          '$scopeAr: قد يكون حجب المسار البديل أو الاحتياطي طبيعياً؛ افحص مسار التمرير المقصود قبل اعتباره عطلاً.',
+        );
+      }
+      if (changes.length == 1) {
+        final count = changes.single;
+        add(
+          '$scope: $count topology changes counted. One cumulative count does not prove current instability.',
+          '$scopeAr: العدد التراكمي لتغيّرات التوصيل هو $count. قراءة واحدة لا تثبت وجود عدم استقرار حالي.',
+        );
+      }
+    }
+
     for (final line in lines) {
       final t = line.trim();
-      if (RegExp(r'\b(Altn|Blk)\b').hasMatch(t)) {
-        final name = t.split(RegExp(r'\s+')).first;
-        if (name.isNotEmpty) blocked.add(name);
+      final boundary = scopeRow.firstMatch(t);
+      if (boundary != null) {
+        flush();
+        priorities.clear();
+        addresses.clear();
+        changes.clear();
+        ports.clear();
+        roleId = '';
+        rootMarker = false;
+        final type = boundary.group(1)!.toUpperCase();
+        final id = boundary.group(2)!;
+        scope = '$type $id';
+        scopeAr = scope;
+        scopeCommand = type == 'VLAN'
+            ? 'show spanning-tree vlan $id'
+            : 'show spanning-tree mst $id';
+        continue;
       }
-      final changes = RegExp(
-        r'Number of topology changes\s+(\d+)',
+      final identifier = identifiers.firstMatch(t);
+      if (identifier != null) {
+        roleId = identifier.group(1)!.toLowerCase();
+        priorities[roleId] = identifier.group(2)!;
+      }
+      final address = addr.firstMatch(t);
+      if (address != null && roleId.isNotEmpty) {
+        final digits = address
+            .group(1)!
+            .toLowerCase()
+            .replaceAll(RegExp(r'[.:-]'), '');
+        if (digits.length == 12) addresses[roleId] = digits;
+      }
+      if (t.toLowerCase() == 'this bridge is the root') rootMarker = true;
+      final p = port.firstMatch(t);
+      if (p != null) {
+        ports.add((
+          p.group(1)!,
+          p.group(2)!.toUpperCase(),
+          p.group(3)!.toUpperCase(),
+        ));
+      }
+      final change = RegExp(
+        r'^Number of topology changes\s+(\d+)\b',
         caseSensitive: false,
       ).firstMatch(t);
-      if (changes != null) topologyChanges = changes.group(1)!;
+      if (change != null) changes.add(change.group(1)!);
     }
-    findings.add(
-      root
-          ? 'This switch is the root bridge for the listed VLAN(s).'
-          : 'This switch is not the root bridge; the root is another switch.',
-    );
-    if (blocked.isNotEmpty) {
-      findings.add(
-        'Blocking/alternate ports: ${blocked.toSet().join(', ')}. That is '
-        'expected on a redundant path, but a blocked port on the only path '
-        'is the fault.',
+    flush();
+    if (sections == 0) {
+      add(
+        'No readable spanning-tree instance was included. Paste the full VLAN or MST section.',
+        'لا يظهر مثيل شجرة ممتدة قابل للقراءة. أرسل قسم VLAN أو MST كاملاً.',
       );
-      next.add('show spanning-tree interface ${blocked.first} detail');
-    } else {
-      findings.add('No blocking or alternate port appears in this output.');
     }
-    if (topologyChanges.isNotEmpty) {
-      findings.add('Topology changes counted: $topologyChanges.');
-    }
+    next.add('show spanning-tree detail');
     return ShowOutputReport(
       command: 'show spanning-tree',
       findings: findings,
-      nextCommands: next,
+      arabicFindings: ar,
+      nextCommands: next.toList(),
     );
   }
 

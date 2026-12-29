@@ -2,6 +2,45 @@ part of 'wired_failure_knowledge.dart';
 
 final _operationsFailureCases = <WiredFailureCase>[
   WiredFailureCase(
+    id: 'wired-case-stp-root-differs-by-vlan',
+    title: _l(
+      'Spanning tree shows different root bridges for two VLANs',
+      'تظهر شجرة الامتداد جسراً جذرياً مختلفاً لكل من شبكتين افتراضيتين',
+    ),
+    signals: [
+      'stp root differs between vlan 10 and vlan 20',
+      'stp root differs between vlan and vlan',
+      'stp root bridge differs between vlans',
+      'الجسر الجذري مختلف بين vlans في stp',
+    ],
+    symptom: _l(
+      'Per-VLAN spanning tree can elect a different root for each VLAN. In MST, compare instance membership first because multiple VLANs may share one tree.',
+      'يمكن لشجرة الامتداد لكل VLAN اختيار جذر مختلف لكل شبكة. وفي MST افحص توزيع الشبكات على المثيلات أولاً لأن عدة شبكات قد تشترك في شجرة واحدة.',
+    ),
+    lookalikes: _l(
+      'Different roots can be intentional for load distribution. A partial capture or outputs from different switches and times can also lead to a misleading comparison.',
+      'قد يكون اختلاف الجذور مقصوداً لتوزيع الحمل. وقد تؤدي لقطة ناقصة أو مخرجات من أجهزة وأوقات مختلفة إلى مقارنة مضللة.',
+    ),
+    observe: _l(
+      'On the same switch run `show spanning-tree vlan 10` and the corresponding command for VLAN 20. Compare the Root ID and Bridge ID in each section, and verify which ports forward for each VLAN.',
+      'على المبدّل نفسه شغّل `show spanning-tree vlan 10` والأمر المقابل للشبكة 20. قارن Root ID وBridge ID داخل كل قسم وتحقق من المنافذ التي تمرّر الحركة لكل شبكة.',
+    ),
+    example: _l(
+      'SW1 can be root for VLAN 10 while it follows SW2 for VLAN 20. A local root marker for VLAN 10 does not carry over to VLAN 20.',
+      'قد يكون SW1 جذراً للشبكة 10 ويتبع SW2 في الشبكة 20. إشارة الجذر المحلي في الشبكة 10 لا تنطبق على الشبكة 20.',
+    ),
+    fix: _l(
+      'Confirm the intended root placement and forwarding paths before changing bridge priorities.',
+      'تحقق من توزيع الجذور ومسارات التمرير المقصودة قبل تغيير أولويات الجسور.',
+    ),
+    verify: _l(
+      'Verify the expected root and actual forwarding path for each affected VLAN or MST instance after correction.',
+      'تحقق من الجذر المتوقع ومسار التمرير الفعلي لكل VLAN أو مثيل MST متأثر بعد التصحيح.',
+    ),
+    source:
+        'https://www.cisco.com/c/en/us/td/docs/routers/ios-xe/lan-wan/lan-wan/m_lsw-span-tree-prot.html',
+  ),
+  WiredFailureCase(
     id: 'wired-case-discovery-unexpected-remote-port',
     title: _l(
       'Discovery shows an unexpected remote port',

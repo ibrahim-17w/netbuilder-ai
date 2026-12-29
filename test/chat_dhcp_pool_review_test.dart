@@ -240,6 +240,23 @@ System Name: ACCESS-A
       expect(discovery, contains('ACCESS-A'));
       expect(discovery, contains('لا تثبت إمكانية الوصول'));
       expect(await planJson(), before);
+
+      final span = await send('''
+مين الجذر هون؟
+SW1#show spanning-tree vlan 10
+VLAN0010
+ Spanning tree enabled protocol rstp
+ Root ID    Priority    32778
+             Address     aaaa.bbbb.cccc
+             This bridge is the root
+ Bridge ID  Priority    32778
+             Address     aaaa.bbbb.cccc
+ Interface        Role Sts Cost      Prio.Nbr Type
+ Gi0/1            Desg FWD 4         128.1    P2p
+''', stateWrites: 2);
+      expect(span, contains('هذا المبدّل هو الجسر الجذري'));
+      expect(span, contains('show spanning-tree vlan 10'));
+      expect(await planJson(), before);
     },
   );
 }

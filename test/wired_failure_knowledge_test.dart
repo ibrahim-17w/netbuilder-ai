@@ -13,6 +13,13 @@ typedef Trial = (
 
 const trials = <Trial>[
   (
+    'stp-root-differs-by-vlan',
+    'STP root differs between VLAN 10 and VLAN 20. Is this expected?',
+    'الجسر الجذري مختلف بين vlans في stp',
+    'show spanning-tree vlan 10',
+    'Bridge ID',
+  ),
+  (
     'discovery-unexpected-remote-port',
     'CDP shows an unexpected remote port. What should I verify?',
     'يعرض lldp منفذا بعيدا غير متوقع',
@@ -418,7 +425,7 @@ void main() {
         WiredFailureKnowledge.find("Only VLAN 204 doesn't cross the trunk")?.id,
         'wired-case-trunk-one-vlan',
       );
-      expect(WiredFailureKnowledge.cases, hasLength(32));
+      expect(WiredFailureKnowledge.cases, hasLength(33));
     },
   );
 
