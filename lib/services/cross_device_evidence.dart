@@ -1,4 +1,5 @@
 import 'ios_route_pair_evidence.dart';
+import 'hsrp_snapshot_evidence.dart';
 import 'dhcp_relay_evidence.dart';
 import 'linked_trunk_evidence.dart';
 import 'paired_route_evidence.dart';
@@ -10,6 +11,8 @@ abstract final class CrossDeviceEvidence {
     required bool arabic,
   }) {
     if (!raw.contains('\n')) return null;
+    final hsrp = HsrpSnapshotEvidence.reply(raw, arabic: arabic);
+    if (hsrp != null) return (command: 'HSRP tracking evidence', text: hsrp);
     final dhcp = DhcpRelayEvidence.reply(raw, arabic: arabic);
     if (dhcp != null) return (command: 'DHCPv4 relay evidence', text: dhcp);
     final iosRoutes = IosRoutePairEvidence.reply(raw, arabic: arabic);

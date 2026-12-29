@@ -400,6 +400,17 @@ Routing entry for 192.0.2.49/32
       expect(fresh, contains('forwarding is not proved'));
       expect(fresh, isNot(contains('return lookup selects a discard')));
       expect(await planJson(), before);
+
+      final hsrp = await send('''
+Why did the default gateway not fail over?
+HSRP snapshot group=90 vlan=72 vip=198.51.100.65
+Dist-A role=active base=124 effective=104 preempt=off track=down decrement=20
+Dist-B role=standby base=101 effective=101 preempt=on track=up decrement=0
+''');
+      expect(hsrp, contains('124 - 20 = 104'));
+      expect(hsrp, contains('at least 24'));
+      expect(hsrp, contains('does not prove traffic delivery'));
+      expect(await planJson(), before);
     },
   );
 }

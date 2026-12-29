@@ -96,6 +96,24 @@ const List<NetworkStudyEntry> networkStudyPairedEvidence = [
     sourceLabel:
         "https://www.juniper.net/documentation/us/en/software/junos/ospf/topics/topic-map/configuring-ospf-areas.html",
   ),
+  NetworkStudyEntry(
+    id: "paired-hsrp-tracked-failover",
+    title:
+        "Why did the HSRP active router keep its role after a tracked uplink failed?",
+    titleAr: "لماذا بقي موجّه HSRP نشطاً بعد تعطل الوصلة الخاضعة للتتبّع؟",
+    aliases: [
+      "HSRP tracked uplink priority decrement failover review",
+      "تحليل خصم أولوية HSRP عند تعطل الوصلة المتتبّعة",
+      "compare HSRP standby effective priorities after a tracked failure",
+      "قارن أولوية HSRP الفعلية بعد تعطل الوصلة",
+    ],
+    english:
+        "Compare both routers in the same VLAN, virtual IP and group after the same event. With one failed tracked item, subtract its configured decrement from the active router's base priority and verify the result against the reported effective priority. The standby must outrank the active router and have preempt enabled to take over from a still-active peer on priority; check any delay. To compare in NetBuilder, paste HSRP snapshot group=<id> vlan=<id> vip=<IPv4>, followed by two lines of the form <name> role=active|standby base=<configured priority> effective=<observed priority> preempt=on|off|unknown track=up|down decrement=<value>. Use a single confirmed track per router in this format. A role change does not prove client traffic can transit; verify both directions and recovery from the affected client.",
+    arabic:
+        "قارن الموجّهين في مجموعة HSRP نفسها وعلى شبكة VLAN والعنوان الافتراضي نفسيهما، وفي الوقت نفسه بعد العطل. عند وجود عنصر تتبّع واحد تعطّل، اطرح قيمة الخصم من الأولوية الأساسية وقارن الناتج بالأولوية المرصودة. لاستبدال موجّه لا يزال نشطاً بناءً على الأولوية، يجب أن يتفوّق البديل في الأولوية وأن يكون الاستباق مفعّلاً عليه؛ تحقّق أيضاً من مهلته. في NetBuilder ابدأ بـ HSRP snapshot group=<id> vlan=<id> vip=<IPv4> ثم سطر لكل موجّه بصيغة <name> role=active|standby base=<priority> effective=<priority> preempt=on|off|unknown track=up|down decrement=<value>. استخدم عنصراً واحداً مؤكّداً للتتبّع لكل موجّه في هذه الصيغة. انتقال الدور وحده لا يثبت مرور حركة العميل؛ اختبر المسار في الاتجاهين وسلوك الاستعادة.",
+    sourceLabel:
+        "https://www.cisco.com/c/en/us/support/docs/ip/hot-standby-router-protocol-hsrp/13780-6.html",
+  ),
 ];
 
 /// Guard incident matches by requiring evidence from each independent group.
