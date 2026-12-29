@@ -203,6 +203,21 @@ const List<NetworkStudyEntry> networkStudyPairedEvidence = [
     sourceLabel:
         "https://www.cisco.com/c/en/us/support/docs/ip/border-gateway-protocol-bgp/15986-admin-distance.html",
   ),
+
+  NetworkStudyEntry(
+    id: "infer-dhcp-lease-milestones",
+    title: "Derive DHCP renewal, rebinding and expiry from lease facts",
+    titleAr: "استنتج مواعيد تجديد إيجار DHCP وإعادة الارتباط وانتهائه",
+    aliases: [
+      "calculate DHCP renewal rebind and expiry from the binding facts",
+      "احسب توقيت التجديد وإعادة الارتباط وانتهاء إيجار DHCP",
+    ],
+    english:
+        "A failed renewal alone does not end a valid DHCPv4 lease. Calculate T1, T2 and expiry from the client lease start. DHCP options 58/59 can override the nominal defaults of one half and seven eighths. When only the ACK receive timestamp is known, use it as an estimate, not an exact lease start. In NetBuilder use DHCP timeline, then Lease start: (or ACK:), Lease:, Observed:, and Timers: defaults or explicit T1/T2 offsets. Include dates and timezone offsets across midnight. A newer ACK, a NAK or a release may change the conclusion.",
+    arabic:
+        "فشل محاولة التجديد لا ينهي بمفرده إيجار DHCPv4 الساري. احسب T1 وT2 والانتهاء من بداية الإيجار لدى العميل. قد يغيّر الخياران 58 و59 القيم الاسمية الافتراضية وهي نصف المدة وسبعة أثمانها. إذا عرفت وقت استلام ACK فقط فاعتبره تقديراً لبداية الإيجار، لا وقتاً دقيقاً. في NetBuilder استخدم DHCP timeline ثم Lease start: أو ACK: وLease: وObserved: مع Timers: defaults أو قيم T1 وT2 الصريحة. أدرج التاريخ والمنطقة الزمنية عند عبور منتصف الليل. قد تغيّر رسالة ACK أحدث أو NAK أو تحرير العنوان النتيجة.",
+    sourceLabel: "https://www.rfc-editor.org/rfc/rfc2131.html#section-4.4.5",
+  ),
 ];
 
 /// Guard incident matches by requiring evidence from each independent group.

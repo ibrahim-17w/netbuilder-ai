@@ -430,6 +430,37 @@ Vlan72 - Group 90 State is Standby
       expect(rawHsrp, contains('R-A Vlan72 is Active at 104'));
       expect(rawHsrp, contains('124 - 20 = 104'));
       expect(await planJson(), before);
+
+      final routing = await send('''
+Routing candidates:
+203.0.113.0/24 via 192.0.2.2 AD 15 ready
+203.0.113.160/27 via 192.0.2.6 AD 110 ready
+203.0.113.160/27 via 192.0.2.8 AD 150 ready
+Destinations: 203.0.113.173
+If 192.0.2.6 fails
+''');
+      expect(
+        routing,
+        contains('203.0.113.173: 203.0.113.160/27 via 192.0.2.6'),
+      );
+      expect(
+        routing,
+        contains('203.0.113.173: 203.0.113.160/27 via 192.0.2.8'),
+      );
+      expect(await planJson(), before);
+      final timeline = await send('''
+DHCP timeline
+Lease start: 05:10
+Lease: 5h
+Observed: 09:01
+T1: 1h45m
+T2: 3h40m
+Latest ACK: unknown
+Renewal: failed
+''');
+      expect(timeline, contains('Expiry: 10:10:00'));
+      expect(timeline, contains('if no newer valid ACK'));
+      expect(await planJson(), before);
     },
   );
 }
