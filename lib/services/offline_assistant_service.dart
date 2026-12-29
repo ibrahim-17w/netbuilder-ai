@@ -1049,6 +1049,21 @@ class OfflineAssistantService {
       final advice = BeginnerNetworkAdvice.answer(originalText);
       if (advice != null) return AssistantReply(advice, intent: 'advice');
     }
+    if (arabic &&
+        (activeFlow == null || activeFlow.isEmpty) &&
+        clarifyingQuestions.isEmpty &&
+        !responsePreferences.configurationOnly) {
+      final gatewayOnly = EnglishNetworkingHelp.arabicGatewayOnlyEvidence(
+        originalText,
+      );
+      if (gatewayOnly != null) {
+        return AssistantReply(
+          gatewayOnly,
+          intent: 'howto',
+          readOnlyDiagnostics: true,
+        );
+      }
+    }
     if (!arabic &&
         EnglishNetworkingHelp.applies(originalText) &&
         (activeFlow == null || activeFlow.isEmpty) &&

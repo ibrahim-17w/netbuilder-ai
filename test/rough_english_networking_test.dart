@@ -165,6 +165,31 @@ void main() {
     },
   );
 
+  test('Arabic local gateway success asks for both route lookups', () {
+    for (final prompt in [
+      "\u0627\u0644\u062c\u0647\u0627\u0632\u064a\u0646 \u0628\u064a\u0642\u062f\u0631\u0648\u0627 \u064a\u0639\u0645\u0644\u0648\u0627 ping \u0639\u0644\u0649 \u0627\u0644\u0628\u0648\u0627\u0628\u0629 \u062a\u0628\u0639\u0647\u0645\u060c \u0628\u0633 \u0645\u0627 \u0628\u064a\u0642\u062f\u0631\u0648\u0627 \u064a\u0639\u0645\u0644\u0648\u0627 ping \u0644\u0628\u0639\u0636",
+      "\u0643\u0644\u0627 \u0627\u0644\u062c\u0647\u0627\u0632\u064a\u0646 \u064a\u0635\u0644\u0627\u0646 \u0625\u0644\u0649 \u0627\u0644\u0628\u0648\u0627\u0628\u0629 \u0627\u0644\u0627\u0641\u062a\u0631\u0627\u0636\u064a\u0629 \u0644\u0643\u0646 \u0627\u0644\u0627\u062a\u0635\u0627\u0644 \u0628\u064a\u0646\u0647\u0645\u0627 \u064a\u0641\u0634\u0644",
+    ]) {
+      final reply = ask(prompt, lab: plan);
+      expect(
+        reply.text,
+        contains(
+          "\u0628\u0648\u0627\u0628\u0629 \u0627\u0644\u0645\u0635\u062f\u0631",
+        ),
+        reason: reply.text,
+      );
+      expect(
+        reply.text,
+        contains(
+          "\u0628\u0648\u0627\u0628\u0629 \u0627\u0644\u0648\u062c\u0647\u0629",
+        ),
+      );
+      expect(reply.text, contains('show ip route <host-IP>'));
+      expect(reply.readOnlyDiagnostics, isTrue);
+      expect(reply.repairedPlan, isNull);
+    }
+  });
+
   test('a vague ping names the missing endpoint instead of choosing a PC', () {
     final reply = ask('why cant it ping', lab: plan);
     expect(reply.text, contains('Which two devices'));
