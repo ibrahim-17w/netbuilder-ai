@@ -231,6 +231,7 @@ class EnglishNetworkingHelp {
         'gateway. Paste both address-specific lookups with the router names '
         'and IPs, plus the VRF if you use one. On Cisco IOS, the read-only '
         'command is \u0060show ip route <host-IP>\u0060. '
+        'Label the paste `Flow: R-A 192.0.2.10 -> R-B 198.51.100.10`, replacing the names and IPs with yours. '
         'There is not enough evidence yet to tell which direction failed '
         'or to propose a configuration change.';
   }

@@ -1,3 +1,4 @@
+import 'ios_route_pair_evidence.dart';
 import 'dhcp_relay_evidence.dart';
 import 'linked_trunk_evidence.dart';
 import 'paired_route_evidence.dart';
@@ -11,6 +12,8 @@ abstract final class CrossDeviceEvidence {
     if (!raw.contains('\n')) return null;
     final dhcp = DhcpRelayEvidence.reply(raw, arabic: arabic);
     if (dhcp != null) return (command: 'DHCPv4 relay evidence', text: dhcp);
+    final iosRoutes = IosRoutePairEvidence.reply(raw, arabic: arabic);
+    if (iosRoutes != null) return (command: 'show ip route', text: iosRoutes);
     final trunk = LinkedTrunkEvidence.reply(raw, arabic: arabic);
     final route =
         PairedRouteEvidence.reply(raw, arabic: arabic) ??
