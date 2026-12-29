@@ -162,6 +162,38 @@ void main() {
     expect(r.handle('show ipv6 route fe80::1').lines.single, startsWith('%'));
   });
 
+  test('IPv6 failed return names the actual echo source and lookup router', () {
+    final plan = configure(lab(), 'R1', [
+      'ipv6 route 2001:db8:b::/64 2001:db8:a::2',
+    ]);
+    final text = session(
+      plan,
+      'R1',
+    ).handle('ping ipv6 2001:db8:b::2').lines.join(' ');
+    expect(text, contains('return path'));
+    expect(text, contains('show ipv6 route 2001:db8:a::1 on R3'));
+    expect(text, isNot(contains('show ipv6 route 2001:db8:b::2 on R3')));
+  });
+
+  test(
+    'IPv6 loop reports the accepted modeled hops instead of a guessed cause',
+    () {
+      var plan = configure(lab(), 'R1', [
+        'ipv6 route 2001:db8:b::/64 2001:db8:a::2',
+      ]);
+      plan = configure(plan, 'R2', [
+        'ipv6 route 2001:db8:b::2/128 2001:db8:a::1',
+      ]);
+      final forward = session(
+        plan,
+        'R1',
+      ).handle('ping ipv6 2001:db8:b::2').lines.join(' ');
+      expect(forward, contains('routing loop (R1 -> R2 -> R1)'));
+      expect(forward, contains('show ipv6 route 2001:db8:b::2 on R1'));
+      expect(forward, isNot(contains('paths verified')));
+    },
+  );
+
   test(
     'invalid IPv6 inputs and dual-stack changes do not damage another address family',
     () {
