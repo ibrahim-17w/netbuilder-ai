@@ -1145,6 +1145,9 @@ class ConceptKnowledge {
   /// the knowledge came from and whether it is verified. Relevance is not
   /// presented as correctness - status is its own statement.
   static String provenanceLine(KnowledgeConcept row) {
+    if (row.origin == 'user') {
+      return 'From your saved notes (not independently verified).';
+    }
     final source = row.source.isEmpty ? 'your AI provider' : row.source;
     final origin = row.origin == 'user'
         ? 'you taught me'

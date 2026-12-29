@@ -65,6 +65,7 @@ void main() {
       // The exact-question replay tier is what the offline chat reads first.
       final replay = ask('what is dhcp snooping', learnedAnswer: learned);
       expect(replay.text, contains('rogue server'));
+      expect(replay.text, contains('not independently verified'));
 
       // The concept tier answers a different wording of the same thing.
       final concept = await mem.retrieveConcepts('explain dhcp snooping');
@@ -134,7 +135,7 @@ void main() {
     },
   );
 
-  test('a scoped lookup is kept with its source for offline replay', () async {
+  test('a scoped lookup stays a sourced draft for review', () async {
     await mem.saveLookupAnswer(
       question: 'what is a network digital twin',
       topic: 'Digital twin',
@@ -147,12 +148,10 @@ void main() {
     final learned = await mem.bestLearnedAnswer(
       'what is a network digital twin',
     );
-    expect(learned, isNotNull);
-    expect(learned!.answer, contains('virtual model'));
+    expect(learned, isNull, reason: 'a web draft is not an offline fact');
     expect(
-      learned.confirmed,
-      isFalse,
-      reason: 'a web source is a lead, not a verified fact',
+      (await mem.allLearnedAnswers()).single['answer'],
+      contains('virtual model'),
     );
     final concepts = await mem.allConcepts();
     expect(concepts, hasLength(1));

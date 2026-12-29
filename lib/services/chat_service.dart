@@ -749,6 +749,12 @@ class ChatService {
       'prove ECMP; check installed next hops and policy.',
     );
     sb.writeln(
+      '- User statements and saved notes are hypotheses or local context, not '
+      'verification. If facts conflict, explain the conflict and ask for the '
+      'smallest confirming observation. Do not agree with a false premise or '
+      'promote repeating a claim into evidence.',
+    );
+    sb.writeln(
       '- COMPUTE SUBNET FACTS. Give network, mask, first and last host, '
       'broadcast, usable count and wildcard. Never estimate; if the user gave '
       'a prefix, the numbers are exact and both the plan and the answer must '

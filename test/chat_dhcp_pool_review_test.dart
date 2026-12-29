@@ -461,6 +461,15 @@ Renewal: failed
       expect(timeline, contains('Expiry: 10:10:00'));
       expect(timeline, contains('if no newer valid ACK'));
       expect(await planJson(), before);
+
+      final revised = await send('For that lease: Observed: 09:15');
+      expect(revised, contains('Recomputed from this chat'));
+      expect(revised, contains('Expiry: 10:10:00'));
+      final contradiction = await send('For that lease: T2: 9h');
+      expect(contradiction, contains('could not safely apply'));
+      expect(contradiction, isNot(contains('Expiry:')));
+      expect(await planJson(), before);
+      expect(await tester.runAsync(memory.allLearnedAnswers), isEmpty);
     },
   );
 }

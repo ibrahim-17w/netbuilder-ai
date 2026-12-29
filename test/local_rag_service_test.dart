@@ -5,11 +5,35 @@ import 'package:net_builder/services/chat_service.dart';
 import 'package:net_builder/services/diagnosis_case.dart';
 import 'package:net_builder/services/local_rag_service.dart';
 import 'package:net_builder/services/memory_service.dart';
+import 'package:net_builder/services/unified_knowledge_store.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
   sqfliteFfiInit();
   databaseFactory = databaseFactoryFfi;
+
+  test(
+    'a stale verified flag does not make a generated draft grounding',
+    () async {
+      final bundle = await LocalRagService.buildGrounding(
+        query: 'VLAN trunk forwarding',
+        semanticHits: const [
+          UnifiedKnowledgeHit(
+            docId: 'learned:9',
+            kind: 'learned',
+            title: 'Trunk forwarding',
+            body: 'WRONG: a trunk forwards exactly one VLAN by definition.',
+            source: 'semantic',
+            score: 0.99,
+            verified: true,
+            named: true,
+          ),
+        ],
+      );
+      expect(bundle.promptBlock, isNot(contains('WRONG')));
+      expect(bundle.hits.every((hit) => hit.kind != 'learned'), isTrue);
+    },
+  );
 
   test(
     'LocalRagService grounds prompt with FTS5 hits, DiagnosisCase, redacted secrets, and ChatService injects it',

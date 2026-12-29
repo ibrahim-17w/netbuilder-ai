@@ -1147,6 +1147,7 @@ extension _ChatScreenSend on _ChatScreenState {
   Future<void> _send() async {
     var text = _input.text.trim();
     final conversationId = _conversation;
+    final conversationEpoch = _loadEpoch;
     final editingMessage = _editingMessage;
     // ENTER WHILE THE "/" MENU IS OPEN completes the command. The menu only
     // shows for a bare "/token" (a space closes it), so this expands a
@@ -2326,6 +2327,13 @@ extension _ChatScreenSend on _ChatScreenState {
                       .where((message) => message.isUser)
                       .map((m) => m.text),
                 )));
+    final reasoningFollowup = editingMessage == null && _pending.isEmpty
+        ? CrossDeviceEvidence.reviewFollowup(
+            text,
+            arabic: CountedAddition.usesArabic(text),
+            history: List.of(_messages),
+          )
+        : null;
     final earlySelection = RequestRouteSelector.selectEarly(
       text: text,
       isEditing: editingMessage != null,
@@ -2337,7 +2345,8 @@ extension _ChatScreenSend on _ChatScreenState {
     // A plain greeting, even in a conversation that already has a lab, has no
     // reason to enter planner parsing, memory lookups, context assembly, or a
     // provider. Keep the existing plan as context; do not re-parse it.
-    if (earlySelection.answerSmallTalkImmediately) {
+    if (reasoningFollowup == null &&
+        earlySelection.answerSmallTalkImmediately) {
       _revealFinish?.call();
       _answerSmallTalkImmediately(text);
       return;
@@ -2345,7 +2354,7 @@ extension _ChatScreenSend on _ChatScreenState {
     // A message with nothing to plan from is not a brief. Answer it as
     // unclear and keep the standing plan, instead of inventing a default
     // 1-router + 1-switch lab.
-    if (earlySelection.answerUnclearImmediately) {
+    if (reasoningFollowup == null && earlySelection.answerUnclearImmediately) {
       _revealFinish?.call();
       _answerUnclearImmediately(text);
       return;
@@ -2360,7 +2369,8 @@ extension _ChatScreenSend on _ChatScreenState {
         _skillMenu = const [];
       });
     }
-    final troubleshoot = editingMessage == null && _pending.isEmpty
+    final troubleshoot =
+        reasoningFollowup == null && editingMessage == null && _pending.isEmpty
         ? DhcpTroubleshooter.read(text)
         : null;
     if (troubleshoot != null) {
@@ -2370,7 +2380,10 @@ extension _ChatScreenSend on _ChatScreenState {
     }
     // Slash commands answer in the chat itself - there is no settings
     // screen to go to any more.
-    for (final handler in earlySelection.handlers) {
+    for (final handler
+        in reasoningFollowup == null
+            ? earlySelection.handlers
+            : const <EarlyRequestHandler>[]) {
       var handled = false;
       switch (handler) {
         case EarlyRequestHandler.command:
@@ -2425,12 +2438,14 @@ extension _ChatScreenSend on _ChatScreenState {
     // output is answered by the deterministic readers before any parse or
     // model: the command the user already ran becomes findings and the next
     // check, and the case keeps what was already proven.
-    final pairedEvidence = _pending.isEmpty
-        ? CrossDeviceEvidence.review(
-            text,
-            arabic: CountedAddition.usesArabic(text),
-          )
-        : null;
+    final pairedEvidence =
+        reasoningFollowup ??
+        (_pending.isEmpty
+            ? CrossDeviceEvidence.review(
+                text,
+                arabic: CountedAddition.usesArabic(text),
+              )
+            : null);
     final trunkEvidence = _pending.isEmpty && pairedEvidence == null
         ? TrunkOutputDiagnosis.maybeAnswer(
             text,
@@ -2447,11 +2462,16 @@ extension _ChatScreenSend on _ChatScreenState {
     final interpretedOutput =
         pairedEvidence?.text ?? trunkEvidence?.text ?? dnsEvidence;
     if (interpretedOutput != null) {
+      if (_conversation != conversationId || _loadEpoch != conversationEpoch)
+        return;
       // Pasted output is useful to the diagnosis, never authorization for a
       // file edit or a replacement for evidence tied to a particular .pkt.
       final turn = _makeUserTurn(text, const []);
       final recorded = await _commitUserTurn(turn);
-      if (!mounted || _conversation != conversationId) return;
+      if (!mounted ||
+          _conversation != conversationId ||
+          _loadEpoch != conversationEpoch)
+        return;
       final storage = _memory;
       if (storage != null && storage.ready && recorded.id == null) {
         _setState(() {

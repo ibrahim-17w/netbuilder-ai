@@ -247,8 +247,7 @@ void main() {
         isNotEmpty,
       );
 
-      // An agreeing repeat confirms the row in place (the update is awaited
-      // now) and is still the same single indexed doc.
+      // An agreeing repeat updates one draft without verifying it.
       await mem.learnAnswer(
         question: 'what is a trunk port',
         answer:
@@ -257,14 +256,15 @@ void main() {
             'mode trunk.',
         source: 'openai',
       );
-      final best = await mem.bestLearnedAnswer('what is a trunk port');
-      expect(best!.seenCount, 2);
-      expect(best.confirmed, isTrue);
+      expect(await mem.bestLearnedAnswer('what is a trunk port'), isNull);
+      final draft = (await mem.allLearnedAnswers()).single;
+      expect(draft['seenCount'], 2);
+      expect(draft['confirmed'], 0);
       final learnedDocs = UnifiedKnowledgeIndex.allDocs(
         kinds: const {'learned'},
-      ).where((d) => d.docId == 'learned:${best.id}');
+      ).where((d) => d.docId == 'learned:${draft['id']}');
       expect(learnedDocs, hasLength(1));
-      expect(learnedDocs.single.verified, isTrue);
+      expect(learnedDocs.single.verified, isFalse);
     });
   });
 

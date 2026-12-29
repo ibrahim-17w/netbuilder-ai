@@ -84,6 +84,16 @@ class _IndexedDoc {
 /// Synchronous in-memory mirror over built-in corpora plus dynamic learned and
 /// web-looked-up entries hydrated by `MemoryService`.
 class UnifiedKnowledgeIndex {
+  static const curatedKinds = {
+    'topic',
+    'playbook',
+    'fact',
+    'offline_kb',
+    'advisor',
+    'design_lesson',
+    'assigned_number',
+  };
+
   const UnifiedKnowledgeIndex._();
 
   static final List<UnifiedKnowledgeDoc> _staticDocs = _buildStaticDocs();

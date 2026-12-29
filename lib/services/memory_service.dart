@@ -1954,8 +1954,8 @@ CREATE TABLE IF NOT EXISTS store_meta(
         'learned_answer',
         {
           'seenCount': row.seenCount + 1,
-          // Agreement across independent model calls is confirmation.
-          'confirmed': row.seenCount + 1 >= 2 ? 1 : 0,
+          // Repetition is a count, never verification of generated prose.
+          'confirmed': row.source == 'you taught me' && row.confirmed ? 1 : 0,
           'lastSeenAt': now,
         },
         where: 'id = ?',
@@ -1979,7 +1979,7 @@ CREATE TABLE IF NOT EXISTS store_meta(
         answer: answer,
         source: source,
         qkey: key,
-        confirmed: id > 0 && _captureWasConfirmed(capture),
+        confirmed: false,
       );
     }
     // Index just the learned row just written (the concept row was indexed
@@ -1997,23 +1997,17 @@ CREATE TABLE IF NOT EXISTS store_meta(
     return id;
   }
 
-  /// Whether a capture decision carries day-one confirmation (the CIDR
-  /// fact check passed, or the answer agreed with one already stored).
-  static bool _captureWasConfirmed(LearnedCapture capture) {
-    if (capture.action == LearnedCapture.agrees) return true;
-    return capture.candidate?.confirmed ?? false;
-  }
-
-  /// The best learned answer for this question, or null. Exact-key match:
-  /// the same wording the model answered is the wording it is replayed
-  /// for; paraphrases stay with the curated corpus.
+  /// Only deliberately saved user notes may be recalled on an exact match.
+  /// Provider and web drafts remain inspectable but are not answer sources.
   Future<LearnedAnswer?> bestLearnedAnswer(String question) async {
     final db = _active;
     if (db == null) return null;
     final candidates = await _learnedCandidates(
       LearnedAnswers.keyFor(question),
     );
-    return LearnedAnswers.pickBest(candidates);
+    return LearnedAnswers.pickBest(
+      candidates.where((row) => row.source == 'you taught me').toList(),
+    );
   }
 
   Future<List<LearnedAnswer>> _learnedCandidates(String key) async {
@@ -2033,7 +2027,15 @@ CREATE TABLE IF NOT EXISTS store_meta(
   Future<List<Map<String, dynamic>>> allLearnedAnswers() async {
     final db = _active;
     if (db == null) return const [];
-    return db.query('learned_answer', orderBy: 'lastSeenAt DESC', limit: 500);
+    final rows = await db.query(
+      'learned_answer',
+      orderBy: 'lastSeenAt DESC',
+      limit: 500,
+    );
+    return [
+      for (final row in rows)
+        if (row['source'] == 'you taught me') row else {...row, 'confirmed': 0},
+    ];
   }
 
   /// Drop one learned answer by id.
@@ -2068,7 +2070,9 @@ CREATE TABLE IF NOT EXISTS store_meta(
     answer: (r['answer'] ?? '').toString(),
     source: (r['source'] ?? '').toString(),
     seenCount: (r['seenCount'] as num?)?.toInt() ?? 1,
-    confirmed: (r['confirmed'] as num?)?.toInt() == 1,
+    confirmed:
+        r['source'] == 'you taught me' &&
+        (r['confirmed'] as num?)?.toInt() == 1,
     createdAt: (r['createdAt'] ?? '').toString(),
     lastSeenAt: (r['lastSeenAt'] ?? '').toString(),
   );
@@ -2187,11 +2191,9 @@ CREATE TABLE IF NOT EXISTS store_meta(
           'knowledge_concept',
           {
             'seenCount': row.seenCount + 1,
-            // Agreement across independent sightings is confirmation, the
-            // same signal the exact replay tier uses.
-            'status': (row.verified || confirmed || row.seenCount + 1 >= 2)
+            'status': row.origin == 'user' && (row.verified || confirmed)
                 ? 'confirmed'
-                : row.status,
+                : 'unverified',
             'updatedAt': now,
           },
           where: 'id = ?',
@@ -2296,7 +2298,9 @@ CREATE TABLE IF NOT EXISTS store_meta(
   /// Retrieve the saved concept knowledge for [query], or null when nothing
   /// clears the confidence floor (see [ConceptKnowledge.retrieve]).
   Future<ConceptRetrieval?> retrieveConcepts(String query) async {
-    final rows = await allConcepts();
+    final rows = (await allConcepts())
+        .where((row) => row.origin == 'user')
+        .toList();
     if (rows.isEmpty) return null;
     final sync = ConceptKnowledge.retrieve(query, rows);
     // Alias-anchored answers stand as they are; the semantic rerank only
@@ -2535,7 +2539,9 @@ CREATE TABLE IF NOT EXISTS store_meta(
     example: (r['example'] ?? '').toString(),
     source: (r['source'] ?? '').toString(),
     origin: (r['origin'] ?? 'provider').toString(),
-    status: (r['status'] ?? 'unverified').toString(),
+    status: r['origin'] != 'user' && r['status'] == 'confirmed'
+        ? 'unverified'
+        : (r['status'] ?? 'unverified').toString(),
     qkey: (r['qkey'] ?? '').toString(),
     seenCount: (r['seenCount'] as num?)?.toInt() ?? 1,
     createdAt: (r['createdAt'] ?? '').toString(),

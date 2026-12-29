@@ -29,7 +29,52 @@ abstract final class RouteCounterfactualEvidence {
     caseSensitive: false,
   );
 
-  static String? reply(String raw, {required bool arabic}) {
+  static String? revise(String raw, String correction) {
+    final lines = raw
+        .split('\n')
+        .map((line) => line.trim())
+        .where(
+          (line) => line.isNotEmpty && !line.startsWith('\u0060\u0060\u0060'),
+        )
+        .toList();
+    final i = lines.indexWhere(_start.hasMatch);
+    if (i < 0) return null;
+    final facts = lines.sublist(i + 1);
+    if (_question.hasMatch(correction)) {
+      facts.removeWhere(_question.hasMatch);
+      facts.add(correction);
+    } else if (_change.hasMatch(correction) ||
+        RegExp(
+          r'^no (?:hypothetical )?failure$',
+          caseSensitive: false,
+        ).hasMatch(correction)) {
+      facts.removeWhere(_change.hasMatch);
+      if (_change.hasMatch(correction)) facts.add(correction);
+    } else {
+      final update = RegExp(
+        '^(?:next hop\\s+)?($_ip)\\s+(?:is\\s+)?(?:now\\s+)?'
+        r'(ready|usable|reachable|down|unresolved|unavailable|unknown)[.!]?$',
+        caseSensitive: false,
+      ).firstMatch(correction);
+      if (update == null) return null;
+      var changed = false;
+      for (var j = 0; j < facts.length; j++) {
+        final row = _row.firstMatch(facts[j]);
+        if (row == null || row[3] != update[1]) continue;
+        facts[j] =
+            '${row[1]}/${row[2]} via ${row[3]} AD ${row[4]} ${update[2]}';
+        changed = true;
+      }
+      if (!changed) return null;
+    }
+    return [lines[i], ...facts].join('\n');
+  }
+
+  static String? reply(
+    String raw, {
+    required bool arabic,
+    void Function()? onValid,
+  }) {
     if (raw.length > 12000 || !raw.contains('\n')) return null;
     final lines = raw
         .split('\n')
@@ -194,6 +239,7 @@ abstract final class RouteCounterfactualEvidence {
       }
     }
 
+    onValid?.call();
     evaluate(null);
     if (withdrawn != null) evaluate(withdrawn);
     out.add(

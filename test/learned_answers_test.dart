@@ -102,8 +102,8 @@ void main() {
       );
       expect(
         right.candidate!.confirmed,
-        isTrue,
-        reason: 'a CIDR answer that survived the fact check is confirmed',
+        isFalse,
+        reason: 'one correct numeric claim does not verify a whole draft',
       );
       final wrong = LearnedAnswers.capture(
         question: q,
@@ -239,7 +239,7 @@ void main() {
       mem = MemoryService(injected: db);
     });
 
-    test('learn, agree, pick, forget', () async {
+    test('matching AI drafts stay inspectable but are not replayed', () async {
       const q = 'what is a trunk port';
       final answer =
           'A trunk port carries multiple VLANs over one link - tag frames '
@@ -247,13 +247,10 @@ void main() {
           'mode trunk.';
       await mem.learnAnswer(question: q, answer: answer, source: 'gemini');
 
-      final first = await mem.bestLearnedAnswer(q);
-      expect(first, isNotNull);
-      expect(first!.confirmed, isFalse, reason: 'no CIDR, seen once');
-      expect(first.answer, answer);
-
-      // The model said the same thing again, differently worded: the
-      // existing row is confirmed by agreement, not duplicated.
+      final first = (await mem.allLearnedAnswers()).single;
+      expect(first['confirmed'], 0);
+      expect(first['answer'], answer);
+      expect(await mem.bestLearnedAnswer(q), isNull);
       await mem.learnAnswer(
         question: q,
         answer:
@@ -262,15 +259,12 @@ void main() {
             'mode trunk.',
         source: 'openai',
       );
-      final second = await mem.bestLearnedAnswer(q);
-      expect(second!.seenCount, 2);
-      expect(second.confirmed, isTrue);
-
-      // Case and punctuation land on the same key.
-      final replay = await mem.bestLearnedAnswer('What is a trunk port?');
-      expect(replay!.qkey, first.qkey);
-
-      await mem.forgetLearnedAnswer(second.id);
+      final second = (await mem.allLearnedAnswers()).single;
+      expect(second['seenCount'], 2);
+      expect(second['confirmed'], 0);
+      expect(await mem.bestLearnedAnswer('What is a trunk port?'), isNull);
+      expect(await mem.retrieveConcepts('what is a trunk port'), isNull);
+      await mem.forgetLearnedAnswer(second['id'] as int);
       expect(await mem.bestLearnedAnswer(q), isNull);
     });
 
@@ -285,7 +279,7 @@ void main() {
   });
 
   group('the offline assistant replays a learned answer', () {
-    test('same question, same answer - verbatim, no mode labels', () {
+    test('even a legacy confirmed model draft is not replayed', () {
       final r = OfflineAssistantService.reply(
         rawText: 'what is ip',
         normalized: 'what is ip',
@@ -297,16 +291,13 @@ void main() {
               'IP is the Internet Protocol - the app learned this from '
               'your model key earlier.',
           source: 'gemini',
+          confirmed: true,
           createdAt: '2026-01-01T00:00:00',
           lastSeenAt: '2026-01-01T00:00:00',
         ),
       );
-      expect(r.intent, 'learned');
-      expect(r.text, contains('IP is the Internet Protocol'));
-      // The replay is the answer, nothing else: no provenance line, no mode
-      // label - that state lives in the top bar's AI pill.
-      expect(r.text, isNot(contains('Learned earlier')));
-      expect(r.text, isNot(contains('offline')));
+      expect(r.intent, isNot('learned'));
+      expect(r.text, isNot(contains('your model key earlier')));
     });
 
     test('without a learned answer nothing changes', () {

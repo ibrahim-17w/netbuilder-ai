@@ -618,10 +618,7 @@ extension _ChatScreenUi on _ChatScreenState {
   /// Open a fresh conversation. The old one keeps its own transcript in
   /// memory and stays in the sidebar, so nothing is lost by starting over.
   Future<void> _startNewChat() async {
-    final now = DateTime.now();
-    final name =
-        'chat ${now.hour}:${now.minute.toString().padLeft(2, '0')}'
-        '${now.second.toString().padLeft(2, '0')}';
+    final name = ConversationTitles.newId();
     _setState(() {
       _conversationNavigationStarted = true;
       _project.text = name;

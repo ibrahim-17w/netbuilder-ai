@@ -1786,15 +1786,13 @@ class _MemoryScreenState extends State<MemoryScreen> {
           icon: Icons.lightbulb_outline,
           title: 'Learned answers',
           subtitle:
-              'When an API key was active and the model answered a question, '
-              'the answer is kept and replayed offline for the same question. '
-              'An answer seen twice is confirmed. Drop any lesson you do not '
-              'trust. On this device only.',
+              'Generated answers and web lookups are kept as drafts for review, '
+              'not reused as facts. Repetition does not verify an answer. '
+              'Notes you deliberately teach are labeled when recalled.',
           children: [
             if (_learnedAnswers.isEmpty)
               Text(
-                'Nothing learned yet. Ask a question while your API key is '
-                'active and the answer is kept here for offline replay.',
+                'No saved notes or drafts yet.',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -1833,9 +1831,9 @@ class _MemoryScreenState extends State<MemoryScreen> {
                                   const SizedBox(width: AppTheme.s8),
                                   Text(
                                     '${a['seenCount'] ?? 1}x'
-                                    '${(a['confirmed'] ?? 0) == 1 ? ' · confirmed' : ''}',
+                                    '${a['source'] == 'you taught me' ? ' · saved note' : ' · draft'}',
                                     style: theme.textTheme.labelSmall?.copyWith(
-                                      color: (a['confirmed'] ?? 0) == 1
+                                      color: a['source'] == 'you taught me'
                                           ? AppPalette.success(
                                               theme.colorScheme,
                                             )
@@ -1887,8 +1885,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
       icon: Icons.donut_small_outlined,
       title: 'Coverage',
       subtitle:
-          'What this device can answer offline right now, counted from the '
-          'stores below. Nothing leaves the device.',
+          'Built-in coverage and saved review material. Nothing leaves the device.',
       children: [
         Wrap(
           spacing: AppTheme.s8,
@@ -1900,13 +1897,13 @@ class _MemoryScreenState extends State<MemoryScreen> {
               '${coverage.concepts}',
               coverage.concepts == 0
                   ? 'none yet'
-                  : '${coverage.verifiedPercent}% verified',
+                  : '${coverage.verifiedPercent}% saved notes',
             ),
             _coverageTile(
               theme,
-              'Exact answers',
+              'Notes and drafts',
               '${coverage.exactAnswers}',
-              'replay word for word',
+              'only explicit notes can be recalled',
             ),
             _coverageTile(
               theme,
@@ -2060,7 +2057,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
                               ),
                               const SizedBox(width: AppTheme.s8),
                               Text(
-                                '${c.status}'
+                                '${c.status == 'conflict'
+                                    ? 'conflict'
+                                    : c.origin == 'user'
+                                    ? 'saved note'
+                                    : 'draft'}'
                                 '${c.seenCount > 1 ? ' · ${c.seenCount}x' : ''}',
                                 style: theme.textTheme.labelSmall?.copyWith(
                                   color: c.verified

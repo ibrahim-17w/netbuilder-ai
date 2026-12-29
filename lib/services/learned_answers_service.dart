@@ -185,8 +185,8 @@ class LearnedAnswers {
     if (conflict != null) {
       return LearnedCapture.reject(conflict);
     }
-    // Agreement: an answer the model has effectively given before is the
-    // same knowledge said again - that repetition IS the confirmation.
+    // Agreement only deduplicates a draft; another generated answer is
+    // not independent verification.
     for (final candidate in existing) {
       if (answersAgree(candidate.answer, text)) {
         return LearnedCapture.agree(candidate.id);
@@ -198,11 +198,8 @@ class LearnedAnswers {
         question: question.trim(),
         answer: text,
         source: source,
-        // A CIDR question survived the fact check: the count (if any) in
-        // this answer was computed against [NetworkMath] and agreed, so
-        // the answer is confirmed knowledge from day one. Every other
-        // answer starts unconfirmed and earns it by repetition.
-        confirmed: RegExp(r'/\s*\d{1,2}').hasMatch(question),
+        // A matching number does not certify the rest of a generated answer.
+        confirmed: false,
         createdAt: stamp,
         lastSeenAt: stamp,
       ),

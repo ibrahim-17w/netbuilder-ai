@@ -125,16 +125,26 @@ class AssistantPipeline {
     final normResult = TextNormalizationPipeline.run(rewritten);
     final queryForRag = normResult.understood;
 
+    // Automatic recall uses curated entries only. Saved notes and generated
+    // drafts are not an independent factual source.
+    const curated = UnifiedKnowledgeIndex.curatedKinds;
     final ftsHits = queryForRag.isEmpty
         ? const <UnifiedKnowledgeHit>[]
         : UnifiedKnowledgeStore.isStaticCorpusCached(db)
-        ? await UnifiedKnowledgeStore.searchFts(db, queryForRag, limit: 4)
-        : UnifiedKnowledgeIndex.search(queryForRag, limit: 4);
+        ? await UnifiedKnowledgeStore.searchFts(
+            db,
+            queryForRag,
+            limit: 4,
+            kinds: curated,
+          )
+        : UnifiedKnowledgeIndex.search(queryForRag, limit: 4, kinds: curated);
 
     var semanticHits = const <UnifiedKnowledgeHit>[];
     if (semanticSearch != null) {
       try {
-        semanticHits = await semanticSearch(rawText);
+        semanticHits = (await semanticSearch(
+          rawText,
+        )).where((hit) => curated.contains(hit.kind)).toList();
       } catch (_) {}
     }
 

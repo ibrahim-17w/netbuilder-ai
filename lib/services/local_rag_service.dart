@@ -31,9 +31,17 @@ class LocalRagService {
     final cleanQuery = NetworkIntent.redactSecrets(query).trim();
     final ftsHits = cleanQuery.isEmpty
         ? const <UnifiedKnowledgeHit>[]
-        : await UnifiedKnowledgeStore.searchFts(db, cleanQuery, limit: 4);
+        : await UnifiedKnowledgeStore.searchFts(
+            db,
+            cleanQuery,
+            limit: 4,
+            kinds: UnifiedKnowledgeIndex.curatedKinds,
+          );
 
-    final merged = _mergeRrf(ftsHits, semanticHits).take(3).toList();
+    final curatedSemantic = semanticHits
+        .where((hit) => UnifiedKnowledgeIndex.curatedKinds.contains(hit.kind))
+        .toList();
+    final merged = _mergeRrf(ftsHits, curatedSemantic).take(3).toList();
     final sb = StringBuffer();
 
     if (merged.isNotEmpty) {

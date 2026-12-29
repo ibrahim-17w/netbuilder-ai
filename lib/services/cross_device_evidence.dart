@@ -1,3 +1,6 @@
+import 'subnet_claim_check.dart';
+import '../models/chat_message.dart';
+import 'reasoning_followup.dart';
 import 'dhcp_lease_timeline.dart';
 import 'route_counterfactual_evidence.dart';
 import 'lacp_raw_evidence.dart';
@@ -11,10 +14,21 @@ import 'paired_route_evidence.dart';
 
 /// Correlate evidence before single-command parsers flatten device boundaries.
 abstract final class CrossDeviceEvidence {
+  static ({String command, String text})? reviewFollowup(
+    String raw, {
+    required bool arabic,
+    required List<ChatMessage> history,
+  }) => ReasoningFollowup.review(raw, arabic: arabic, history: history);
+
   static ({String command, String text})? review(
     String raw, {
     required bool arabic,
+    List<ChatMessage> history = const [],
   }) {
+    final continuation = reviewFollowup(raw, arabic: arabic, history: history);
+    if (continuation != null) return continuation;
+    final claim = SubnetClaimCheck.reply(raw, arabic: arabic);
+    if (claim != null) return (command: 'Subnet claim check', text: claim);
     if (!raw.contains('\n')) return null;
     final whatIf = RouteCounterfactualEvidence.reply(raw, arabic: arabic);
     if (whatIf != null) {

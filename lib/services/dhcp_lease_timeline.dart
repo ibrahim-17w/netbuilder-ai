@@ -55,7 +55,49 @@ abstract final class DhcpLeaseTimeline {
     'بلا إقرار',
   };
 
-  static String? reply(String raw, {required bool arabic}) {
+  static String? revise(String raw, String correction) {
+    final target = _field.firstMatch(correction);
+    if (target == null) return null;
+    final key = _fields[_normalize(target[1]!)];
+    // A new binding needs its own timeline (duration, options and timebase).
+    if (!const {'observed', 't1', 't2', 'latest', 'renewal'}.contains(key)) {
+      return null;
+    }
+    final lines = raw
+        .split('\n')
+        .map((line) => line.trim())
+        .where(
+          (line) => line.isNotEmpty && !line.startsWith('\u0060\u0060\u0060'),
+        )
+        .toList();
+    final i = lines.indexWhere(_header.hasMatch);
+    if (i < 0) return null;
+    final updated = <String>[lines[i]];
+    for (final line in lines.skip(i + 1)) {
+      final f = _field.firstMatch(line);
+      if (f == null) return null;
+      final k = _fields[_normalize(f[1]!)];
+      if (k == key ||
+          (key == 'observed' && (k == 'latest' || k == 'renewal'))) {
+        continue;
+      }
+      if ((key == 't1' || key == 't2') &&
+          k == 'timers' &&
+          _defaultValues.contains(_normalize(f[2]!))) {
+        updated.add(key == 't1' ? 'T2: default' : 'T1: default');
+      } else {
+        updated.add(line);
+      }
+    }
+    updated.add(correction);
+    return updated.join('\n');
+  }
+
+  static String? reply(
+    String raw, {
+    required bool arabic,
+    void Function()? onValid,
+  }) {
     if (raw.length > 8192) return null;
     final lines = raw
         .split('\n')
@@ -152,6 +194,7 @@ abstract final class DhcpLeaseTimeline {
       );
     }
 
+    onValid?.call();
     final expiresAt = ack.time.add(lease);
     final t1At = t1 == null ? null : ack.time.add(t1);
     final t2At = t2 == null ? null : ack.time.add(t2);

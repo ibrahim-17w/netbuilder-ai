@@ -1,3 +1,5 @@
+import 'package:uuid/uuid.dart';
+
 import 'session_state.dart';
 
 /// Names a conversation from the first thing the user asked.
@@ -15,7 +17,9 @@ class ConversationTitles {
   /// conversation the user has not sent anything to yet - or a legacy one
   /// that never got a title - displays as "New conversation" everywhere a
   /// human reads it: sidebar, pane header, welcome subtitle.
-  static final RegExp _rawId = RegExp(r'^chat \d+:\d+$');
+  static final RegExp _rawId = RegExp(r'^chat (?:\d+:\d+|[0-9a-f-]{36})$');
+
+  static String newId() => 'chat ${const Uuid().v4()}';
 
   /// The name a person should see for [title].
   static String display(String title) {

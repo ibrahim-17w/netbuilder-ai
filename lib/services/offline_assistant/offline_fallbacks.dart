@@ -1498,42 +1498,19 @@ AssistantReply? _uncovered({
       intent: 'howto',
     );
   }
-  // The nearest ground, from the corpus index and from the sample
-  // questions that are traced to real answers. Each line names the entry
-  // and says what it is about; each chip asks for it.
-  final dynamicHits = UnifiedKnowledgeIndex.search(
-    understood,
-    limit: 3,
-    kinds: const {'learned', 'concept'},
-  );
-  if (dynamicHits.isNotEmpty && dynamicHits.first.score >= 2.2) {
-    final top = dynamicHits.first;
-    final label = top.verified
-        ? (top.source.isNotEmpty
-              ? 'Verified note (${top.source})'
-              : 'Verified note')
-        : (top.source.isNotEmpty ? 'Saved note (${top.source})' : 'Saved note');
-    return AssistantReply(
-      _join(opening, '**${top.title}**\n\n${top.body}\n\n*$label*'),
-      quickReplies: const [
-        'Give me the commands',
-        'Why?',
-        'Shorter',
-        'Not what I meant?',
-      ],
-      intent: 'learned',
-    );
-  }
   // SEMANTIC PROMOTION: hybrid retrieval (FTS5 + optional semantic vectors)
   // can land on the right entry even when the question shares no keyword
   // with it. A hit is promoted only when it is in scope AND genuinely
   // confident - a high-score vector hit, or a long, high-scoring lexical
   // one - so a weak near-match never displaces the precise answers above.
-  if (semanticHits.isNotEmpty) {
+  final curatedHits = semanticHits
+      .where((hit) => UnifiedKnowledgeIndex.curatedKinds.contains(hit.kind))
+      .toList();
+  if (curatedHits.isNotEmpty) {
     // Prefer the best confident vector hit; the RRF merge can rank a weak
     // lexigram above it when the paraphrase shares no keyword with the doc.
     UnifiedKnowledgeHit? top;
-    for (final hit in semanticHits) {
+    for (final hit in curatedHits) {
       if (hit.source == 'semantic' &&
           hit.score >= 0.45 &&
           hit.body.trim().isNotEmpty) {
@@ -1546,7 +1523,7 @@ AssistantReply? _uncovered({
       // real content words, not a single incidental one: BM25 scores are high
       // even for one matching term, and one term is not an answer ("document
       // rack elevation" must not become a rack-power fact).
-      final first = semanticHits.first;
+      final first = curatedHits.first;
       final overlap = _contentTokens(
         t,
       ).intersection(_contentTokens('${first.title} ${first.body}')).length;

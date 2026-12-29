@@ -590,7 +590,11 @@ class OfflineAssistantService {
     );
     if (guardrail != null) return guardrail;
     if (!responsePreferences.configurationOnly && clarifyingQuestions.isEmpty) {
-      final paired = CrossDeviceEvidence.review(originalText, arabic: arabic);
+      final paired = CrossDeviceEvidence.review(
+        originalText,
+        arabic: arabic,
+        history: history,
+      );
       if (paired != null) {
         return AssistantReply(
           paired.text,
@@ -1107,16 +1111,16 @@ class OfflineAssistantService {
         intent: 'ack',
       );
     }
-    // LEARNED ANSWER: this exact question was answered by the keyed model
-    // before and the answer passed the capture checks, so the same
-    // question asked offline gets the same answer - verbatim, with a
-    // provenance line. Exact-key only on purpose: the question the user
-    // actually asked gets the answer they were actually given, while
-    // paraphrases stay with the curated corpus, which is the better
-    // answer for wording it has never seen.
-    if (learnedAnswer != null && learnedAnswer.answer.trim().isNotEmpty) {
+    // Explicit user notes can be recalled with provenance. Generated
+    // answers and web drafts are not treated as facts here.
+    if (learnedAnswer != null &&
+        learnedAnswer.source == 'you taught me' &&
+        learnedAnswer.answer.trim().isNotEmpty) {
+      final note = arabic
+          ? '\u0645\u0644\u0627\u062d\u0638\u0629 \u062d\u0641\u0638\u062a\u0647\u0627 \u0623\u0646\u062a\u061b \u0644\u0645 \u062a\u062a\u0645 \u0645\u0631\u0627\u062c\u0639\u062a\u0647\u0627 \u0645\u0633\u062a\u0642\u0644\u064b\u0627.'
+          : 'Your saved note (not independently verified):';
       return AssistantReply(
-        _join(opening, learnedAnswer.answer),
+        _join(opening, '$note\n\n${learnedAnswer.answer}'),
         quickReplies: _nextStepsFor(plan),
         intent: 'learned',
       );
@@ -1222,7 +1226,8 @@ class OfflineAssistantService {
     // knowledge-ask gate mirrors the capture gate's planner guards).
     if (conceptKnowledge != null &&
         ConceptKnowledge.isKnowledgeAsk(t) &&
-        conceptKnowledge.known.isNotEmpty) {
+        conceptKnowledge.known.isNotEmpty &&
+        conceptKnowledge.known.every((row) => row.origin == 'user')) {
       final body = ConceptKnowledge.composeAnswer(conceptKnowledge);
       final qualified =
           conceptKnowledge.missing.isEmpty &&
@@ -1234,9 +1239,7 @@ class OfflineAssistantService {
           : '';
       final provenance = conceptKnowledge.known.length == 1
           ? '\n\n${ConceptKnowledge.provenanceLine(conceptKnowledge.known.first)}'
-          : '\n\nFrom saved knowledge on this device - '
-                '${conceptKnowledge.known.map((r) => r.source.isEmpty ? 'your AI provider' : r.source).toSet().join(', ')} '
-                '· ${conceptKnowledge.known.every((r) => r.verified) ? 'verified' : 'unverified'}.';
+          : '\n\nFrom your saved notes (not independently verified).';
       return AssistantReply(
         _join(opening, '$lead$body$provenance'),
         quickReplies: _nextStepsFor(plan),

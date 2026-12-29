@@ -78,3 +78,20 @@ finish. At least one variant should have no unique answer. For example,
 supports an exercise with competing candidates for one prefix, a more-specific
 candidate with uncertain reachability, and a next-hop outage affecting only a
 subset of destinations. Vary addresses, facts and row order, not only wording.
+
+## Follow-up facts versus learned knowledge
+
+In the same, uninterrupted reasoning case, send an explicit correction:
+`For those routes: destination: 198.51.100.90`,
+`For those routes: 203.0.113.3 is down`, or
+`For that lease: T2: 6h`. A new observation time clears earlier confirmation
+about the latest ACK and renewal result until the new observations corroborate
+them. A new lease binding needs a fresh timeline. A hypothetical route failure
+stays hypothetical. A contradiction or incomplete case asks for evidence;
+neither the saved plan nor the shared knowledge base is changed.
+
+An automatically captured answer is a draft even when several replies agree.
+It is not a factual source for offline answers or model context. Deliberately
+saved user notes can be recalled with provenance; they are not independent
+verification. A test for this boundary should include a repeated false claim
+and an older draft already labeled confirmed by earlier versions.
