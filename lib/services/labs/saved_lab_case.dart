@@ -228,7 +228,13 @@ class LabCaseComparison {
             ?item.ipCidr,
             if (item.isTrunk)
               'trunk, allowed VLANs '
-                  '${allowed == null ? 'all' : (allowed.toList()..sort()).join(',')}',
+                  '${!item.trunkAllowListKnown
+                      ? 'unverified'
+                      : allowed == null
+                      ? 'all'
+                      : allowed.length > 24
+                      ? '${allowed.length} configured'
+                      : (allowed.toList()..sort()).join(',')}',
             if (item.accessVlan case final vlan?) 'access VLAN $vlan',
           ].join(' · ');
         }

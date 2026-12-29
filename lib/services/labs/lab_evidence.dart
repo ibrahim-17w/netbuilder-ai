@@ -133,57 +133,72 @@ class LabInterface {
     return null;
   }
 
-  /// The explicit trunk allow-list. Null means no allow-list line is saved,
-  /// which Packet Tracer treats as "all VLANs" - not as "none".
-  Set<int>? get trunkAllowed {
-    final result = <int>{};
-    var sawLine = false;
-    for (final line in lines) {
-      final match = RegExp(
-        r'^switchport trunk allowed vlan\s+(.+)$',
-        caseSensitive: false,
-      ).firstMatch(line.trim());
+  /// The effective IOS/Packet Tracer allow-list. Null represents unrestricted
+  /// on valid evidence; callers displaying it should check [trunkAllowListKnown].
+  Set<int>? get trunkAllowed => _readTrunkAllowList().allowed;
+  bool get trunkAllowListKnown => _readTrunkAllowList().known;
+
+  static final _trunkCommand = RegExp(
+    r'^switchport trunk allowed vlan(?:\s+(.*))?$',
+  );
+  static final _vlanRange = RegExp(r'^(\d{1,4})(?:-(\d{1,4}))?$');
+  static Set<int> _allVlans() => {for (var n = 1; n <= 4094; n++) n};
+
+  ({bool known, Set<int>? allowed}) _readTrunkAllowList() {
+    Set<int>? allowed;
+    var known = true;
+    for (final raw in lines) {
+      final line = raw.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+      if (line == 'no switchport trunk allowed vlan') {
+        known = true;
+        allowed = null;
+        continue;
+      }
+      final match = _trunkCommand.firstMatch(line);
       if (match == null) continue;
-      final lower = line.toLowerCase();
-      final isAdd = RegExp(r'\badd\b').hasMatch(lower);
-      final isRemove = RegExp(r'\bremove\b').hasMatch(lower);
-      // A plain line states the whole list; `add`/`remove` modify it.
-      if (sawLine && !isAdd && !isRemove) result.clear();
-      sawLine = true;
-      for (final token in match.group(1)!.split(RegExp(r'[\s,]+'))) {
-        final word = token.trim().toLowerCase();
-        if (word.isEmpty || word == 'add' || word == 'remove') continue;
-        if (word == 'all') {
-          if (isRemove) return <int>{};
-          return null;
+      final spec = match[1] ?? '';
+      if (spec == 'all' || spec == 'none') {
+        allowed = spec == 'all' ? null : <int>{};
+        known = true;
+        continue;
+      }
+      final space = spec.indexOf(' ');
+      final first = space < 0 ? spec : spec.substring(0, space);
+      final op = const {'add', 'remove', 'except'}.contains(first)
+          ? first
+          : 'replace';
+      final list = op == 'replace' ? spec : spec.substring(space + 1);
+      final ids = <int>{};
+      var valid = true;
+      for (final word in list.split(',')) {
+        final range = _vlanRange.firstMatch(word.trim());
+        if (range == null) {
+          valid = false;
+          break;
         }
-        if (word == 'none') return <int>{};
-        final ids = <int>[];
-        final range = RegExp(r'^(\d+)-(\d+)$').firstMatch(word);
-        if (range != null) {
-          final from = int.tryParse(range.group(1)!);
-          final to = int.tryParse(range.group(2)!);
-          if (from != null && to != null && to >= from && to - from < 4096) {
-            for (var id = from; id <= to; id++) {
-              ids.add(id);
-            }
-          }
-        } else {
-          final id = int.tryParse(word);
-          if (id != null) ids.add(id);
+        final low = int.parse(range[1]!);
+        final high = int.parse(range[2] ?? range[1]!);
+        if (low < 1 || high > 4094 || low > high) {
+          valid = false;
+          break;
         }
-        if (isRemove) {
-          for (final id in ids) {
-            result.remove(id);
-          }
-        } else {
-          result.addAll(ids);
+        for (var n = low; n <= high; n++) {
+          ids.add(n);
         }
       }
+      if (!valid) {
+        known = false;
+        allowed = null;
+      } else if (op == 'replace' || op == 'except') {
+        known = true;
+        allowed = op == 'except' ? _allVlans().difference(ids) : ids;
+      } else if (known && op == 'remove') {
+        allowed = (allowed ?? _allVlans()).difference(ids);
+      } else if (known && op == 'add' && allowed != null) {
+        allowed.addAll(ids);
+      }
     }
-    // An explicit `none` is an empty list, not "no allow-list": the two
-    // mean opposite things on a trunk.
-    return sawLine ? result : null;
+    return (known: known, allowed: allowed);
   }
 
   /// Does this port carry [vlan]? Null when the saved lines do not decide.
@@ -195,7 +210,14 @@ class LabInterface {
       );
     }
     if (isTrunk) {
-      final allowed = trunkAllowed;
+      final policy = _readTrunkAllowList();
+      if (!policy.known) {
+        return (
+          carries: null,
+          detail: 'saved trunk allow-list is not readable',
+        );
+      }
+      final allowed = policy.allowed;
       if (allowed == null) {
         return (
           carries: true,
@@ -243,7 +265,14 @@ class LabInterface {
   }
 
   static String _vlanList(Set<int> ids) {
+    if (ids.length == 4094) return 'all';
+    if (ids.length > 4080) {
+      return 'all except ${_allVlans().difference(ids).join(",")}';
+    }
     final sorted = ids.toList()..sort();
+    if (sorted.length > 24) {
+      return '${sorted.take(24).join(",")} (${sorted.length} VLANs total)';
+    }
     return sorted.isEmpty ? 'none' : sorted.join(',');
   }
 }
