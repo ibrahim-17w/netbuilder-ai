@@ -33,6 +33,16 @@ class Skill {
 /// The catalog behind the "/" menu in the composer and `/skills` in chat.
 class SkillCatalog {
   static const List<Skill> all = [
+    Skill(
+      command: '/lookup',
+      title: 'Look up the last networking question',
+      detail:
+          'Cloud mode only. Preview the redacted query and approve before sending it.',
+      category: 'Networking help',
+      send: '/lookup',
+      sendNow: true,
+    ),
+
     // --- Packet Tracer: read -------------------------------------------------
     Skill(
       command: '/scan ',

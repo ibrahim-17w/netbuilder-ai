@@ -7,6 +7,32 @@ import 'package:net_builder/services/networking_lookup_service.dart';
 /// reports its source. Tests inject the fetch seam, so nothing here touches
 /// the network.
 void main() {
+  test(
+    'manual retry skips lookup actions but never reaches past a new topic',
+    () {
+      const question = 'Why does OSPF remain in EXSTART?';
+      expect(
+        NetworkingLookupService.latestQuestion([
+          'Look this up',
+          '/lookup',
+          question,
+        ]),
+        question,
+      );
+      expect(
+        NetworkingLookupService.latestQuestion(['hello', question]),
+        isNull,
+      );
+      expect(
+        NetworkingLookupService.latestQuestion([
+          '/build an OSPF lab',
+          question,
+        ]),
+        isNull,
+      );
+    },
+  );
+
   test('an off-topic question is never looked up', () async {
     var calls = 0;
     final result = await NetworkingLookupService.lookup(

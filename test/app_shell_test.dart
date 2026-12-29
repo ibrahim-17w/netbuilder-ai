@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/main.dart';
 import 'package:net_builder/services/last_workspace.dart';
+import 'package:net_builder/services/packet_tracer_locator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:net_builder/services/memory_service.dart';
 import 'package:net_builder/services/settings_service.dart';
@@ -46,6 +47,10 @@ Future<void> _desktop(WidgetTester tester) async {
 }
 
 void main() {
+  setUpAll(() async {
+    // Populate the process-cached OS probe outside the widget fake clock.
+    await PacketTracerLocator.instance.isInstalled();
+  });
   testWidgets('startup restores Saved Networks without opening Chat first', (
     tester,
   ) async {
@@ -252,7 +257,18 @@ void main() {
     );
     await tester.enterText(composer, '2 routers and 4 switches');
     await tester.testTextInput.receiveAction(TextInputAction.send);
-    await _settle(tester);
+    // The send path may wait on real platform/storage futures; advancing
+    // only the widget clock does not give those callbacks time to settle.
+    for (
+      var i = 0;
+      i < 30 && find.byTooltip('Copy message').evaluate().isEmpty;
+      i++
+    ) {
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 18)),
+      );
+    }
 
     // The message is presented as a turn in a conversation: who said it, the
     // text, and the things you can do with it afterwards.

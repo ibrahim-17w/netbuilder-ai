@@ -1546,7 +1546,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _SwitchRow(
               title: 'Seamless networking lookup when online',
               subtitle:
-                  'Automatically query public networking sources (redacted; Network Engineering SE, IETF RFC, DuckDuckGo, Wikipedia) on unanswered questions when Cloud mode is active.',
+                  'Automatically look up unanswered networking questions in Cloud mode. For a manual lookup, type /lookup in chat and approve the redacted query.',
               value: s.allowsCloud && s.autoOnlineLookup,
               onChanged: s.allowsCloud ? (v) => s.setAutoOnlineLookup(v) : null,
             ),

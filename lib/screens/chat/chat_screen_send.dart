@@ -287,17 +287,10 @@ extension _ChatScreenSend on _ChatScreenState {
   ///
   /// The dialog shows the exact redacted query - the only text that leaves
   /// the device - and the source that will be tried. The result is shown with
-  /// its URL and saved as unverified knowledge, so the next ask answers
-  /// offline and can be corrected in Memory.
+  /// its source and kept as an unverified reference for review.
   Future<void> _lookupLastQuestion() async {
-    String? question;
-    for (final message in _messages.reversed) {
-      if (message.isUser && message.text.trim().isNotEmpty) {
-        question = message.text.trim();
-        break;
-      }
-    }
-    if (question == null) return;
+    final conversationId = _conversation;
+    final epoch = _loadEpoch;
     if (_settings?.allowsCloud != true) {
       _appendSystem(
         'Cloud lookup is disabled in the current privacy mode. Switch to '
@@ -305,7 +298,15 @@ extension _ChatScreenSend on _ChatScreenState {
       );
       return;
     }
-    if (!NetworkingLookupService.canLookUp(question)) return;
+    final question = NetworkingLookupService.latestQuestion(
+      _messages.reversed.where((m) => m.isUser).map((m) => m.text),
+    );
+    if (question == null) {
+      _appendSystem(
+        'Ask a networking question in this chat before using /lookup.',
+      );
+      return;
+    }
     final query = NetworkingLookupService.queryFor(question);
     final approved = await showDialog<bool>(
       context: context,
@@ -325,8 +326,8 @@ extension _ChatScreenSend on _ChatScreenState {
             const Text(
               'Tried in smart order: Network Engineering SE, IETF RFC '
               'Datatracker, DuckDuckGo instant answers, and Wikipedia. '
-              'The result is kept with its source so it answers offline next '
-              'time.',
+              'The result is saved with its source for review, '
+              'not reused as a verified answer.',
               style: TextStyle(fontSize: 12),
             ),
           ],
@@ -343,14 +344,19 @@ extension _ChatScreenSend on _ChatScreenState {
         ],
       ),
     );
-    if (approved != true || !mounted) return;
+    if (approved != true ||
+        !mounted ||
+        _conversation != conversationId ||
+        _loadEpoch != epoch ||
+        _settings?.allowsCloud != true) {
+      return;
+    }
     final ask = ChatMessage(
       role: 'user',
       text: NetworkingLookupService.chip,
       createdAt: DateTime.now().toIso8601String(),
     );
     _state.observe(ask);
-    final conversationId = _conversation;
     final mem = _memory;
     _setState(() {
       _messages = [..._messages, ask];
@@ -364,13 +370,22 @@ extension _ChatScreenSend on _ChatScreenState {
         await mem.logChat(ask, conversation: conversationId);
       } catch (_) {}
     }
+    if (!mounted || _conversation != conversationId || _loadEpoch != epoch)
+      return;
+    if (_settings?.allowsCloud != true) {
+      await _appendOfflineAnswer(
+        'Cloud lookup is disabled. No query was sent.',
+      );
+      return;
+    }
     LookupResult? result;
     try {
       result = await NetworkingLookupService.lookup(question: question);
     } catch (_) {
       result = null;
     }
-    if (!mounted) return;
+    if (!mounted || _conversation != conversationId || _loadEpoch != epoch)
+      return;
     if (result == null) {
       await _appendOfflineAnswer(
         'I could not reach a usable source just now. Tell me the device, '

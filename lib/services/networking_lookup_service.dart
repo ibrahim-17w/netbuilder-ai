@@ -44,15 +44,28 @@ typedef LookupFetcher = Future<String?> Function(Uri uri);
 ///   Stack Exchange (for operational/troubleshooting/CLI questions), and IETF
 ///   RFC Datatracker (for RFC/protocol specification questions). A result is
 ///   returned with its source URL; nothing is invented locally.
-/// * The caller stores the result as unverified knowledge with its source, so
-///   the same question answers offline next time and can be corrected in
-///   Memory.
+/// * The caller may keep the result with its source for review. It is an
+///   unverified reference, not a reusable fact for automatic chat answers.
 class NetworkingLookupService {
   const NetworkingLookupService._();
 
   /// The chip the chat offers on an unanswered networking question. Exact
   /// text is what the chat intercepts.
   static const String chip = 'Look this up';
+
+  /// Select the latest actual user message, not a previous lookup action.
+  /// Never skip over a different topic to transmit an older question.
+  static String? latestQuestion(Iterable<String> newestFirst) {
+    for (final text in newestFirst) {
+      final q = text.trim();
+      final lower = q.toLowerCase();
+      if (q.isEmpty || lower == chip.toLowerCase() || lower == '/lookup') {
+        continue;
+      }
+      return canLookUp(q) && !q.startsWith('/') ? q : null;
+    }
+    return null;
+  }
 
   static const Duration _timeout = Duration(seconds: 12);
 

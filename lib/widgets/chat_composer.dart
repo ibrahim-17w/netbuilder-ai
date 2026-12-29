@@ -90,6 +90,8 @@ class ChatComposer extends StatelessWidget {
   final VoidCallback onSend;
   final VoidCallback onCancelGeneration;
   final VoidCallback onOpenTools;
+  final VoidCallback? onLookup;
+  final bool showLookup;
   final VoidCallback onCancelEdit;
   final ValueChanged<String> onQuickReply;
   final ValueChanged<ChatImage> onRemovePending;
@@ -109,6 +111,8 @@ class ChatComposer extends StatelessWidget {
     required this.onSend,
     required this.onCancelGeneration,
     required this.onOpenTools,
+    this.showLookup = false,
+    this.onLookup,
     required this.onCancelEdit,
     required this.onQuickReply,
     required this.onRemovePending,
@@ -493,6 +497,39 @@ class ChatComposer extends StatelessWidget {
                   icon: const Icon(Icons.tune),
                   onPressed: busy ? null : onOpenTools,
                 );
+                final lookup = showLookup
+                    ? Tooltip(
+                        message: onLookup == null
+                            ? 'Look up online (Cloud mode required)'
+                            : 'Look up online',
+                        child: narrow
+                            ? TextButton(
+                                style: TextButton.styleFrom(
+                                  minimumSize: const Size(50, 48),
+                                  padding: EdgeInsets.zero,
+                                ),
+                                onPressed: busy || editing ? null : onLookup,
+                                child: const Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.travel_explore, size: 19),
+                                    Text(
+                                      'Look up',
+                                      style: TextStyle(fontSize: 10),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            : TextButton.icon(
+                                onPressed: busy || editing ? null : onLookup,
+                                icon: const Icon(
+                                  Icons.travel_explore,
+                                  size: 19,
+                                ),
+                                label: const Text('Look up'),
+                              ),
+                      )
+                    : null;
                 final voice = voiceAvailable && onToggleVoice != null
                     ? IconButton(
                         tooltip: listening
@@ -598,6 +635,7 @@ class ChatComposer extends StatelessWidget {
                               children: [
                                 attach,
                                 tools,
+                                ?lookup,
                                 ?voice,
                                 IconButton(
                                   key: const ValueKey('expand-prompt-draft'),
@@ -617,6 +655,7 @@ class ChatComposer extends StatelessWidget {
                             attach,
                             Expanded(child: field),
                             tools,
+                            ?lookup,
                             ?voice,
                             const SizedBox(width: 2),
                             submit,

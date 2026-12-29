@@ -2020,7 +2020,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
             _concepts.isEmpty
                 ? 'Nothing learned yet. Ask a question while your API key is '
                       'active and what the model explains is kept here, '
-                      'organized by topic, for offline replay.'
+                      'organized by topic as unverified drafts for review.'
                 : 'No concept matches "$_conceptQuery".',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
@@ -2301,7 +2301,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
         await _refresh();
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Saved from ${res.sourceLabel}.')),
+          SnackBar(content: Text('Saved for review from ${res.sourceLabel}.')),
         );
       }
     } finally {

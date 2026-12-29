@@ -2819,6 +2819,10 @@ extension _ChatScreenUi on _ChatScreenState {
       onSend: _send,
       onCancelGeneration: _cancelGeneration,
       onOpenTools: _openTools,
+      showLookup: true,
+      onLookup: _settings?.allowsCloud == true && _pending.isEmpty
+          ? _lookupLastQuestion
+          : null,
       onCancelEdit: _cancelMessageEdit,
       onQuickReply: _sendQuickReply,
       onRemovePending: (image) => _setState(

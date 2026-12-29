@@ -5,6 +5,12 @@ extension _ChatScreenCommands on _ChatScreenState {
   /// screen any more, so the key, model and budget are set here.
   Future<bool> _handleCommand(String text) async {
     final lower = text.trim().toLowerCase();
+    if (lower == '/lookup' && _pending.isEmpty) {
+      _input.clear();
+      await _lookupLastQuestion();
+      return true;
+    }
+
     if (_pending.isEmpty && await _handleSavedCaseCommand(text)) return true;
     if (_pending.isEmpty && ExamReviewRequest.isComparison(text)) {
       if (await _answerFromSavedCase(text)) return true;
