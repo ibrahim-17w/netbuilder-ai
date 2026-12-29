@@ -50,7 +50,19 @@ class NetworkEvidenceReview {
           'Confirm the intended area before changing either endpoint.',
         );
       } else {
-        findings.add('$path is configured for area $areaA at both ends.');
+        final passive = [
+          if (_ospfPassive(left, a)) '${left.name} ${a.name}',
+          if (_ospfPassive(right, b)) '${right.name} ${b.name}',
+        ];
+        if (passive.isNotEmpty) {
+          findings.add(
+            '$path has matching saved area $areaA, but '
+            '${passive.join(" and ")} is configured passive. '
+            'Check the intended adjacency before changing passive policy.',
+          );
+        } else {
+          findings.add('$path is configured for area $areaA at both ends.');
+        }
       }
     }
     return [
@@ -62,6 +74,42 @@ class NetworkEvidenceReview {
           'on both ends. Then check `show ip ospf neighbor` and '
           '`show ip route ospf` in Packet Tracer.',
     ].join('\n\n');
+  }
+
+  /// Apply passive-interface defaults and explicit exceptions only in the
+  /// OSPF process that owns the facing interface.
+  static bool _ospfPassive(LabDevice device, LabInterface port) {
+    final matching = port.lines
+        .map(
+          (line) => RegExp(
+            r'^ip ospf\s+(\d+)\s+area\s+\d+$',
+            caseSensitive: false,
+          ).firstMatch(line.trim()),
+        )
+        .whereType<RegExpMatch>()
+        .toList();
+    final rules = device.parsed.ospfPassiveRules;
+    final process = matching.length == 1
+        ? int.tryParse(matching.single[1]!)
+        : matching.isEmpty && device.parsed.ospfProcesses == 1
+        ? rules.keys.singleOrNull
+        : null;
+    bool defaultPassive = false;
+    bool? override;
+    for (final line in rules[process] ?? const <String>[]) {
+      final rule = RegExp(
+        r'^(no\s+)?passive-interface\s+(\S+)$',
+      ).firstMatch(line);
+      if (rule == null) continue;
+      final enable = rule[1] == null;
+      if (rule[2] == 'default') {
+        defaultPassive = enable;
+      } else if (canonicalInterface(rule[2]!) ==
+          canonicalInterface(port.name)) {
+        override = enable;
+      }
+    }
+    return override ?? defaultPassive;
   }
 
   static int? _ospfArea(LabDevice device, LabInterface port, LabIpv4 ip) {

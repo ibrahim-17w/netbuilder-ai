@@ -338,13 +338,15 @@ class LabConfig {
   final Set<int> declaredVlans;
   final List<LabOspfNetwork> ospfNetworks;
   final int ospfProcesses;
+  final Map<int, List<String>> ospfPassiveRules;
 
   const LabConfig(
     this.interfaces,
     this.declaredVlans,
     this.ospfNetworks,
-    this.ospfProcesses,
-  );
+    this.ospfProcesses, {
+    this.ospfPassiveRules = const {},
+  });
 
   static const empty = LabConfig({}, {}, [], 0);
 
@@ -412,7 +414,8 @@ class LabConfig {
     var processes = 0;
     String? currentName;
     var currentLines = <String>[];
-    var inOspf = false;
+    int? ospfProcess;
+    final passiveRules = <int, List<String>>{};
 
     void closeInterface() {
       if (currentName == null) return;
@@ -429,7 +432,7 @@ class LabConfig {
     /// A `!`, an `exit`, or a new block ends whatever block is open.
     void closeBlocks() {
       closeInterface();
-      inOspf = false;
+      ospfProcess = null;
     }
 
     for (final raw in text.split('\n')) {
@@ -459,13 +462,20 @@ class LabConfig {
         currentLines.add(line);
         continue;
       }
-      if (RegExp(r'^router ospf\s+\d+$', caseSensitive: false).hasMatch(line)) {
+      final ospf = RegExp(r'^router ospf\s+(\d+)$').firstMatch(lower);
+      if (ospf != null) {
         closeBlocks();
         processes++;
-        inOspf = true;
+        final processId = int.tryParse(ospf[1]!);
+        ospfProcess = processId;
+        if (processId != null) passiveRules.putIfAbsent(processId, () => []);
         continue;
       }
-      if (inOspf) {
+      if (ospfProcess != null) {
+        if (RegExp(r'^(?:no\s+)?passive-interface\s+\S+$').hasMatch(lower)) {
+          passiveRules[ospfProcess]!.add(lower);
+          continue;
+        }
         final network = _ospfNetworkLine.firstMatch(line);
         if (network != null) {
           final area = int.tryParse(network.group(3)!);
@@ -482,7 +492,7 @@ class LabConfig {
         if (_ospfSubcommands.contains(lower.split(RegExp(r'\s+')).first)) {
           continue;
         }
-        inOspf = false;
+        ospfProcess = null;
       }
       final vlan = RegExp(
         r'^vlan\s+(\d+)$',
@@ -495,7 +505,13 @@ class LabConfig {
       }
     }
     closeBlocks();
-    return LabConfig(interfaces, vlans, networks, processes);
+    return LabConfig(
+      interfaces,
+      vlans,
+      networks,
+      processes,
+      ospfPassiveRules: passiveRules,
+    );
   }
 }
 

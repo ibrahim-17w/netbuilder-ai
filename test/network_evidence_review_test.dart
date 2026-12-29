@@ -198,4 +198,46 @@ interface FastEthernet0/24
     expect(unknown, contains('incomplete saved interface evidence'));
     expect(unknown, isNot(contains('mismatch')));
   });
+  test(
+    'saved OSPF review scopes passive defaults and exceptions to the process',
+    () {
+      LabEvidence evidence(
+        String left, {
+        bool multiple = false,
+      }) => LabEvidence.fromAudit({
+        'inventoryComplete': true,
+        'devices': [
+          for (final (name, host) in [('R1', 1), ('R2', 2)])
+            {
+              'name': name,
+              'type': 'router',
+              'configObserved': true,
+              'config':
+                  'interface GigabitEthernet0/0\n'
+                  ' ip address 192.0.2.$host 255.255.255.252\n ip ospf 10 area 0\n!\n'
+                  'router ospf 10\n${name == "R1" ? left : ""}\n!\n'
+                  '${multiple ? "router ospf 20\n passive-interface default\n" : ""}',
+            },
+        ],
+        'links': [
+          {'a': 'R1', 'aIf': 'g0/0', 'b': 'R2', 'bIf': 'g0/0'},
+        ],
+      });
+      final passive = NetworkEvidenceReview.reviewOspfLab(
+        evidence(' passive-interface default', multiple: true),
+      );
+      expect(passive, contains('R1 GigabitEthernet0/0 is configured passive'));
+      expect(passive, contains('Live adjacency is unverified'));
+      for (final left in [
+        '',
+        ' passive-interface default\n no passive-interface Gi0/0',
+      ]) {
+        final active = NetworkEvidenceReview.reviewOspfLab(
+          evidence(left, multiple: true),
+        );
+        expect(active, contains('configured for area 0 at both ends'));
+        expect(active, isNot(contains('is configured passive')));
+      }
+    },
+  );
 }
