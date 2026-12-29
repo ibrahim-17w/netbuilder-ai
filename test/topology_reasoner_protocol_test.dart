@@ -352,6 +352,18 @@ void main() {
       contains('Return static routing loop'),
     );
 
+    final mixed = plan.copyWith(
+      routing: 'ospf',
+      routingInstances: [
+        for (final instance in plan.routingInstances)
+          instance.copyWith(protocol: 'ospf'),
+      ],
+    );
+    final mixedVerdict = walk(mixed);
+    expect(mixedVerdict.reachable, isFalse);
+    final mixedBlock = mixedVerdict.ladder.firstWhere((step) => step.blocked);
+    expect(mixedBlock.detail, contains('Forward modeled routing loop'));
+    expect(mixedBlock.detail, contains('R1 -> R2 -> R1'));
     final missing = plan.copyWith(
       routingInstances: [
         for (final instance in plan.routingInstances)

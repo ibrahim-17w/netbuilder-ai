@@ -3,7 +3,12 @@ import 'network_tools.dart';
 import 'lab_static_routes.dart';
 import 'packet_tracer/catalog.dart';
 
-typedef RouteDecision = ({String? egress, String explanation, bool discard});
+typedef RouteDecision = ({
+  String? egress,
+  String? nextHop,
+  String explanation,
+  bool discard,
+});
 typedef _Candidate = ({
   int length,
   int? distance,
@@ -22,13 +27,23 @@ abstract final class ModeledRouteDecision {
   static RouteDecision explain(
     NetworkIntent plan,
     String device,
-    String input,
-  ) {
+    String input, {
+    bool includeModeledOspf = false,
+  }) {
     final target = NetworkTools.ipToInt(input.trim());
     const limit =
         'Saved IPv4 design only; learned routes, recursive next hops, link state and actual forwarding are not verified.';
-    RouteDecision result(String text, [String? port, bool discard = false]) =>
-        (egress: port, discard: discard, explanation: '$text\n$limit');
+    RouteDecision result(
+      String text, [
+      String? port,
+      bool discard = false,
+      String? nextHop,
+    ]) => (
+      egress: port,
+      nextHop: nextHop,
+      discard: discard,
+      explanation: '$text\n$limit',
+    );
     if (target == null) {
       return result('Enter one IPv4 address (not a CIDR or hostname).');
     }
@@ -70,7 +85,9 @@ abstract final class ModeledRouteDecision {
       }
     }
     for (final inst in plan.routingInstances.where((r) => r.device == device)) {
-      final mixed = inst.protocol == 'ospf' && inst.staticRoutes.isNotEmpty;
+      final mixed =
+          inst.protocol == 'ospf' &&
+          (inst.staticRoutes.isNotEmpty || includeModeledOspf);
       final learned = mixed
           ? LabStaticRoutes.ospf(plan, device)
           : const <String, ({String hop, String port, int cost})>{};
@@ -196,6 +213,8 @@ abstract final class ModeledRouteDecision {
         ...shorter.take(4).map((c) => 'Shorter: ${c.label}'),
       ].join('\n'),
       egress,
+      false,
+      winner.hop,
     );
   }
 }

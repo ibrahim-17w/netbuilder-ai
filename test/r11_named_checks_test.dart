@@ -86,9 +86,21 @@ void main() {
       ),
     );
     Future<void> settleIo() async {
+      final deadline = Stopwatch()..start();
+      final loading = find.byType(LinearProgressIndicator);
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 150)),
       );
+      // Keep giving real SQLite IO time while pumping frames. An indeterminate
+      // progress bar otherwise never settles in Flutter's fake clock.
+      do {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 40)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      } while (loading.evaluate().isNotEmpty &&
+          deadline.elapsed < const Duration(seconds: 10));
+      expect(loading, findsNothing, reason: 'Project Checks IO did not finish');
       await tester.pumpAndSettle();
     }
 

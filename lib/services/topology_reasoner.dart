@@ -1482,52 +1482,95 @@ class TopologyReasoner {
       (i) => i.protocol == 'ospf' && i.staticRoutes.isNotEmpty,
     )) {
       final selected = <String>[];
-      for (final router in routersOnPath) {
-        for (final target in [destCidr, srcCidr]) {
+      for (final (target, reverse) in [(destCidr, false), (srcCidr, true)]) {
+        final ip = target.split('/').first;
+        final direction = reverse ? 'Return' : 'Forward';
+        final ordered = reverse
+            ? routersOnPath.reversed.toList()
+            : routersOnPath;
+        final seen = <String>{};
+        var router = ordered.first;
+        var diverged = false;
+        while (true) {
+          if (!seen.add(router)) {
+            return ReasonStep(
+              check: 'Routing',
+              blocked: true,
+              atDevice: router,
+              detail:
+                  '$direction modeled routing loop to $ip: '
+                  '${[...seen, router].join(" -> ")}.',
+              command: 'show ip route $ip',
+            );
+          }
           final decision = ModeledRouteDecision.explain(
             plan,
             router,
-            target.split('/').first,
+            ip,
+            includeModeledOspf: true,
           );
           if (decision.discard) {
-            final direction = target == destCidr ? 'Forward' : 'Return';
             return ReasonStep(
               check: 'Routing',
               blocked: true,
               atDevice: router,
               detail:
                   '$direction traffic is discarded at $router by the selected Null0 route. ${decision.explanation}',
-              command: 'show ip route ${target.split("/").first}',
+              command: 'show ip route $ip',
             );
           }
-          if (plan.addressing.any(
-            (a) =>
-                a.node == router &&
-                plan.interfaceConfigFor(router, a.iface)?.shutdown != true &&
-                NetworkTools.sameSubnet(a.ipCidr, target),
-          )) {
-            continue;
-          }
           final port = decision.egress;
-          if (port == null ||
-              !pathLinks.any(
-                (l) =>
-                    (l.a == router &&
-                        NetworkIntent.ifaceKey(l.aIf) ==
-                            NetworkIntent.ifaceKey(port)) ||
-                    (l.b == router &&
-                        NetworkIntent.ifaceKey(l.bIf) ==
-                            NetworkIntent.ifaceKey(port)),
+          final nextHop = decision.nextHop;
+          if (port != null &&
+              nextHop == null &&
+              router == ordered.last &&
+              !diverged &&
+              seen.length == ordered.length) {
+            break;
+          }
+          final peers = <String>{};
+          if (port != null && nextHop != null) {
+            for (final link in pathLinks) {
+              final left = link.a == router;
+              if (!left && link.b != router) continue;
+              final local = left ? link.aIf : link.bIf;
+              final peer = left ? link.b : link.a;
+              final far = left ? link.bIf : link.aIf;
+              if (!ordered.contains(peer) ||
+                  NetworkIntent.ifaceKey(local) !=
+                      NetworkIntent.ifaceKey(port) ||
+                  plan.interfaceConfigFor(router, local)?.shutdown == true ||
+                  plan.interfaceConfigFor(peer, far)?.shutdown == true) {
+                continue;
+              }
+              if (plan.addressing.any(
+                (a) =>
+                    a.node == peer &&
+                    NetworkIntent.ifaceKey(a.iface) ==
+                        NetworkIntent.ifaceKey(far) &&
+                    a.ipCidr.split('/').first.trim() == nextHop,
               )) {
+                peers.add(peer);
+              }
+            }
+          }
+          if (peers.length != 1) {
             return ReasonStep(
               check: 'Routing not modeled',
               cannotTell: true,
+              atDevice: router,
               detail:
-                  'No unique matching outgoing interface on the inspected path at $router. ${decision.explanation}',
-              command: 'show ip route',
+                  'No unique $direction next hop to $ip on the inspected path at $router. ${decision.explanation}',
+              command: 'show ip route $ip',
             );
           }
+          final next = peers.single;
+          final index = ordered.indexOf(router);
+          if (index + 1 >= ordered.length || ordered[index + 1] != next) {
+            diverged = true;
+          }
           selected.add('$router via $port');
+          router = next;
         }
       }
       return ReasonStep(
