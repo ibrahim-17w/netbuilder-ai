@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/services/labs/lab_evidence.dart';
@@ -66,6 +67,67 @@ interface FastEthernet0/24
       expect(unknown.changes, isEmpty);
     },
   );
+
+  group('imported review shares the grader policy without widening repairs', () {
+    LabFileInspection saved(List<String> left, List<String> right) {
+      final evidence = LabEvidence.fromAudit({
+        'inventoryComplete': true,
+        'devices': [
+          for (final (name, commands) in [('SW1', left), ('SW2', right)])
+            {
+              'name': name,
+              'type': 'switch',
+              'configObserved': true,
+              'config':
+                  'hostname $name\nvlan 10\n!\nvlan 20\n!\n'
+                  'interface FastEthernet0/24\n switchport mode trunk\n'
+                  '${commands.map((command) => " $command\n").join()}',
+            },
+        ],
+        'links': [
+          {'a': 'SW1', 'aIf': 'f0/24', 'b': 'SW2', 'bIf': 'f0/24'},
+        ],
+      });
+      return LabFileInspection(
+        'synthetic.pkt',
+        Uint8List(0),
+        evidence,
+        const {},
+      );
+    }
+
+    test('valid incremental rule can pass read-only review', () {
+      final file = saved([
+        'switchport trunk allowed vlan none',
+        'switchport trunk allowed vlan add 10,20',
+      ], []);
+      final review = LabFileTools.reviewTrunk(file, {10, 20});
+      expect(review.observation.status, LabObjectiveStatus.passed);
+      expect(review.changes, isEmpty);
+    });
+
+    test('complex missing rule is diagnosed without proposing a rewrite', () {
+      final file = saved(['switchport trunk allowed vlan remove 20'], []);
+      final review = LabFileTools.reviewTrunk(file, {10, 20});
+      expect(review.observation.status, LabObjectiveStatus.failed);
+      expect(review.observation.observed, contains('VLAN 20 does not cross'));
+      expect(review.changes, isEmpty);
+    });
+
+    test(
+      'does not propose an allow-list repair when native VLAN still mismatches',
+      () {
+        final file = saved([
+          'switchport trunk allowed vlan 10',
+          'switchport trunk native vlan 10',
+        ], []);
+        final review = LabFileTools.reviewTrunk(file, {10, 20});
+        expect(review.observation.status, LabObjectiveStatus.failed);
+        expect(review.observation.observed, contains('native on only one end'));
+        expect(review.changes, isEmpty);
+      },
+    );
+  });
 
   test('saved OSPF area evidence stays separate from live adjacency', () {
     LabEvidence evidence({required bool readable, required int rightArea}) =>

@@ -112,9 +112,7 @@ class LabFileTools {
           '',
         );
       }
-      final rules = port.lines.where(_allowLine.hasMatch).toList();
-      if (rules.isNotEmpty &&
-          (rules.length != 1 || !_simpleAllowLine.hasMatch(rules.single))) {
+      if (!port.trunkAllowListKnown) {
         return LabObservation.notChecked(
           '${device.name} ${port.name} has a trunk rule this check cannot '
               'interpret safely. Run show interfaces trunk.',
@@ -126,7 +124,7 @@ class LabFileTools {
       id: 'imported-trunk',
       points: 1,
       type: LabRequirementType.trunkCarries,
-      params: {'vlans': ids},
+      params: {'vlans': ids, 'checkServiceTagging': true},
       title: 'Saved trunk configuration',
       titleAr: '',
       expected: '',
@@ -601,6 +599,16 @@ class LabFileTools {
       return const [];
     }
     final link = evidence.switchLinks.single;
+    final left = link.a.portFor(link.link.aIf);
+    final right = link.b.portFor(link.link.bIf);
+    final nativeA = left?.nativeVlan;
+    final nativeB = right?.nativeVlan;
+    if (nativeA == null ||
+        nativeB == null ||
+        vlans.any((v) => (nativeA == v) != (nativeB == v))) {
+      // An allow-list-only repair cannot fix a service tagging mismatch.
+      return const [];
+    }
     final edits = <_LabConfigEdit>[];
     for (final (device, iface) in [
       (link.a, link.link.aIf),

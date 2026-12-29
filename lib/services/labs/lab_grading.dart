@@ -131,6 +131,7 @@ class LabObjective {
     LabRequirementType.trunkCarries => _TrunkCarriesCheck(
       _vlanList(params['vlans']),
       fixedCables: params['fixedCables'],
+      checkServiceTagging: params['checkServiceTagging'] == true,
     ),
     LabRequirementType.ospfAllInArea => _OspfAllInAreaCheck(
       _int(params['area'], fallback: 0),
@@ -697,7 +698,12 @@ class _AccessVlanCheck extends LabCheck {
 class _TrunkCarriesCheck extends LabCheck {
   final List<int> vlans;
   final Object? fixedCables;
-  const _TrunkCarriesCheck(this.vlans, {this.fixedCables});
+  final bool checkServiceTagging;
+  const _TrunkCarriesCheck(
+    this.vlans, {
+    this.fixedCables,
+    required this.checkServiceTagging,
+  });
 
   LabObservation? _fixedMap(LabEvidence evidence) {
     if (fixedCables == null) return null; // Most labs allow topology choices.
@@ -820,7 +826,7 @@ class _TrunkCarriesCheck extends LabCheck {
           );
         } else if (left.carries == null || right.carries == null) {
           linkUnknown = true;
-        } else if (fixedCables != null) {
+        } else if (fixedCables != null || checkServiceTagging) {
           // In fixed incident labs, prove the service VLAN maps to itself,
           // not just that each port mentions it in the allow-list.
           final nativeA = a.nativeVlan, nativeB = b.nativeVlan;
