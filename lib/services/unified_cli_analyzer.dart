@@ -1,3 +1,4 @@
+import 'trace_output_reader.dart';
 import 'ipv6_neighbor_cache_reader.dart';
 import 'multi_vendor_reader.dart';
 import 'pkt/cli_output_diagnostics.dart';
@@ -143,6 +144,17 @@ class UnifiedCliAnalyzer {
         findings: neighbor.findings,
         arabicFindings: neighbor.arabicFindings,
         nextCommands: neighbor.nextCommands,
+      );
+    }
+
+    final trace = TraceOutputReader.analyze(text);
+    if (trace != null) {
+      return UnifiedCliReport(
+        command: trace.command,
+        vendor: trace.vendor,
+        findings: trace.findings,
+        arabicFindings: trace.arabicFindings,
+        nextCommands: trace.nextCommands,
       );
     }
 

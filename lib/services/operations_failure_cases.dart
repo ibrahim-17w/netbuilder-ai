@@ -2,6 +2,44 @@ part of 'wired_failure_knowledge.dart';
 
 final _operationsFailureCases = <WiredFailureCase>[
   WiredFailureCase(
+    id: 'wired-case-trace-reaches-app-fails',
+    title: _l(
+      'Traceroute reaches the destination but the application fails',
+      'يصل التتبّع إلى الوجهة لكن التطبيق يفشل',
+    ),
+    signals: [
+      'traceroute reaches the destination but https fails',
+      'traceroute reaches target but the application times out',
+      'التتبع يصل الى الوجهة لكن التطبيق يفشل',
+    ],
+    symptom: _l(
+      'A successful trace confirms replies to those probes. It does not prove that the application port works or that application traffic uses the same path.',
+      'يؤكد التتبّع الناجح وصول ردود لهذه المسابر، لكنه لا يثبت عمل منفذ التطبيق ولا أن اتصالات التطبيق تسلك المسار نفسه.',
+    ),
+    lookalikes: _l(
+      'A silent intermediate hop can still forward traffic. An explicit rejection is different from silence, and neither identifies the complete failure without the test context.',
+      'قد تمرّر قفزة وسيطة صامتة الحركة. والرفض الصريح مختلف عن غياب الرد، لكن لا يكفي أي منهما لتحديد العطل كاملاً دون سياق الاختبار.',
+    ),
+    observe: _l(
+      'Compare the application’s exact hostname, resolved address family, destination port, and source with the trace. Test the actual service from the failing client; on Windows use `Test-NetConnection <host> -Port <port>` for a TCP reachability check.',
+      'قارن اسم المضيف وعائلة العنوان ومنفذ الوجهة والمصدر في التطبيق بما اختبره التتبّع. اختبر الخدمة من العميل المتأثر؛ في ويندوز يمكنك استخدام `Test-NetConnection <host> -Port <port>` لفحص الوصول عبر TCP.',
+    ),
+    example: _l(
+      'An IPv4 trace reaching a server does not explain why an HTTPS client choosing its IPv6 address times out.',
+      'وصول تتبّع IPv4 إلى الخادم لا يفسر انتهاء مهلة عميل HTTPS إذا كان يختار عنوان IPv6 الخاص به.',
+    ),
+    fix: _l(
+      'Correct the verified service, policy, address family, or forwarding issue. Do not change routing only because a trace hop is silent.',
+      'صحح الخلل المؤكد في الخدمة أو السياسة أو عائلة العناوين أو التمرير. لا تغيّر التوجيه لمجرد صمت إحدى قفزات التتبّع.',
+    ),
+    verify: _l(
+      'Verify the original application request from the same client; report port reachability and application success separately.',
+      'تحقق من طلب التطبيق الأصلي من العميل نفسه، وميّز بين قابلية الوصول إلى المنفذ ونجاح التطبيق.',
+    ),
+    source:
+        'https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/tracert',
+  ),
+  WiredFailureCase(
     id: 'wired-case-linux-mark-policy-route',
     title: _l(
       'Linux policy selects a route by packet mark',

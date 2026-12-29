@@ -1,3 +1,4 @@
+import '../trace_output_reader.dart';
 import '../show_output_reader.dart';
 import 'pkt_engine_builder.dart';
 
@@ -666,148 +667,77 @@ class CliOutputDiagnostics {
           r'Success\s+rate\s+is\s+\d+\s+percent',
           caseSensitive: false,
         ).hasMatch(text);
-    final isTracert = RegExp(
-      r'Tracing\s+route\s+to\s+\S+',
-      caseSensitive: false,
-    ).hasMatch(text);
-    if (!isPing && !isTracert) return null;
-
-    final b = StringBuffer()
-      ..writeln(isTracert ? '**`tracert` Diagnosis**' : '**`ping` Diagnosis**')
-      ..writeln();
-    bool validIp(String value) {
-      final octets = value.split('.');
-      return octets.length == 4 &&
-          octets.every(
-            (x) => RegExp(r'^\d{1,3}$').hasMatch(x) && int.parse(x) <= 255,
-          );
+    final trace = TraceOutputReader.analyze(text);
+    if (trace != null) {
+      return (
+        text:
+            '**${trace.command} Diagnosis**\n\n'
+            '${trace.findings.map((line) => '- $line').join('\n')}',
+        fixes: const [],
+        preview: '',
+        summary: '',
+      );
     }
-
-    final ipv4 = RegExp(r'(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])');
-    if (isTracert) {
-      final header =
-          RegExp(
-            r'^\s*Tracing\s+route\s+to\s+([^\r\n]+)',
-            caseSensitive: false,
-            multiLine: true,
-          ).firstMatch(text)?.group(1) ??
-          '';
-      final target = ipv4.firstMatch(header)?.group(0);
-      final rows = RegExp(r'^[ \t]*(\d{1,3})[ \t]+([^\r\n]+)$', multiLine: true)
-          .allMatches(text)
-          .where(
-            (row) => RegExp(
-              r'(?:\bms\b|\*|timed out|unreachable)',
-              caseSensitive: false,
-            ).hasMatch(row[2]!),
-          )
-          .toList();
-      final unanswered = <String>[];
-      String? lastIp;
-      String? lastHop;
-      bool reached = false;
-      for (final row in rows) {
-        final n = row[1]!;
-        final details = row[2]!;
-        final ip = ipv4.firstMatch(details)?.group(0);
-        if (ip != null && validIp(ip)) {
-          lastIp = ip;
-          lastHop = n;
-          if (target != null &&
-              target == ip &&
-              !RegExp(
-                r'unreachable|timed out',
-                caseSensitive: false,
-              ).hasMatch(details)) {
-            reached = true;
-          }
-        } else if (details.contains('*') ||
-            details.toLowerCase().contains('timed out')) {
-          unanswered.add(n);
-        }
-      }
-      if (rows.isEmpty) {
+    if (!isPing) return null;
+    final b = StringBuffer()
+      ..writeln('**`ping` Diagnosis**')
+      ..writeln();
+    final unreachable = RegExp(
+      r'^(?:Reply from\s+([^\s:]+)[:\s]+)?[^\r\n]*Destination\s+(?:host|net|network)\s+unreachable',
+      caseSensitive: false,
+      multiLine: true,
+    ).firstMatch(text);
+    final echo = RegExp(
+      r'^Reply from\s+([^\s:]+)[:\s]+[^\r\n]*(?:bytes=\d+|TTL=\d+)',
+      caseSensitive: false,
+      multiLine: true,
+    ).allMatches(text).map((m) => m[1]!).toSet();
+    final counts = RegExp(
+      r'Packets:\s*Sent\s*=\s*(\d+),\s*Received\s*=\s*(\d+)',
+      caseSensitive: false,
+    ).firstMatch(text);
+    // Counters with nothing received, or a shown timeout, are loss. The
+    // counters line alone would leave the user with no next step.
+    final showsLoss =
+        (counts != null && int.parse(counts[2]!) == 0) ||
+        RegExp(
+          r'Request\s+timed\s+out|100%\s+loss|Success\s+rate\s+is\s+0\s+percent',
+          caseSensitive: false,
+        ).hasMatch(text);
+    const lossGuidance =
+        '- The output shows a timeout or loss. Verify the gateway first, '
+        'then the return route (routing in both directions); this output '
+        'alone does not identify the fault.';
+    if (unreachable != null) {
+      final from = unreachable[1];
+      b.writeln(
+        '- Destination unreachable${from == null ? '' : ' reported by `$from`'}: this is an error reply, not proof the target answered. Check the gateway and routing in both directions.',
+      );
+    }
+    if (echo.isNotEmpty) {
+      b.writeln(
+        '- Echo reply shown from ${echo.map((ip) => '`$ip`').join(', ')}.',
+      );
+    }
+    if (counts != null) {
+      final sent = int.parse(counts[1]!);
+      final received = int.parse(counts[2]!);
+      if (received <= sent) {
         b.writeln(
-          '- No hop rows were included. Paste the numbered hop rows below the trace header.',
+          '- The pasted counters report $received of $sent received. Counters alone do not identify the responding device.',
         );
-      } else if (reached) {
-        b.writeln('- The target responded at `$target` in the pasted trace.');
-        if (unanswered.isNotEmpty) {
-          b.writeln(
-            '- Intermediate hop(s) ${unanswered.join(', ')} did not reply; later replies show that this alone did not stop the trace.',
-          );
-        }
+        if (showsLoss) b.writeln(lossGuidance);
       } else {
-        final last = lastIp == null
-            ? ''
-            : ' Last reported address: `$lastIp` (hop $lastHop).';
         b.writeln(
-          '- Reaching the target is not confirmed by the pasted trace.$last',
-        );
-        if (unanswered.isNotEmpty) {
-          b.writeln(
-            '- No reply shown at hop(s) ${unanswered.join(', ')}. A timeout alone does not identify a broken device.',
-          );
-        }
-      }
-    } else {
-      final unreachable = RegExp(
-        r'^(?:Reply from\s+([^\s:]+)[:\s]+)?[^\r\n]*Destination\s+(?:host|net|network)\s+unreachable',
-        caseSensitive: false,
-        multiLine: true,
-      ).firstMatch(text);
-      final echo = RegExp(
-        r'^Reply from\s+([^\s:]+)[:\s]+[^\r\n]*(?:bytes=\d+|TTL=\d+)',
-        caseSensitive: false,
-        multiLine: true,
-      ).allMatches(text).map((m) => m[1]!).toSet();
-      final counts = RegExp(
-        r'Packets:\s*Sent\s*=\s*(\d+),\s*Received\s*=\s*(\d+)',
-        caseSensitive: false,
-      ).firstMatch(text);
-      // Counters with nothing received, or a shown timeout, are loss. The
-      // counters line alone would leave the user with no next step.
-      final showsLoss =
-          (counts != null && int.parse(counts[2]!) == 0) ||
-          RegExp(
-            r'Request\s+timed\s+out|100%\s+loss|Success\s+rate\s+is\s+0\s+percent',
-            caseSensitive: false,
-          ).hasMatch(text);
-      const lossGuidance =
-          '- The output shows a timeout or loss. Verify the gateway first, '
-          'then the return route (routing in both directions); this output '
-          'alone does not identify the fault.';
-      if (unreachable != null) {
-        final from = unreachable[1];
-        b.writeln(
-          '- Destination unreachable${from == null ? '' : ' reported by `$from`'}: this is an error reply, not proof the target answered. Check the gateway and routing in both directions.',
+          '- The pasted counters do not agree. Paste the complete output before interpreting it.',
         );
       }
-      if (echo.isNotEmpty) {
-        b.writeln(
-          '- Echo reply shown from ${echo.map((ip) => '`$ip`').join(', ')}.',
-        );
-      }
-      if (counts != null) {
-        final sent = int.parse(counts[1]!);
-        final received = int.parse(counts[2]!);
-        if (received <= sent) {
-          b.writeln(
-            '- The pasted counters report $received of $sent received. Counters alone do not identify the responding device.',
-          );
-          if (showsLoss) b.writeln(lossGuidance);
-        } else {
-          b.writeln(
-            '- The pasted counters do not agree. Paste the complete output before interpreting it.',
-          );
-        }
-      } else if (showsLoss) {
-        b.writeln(lossGuidance);
-      } else if (echo.isEmpty && unreachable == null) {
-        b.writeln(
-          '- No reply lines and no packet counts were included. Paste the replies or sent/received summary to tell what happened.',
-        );
-      }
+    } else if (showsLoss) {
+      b.writeln(lossGuidance);
+    } else if (echo.isEmpty && unreachable == null) {
+      b.writeln(
+        '- No reply lines and no packet counts were included. Paste the replies or sent/received summary to tell what happened.',
+      );
     }
     return (
       text: b.toString().trimRight(),

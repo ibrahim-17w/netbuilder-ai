@@ -1,3 +1,4 @@
+import 'package:net_builder/services/pkt/cli_output_diagnostics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/services/casual_english.dart';
 import 'package:net_builder/services/diagnosis_case.dart';
@@ -5,6 +6,55 @@ import 'package:net_builder/services/offline_assistant_service.dart';
 import 'package:net_builder/services/unified_cli_analyzer.dart';
 
 void main() {
+  test(
+    'IPv6 traces match equivalent addresses and explain silent intermediate hops',
+    () {
+      const text = '''
+traceroute to example.test (2001:0db8:0:0::3), 30 hops max, 80 byte packets
+ 1 fe80::1 (fe80::1) 1.001 ms 0.920 ms 0.844 ms
+ 2 * * *
+ 3 example.test (2001:db8::3) 4.4 ms 4.2 ms 4.3 ms
+''';
+      final result = UnifiedCliAnalyzer.analyze(text)!;
+      expect(result.command, 'traceroute');
+      expect(result.findings.join(' '), contains('The target responded'));
+      expect(result.findings.join(' '), contains('hop(s) 2 did not reply'));
+      expect(
+        result.findings.join(' '),
+        contains('not proof the application works'),
+      );
+      expect(result.arabicFindings!.join(' '), contains('استجابت الوجهة'));
+    },
+  );
+
+  test('traceroute rejection is not a successful reply from the target', () {
+    const text = '''
+traceroute to 2001:db8::3 (2001:db8::3), 30 hops max
+ 1 2001:db8::3 (2001:db8::3) 1.4 ms !X 1.1 ms !X 1.2 ms !X
+''';
+    final result = UnifiedCliAnalyzer.analyze(text)!;
+    expect(result.findings.join(' '), contains('administrative rejection'));
+    expect(result.findings.join(' '), contains('not confirmed'));
+    expect(result.findings.join(' '), isNot(contains('The target responded')));
+  });
+
+  test(
+    'Windows IPv6 tracert works through the imported-file output reader',
+    () {
+      final report = CliOutputDiagnostics.analyze('''
+Tracing route to example.test [2001:db8::5]
+over a maximum of 30 hops:
+  1     1 ms     1 ms      1 ms  fe80::1
+  2     *        *         *     Request timed out.
+  3     5 ms     4 ms      4 ms  example.test [2001:0DB8::5]
+Trace complete.
+''')!;
+      expect(report.text, contains('The target responded'));
+      expect(report.text, contains('Intermediate hop(s) 2 did not reply'));
+      expect(report.fixes, isEmpty);
+    },
+  );
+
   test('IPv6 neighbor cache separates stale, incomplete and usable states', () {
     const text = '''
 R1#show ipv6 neighbors

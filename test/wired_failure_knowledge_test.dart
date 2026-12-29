@@ -13,6 +13,13 @@ typedef Trial = (
 
 const trials = <Trial>[
   (
+    'trace-reaches-app-fails',
+    'Traceroute reaches the destination but HTTPS fails. What can I check?',
+    'التتبع يصل الى الوجهة لكن التطبيق يفشل',
+    'Test-NetConnection <host> -Port <port>',
+    'IPv6',
+  ),
+  (
     'linux-mark-policy-route',
     'My Linux route get without mark differs from the marked application. Why?',
     'أمر route get دون علامة يعطي مسارا مختلفا في لينكس',
@@ -383,7 +390,7 @@ void main() {
         WiredFailureKnowledge.find("Only VLAN 204 doesn't cross the trunk")?.id,
         'wired-case-trunk-one-vlan',
       );
-      expect(WiredFailureKnowledge.cases, hasLength(27));
+      expect(WiredFailureKnowledge.cases, hasLength(28));
     },
   );
 

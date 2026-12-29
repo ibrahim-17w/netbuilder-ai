@@ -206,6 +206,17 @@ host# ip -6 rule show
       expect(policy, contains('الأولوية الرقمية الأصغر'));
       expect(policy, contains('mark <fwmark>'));
       expect(await planJson(), before);
+
+      final trace = await send('''
+هل وصلت المسابر لهالعنوان؟
+traceroute to example.test (2001:0db8::3), 30 hops max
+1 fe80::1 1.3 ms 1.2 ms 1.1 ms
+2 * * *
+3 2001:db8::3 3.7 ms 3.9 ms 4.0 ms
+''', stateWrites: 2);
+      expect(trace, contains('استجابت الوجهة'));
+      expect(trace, contains('لم تستجب القفزات الوسيطة 2'));
+      expect(await planJson(), before);
     },
   );
 }
