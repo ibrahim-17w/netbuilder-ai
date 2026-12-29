@@ -74,6 +74,41 @@ void main() {
       expect(table(), contains('[110/2] via 10.0.0.2'));
     },
   );
+  test('simulated route table retains both modeled equal-cost OSPF hops', () {
+    final base = parallelPlan();
+    final plan = base.copyWith(
+      routingInstances: [
+        for (final router in base.routingInstances)
+          router.copyWith(
+            ospfInterfaceAreas: {...router.ospfInterfaceAreas, 'Gi0/1': 0},
+            staticRoutes: router.device == 'R1'
+                ? const [
+                    StaticRouteConfig(
+                      prefix: '192.0.2.0',
+                      nextHop: '10.0.0.6',
+                      administrativeDistance: 200,
+                    ),
+                  ]
+                : const [],
+          ),
+      ],
+    );
+    final cli = DeviceCliSession(intent: plan, deviceName: 'R1')
+      ..handle('enable');
+    final table = cli
+        .handle('show ip route')
+        .lines
+        .where((line) => line.contains('192.0.2.0'))
+        .join(' ');
+    expect(table, contains('[110/2] via 10.0.0.2'));
+    expect(table, contains('[110/2] via 10.0.0.6'));
+    expect(table, isNot(contains('[200/0]')));
+    expect(
+      ModeledRouteDecision.explain(plan, 'R1', '192.0.2.9').egress,
+      isNull,
+    );
+  });
+
   test('CIDR display survives reload without duplicating a floating route', () {
     const cidrRoute = 'ip route 192.0.2.0/24 10.0.0.6 200';
     final configure = DeviceCliSession(intent: parallelPlan(), deviceName: 'R1')

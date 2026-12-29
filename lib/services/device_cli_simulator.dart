@@ -2620,8 +2620,10 @@ class DeviceCliSession {
     final cfg = _typedInstanceFor(device);
     final combinedOspf =
         cfg?.protocol == 'ospf' && cfg!.staticRoutes.isNotEmpty;
+    final equalCostPaths =
+        <String, Set<({String hop, String port, int cost})>>{};
     final learned = combinedOspf
-        ? LabStaticRoutes.ospf(intent, device)
+        ? LabStaticRoutes.ospf(intent, device, equalCostPaths: equalCostPaths)
         : const <String, ({String hop, String port, int cost})>{};
     if (cfg != null) {
       for (final r in LabStaticRoutes.installed(intent, cfg)) {
@@ -2653,17 +2655,19 @@ class DeviceCliSession {
           )) {
         continue;
       }
-      routes.add((
-        netInt: NetworkTools.ipToInt(info.network)!,
-        prefix: info.prefix,
-        order: order++,
-        code: 'O',
-        network: info.network,
-        iface: _fullIfaceName(e.value.port),
-        via: e.value.hop,
-        metric: '[110/${e.value.cost}]',
-        age: _simulatedOspfRouteAge,
-      ));
+      for (final path in equalCostPaths[e.key] ?? {e.value}) {
+        routes.add((
+          netInt: NetworkTools.ipToInt(info.network)!,
+          prefix: info.prefix,
+          order: order++,
+          code: 'O',
+          network: info.network,
+          iface: _fullIfaceName(path.port),
+          via: path.hop,
+          metric: '[110/${path.cost}]',
+          age: _simulatedOspfRouteAge,
+        ));
+      }
     }
     // Remote subnets are only a router/firewall's to hold, and only when
     // the plan declares routing: OSPF -> O, static -> S (EIGRP/BGP/RIP get

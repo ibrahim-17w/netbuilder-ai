@@ -45,6 +45,7 @@ class LabStaticRoutes {
     NetworkIntent plan,
     String start, {
     Set<String>? ambiguousPrefixes,
+    Map<String, Set<({String hop, String port, int cost})>>? equalCostPaths,
   }) {
     final learned = <String, ({String hop, String port, int cost})>{};
     final queue = [(node: start, hop: '', port: '', cost: 0, area: -1)];
@@ -102,9 +103,11 @@ class LabStaticRoutes {
             if (known == null || path.cost < known.cost) {
               learned[key] = path;
               ambiguousPrefixes?.remove(key);
+              equalCostPaths?[key] = {path};
             } else if (path.cost == known.cost &&
                 (path.hop != known.hop || path.port != known.port)) {
               ambiguousPrefixes?.add(key);
+              equalCostPaths?.putIfAbsent(key, () => {known}).add(path);
             }
           }
         }
