@@ -291,6 +291,16 @@ Ethernet adapter Office:
       expect(adapters, contains('بوابة IPv4 الافتراضية هي 192.0.2.1'));
       expect(adapters, contains('بوابة IPv6 الافتراضية هي fe80::1%6'));
       expect(await planJson(), before);
+
+      final linuxAddr = await send('''
+شو يعني الحالة هون؟
+2: enp1s0: <NO-CARRIER,BROADCAST,MULTICAST,UP> mtu 1500 state DOWN
+    link/ether 02:aa:bb:cc:dd:01 brd ff:ff:ff:ff:ff:ff
+    inet 169.254.12.4/16 scope link enp1s0
+''', stateWrites: 2);
+      expect(linuxAddr, contains('الحالة التشغيلية DOWN'));
+      expect(linuxAddr, contains('لا يظهر حامل للوصلة'));
+      expect(await planJson(), before);
     },
   );
 }

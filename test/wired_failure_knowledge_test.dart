@@ -13,6 +13,13 @@ typedef Trial = (
 
 const trials = <Trial>[
   (
+    'linux-up-without-carrier',
+    'My Linux interface is UP but no carrier appears. What should I inspect?',
+    'واجهة لينكس مفعلة لكن لا يوجد حامل',
+    'ip -s link show dev <iface>',
+    'NO-CARRIER',
+  ),
+  (
     'ipconfig-apipa-on-another-adapter',
     'ipconfig shows APIPA on WiFi but Ethernet works. What do I check?',
     'يظهر apipa على محول آخر في ipconfig',
@@ -460,7 +467,7 @@ void main() {
         WiredFailureKnowledge.find("Only VLAN 204 doesn't cross the trunk")?.id,
         'wired-case-trunk-one-vlan',
       );
-      expect(WiredFailureKnowledge.cases, hasLength(38));
+      expect(WiredFailureKnowledge.cases, hasLength(39));
     },
   );
 

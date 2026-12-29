@@ -2,6 +2,44 @@ part of 'wired_failure_knowledge.dart';
 
 final _operationsFailureCases = <WiredFailureCase>[
   WiredFailureCase(
+    id: 'wired-case-linux-up-without-carrier',
+    preferBeforeConcept: true,
+    title: _l(
+      'Linux interface is enabled without carrier',
+      'واجهة لينكس مفعّلة دون حامل للوصلة',
+    ),
+    signals: [
+      'linux interface is up but no carrier',
+      'linux ip link shows up and no-carrier',
+      'واجهة لينكس مفعلة لكن لا يوجد حامل',
+    ],
+    symptom: _l(
+      'The UP flag says the interface is enabled administratively. NO-CARRIER says it does not report lower-layer carrier; these observations can coexist.',
+      'تعني علامة UP أن الواجهة مفعّلة إدارياً. وتعني NO-CARRIER أن الطبقة الأدنى لا تبلغ عن حامل للوصلة، ويمكن أن تجتمعا.',
+    ),
+    lookalikes: _l(
+      'UNKNOWN on a virtual interface is not the same as NO-CARRIER on Ethernet. An address still listed on a device does not prove that device can transmit.',
+      'حالة UNKNOWN على واجهة افتراضية ليست مثل NO-CARRIER على إيثرنت. بقاء عنوان معروض على جهاز لا يثبت أنه يستطيع الإرسال.',
+    ),
+    observe: _l(
+      'Read `ip -s link show dev <iface>` for the exact interface. Verify the peer switch port, cable or lower-layer interface, and check whether that link is intended to be active.',
+      'افحص `ip -s link show dev <iface>` للواجهة نفسها. تحقق من منفذ المبدّل المقابل أو الكابل أو واجهة الطبقة الأدنى، وتأكد أن الوصلة يفترض أن تكون فعالة.',
+    ),
+    example: _l(
+      'A device can display <NO-CARRIER,UP> and state DOWN while a different VPN interface remains usable.',
+      'قد تظهر على واجهة العلامتان <NO-CARRIER,UP> وحالة DOWN بينما تبقى واجهة VPN أخرى قابلة للاستخدام.',
+    ),
+    fix: _l(
+      'Correct the verified local or peer link issue on the intended interface. Do not change DHCP just because carrier is absent.',
+      'صحح مشكلة الوصلة المحلية أو المقابلة المؤكدة على الواجهة المطلوبة. لا تغيّر DHCP لمجرد غياب الحامل.',
+    ),
+    verify: _l(
+      'Verify the expected carrier and state, then test the original route or application using that interface.',
+      'تحقق من حالة الوصلة والحامل المتوقعين ثم اختبر المسار أو التطبيق الأصلي عبر تلك الواجهة.',
+    ),
+    source: 'https://www.kernel.org/doc/html/latest/networking/operstates.html',
+  ),
+  WiredFailureCase(
     id: 'wired-case-ipconfig-apipa-on-another-adapter',
     preferBeforeConcept: true,
     title: _l(

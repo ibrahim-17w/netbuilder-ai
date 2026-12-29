@@ -3,6 +3,33 @@ import 'package:net_builder/services/multi_vendor_reader.dart';
 
 void main() {
   test(
+    'Linux ip addr keeps admin state, carrier and addresses on the right device',
+    () {
+      final r = MultiVendorReader.analyze('''
+2: enp1s0: <NO-CARRIER,BROADCAST,MULTICAST,UP> mtu 1500 state DOWN
+    link/ether 02:aa:bb:cc:dd:01 brd ff:ff:ff:ff:ff:ff
+    inet 169.254.12.4/16 scope link enp1s0
+3: tun0: <POINTOPOINT,UP,LOWER_UP> mtu 1400 state UNKNOWN
+    inet 192.0.2.25/24 scope global tun0
+    inet6 2001:db8::25/64 scope global tentative
+''')!;
+      final text = r.findings.join('\n');
+      expect(r.command, 'ip addr');
+      expect(
+        text,
+        contains('enp1s0: administratively enabled; operational state DOWN'),
+      );
+      expect(text, contains('enp1s0: no carrier reported'));
+      expect(text, contains('enp1s0: IPv4 169.254.12.4/16'));
+      expect(text, contains('tun0: IPv6 2001:db8::25/64'));
+      expect(text, contains('tentative'));
+      expect(text, isNot(contains('DHCP lease failed')));
+      expect(r.factTags, isNot(contains('apipa_169')));
+      expect(r.arabicFindings!.join(' '), contains('الحالة التشغيلية'));
+    },
+  );
+
+  test(
     'Linux ip rule orders custom selectors without claiming a selected path',
     () {
       final r = MultiVendorReader.analyze('''

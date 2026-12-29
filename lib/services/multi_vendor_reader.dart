@@ -640,13 +640,133 @@ class MultiVendorReader {
     );
   }
 
+  static MultiVendorReport? _linuxInterfaces(String text) {
+    final heading = RegExp(
+      r'^\d+:\s+([A-Za-z0-9_.:-]+)(?:@[^:\s]+)?:\s+<([^>]*)>\s+(.+)$',
+    );
+    final address = RegExp(r'^(inet6?)\s+([^\s/]+)/(\d{1,3})(?:\s+(.*))?$');
+    final stateRegex = RegExp(r'\bstate\s+([A-Z_]+)\b', caseSensitive: false);
+    final lines = text.split('\n').map((line) => line.trim());
+    final items =
+        <(String, Set<String>, String, List<(String, String, String)>)>[];
+    (String, Set<String>, String, List<(String, String, String)>)? current;
+    for (final line in lines) {
+      final m = heading.firstMatch(line);
+      if (m != null) {
+        final flags = m
+            .group(2)!
+            .toUpperCase()
+            .split(',')
+            .map((s) => s.trim())
+            .toSet();
+        final status =
+            stateRegex.firstMatch(m.group(3)!)?.group(1)?.toUpperCase() ?? '';
+        current = (m.group(1)!, flags, status, []);
+        items.add(current);
+        continue;
+      }
+      final a = address.firstMatch(line);
+      if (a == null || current == null) continue;
+      final family = a.group(1)!;
+      final ip = a.group(2)!;
+      final prefix = int.parse(a.group(3)!);
+      final v4 = ip.split('.');
+      final valid = family == 'inet6'
+          ? prefix <= 128 && Ipv6Tools.parse(ip) != null
+          : prefix <= 32 &&
+                v4.length == 4 &&
+                v4.every((part) {
+                  final n = int.tryParse(part);
+                  return n != null && n >= 0 && n <= 255;
+                });
+      if (valid) current.$4.add((family, '$ip/$prefix', a.group(4) ?? ''));
+    }
+    if (items.isEmpty) return null;
+
+    final en = <String>[];
+    final ar = <String>[];
+    final next = <String>{};
+    final facts = <String>{};
+    for (final (name, flags, state, addresses) in items.take(20)) {
+      void add(String english, String arabic) {
+        en.add('$name: $english');
+        ar.add('$name: $arabic');
+      }
+
+      final admin = flags.contains('UP');
+      final status = state.isEmpty ? 'not shown' : state;
+      final statusAr = state.isEmpty ? 'غير معروضة' : state;
+      final adminEn = admin ? 'enabled' : 'disabled';
+      final adminAr = admin ? 'مفعّل إدارياً' : 'معطّل إدارياً';
+      add(
+        'administratively $adminEn; operational state $status.',
+        '$adminAr؛ الحالة التشغيلية $statusAr.',
+      );
+      if (flags.contains('NO-CARRIER') && flags.contains('LOWER_UP')) {
+        add(
+          'carrier flags conflict in this capture; check this interface again.',
+          'علامات الحامل متعارضة في هذه اللقطة؛ أعد فحص الواجهة.',
+        );
+      } else if (flags.contains('NO-CARRIER')) {
+        add(
+          'no carrier reported; verify the local and peer link without assuming the cable is the cause.',
+          'لا يظهر حامل للوصلة؛ افحص الوصلة المحلية والطرف الآخر دون افتراض أن الكابل هو السبب.',
+        );
+      } else if (flags.contains('LOWER_UP')) {
+        add(
+          'the driver reports lower-layer carrier; this does not establish application connectivity.',
+          'يبلّغ برنامج التشغيل عن حامل الطبقة الأدنى؛ هذا لا يثبت اتصال التطبيق.',
+        );
+      }
+      if (state == 'UNKNOWN') {
+        add(
+          'UNKNOWN alone is not evidence of a down interface.',
+          'لا تعني UNKNOWN وحدها أن الواجهة متوقفة.',
+        );
+      }
+      if (items.length == 1 && state == 'DOWN') facts.add('iface_link_down');
+      for (final (family, address, flags) in addresses.take(10)) {
+        final ipv6 = family == 'inet6';
+        final ipLabel = ipv6 ? 'IPv6' : 'IPv4';
+        add('$ipLabel $address.', '$ipLabel ‏$address.');
+        if (!ipv6 && address.startsWith('169.254.')) {
+          add(
+            'this IPv4 address is link-local; it does not establish why it was assigned.',
+            'عنوان IPv4 محلي للوصلة؛ هذا لا يحدد سبب تعيينه.',
+          );
+          if (items.length == 1) facts.add('apipa_169');
+        }
+        if (ipv6 && RegExp(r'\bdadfailed\b').hasMatch(flags)) {
+          add(
+            'duplicate-address detection is flagged failed for $address. Verify this address on the same link.',
+            'يشير خرج $address إلى فشل اكتشاف العنوان المكرر. تحقق من العنوان على الوصلة نفسها.',
+          );
+        } else if (ipv6 && RegExp(r'\btentative\b').hasMatch(flags)) {
+          add(
+            '$address is tentative; do not treat it as a confirmed usable address.',
+            'العنوان $address مؤقت أثناء التحقق؛ لا تعتبره عنواناً صالحاً مؤكداً.',
+          );
+        }
+      }
+      if (next.length < 8 &&
+          (state == 'DOWN' || flags.contains('NO-CARRIER'))) {
+        next.add('ip -s link show dev $name');
+      }
+    }
+    next.addAll(['ip route', 'ip -6 route']);
+    return MultiVendorReport(
+      vendor: 'Linux',
+      command: 'ip addr',
+      findings: en,
+      arabicFindings: ar,
+      nextCommands: next.toList(),
+      factTags: facts,
+    );
+  }
+
   static MultiVendorReport? _linux(String text, String lower) {
-    final isIpAddr =
-        RegExp(
-          r'^\d+:\s+(?:lo|eth|ens|enp|eno|wlan|br|docker|wg)\S*:',
-          multiLine: true,
-        ).hasMatch(lower) ||
-        lower.contains('link/ether');
+    final interfaces = _linuxInterfaces(text);
+    if (interfaces != null) return interfaces;
     final isSs =
         lower.contains('netid') && lower.contains('local address:port') ||
         RegExp(
@@ -664,42 +784,11 @@ class MultiVendorReader {
     if (rule != null) return rule;
     final route = _linuxRoute(text);
     if (route != null) return route;
-    if (!isIpAddr && !isSs && !isFirewall) return null;
+    if (!isSs && !isFirewall) return null;
 
     final findings = <String>[];
     final next = <String>[];
     final facts = <String>{};
-
-    if (isIpAddr) {
-      final hasApipa = lower.contains('169.254.');
-      final hasDown = RegExp(r'\bstate\s+down\b').hasMatch(lower);
-      if (hasApipa) {
-        facts.add('apipa_169');
-        findings.add(
-          'Linux interface holds a `169.254.x.x` link-local IP — DHCP '
-          'lease failed.',
-        );
-      }
-      if (hasDown) {
-        facts.add('iface_link_down');
-        findings.add('One or more Linux interfaces report `state DOWN`.');
-      }
-      if (findings.isEmpty) {
-        findings.add(
-          'Linux `ip addr` addressing detected (Cisco IOS equivalent: '
-          '`show ip interface brief`).',
-        );
-      }
-      next.add('ip route');
-      next.add('ip -s link');
-      return MultiVendorReport(
-        vendor: 'Linux',
-        command: 'ip addr',
-        findings: findings,
-        nextCommands: next,
-        factTags: facts,
-      );
-    }
 
     if (isSs) {
       findings.add(
