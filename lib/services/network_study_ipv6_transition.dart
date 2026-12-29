@@ -234,10 +234,10 @@ const networkStudyIpv6Transition = <NetworkStudyEntry>[
       "توقف نقل ملف IPv6 رغم نجاح المصافحة الصغيرة",
     ],
     english:
-        "A successful small packet does not prove larger packets fit. IPv6 routers do not fragment transit packets. Inspect the approved sender and receiver evidence for a constraining hop, valid Packet Too Big feedback and the endpoint reaction, rather than guessing an MTU for the entire network.",
+        "A successful small packet does not prove larger packets fit. IPv6 routers do not fragment transit packets. Inspect the approved sender and receiver evidence for a constraining hop, valid Packet Too Big feedback and the endpoint reaction, rather than guessing an MTU for the entire network. To work out the size offline, paste IPv6 MTU evidence: then use separate lines for Probe data:, Extension headers:, Reported MTU:, Quoted packet:, and Same probe:. Use bytes and quote the original IPv6 packet length from its header, not captured quote length. Say yes only after confirming it is the same Echo probe.",
     arabic:
-        "نجاح حزمة صغيرة لا يضمن مرور الحزم الكبيرة. أجهزة التوجيه لا تجزئ حزم IPv6 العابرة. راجع دليل المرسل والمستقبل لمسار ضيق ورسالة Packet Too Big صالحة واستجابة الطرف، بدلاً من تخمين قيمة واحدة لكل الشبكة.",
-    sourceLabel: "IETF RFC 8201",
+        "نجاح حزمة صغيرة لا يضمن مرور الحزم الكبيرة. أجهزة التوجيه لا تجزئ حزم IPv6 العابرة. راجع دليل المرسل والمستقبل لمسار ضيق ورسالة Packet Too Big صالحة واستجابة الطرف، بدلاً من تخمين قيمة واحدة لكل الشبكة. للحساب دون اتصال، اكتب IPv6 MTU evidence: ثم ضع Probe data: وExtension headers: وReported MTU: وQuoted packet: وSame probe: في أسطر مستقلة. القيم بالبايت، وQuoted packet هو الطول الأصلي من الترويسة لا طول المقتطف. استخدم yes فقط عند التحقق من مطابقة فحص Echo نفسه.",
+    sourceLabel: "https://www.rfc-editor.org/rfc/rfc8201.html#section-3",
   ),
   NetworkStudyEntry(
     id: "ipv6x-pmtu-direction",

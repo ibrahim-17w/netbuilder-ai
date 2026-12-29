@@ -1,3 +1,4 @@
+import 'ipv6_mtu_evidence.dart';
 import 'dhcp_capacity_evidence.dart';
 import 'subnet_claim_check.dart';
 import '../models/chat_message.dart';
@@ -31,6 +32,8 @@ abstract final class CrossDeviceEvidence {
     final claim = SubnetClaimCheck.reply(raw, arabic: arabic);
     if (claim != null) return (command: 'Subnet claim check', text: claim);
     if (!raw.contains('\n')) return null;
+    final mtu = Ipv6MtuEvidence.reply(raw, arabic: arabic);
+    if (mtu != null) return (command: 'IPv6 path MTU reasoning', text: mtu);
     final whatIf = RouteCounterfactualEvidence.reply(raw, arabic: arabic);
     if (whatIf != null) {
       return (command: 'Route candidate reasoning', text: whatIf);
