@@ -1478,9 +1478,8 @@ class TopologyReasoner {
 
     // When OSPF and a floating static coexist, check the actual first hop
     // for the request and reply, not just the presence of a router process.
-    if (instances.any(
-      (i) => i.protocol == 'ospf' && i.staticRoutes.isNotEmpty,
-    )) {
+    if (LabStaticRoutes.hasMixedOspf(plan) &&
+        instances.any((i) => i.protocol.trim().toLowerCase() == 'ospf')) {
       final selected = <String>[];
       for (final (target, reverse) in [(destCidr, false), (srcCidr, true)]) {
         final ip = target.split('/').first;

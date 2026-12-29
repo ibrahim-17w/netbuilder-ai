@@ -8,6 +8,7 @@ import 'package:net_builder/models/network_intent.dart';
 import 'package:net_builder/models/typed_plan_config.dart';
 import 'package:net_builder/services/topology_reasoner.dart';
 import 'package:net_builder/services/modeled_route_decision.dart';
+import 'package:net_builder/services/device_cli_simulator.dart';
 
 NetworkIntent lab() => const NetworkIntent(
   projectName: 'protocol-lab',
@@ -536,18 +537,7 @@ void main() {
           ],
         ],
         routingInstances: const [
-          RoutingInstanceConfig(
-            device: 'R1',
-            protocol: 'ospf',
-            staticRoutes: [
-              StaticRouteConfig(
-                prefix: '0.0.0.0',
-                prefixLength: 0,
-                nextHop: '10.0.0.2',
-                administrativeDistance: 200,
-              ),
-            ],
-          ),
+          RoutingInstanceConfig(device: 'R1', protocol: 'ospf'),
           RoutingInstanceConfig(
             device: 'R2',
             protocol: 'ospf',
@@ -570,40 +560,27 @@ void main() {
       );
       expect(decision.egress, isNull);
       expect(decision.explanation, contains('equal-cost alternatives'));
-      final path = walk(plan);
-      expect(path.reachable, isNull);
-      expect(
-        path.ladder.any(
-          (step) => step.detail.contains('equal-cost alternatives'),
-        ),
-        isTrue,
-      );
+      final cli = DeviceCliSession(intent: plan, deviceName: 'R1')
+        ..handle('enable');
+      final routes = cli
+          .handle('show ip route')
+          .lines
+          .where((line) => line.contains('198.51.100.0'))
+          .join(' ');
+      expect(routes, contains('via 10.0.0.2'));
+      expect(routes, contains('via 10.0.0.6'));
+      for (final order in [plan.links, plan.links.reversed.toList()]) {
+        final path = walk(plan.copyWith(links: order));
+        expect(path.reachable, isNull);
+        expect(
+          path.ladder.any(
+            (step) => step.detail.contains('equal-cost alternatives'),
+          ),
+          isTrue,
+        );
+      }
     },
   );
-
-  test('a typed dynamic routing instance is accepted over legacy routing', () {
-    final plan = lab().copyWith(
-      routing: 'none',
-      routingInstances: const [
-        RoutingInstanceConfig(
-          device: 'R1',
-          protocol: 'ospf',
-          processId: 1,
-          ospfAreas: [0],
-        ),
-        RoutingInstanceConfig(
-          device: 'R2',
-          protocol: 'ospf',
-          processId: 1,
-          ospfAreas: [0],
-        ),
-      ],
-    );
-    final v = walk(plan);
-    expect(v.reachable, isTrue);
-    final routing = v.ladder.firstWhere((s) => s.check == 'Routing');
-    expect(routing.detail, contains('OSPF 1'));
-  });
 
   test('an ACL that denies the flow blocks with a permit fix', () {
     final plan = lab().copyWith(

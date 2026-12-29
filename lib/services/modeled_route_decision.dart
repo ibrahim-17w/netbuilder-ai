@@ -88,8 +88,8 @@ abstract final class ModeledRouteDecision {
     }
     for (final inst in plan.routingInstances.where((r) => r.device == device)) {
       final mixed =
-          inst.protocol == 'ospf' &&
-          (inst.staticRoutes.isNotEmpty || includeModeledOspf);
+          inst.protocol.trim().toLowerCase() == 'ospf' &&
+          (LabStaticRoutes.hasMixedOspf(plan) || includeModeledOspf);
       final ambiguous = <String>{};
       final learned = mixed
           ? LabStaticRoutes.ospf(plan, device, ambiguousPrefixes: ambiguous)

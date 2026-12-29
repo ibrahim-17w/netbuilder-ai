@@ -40,6 +40,11 @@ class LabStaticRoutes {
     return [for (final group in usable.values) ...group];
   }
 
+  static bool hasMixedOspf(NetworkIntent plan) => plan.routingInstances.any(
+    (r) =>
+        r.protocol.trim().toLowerCase() == 'ospf' && r.staticRoutes.isNotEmpty,
+  );
+
   /// Intra-area OSPF with unit link cost, using only directly modeled adjacencies.
   static Map<String, ({String hop, String port, int cost})> ospf(
     NetworkIntent plan,
