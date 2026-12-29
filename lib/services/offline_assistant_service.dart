@@ -594,6 +594,7 @@ class OfflineAssistantService {
         originalText,
         arabic: arabic,
         history: history,
+        plan: plan,
       );
       if (paired != null) {
         return AssistantReply(

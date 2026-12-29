@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/network_intent.dart';
 import '../services/local_change_impact.dart';
 import '../services/network_tools.dart';
+import '../services/offline_project_checks.dart';
 import '../services/outage_impact.dart';
 
 Future<bool> showLocalChangeImpact(
@@ -19,7 +20,7 @@ Future<bool> showLocalChangeImpact(
           mainAxisSize: MainAxisSize.min,
           children: [
             const Text(
-              'Compare the draft with the saved plan. This review does not change devices or run checks.',
+              'Compare the draft with the saved plan. This review does not change devices or run live checks.',
             ),
             _list(
               'Clients with changed plan inputs',
@@ -46,6 +47,7 @@ Future<bool> showLocalChangeImpact(
               report.checksToRepeat,
               'Rerun from Project Checks after saving.',
             ),
+            if (report.modeledChecks.isNotEmpty) _ModeledCheckPreview(report),
             if (!report.detailedEndpointComparison)
               const Text(
                 'For large plans, the review compares saved input rows rather than recalculating every client’s generated IP configuration.',
@@ -86,6 +88,76 @@ Widget _list(String title, List<String> rows, String next) {
       ],
     ),
   );
+}
+
+class _ModeledCheckPreview extends StatelessWidget {
+  const _ModeledCheckPreview(this.report);
+
+  final LocalEditImpact report;
+
+  String _outcome(ModeledCheckOutcome outcome) => switch (outcome) {
+    ModeledCheckOutcome.matches => 'Matches expectation',
+    ModeledCheckOutcome.differs => 'Differs from expectation',
+    ModeledCheckOutcome.notEvaluated => 'Unknown',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Saved project check expectations',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+          const Text(
+            'Offline model only: no packets were sent and no live service was verified. '
+            'A modeled block does not establish that the intended isolation policy works.',
+          ),
+          for (final (change, title) in [
+            (LocalCheckChange.changed, 'Changed'),
+            (LocalCheckChange.unknown, 'Unknown'),
+            (LocalCheckChange.unchanged, 'Unchanged'),
+          ])
+            _group(change, title),
+          if (report.undisplayedChecks > 0)
+            Text(
+              '${report.undisplayedChecks} additional checks were not previewed.',
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _group(LocalCheckChange change, String title) {
+    final checks = report.modeledChecks
+        .where((row) => row.change == change)
+        .toList();
+    if (checks.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '$title (${checks.length})',
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+          for (final check in checks.take(4))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                '${check.label}\nSaved: ${_outcome(check.saved)} · Draft: ${_outcome(check.draft)}'
+                '${check.note == null ? '' : '\n${check.note}'}',
+              ),
+            ),
+          if (checks.length > 4) Text('And ${checks.length - 4} more.'),
+        ],
+      ),
+    );
+  }
 }
 
 class CidrMapScreen extends StatefulWidget {

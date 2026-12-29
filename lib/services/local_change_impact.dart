@@ -5,8 +5,29 @@ import '../models/network_intent.dart';
 import 'dhcp_pool_plan.dart';
 import 'modeled_flow_comparison.dart';
 import 'network_tools.dart';
+import 'offline_project_checks.dart';
 import 'outage_impact.dart';
 import 'project_checks.dart';
+
+enum LocalCheckChange { unchanged, changed, unknown }
+
+class LocalCheckComparison {
+  const LocalCheckComparison(this.label, this.saved, this.draft, {this.note});
+
+  final String label;
+  final ModeledCheckOutcome saved, draft;
+  final String? note;
+
+  LocalCheckChange get change {
+    if (saved == ModeledCheckOutcome.notEvaluated ||
+        draft == ModeledCheckOutcome.notEvaluated) {
+      return LocalCheckChange.unknown;
+    }
+    return saved == draft
+        ? LocalCheckChange.unchanged
+        : LocalCheckChange.changed;
+  }
+}
 
 class LocalEditImpact {
   final List<String> changedClients,
@@ -15,6 +36,13 @@ class LocalEditImpact {
       changedRoutes,
       checksToRepeat;
   final bool checksAvailable, detailedEndpointComparison;
+  final List<LocalCheckComparison> modeledChecks;
+  final int undisplayedChecks;
+
+  // A pre-save dialog must not repeat an entire verification suite on the
+  // UI isolate. The complete Project Checks workflow is still available.
+  static const maxModeledChecks = 12;
+  static const maxListedChecks = 40;
   const LocalEditImpact(
     this.changedClients,
     this.reconsiderClients,
@@ -22,14 +50,17 @@ class LocalEditImpact {
     this.changedRoutes,
     this.checksToRepeat,
     this.checksAvailable,
-    this.detailedEndpointComparison,
-  );
+    this.detailedEndpointComparison, {
+    this.modeledChecks = const [],
+    this.undisplayedChecks = 0,
+  });
   bool get needsReview =>
       changedClients.isNotEmpty ||
       reconsiderClients.isNotEmpty ||
       changedDhcp.isNotEmpty ||
       changedRoutes.isNotEmpty ||
-      checksToRepeat.isNotEmpty;
+      checksToRepeat.isNotEmpty ||
+      modeledChecks.isNotEmpty;
 
   factory LocalEditImpact.compare(
     NetworkIntent original,
@@ -118,12 +149,49 @@ class LocalEditImpact {
         if (!direct.contains(name)) revisited.add(name);
       }
     }
+    final savedRevision = original.revision;
+    final revisionChanged = savedRevision != draft.revision;
+    final savedChecks = checks ?? const <ProjectCheck>[];
     final checked = [
-      for (final c in checks ?? const <ProjectCheck>[])
-        if (c.testedRevision == original.revision &&
-            c.statusFor(draft) == 'stale')
-          c.label,
+      if (revisionChanged)
+        for (final c in savedChecks)
+          if (c.testedRevision == savedRevision) c.label,
     ];
+    final modeled = <LocalCheckComparison>[];
+    if (revisionChanged && savedChecks.isNotEmpty) {
+      final canModel =
+          _withinModelBudget(original) && _withinModelBudget(draft);
+      var evaluated = 0;
+      for (final check in savedChecks.take(maxListedChecks)) {
+        if (!check.isPing && !check.isNamed) {
+          modeled.add(
+            _unknown(check, 'This check type has no offline preview.'),
+          );
+        } else if (!canModel) {
+          modeled.add(
+            _unknown(check, 'Plan is too large for the pre-save model.'),
+          );
+        } else if (evaluated >= maxModeledChecks) {
+          modeled.add(_unknown(check, 'Pre-save comparison limit reached.'));
+        } else {
+          evaluated++;
+          final saved = OfflineProjectChecks.evaluate(check, original);
+          final candidate = OfflineProjectChecks.evaluate(check, draft);
+          modeled.add(
+            LocalCheckComparison(
+              check.label,
+              saved,
+              candidate,
+              note:
+                  saved == ModeledCheckOutcome.notEvaluated ||
+                      candidate == ModeledCheckOutcome.notEvaluated
+                  ? 'The model cannot establish the expectation on one or both plans.'
+                  : null,
+            ),
+          );
+        }
+      }
+    }
     List<String> sorted(Iterable<String> values) => values.toList()..sort();
     return LocalEditImpact(
       sorted(direct),
@@ -133,7 +201,46 @@ class LocalEditImpact {
       checked,
       checks != null,
       endpoints.length <= 80,
+      modeledChecks: List.unmodifiable(modeled),
+      undisplayedChecks: revisionChanged
+          ? math.max(0, savedChecks.length - maxListedChecks)
+          : 0,
     );
+  }
+
+  static LocalCheckComparison _unknown(ProjectCheck check, String note) =>
+      LocalCheckComparison(
+        check.label,
+        ModeledCheckOutcome.notEvaluated,
+        ModeledCheckOutcome.notEvaluated,
+        note: note,
+      );
+
+  static bool _withinModelBudget(NetworkIntent plan) {
+    if (plan.nodes.length > 80 || plan.links.length > 160) return false;
+    var rows =
+        plan.addressing.length +
+        plan.interfaces.length +
+        plan.routingInstances.length +
+        plan.accessLists.length +
+        plan.natRules.length;
+    const maxRows = 600;
+    if (rows > maxRows) return false;
+    for (final router in plan.routingInstances) {
+      rows +=
+          router.staticRoutes.length +
+          router.ipv6StaticRoutes.length +
+          router.networks.length +
+          router.ospfInterfaceAreas.length +
+          router.ospfPassive.length +
+          router.neighbors.length;
+      if (rows > maxRows) return false;
+    }
+    for (final acl in plan.accessLists) {
+      rows += acl.rules.length;
+      if (rows > maxRows) return false;
+    }
+    return true;
   }
 }
 

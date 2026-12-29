@@ -1,3 +1,13 @@
+import 'raw_optic_lane_reader.dart';
+import 'network_incident_timeline.dart';
+import '../models/network_intent.dart';
+import 'raw_interface_counter_evidence.dart';
+import 'dhcp_completion_evidence.dart';
+import 'dns_alias_evidence.dart';
+import 'ospf_neighbor_pair_evidence.dart';
+import 'discovery_plan_evidence.dart';
+import 'platform_command_evidence.dart';
+import 'incident_dhcp_evidence.dart';
 import 'optic_lane_evidence.dart';
 import 'interface_counter_trend.dart';
 import 'targeted_evidence_check.dart';
@@ -30,11 +40,30 @@ abstract final class CrossDeviceEvidence {
     String raw, {
     required bool arabic,
     List<ChatMessage> history = const [],
+    NetworkIntent? plan,
   }) {
+    final incident = IncidentDhcpEvidence.reply(
+      raw,
+      arabic: arabic,
+      history: history,
+    );
+    if (incident != null) return incident;
     final continuation = reviewFollowup(raw, arabic: arabic, history: history);
     if (continuation != null) return continuation;
     final claim = SubnetClaimCheck.reply(raw, arabic: arabic);
     if (claim != null) return (command: 'Subnet claim check', text: claim);
+    final staged =
+        RawInterfaceCounterEvidence.reply(raw, arabic: arabic) ??
+        RawOpticLaneReader.reply(raw, arabic: arabic) ??
+        DhcpCompletionEvidence.reply(raw, arabic: arabic) ??
+        DnsAliasEvidence.reply(raw, arabic: arabic) ??
+        OspfNeighborPairEvidence.reply(raw, arabic: arabic) ??
+        DiscoveryPlanEvidence.reply(raw, arabic: arabic, plan: plan) ??
+        PlatformCommandEvidence.reply(raw, arabic: arabic) ??
+        NetworkIncidentTimeline.reply(raw, arabic: arabic);
+    if (staged != null) {
+      return (command: 'Scoped network evidence', text: staged);
+    }
     if (!raw.contains('\n')) return null;
     final optics = OpticLaneEvidence.reply(raw, arabic: arabic);
     if (optics != null) {

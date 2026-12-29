@@ -1,5 +1,6 @@
 typedef DiscoveryNeighborReport = ({
   String command,
+  List<(String, String, String)> advertisements,
   List<String> findings,
   List<String> arabicFindings,
   List<String> nextCommands,
@@ -82,7 +83,9 @@ abstract final class DiscoveryNeighborReader {
       ar.add(arabic);
     }
 
+    final rows = <(String, String, String)>{};
     DiscoveryNeighborReport report() => (
+      advertisements: List.unmodifiable(rows),
       command: command,
       findings: en,
       arabicFindings: ar,
@@ -101,7 +104,6 @@ abstract final class DiscoveryNeighborReader {
       );
       return report();
     }
-    final rows = <(String, String, String)>{};
     void save(String? local, String? id, String? port) {
       if (local == null || id == null || port == null) return;
       if (!_iface.hasMatch(local) ||

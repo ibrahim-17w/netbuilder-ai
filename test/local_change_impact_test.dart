@@ -9,6 +9,8 @@ import 'package:net_builder/screens/topology_preview_screen.dart';
 import 'package:net_builder/services/topology_draft_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:net_builder/services/local_change_impact.dart';
+import 'package:net_builder/services/modeled_check_details.dart';
+import 'package:net_builder/services/offline_project_checks.dart';
 import 'package:net_builder/services/project_checks.dart';
 import 'package:net_builder/services/outage_impact.dart';
 
@@ -94,6 +96,216 @@ void main() {
       LocalEditImpact.compare(plan, plan, checks: checks).needsReview,
       isFalse,
     );
+  });
+  test(
+    'contrasts expected reachability and required isolation without writes',
+    () {
+      final savedChecks = [
+        const ProjectCheck(id: 'reach', source: 'A', destination: 'B'),
+        const ProjectCheck(
+          id: 'block',
+          source: 'A',
+          destination: 'B',
+          allow: false,
+        ),
+      ];
+      final draft = plan.copyWith(
+        links: plan.links.where((link) => link.b != 'B').toList(),
+      );
+      final beforeState = plan.buildRevision;
+      final draftState = draft.buildRevision;
+      final checkState = savedChecks.map((row) => row.toJson()).toList();
+      final result = LocalEditImpact.compare(plan, draft, checks: savedChecks);
+      final reachable = result.modeledChecks.first;
+      final blocked = result.modeledChecks.last;
+      expect(reachable.change, LocalCheckChange.changed);
+      expect(reachable.saved, ModeledCheckOutcome.matches);
+      expect(reachable.draft, ModeledCheckOutcome.differs);
+      expect(blocked.change, LocalCheckChange.changed);
+      expect(blocked.saved, ModeledCheckOutcome.differs);
+      expect(blocked.draft, ModeledCheckOutcome.matches);
+      expect(plan.buildRevision, beforeState);
+      expect(draft.buildRevision, draftState);
+      expect(savedChecks.map((row) => row.toJson()).toList(), checkState);
+    },
+  );
+
+  test(
+    'keeps unchanged distinct from an endpoint the draft no longer defines',
+    () {
+      const row = ProjectCheck(id: 'reach', source: 'A', destination: 'B');
+      final sameFlow = plan.copyWith(
+        addressing: [
+          plan.addressing.first,
+          const InterfaceAddr(
+            node: 'B',
+            iface: 'Fa0',
+            ipCidr: '192.168.1.4/26',
+          ),
+        ],
+      );
+      final unchanged = LocalEditImpact.compare(
+        plan,
+        sameFlow,
+        checks: [row],
+      ).modeledChecks.single;
+      expect(unchanged.change, LocalCheckChange.unchanged);
+      expect(unchanged.draft, ModeledCheckOutcome.matches);
+      final removed = plan.copyWith(
+        nodes: plan.nodes.where((node) => node.name != 'B').toList(),
+        links: plan.links.where((link) => link.b != 'B').toList(),
+        addressing: [plan.addressing.first],
+      );
+      final unknown = LocalEditImpact.compare(
+        plan,
+        removed,
+        checks: [row],
+      ).modeledChecks.single;
+      expect(unknown.saved, ModeledCheckOutcome.matches);
+      expect(unknown.draft, ModeledCheckOutcome.notEvaluated);
+      expect(unknown.change, LocalCheckChange.unknown);
+      expect(
+        LocalEditImpact.compare(plan, plan, checks: [row]).modeledChecks,
+        isEmpty,
+      );
+    },
+  );
+
+  test(
+    'uses only safe existing named administrative and route expectations',
+    () {
+      final saved = NetworkIntent(
+        projectName: 'Named observations',
+        nodes: const [NetNode(name: 'R1', type: 'router')],
+        addressing: const [
+          InterfaceAddr(node: 'R1', iface: 'G0/0', ipCidr: '192.0.2.1/24'),
+        ],
+        interfaces: const [
+          InterfaceConfig(device: 'R1', iface: 'G0/0', shutdown: false),
+        ],
+      );
+      final draft = saved.copyWith(
+        addressing: const [
+          InterfaceAddr(node: 'R1', iface: 'G0/1', ipCidr: '192.0.2.1/24'),
+        ],
+        interfaces: const [
+          InterfaceConfig(device: 'R1', iface: 'G0/0', shutdown: true),
+        ],
+      );
+      const checks = [
+        ProjectCheck(
+          id: 'admin',
+          source: 'R1',
+          destination: 'G0/0',
+          kind: modeledAdminCheck,
+          name: 'Keep front port enabled',
+        ),
+        ProjectCheck(
+          id: 'route',
+          source: 'R1',
+          destination: '192.0.2.50',
+          kind: modeledRouteCheck,
+          expectedPort: 'G0/0',
+          name: 'Front egress',
+        ),
+        ProjectCheck(
+          id: 'http',
+          source: 'R1',
+          destination: '192.0.2.50',
+          kind: 'http',
+          name: 'No live service check',
+        ),
+      ];
+      final preview = LocalEditImpact.compare(
+        saved,
+        draft,
+        checks: checks,
+      ).modeledChecks;
+      expect(preview.take(2).map((row) => row.change), [
+        LocalCheckChange.changed,
+        LocalCheckChange.changed,
+      ]);
+      expect(
+        preview.take(2).map((row) => row.saved),
+        everyElement(ModeledCheckOutcome.matches),
+      );
+      expect(
+        preview.take(2).map((row) => row.draft),
+        everyElement(ModeledCheckOutcome.differs),
+      );
+      expect(preview.last.change, LocalCheckChange.unknown);
+      expect(preview.last.note, contains('no offline preview'));
+    },
+  );
+
+  test('limits check count and declines model work for a large topology', () {
+    final savedChecks = [
+      for (var i = 0; i < LocalEditImpact.maxModeledChecks + 2; i++)
+        ProjectCheck(id: 'reach-$i', source: 'A', destination: 'B'),
+    ];
+    final draft = plan.copyWith(links: plan.links.take(3).toList());
+    final bounded = LocalEditImpact.compare(plan, draft, checks: savedChecks);
+    expect(
+      bounded.modeledChecks.where((r) => r.change == LocalCheckChange.changed),
+      hasLength(LocalEditImpact.maxModeledChecks),
+    );
+    expect(bounded.modeledChecks.last.note, contains('comparison limit'));
+    final big = draft.copyWith(
+      nodes: [
+        ...draft.nodes,
+        for (var i = 0; i < 81; i++) NetNode(name: 'Spare$i', type: 'pc'),
+      ],
+    );
+    final large = LocalEditImpact.compare(plan, big, checks: savedChecks);
+    expect(
+      large.modeledChecks.map((r) => r.change),
+      everyElement(LocalCheckChange.unknown),
+    );
+    expect(large.modeledChecks.first.note, contains('too large'));
+    expect(large.reconsiderClients, isNotEmpty);
+  });
+
+  testWidgets('existing save-impact dialog labels outcomes as offline only', (
+    t,
+  ) async {
+    final draft = plan.copyWith(links: plan.links.take(3).toList());
+    final result = LocalEditImpact.compare(
+      plan,
+      draft,
+      checks: [const ProjectCheck(id: 'reach', source: 'A', destination: 'B')],
+    );
+    bool? proceeded;
+    await t.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async =>
+                proceeded = await showLocalChangeImpact(context, result),
+            child: const Text('Review'),
+          ),
+        ),
+      ),
+    );
+    await t.tap(find.text('Review'));
+    await t.pumpAndSettle();
+    expect(find.text('Saved project check expectations'), findsOneWidget);
+    expect(find.text('Changed (1)'), findsOneWidget);
+    expect(
+      find.textContaining(
+        'Saved: Matches expectation · Draft: Differs from expectation',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining(
+        'no packets were sent and no live service was verified',
+      ),
+      findsOneWidget,
+    );
+    expect(proceeded, isNull);
+    await t.tap(find.text('Keep editing'));
+    await t.pumpAndSettle();
+    expect(proceeded, isFalse);
   });
   test('compares primary then both uplinks on copies only', () {
     final choices = OutageImpact(

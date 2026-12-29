@@ -894,4 +894,133 @@ const List<NetworkStudyEntry> networkStudyObservability = [
     sourceLabel:
         "https://www.juniper.net/documentation/us/en/software/junos/cli-reference/topics/ref/command/show-interfaces-diagnostics-optics-ex-series.html",
   ),
+  NetworkStudyEntry(
+    id: "observability-raw-ios-interface-two-captures",
+    title: "Read two Cisco IOS interface counter captures offline",
+    titleAr: "قراءة لقطتي عدادات واجهة Cisco دون اتصال",
+    aliases: [
+      "Read two Cisco IOS interface counter captures offline",
+      "قراءة لقطتي عدادات واجهة Cisco دون اتصال",
+    ],
+    english:
+        "Paste two named show interfaces captures under Raw interface counters:, with Elapsed seconds:, Before epoch:, and After epoch:. Use the same verified counter generation only if the device and port stayed the same and its counters were not cleared. The comparison names the exact rows used and refuses ambiguous continuity.",
+    arabic:
+        "الصق لقطتين لأمر show interfaces مع اسم الجهاز تحت Raw interface counters:، ثم مدة القياس ومعرّف جيل العدّاد قبل وبعد. لا تستخدم المعرّف نفسه إذا تغيرت الواجهة أو صُفّر العدّاد. تُعرض أسطر الأدلة المستخدمة.",
+    sourceLabel:
+        "https://www.cisco.com/c/en/us/td/docs/ios/vswitch/command/reference/vs_book.pdf#page=69",
+  ),
+  NetworkStudyEntry(
+    id: "observability-dhcp-incident-conversation",
+    title: "Keep scoped DHCP evidence across chat turns",
+    titleAr: "حفظ سياق أدلة DHCP عبر رسائل المحادثة",
+    aliases: [
+      "Keep scoped DHCP evidence across chat turns",
+      "حفظ سياق أدلة DHCP عبر رسائل المحادثة",
+    ],
+    english:
+        "Use a heading like DHCP incident: outage1 transaction=clientA-xidB path=sw1/Gi1/VLAN40 at=2026-12-29T19:15:00Z with one or more Trunk:, Selected pool:, or Server view: rows. Copy the identifiers only for the same event and supply a timestamp for the new observation. The helper does not reuse model replies, different paths, or evidence separated by ten minutes or more.",
+    arabic:
+        "أدخل معرّف الحادثة ومعاملة العميل ومسارها ووقت الالتقاط في عنوان DHCP incident:. استخدم المفاتيح نفسها فقط للمشاهدات المطابقة، وحدد وقت كل دليل. لا يدمج المساعد ردوده السابقة أو المسارات المختلفة أو الأدلة المتباعدة عشر دقائق فأكثر.",
+    sourceLabel: "https://www.rfc-editor.org/rfc/rfc2131.html#section-3.1",
+  ),
+  NetworkStudyEntry(
+    id: "observability-dhcp-ack-client-vantage",
+    title: "Trace the final stages of a DHCP exchange",
+    titleAr: "تتبّع المراحل الأخيرة من معاملة DHCP",
+    aliases: [
+      "Trace the final stages of a DHCP exchange",
+      "تتبّع المراحل الأخيرة من معاملة DHCP",
+    ],
+    english:
+        "Use DHCP lease trace: with the exchange xid and client hardware address. Keep the server identifiers and requested addresses attached to each observation. A matching server-side ACK means the server sent acceptance, not that the client received or configured it; only client-side evidence can demonstrate receipt.",
+    arabic:
+        "استخدم DHCP lease trace: مع معرّف المعاملة وعنوان جهاز العميل. اربط معرّف الخادم والعنوان المطلوب بكل مشاهدة. إثبات إرسال ACK لا يثبت وصوله إلى العميل أو ضبط العنوان عنده.",
+    sourceLabel: "https://www.rfc-editor.org/rfc/rfc2131.html#section-3.1",
+  ),
+  NetworkStudyEntry(
+    id: "observability-dns-alias-two-views",
+    title: "Trace a DNS alias chain with matching resolver context",
+    titleAr: "تتبّع سلسلة أسماء DNS ضمن سياق محلّل واحد",
+    aliases: [
+      "Trace a DNS alias chain with matching resolver context",
+      "تتبّع سلسلة أسماء DNS ضمن سياق محلّل واحد",
+    ],
+    english:
+        "Use DNS alias trace: and paste the two dig captures with their View: and UTC At: labels. The helper follows CNAME to A or AAAA evidence within compatible captures and identifies missing targets or loops. Do not combine differing views to claim a single DNS chain.",
+    arabic:
+        "استخدم DNS alias trace: ثم الصق ناتجي dig مع View: وAt: بتوقيت UTC. يتتبع المساعد CNAME حتى سجل A أو AAAA داخل اللقطات المتوافقة، ويحدد انقطاع السلسلة أو وجود حلقة.",
+    sourceLabel: "https://www.rfc-editor.org/rfc/rfc1034.html#section-3.6.2",
+  ),
+  NetworkStudyEntry(
+    id: "observability-ospf-reciprocal-adjacency",
+    title: "Check a stuck OSPF adjacency from both sides",
+    titleAr: "فحص تجاور OSPF المتعثر من الطرفين",
+    aliases: [
+      "Check a stuck OSPF adjacency from both sides",
+      "فحص تجاور OSPF المتعثر من الطرفين",
+    ],
+    english:
+        "Start chat with OSPF adjacency pair to see its evidence format. Match the link and capture window and paste each router's own local process context. Compare reciprocal neighbor and interface observations before naming a cause. A multiaccess 2-WAY relationship may be expected depending on router roles.",
+    arabic:
+        "ابدأ بـ OSPF adjacency pair لعرض نموذج الأدلة. طابق الوصلة وفترة الالتقاط واشرح سياق كل موجّه المحلي. قارن أدلة الجار والواجهة على الطرفين؛ قد تكون حالة 2-WAY متوقعة حسب أدوار الموجّهات.",
+    sourceLabel: "https://www.rfc-editor.org/rfc/rfc2328.html#section-10.4",
+  ),
+  NetworkStudyEntry(
+    id: "observability-platform-command-reference",
+    title: "Check exact simulator command syntax against a recorded profile",
+    titleAr: "التحقق من صياغة أمر المحاكي بحسب ملفه المرجعي",
+    aliases: [
+      "Check exact simulator command syntax against a recorded profile",
+      "التحقق من صياغة أمر المحاكي بحسب ملفه المرجعي",
+    ],
+    english:
+        "Use Platform command check: then Platform:, Version:, Model:, and one read-only Command: line. This initial offline reference covers recorded Packet Tracer 9.0.0 help for the 2811 and 2960-24TT snapshots. A matching help entry is evidence of syntax only, not a live command run or a claim about physical hardware.",
+    arabic:
+        "استخدم Platform command check: ثم حقول المنصة والإصدار والطراز وأمر قراءة واحد. المرجع الأول يدعم لقطات مساعدة Packet Tracer 9.0.0 للطرازين 2811 و2960-24TT فقط؛ إثبات الصياغة لا يثبت التنفيذ أو دعم الأجهزة الفعلية.",
+    sourceLabel: "NetBuilder Packet Tracer 9.0.0 recorded CLI reference",
+  ),
+  NetworkStudyEntry(
+    id: "observability-incident-clock-interval-order",
+    title: "Order incident events only when clock windows do not overlap",
+    titleAr: "ترتيب أحداث الحادثة عند عدم تداخل نوافذ التوقيت",
+    aliases: [
+      "How can I order network incident logs when clocks disagree?",
+      "كيف أرتب سجلات الحوادث عندما تختلف ساعات الأجهزة؟",
+    ],
+    english:
+        "Start with Incident timeline: and add rows like event A R1 2026-12-29T10:00:00Z link-down offset=+3s uncertainty=1s. Offset means device clock minus the UTC reference. Mark unknown calibration as unknown; overlapping windows do not prove order. Even proven order does not prove causation.",
+    arabic:
+        "ابدأ بـ Incident timeline: وأضف سطر حدث لكل جهاز مع وقت UTC والانحراف وعدم اليقين. الانحراف هو قراءة الجهاز ناقص زمن المرجع. اكتب unknown عند عدم المعايرة. تداخل النوافذ لا يثبت ترتيب الأحداث، والترتيب وحده لا يثبت السبب.",
+    sourceLabel: "NetBuilder offline incident evidence methodology",
+  ),
+  NetworkStudyEntry(
+    id: "observability-discovery-actual-versus-planned-link",
+    title: "Compare paired discovery advertisements with the saved lab link",
+    titleAr: "مقارنة إعلانات اكتشاف الجيران بالوصلة المحفوظة",
+    aliases: [
+      "How can I compare a planned link to CDP and LLDP advertisements?",
+      "كيف أقارن الوصلة المخططة بإعلانات CDP وLLDP؟",
+    ],
+    english:
+        "Open the saved plan and start chat with Compare planned link:. Paste one device-labeled discovery capture from each expected endpoint. If parallel links exist, name the pair and port explicitly. A matching reciprocal advertisement supports the cabling claim, but one missing advertisement does not prove a physical disconnect.",
+    arabic:
+        "افتح المخطط المحفوظ وابدأ بـ Compare planned link:، ثم الصق نتيجة اكتشاف مع اسم كل جهاز متوقع. عند وجود وصلات متوازية حدد الطرفين والمنفذين. الإعلانات المتبادلة تدعم مطابقة الوصلة، وغياب إعلان لا يثبت فصل الكبل.",
+    sourceLabel:
+        "NetBuilder saved-plan comparison and IOS CDP/LLDP capture parser",
+  ),
+  NetworkStudyEntry(
+    id: "observability-junos-raw-optic-lane-output",
+    title: "Read raw Junos optics lane output without guessing thresholds",
+    titleAr: "قراءة مخرجات بصريات Junos دون تخمين العتبات",
+    aliases: [
+      "How do I paste Junos optics lane readings into NetBuilder?",
+      "كيف ألصق قراءات قنوات بصريات Junos في NetBuilder؟",
+    ],
+    english:
+        "Start with Read Junos optics: and paste one supported show interfaces diagnostics optics output. Keep the Physical interface, Lane, Laser receiver power, dBm values and any explicit module receiver thresholds together. When a lane measurement is absent or thresholds are missing, the output is incomplete; do not substitute a generic module limit.",
+    arabic:
+        "ابدأ بـ Read Junos optics: والصق نتيجة واحدة مدعومة لأمر show interfaces diagnostics optics. احتفظ باسم الواجهة ومعرّف القناة وقدرة الاستقبال بوحدة dBm وعتبات الوحدة الظاهرة. غياب القراءة أو العتبات دليل ناقص ولا يُستعاض عنه بحد افتراضي.",
+    sourceLabel:
+        "https://www.juniper.net/documentation/us/en/software/junos/cli-reference/topics/ref/command/show-interfaces-diagnostics-optics-ex-series.html",
+  ),
 ];
