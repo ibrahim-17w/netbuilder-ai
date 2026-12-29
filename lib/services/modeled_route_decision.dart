@@ -15,6 +15,7 @@ typedef _Candidate = ({
   String label,
   String? port,
   String? hop,
+  bool? multiplePaths,
 });
 
 abstract final class ModeledRouteDecision {
@@ -81,6 +82,7 @@ abstract final class ModeledRouteDecision {
           label: 'Connected subnet of $ip on $port',
           port: port,
           hop: null,
+          multiplePaths: false,
         ));
       }
     }
@@ -88,8 +90,9 @@ abstract final class ModeledRouteDecision {
       final mixed =
           inst.protocol == 'ospf' &&
           (inst.staticRoutes.isNotEmpty || includeModeledOspf);
+      final ambiguous = <String>{};
       final learned = mixed
-          ? LabStaticRoutes.ospf(plan, device)
+          ? LabStaticRoutes.ospf(plan, device, ambiguousPrefixes: ambiguous)
           : const <String, ({String hop, String port, int cost})>{};
       for (final e in learned.entries) {
         final prefix = NetworkTools.parseCidr(e.key)!;
@@ -100,6 +103,7 @@ abstract final class ModeledRouteDecision {
           label: 'Modeled OSPF ${e.key} via ${e.value.hop} (distance 110)',
           port: null,
           hop: e.value.hop,
+          multiplePaths: ambiguous.contains(e.key),
         ));
       }
       for (final route in inst.staticRoutes) {
@@ -135,6 +139,7 @@ abstract final class ModeledRouteDecision {
               'Static ${route.prefix}/$length via $hop${distance == null ? '' : ' (distance $distance)'}',
           port: null,
           hop: hop,
+          multiplePaths: false,
         ));
       }
     }
@@ -175,6 +180,11 @@ abstract final class ModeledRouteDecision {
     if (winner == null) {
       return result(
         '$why. No unique winner: no unique supported precedence.\n${tied.take(6).map((c) => c.label).join('\n')}',
+      );
+    }
+    if (winner.multiplePaths == true) {
+      return result(
+        '$why. No unique modeled OSPF next hop: equal-cost alternatives.',
       );
     }
     if (LabStaticRoutes.isDiscard(winner.hop ?? '')) {

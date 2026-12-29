@@ -232,6 +232,16 @@ class EnglishNetworkingHelp {
         ).hasMatch(remote)) {
       return null;
     }
+    final pair = RegExp(
+      r"\b(pc[-_.]?[a-z0-9]+)\s+(?:can't|cant|cannot|can not|won't|wont|does not)\s+(?:ping|reach)\s+(pc[-_.]?[a-z0-9]+)\b",
+    ).firstMatch(remote);
+    final peerFailure =
+        RegExp(r'\b(?:each other|one another)\b').hasMatch(remote) ||
+        RegExp(
+          r'^(?:the )?end[- ]to[- ]end ping (?:fails?|times? out)[.!?]*$',
+        ).hasMatch(remote) ||
+        (pair != null && pair[1] != pair[2]);
+    if (!peerFailure) return null;
     return 'Reaching each gateway confirms a local path, not the path between '
         'the two hosts. Check the route to the destination host on the source '
         'gateway, and the route back to the source host on the destination '

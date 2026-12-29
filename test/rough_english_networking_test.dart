@@ -193,6 +193,7 @@ void main() {
   test('failed and hypothetical gateway pings never become confirmed evidence', () {
     for (final prompt in [
       'Both PCs cannot ping their own gateways, but they cannot ping each other either.',
+      'Both PCs can ping their own gateways, but they cannot reach the DNS server.',
       'If both PCs ping their own gateways, but cannot ping each other, what should I check?',
       'Can both PCs ping their own gateways, but not ping each other?',
     ]) {

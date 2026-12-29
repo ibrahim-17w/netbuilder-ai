@@ -43,11 +43,13 @@ class LabStaticRoutes {
   /// Intra-area OSPF with unit link cost, using only directly modeled adjacencies.
   static Map<String, ({String hop, String port, int cost})> ospf(
     NetworkIntent plan,
-    String start,
-  ) {
+    String start, {
+    Set<String>? ambiguousPrefixes,
+  }) {
     final learned = <String, ({String hop, String port, int cost})>{};
     final queue = [(node: start, hop: '', port: '', cost: 0, area: -1)];
-    final seen = <String>{};
+    final distances = <(String, int), int>{};
+    final seen = <(String, int, String, String)>{};
     InterfaceAddr? addr(String n, String i) => plan.addressing
         .where(
           (a) =>
@@ -94,10 +96,16 @@ class LabStaticRoutes {
           }
           final network = NetworkTools.subnet(row.ipCidr);
           if (network != null) {
-            learned.putIfAbsent(
-              '${network.network}/${network.prefix}',
-              () => (hop: cur.hop, port: cur.port, cost: cur.cost + 1),
-            );
+            final key = '${network.network}/${network.prefix}';
+            final path = (hop: cur.hop, port: cur.port, cost: cur.cost + 1);
+            final known = learned[key];
+            if (known == null || path.cost < known.cost) {
+              learned[key] = path;
+              ambiguousPrefixes?.remove(key);
+            } else if (path.cost == known.cost &&
+                (path.hop != known.hop || path.port != known.port)) {
+              ambiguousPrefixes?.add(key);
+            }
           }
         }
       }
@@ -124,15 +132,22 @@ class LabStaticRoutes {
         final ar = area(cur.node, a);
         if (ar == null ||
             ar != area(other, b) ||
-            (cur.area >= 0 && ar != cur.area) ||
-            !seen.add('$other/$ar')) {
+            (cur.area >= 0 && ar != cur.area)) {
+          continue;
+        }
+        final hop = cur.cost == 0 ? b.ipCidr.split('/').first : cur.hop;
+        final firstPort = cur.cost == 0 ? local : cur.port;
+        final depth = cur.cost + 1;
+        final key = (other, ar);
+        final previous = distances.putIfAbsent(key, () => depth);
+        if (depth > previous || !seen.add((other, ar, hop, firstPort))) {
           continue;
         }
         queue.add((
           node: other,
-          hop: cur.cost == 0 ? b.ipCidr.split('/').first : cur.hop,
-          port: cur.cost == 0 ? local : cur.port,
-          cost: cur.cost + 1,
+          hop: hop,
+          port: firstPort,
+          cost: depth,
           area: ar,
         ));
       }

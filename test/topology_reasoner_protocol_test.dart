@@ -505,6 +505,82 @@ void main() {
     expect(lookup.explanation, contains('connected route takes precedence'));
   });
 
+  test(
+    'equal modeled OSPF next hops keep a single branch fault inconclusive',
+    () {
+      const links = [
+        ('R1', 'Gi0/1', 'R2', 'Gi0/0', '10.0.0.1/30', '10.0.0.2/30'),
+        ('R1', 'Gi0/2', 'R3', 'Gi0/0', '10.0.0.5/30', '10.0.0.6/30'),
+        ('R2', 'Gi0/1', 'R4', 'Gi0/1', '10.0.0.9/30', '10.0.0.10/30'),
+        ('R3', 'Gi0/1', 'R4', 'Gi0/2', '10.0.0.13/30', '10.0.0.14/30'),
+        ('R1', 'Gi0/0', 'PC1', 'f0', '192.0.2.1/24', '192.0.2.10/24'),
+        ('R4', 'Gi0/0', 'PC2', 'f0', '198.51.100.1/24', '198.51.100.10/24'),
+      ];
+      final plan = NetworkIntent(
+        projectName: 'equal-cost-diamond',
+        routing: 'ospf',
+        nodes: [
+          for (final n in ['R1', 'R2', 'R3', 'R4'])
+            NetNode(name: n, type: 'router', model: '2911'),
+          const NetNode(name: 'PC1', type: 'pc', model: 'PC-PT'),
+          const NetNode(name: 'PC2', type: 'pc', model: 'PC-PT'),
+        ],
+        links: [
+          for (final (a, ai, b, bi, _, _) in links)
+            NetLink(a: a, aIf: ai, b: b, bIf: bi),
+        ],
+        addressing: [
+          for (final (a, ai, b, bi, left, right) in links) ...[
+            InterfaceAddr(node: a, iface: ai, ipCidr: left),
+            InterfaceAddr(node: b, iface: bi, ipCidr: right),
+          ],
+        ],
+        routingInstances: const [
+          RoutingInstanceConfig(
+            device: 'R1',
+            protocol: 'ospf',
+            staticRoutes: [
+              StaticRouteConfig(
+                prefix: '0.0.0.0',
+                prefixLength: 0,
+                nextHop: '10.0.0.2',
+                administrativeDistance: 200,
+              ),
+            ],
+          ),
+          RoutingInstanceConfig(
+            device: 'R2',
+            protocol: 'ospf',
+            staticRoutes: [
+              StaticRouteConfig(
+                prefix: '198.51.100.10',
+                prefixLength: 32,
+                nextHop: 'Null0',
+              ),
+            ],
+          ),
+          RoutingInstanceConfig(device: 'R3', protocol: 'ospf'),
+          RoutingInstanceConfig(device: 'R4', protocol: 'ospf'),
+        ],
+      );
+      final decision = ModeledRouteDecision.explain(
+        plan,
+        'R1',
+        '198.51.100.10',
+      );
+      expect(decision.egress, isNull);
+      expect(decision.explanation, contains('equal-cost alternatives'));
+      final path = walk(plan);
+      expect(path.reachable, isNull);
+      expect(
+        path.ladder.any(
+          (step) => step.detail.contains('equal-cost alternatives'),
+        ),
+        isTrue,
+      );
+    },
+  );
+
   test('a typed dynamic routing instance is accepted over legacy routing', () {
     final plan = lab().copyWith(
       routing: 'none',
