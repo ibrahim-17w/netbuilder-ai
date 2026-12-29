@@ -94,6 +94,12 @@ abstract final class Ipv6Lab {
 
   static List<StaticRouteConfig> active(NetworkIntent p, String node) {
     final hops = links(p, node).map((l) => host(l.remote)).toSet();
+    final preferred = <String>{};
+    for (final row in rows(p, node).where((row) => up(p, row))) {
+      final info = Ipv6Tools.prefixInfo(row.ip6Cidr!)!;
+      preferred.add('${info['network']}${info['prefix']}');
+      preferred.add('${host(row)}/128');
+    }
     final best = <String, List<StaticRouteConfig>>{};
     for (final r
         in p.routingInstanceFor(node)?.ipv6StaticRoutes ??
@@ -101,6 +107,7 @@ abstract final class Ipv6Lab {
       final ad = r.administrativeDistance ?? 1;
       final key = cidr('${r.prefix}/${r.prefixLength}', network: true);
       if (key == null ||
+          preferred.contains(key) ||
           ad < 1 ||
           ad >= 255 ||
           !hops.contains(Ipv6Tools.compress(r.nextHop))) {

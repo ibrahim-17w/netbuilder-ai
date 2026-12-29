@@ -50,6 +50,35 @@ NetworkIntent lab() {
 }
 
 void main() {
+  test('IPv6 table suppresses a static tied with a connected prefix', () {
+    final p = configure(lab(), 'R2', [
+      'ipv6 route 2001:db8:b::/64 2001:db8:a::1',
+      'ipv6 route 2001:db8:b::1/128 2001:db8:a::1',
+    ]);
+    final r = session(p, 'R2');
+    final up = r.handle('show ipv6 route').lines.join('\n');
+    expect(up, contains('C  2001:db8:b::/64'));
+    expect(up, contains('L  2001:db8:b::1/128'));
+    expect(up, isNot(contains('S  2001:db8:b::/64')));
+    expect(up, isNot(contains('S  2001:db8:b::1/128')));
+    expect(
+      r.handle('show ipv6 route 2001:db8:b::2').lines.last,
+      startsWith('C  2001:db8:b::/64'),
+    );
+    final down = session(
+      configure(p, 'R2', ['interface Gi0/1', 'shutdown']),
+      'R2',
+    );
+    expect(
+      down.handle('show ipv6 route').lines.join('\n'),
+      contains('S  2001:db8:b::/64'),
+    );
+    expect(
+      down.handle('show ipv6 route 2001:db8:b::2').lines.last,
+      startsWith('S  2001:db8:b::/64'),
+    );
+  });
+
   test(
     'a connected route without the matching cabled peer is not no route',
     () {
