@@ -13,6 +13,8 @@ import 'package:share_plus/share_plus.dart';
 
 import 'design_comparison_screen.dart';
 import '../widgets/chat_markdown.dart';
+import '../widgets/chat_support_report_dialog.dart';
+import '../services/chat_support_report.dart';
 import '../widgets/pkt_conversion_review.dart';
 import '../models/chat_message.dart';
 import '../models/design_brief.dart';

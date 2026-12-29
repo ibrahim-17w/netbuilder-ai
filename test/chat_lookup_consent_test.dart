@@ -58,6 +58,29 @@ void main() {
       await tick();
     }
     expect(find.text('What is OSPF?'), findsWidgets);
+    final report = find.byTooltip('Report this chat to NetBuilder');
+    expect(report, findsOneWidget);
+    await tester.tap(report);
+    for (var i = 0; i < 8; i++) {
+      await tick();
+    }
+    final preview = tester.widget<TextField>(
+      find.byKey(const ValueKey('support-report-preview')),
+    );
+    expect(preview.controller?.text, contains('What is OSPF?'));
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.byKey(const ValueKey('support-report-send')),
+          )
+          .onPressed,
+      isNull,
+    );
+    await tester.tap(find.text('Cancel'));
+    for (var i = 0; i < 8; i++) {
+      await tick();
+    }
+    expect(find.byKey(const ValueKey('support-report-preview')), findsNothing);
     final composer = find.byWidgetPredicate(
       (w) => w is TextField && w.decoration?.labelText == 'Message',
     );

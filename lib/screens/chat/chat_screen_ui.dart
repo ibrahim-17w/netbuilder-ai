@@ -516,6 +516,14 @@ extension _ChatScreenUi on _ChatScreenState {
                 showLabel: showLabels,
                 onPressed: _exportingChats ? null : _exportAllChatsForTraining,
               ),
+              if (_messages.any((m) => !m.isError && m.text.isNotEmpty))
+                headerAction(
+                  tooltip: 'Report this chat to NetBuilder',
+                  icon: const Icon(Icons.flag_outlined, size: 18),
+                  label: 'Report',
+                  showLabel: showLabels,
+                  onPressed: _reportCurrentChat,
+                ),
               headerAction(
                 tooltip: 'New chat',
                 icon: const Icon(Icons.add_comment_outlined, size: 18),
@@ -527,6 +535,49 @@ extension _ChatScreenUi on _ChatScreenState {
           ),
         );
       },
+    );
+  }
+
+  Future<void> _reportCurrentChat() async {
+    final locale = Localizations.localeOf(context).languageCode;
+    final arabic = locale == 'ar';
+    String say(String en, String ar) => arabic ? ar : en;
+    bool canSend() => mounted && _settings?.allowsCloud == true;
+    final messenger = ScaffoldMessenger.of(context);
+    if (!canSend()) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            say(
+              'Website uploads are blocked in Local AI and Offline modes.',
+              'رفع البيانات إلى الموقع غير متاح في وضعي الذكاء المحلي ودون اتصال.',
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    final excerpt = ChatSupportReport.excerpt(_messages, arabic: arabic);
+    if (excerpt.isEmpty) return;
+    final id = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => ChatSupportReportDialog(
+        initialText: excerpt,
+        canSend: canSend,
+        arabic: arabic,
+      ),
+    );
+    if (!mounted || id == null) return;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          say(
+            'Report received. Reference: $id',
+            'تم استلام البلاغ. الرقم المرجعي: $id',
+          ),
+        ),
+      ),
     );
   }
 
