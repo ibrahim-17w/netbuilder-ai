@@ -33,6 +33,10 @@ abstract final class DhcpCapacityEvidence {
     'peer': 'peer',
     'النظير': 'peer',
     'peer pool': 'peerPool',
+    'relay address': 'relay',
+    'giaddr': 'relay',
+    'selection': 'selection',
+    'selection address': 'selectionAddress',
     'نطاق النظير': 'peerPool',
   };
   static const _none = {'none', 'لا يوجد', 'لا شيء'};
@@ -52,7 +56,11 @@ abstract final class DhcpCapacityEvidence {
     final value = change[2]!.trim();
     // Demand changes do not invalidate a historical inventory calculation.
     // Restoring "same-time" needs the complete inventory, not a toggle.
-    if (key != 'demand' && !(key == 'inventory' && _unknown.contains(value))) {
+    final revisesSelection =
+        key == 'selection' && const {'unknown', 'giaddr-only'}.contains(value);
+    if (key != 'demand' &&
+        !(key == 'inventory' && _unknown.contains(value)) &&
+        !revisesSelection) {
       return null;
     }
     final lines = raw
@@ -64,10 +72,14 @@ abstract final class DhcpCapacityEvidence {
         .toList();
     final start = lines.indexWhere(_marker.hasMatch);
     if (start < 0) return null;
+    bool keep(String line) {
+      final field = _aliases[_field.firstMatch(line)?[1]?.trim()];
+      return field != key && !(revisesSelection && field == 'selectionAddress');
+    }
+
     return [
       lines[start],
-      for (final line in lines.skip(start + 1))
-        if (_aliases[_field.firstMatch(line)?[1]?.trim()] != key) line,
+      ...lines.skip(start + 1).where(keep),
       '$key: $value',
     ].join('\n');
   }
@@ -159,6 +171,50 @@ abstract final class DhcpCapacityEvidence {
       return hint;
     }
 
+    final relayText = attrs['relay'];
+    final selectedText = attrs['selectionAddress'];
+    final mode = attrs['selection'];
+    final relay = relayText == null ? null : _address(relayText);
+    final selected = selectedText == null ? null : _address(selectedText);
+    if ((relayText != null && (relay == null || !_unicast(relay))) ||
+        (selectedText != null && (selected == null || !_unicast(selected))) ||
+        (mode != null &&
+            !const {
+              'giaddr-only',
+              'link-selection',
+              'unknown',
+            }.contains(mode))) {
+      return hint;
+    }
+    if ((mode == 'link-selection' && selected == null) ||
+        (selectedText != null && mode != 'link-selection')) {
+      return say(
+        'Provide the effective selection address only with Selection: link-selection, when the server is known to honor that option.',
+        'أرسل عنوان اختيار الشبكة الفعلي مع Selection: link-selection فقط عندما يكون معروفاً أن الخادم يأخذ هذا الخيار في الحسبان.',
+      );
+    }
+    if (mode == 'giaddr-only' && relay == null) {
+      return say(
+        'Provide the nonzero server-side relay address (giaddr) for the reported transaction.',
+        'أرسل عنوان المرحّل غير الصفري (giaddr) كما ظهر قرب الخادم للمعاملة المذكورة.',
+      );
+    }
+    if (mode == 'giaddr-only' && (relay == base || relay == last)) {
+      return say(
+        'That giaddr is the expected subnet or broadcast address, not a usable relay interface address for that subnet. Confirm the capture and mask.',
+        'هذا العنوان هو عنوان الشبكة المتوقعة أو عنوان البث، وليس عنوان واجهة ترحيل صالحاً فيها. تحقق من الالتقاط والقناع.',
+      );
+    }
+    final activeSelection = mode == 'giaddr-only' ? relay : selected;
+    final scopeKnown = activeSelection != null;
+    final hasSelectionEvidence = mode != null || relayText != null;
+    final expected = '${head[1]}/$bits';
+    final inExpected =
+        activeSelection != null &&
+        activeSelection >= base &&
+        activeSelection <= last;
+    final appliesToClient =
+        !hasSelectionEvidence || (mode == 'giaddr-only' && inExpected);
     onValid?.call();
     final demand = int.parse(demandText);
     final usable = _intersect(pool, [(low: base + 1, high: last - 1)]);
@@ -170,6 +226,31 @@ abstract final class DhcpCapacityEvidence {
     final peerRangeUnknown = peer != null && peerPool == null;
 
     final out = [
+      if (hasSelectionEvidence)
+        if (!scopeKnown)
+          say(
+            'The actual pool selection is not confirmed. A relay address by itself does not rule out link selection or a server policy. The counts below apply only to the expected pool.',
+            'اختيار النطاق الفعلي غير مؤكّد. عنوان المرحّل وحده لا يستبعد خيار اختيار الرابط أو سياسة الخادم. الأعداد أدناه تخص النطاق المتوقع فقط.',
+          )
+        else if (mode == 'link-selection' && inExpected)
+          say(
+            selected == base
+                ? 'The server-honored link selection points at the expected network address $expected. It identifies a link, not necessarily the exact allocation pool; confirm the server-selected pool.'
+                : 'The server-honored link selection $selectedText falls in the expected range but is not its network address ($expected). Verify the effective subnet and server-selected pool.',
+            selected == base
+                ? 'اختيار الوصلة المعتمد لدى الخادم يشير إلى عنوان الشبكة المتوقع $expected، لكنه لا يحدد بالضرورة نطاق التخصيص الفعلي. تحقق من النطاق الذي اختاره الخادم.'
+                : 'عنوان اختيار الوصلة $selectedText يقع ضمن المجال المتوقع لكنه ليس عنوان شبكته ($expected). تحقق من الشبكة ونطاق التخصيص الفعلي.',
+          )
+        else
+          say(
+            '${mode == 'link-selection' ? 'The server-honored link selection' : 'With the stated giaddr-only rule, the selection address'} '
+                '${mode == 'link-selection' ? selectedText : relayText} is ${inExpected ? 'within' : 'outside'} the expected $expected.'
+                '${inExpected ? '' : ' Free addresses here do not establish capacity for that client. Confirm the server-selected scope and ingress relay/VLAN before changing the pool.'}',
+            '${mode == 'link-selection' ? 'حسب خيار اختيار الرابط الذي يأخذ به الخادم، العنوان' : 'حسب قاعدة giaddr المعطاة، العنوان'} '
+                '${mode == 'link-selection' ? selectedText : relayText} ${inExpected ? 'داخل' : 'خارج'} الشبكة المتوقعة $expected.'
+                '${inExpected ? '' : ' العناوين الحرة هنا لا تثبت وجود سعة لهذا العميل. تحقّق من النطاق الذي اختاره الخادم وواجهة المرحّل أو VLAN.'}',
+          ),
+
       say(
         'Configured local pool after subnet clipping and exclusions: '
             '$configuredCount eligible addresses before inventory.',
@@ -235,13 +316,22 @@ abstract final class DhcpCapacityEvidence {
       out.add(
         demand > freeCount
             ? say(
-                'Local capacity is short by ${demand - freeCount} address(es).',
-                'السعة المحلية أقل من الطلب بـ ${demand - freeCount} عنواناً.',
+                appliesToClient
+                    ? 'Local capacity is short by ${demand - freeCount} address(es).'
+                    : 'The expected pool alone is short by ${demand - freeCount} address(es); this does not establish a shortage in the client-selected pool.',
+                appliesToClient
+                    ? 'السعة المحلية أقل من الطلب بـ ${demand - freeCount} عنواناً.'
+                    : 'النطاق المتوقع وحده ينقصه ${demand - freeCount} عنواناً؛ وهذا لا يثبت وجود نقص في النطاق الذي اختاره الخادم للعميل.',
               )
             : peerRangeUnknown
             ? say(
                 'Do not conclude the demand can be met until the independent peer range is verified.',
                 '\u0644\u0627 \u062a\u0641\u062a\u0631\u0636 \u062a\u0644\u0628\u064a\u0629 \u0627\u0644\u0637\u0644\u0628 \u0642\u0628\u0644 \u0627\u0644\u062a\u062d\u0642\u0642 \u0645\u0646 \u0646\u0637\u0627\u0642 \u0627\u0644\u0646\u0638\u064a\u0631.',
+              )
+            : !appliesToClient
+            ? say(
+                'The expected pool has enough addresses on the supplied counts. Whether the client can use that pool is a separate question.',
+                'تكفي عناوين النطاق المتوقع بحسب الأعداد المعطاة، لكن إمكانية استخدام العميل لهذا النطاق مسألة أخرى.',
               )
             : say(
                 'The local free count covers the stated demand with '

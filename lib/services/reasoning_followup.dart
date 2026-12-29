@@ -48,7 +48,7 @@ abstract final class ReasoningFollowup {
       'يمكنني مراجعة الحالة النشطة في هذه المحادثة فقط. أرسل مسارات مرشّحة أو جدول DHCP حديثاً أولاً؛ لم أغيّر المختبر.',
     );
     final invalid = say(
-      'I could not safely apply this correction to the active case. Use one explicit destination, next-hop state, failure scenario, DHCP timestamp, timer, or demand. For a new lease binding, paste a fresh timeline.',
+      'I could not safely apply this correction to the active case. Use one explicit destination, next-hop state, failure scenario, DHCP timestamp, timer, demand, or selection rule. For a new lease binding, paste a fresh timeline.',
       'تعذّر تطبيق التصحيح بأمان على الحالة الحالية. حدّد وجهة أو حالة قفزة أو فشلاً افتراضياً أو وقت ملاحظة أو مؤقّت DHCP واحداً. لإيجار جديد أرسل جدولاً جديداً.',
     );
     String? answer(String facts, {void Function()? onValid}) =>

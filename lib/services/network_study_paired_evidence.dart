@@ -235,6 +235,22 @@ const List<NetworkStudyEntry> networkStudyPairedEvidence = [
     sourceLabel:
         "https://www.cisco.com/c/en/us/td/docs/routers/ios/config/17-x/ip-addressing/b-ip-addressing/m_config-dhcp-server-xe.html",
   ),
+
+  NetworkStudyEntry(
+    id: "infer-dhcp-selection-versus-capacity",
+    title:
+        "A DHCP pool has free leases, but is it the pool the client reaches?",
+    titleAr: "توجد عناوين حرة في نطاق DHCP، لكن هل هو نطاق العميل؟",
+    aliases: [
+      "deduce DHCP relay pool selection despite enough expected addresses",
+      "استنتج اختيار نطاق DHCP من عنوان المرحل رغم وجود عناوين حرة",
+    ],
+    english:
+        "Calculate capacity and establish pool selection separately. An expected pool can have free addresses while the server selects another link for this request. A server-side giaddr is evidence about the relay, not automatically proof of the pool when the server honors link selection or uses shared-network or classification policy. For a DHCP capacity case, add Relay address: with the nonzero server-side giaddr. Add Selection: giaddr-only only when you know the ordinary single-subnet selection rule applies without overrides, or use Selection: link-selection with Selection address: for a server-honored address. If policy is unknown, the reported count remains a fact about the expected pool, not an answer for this client. Match the request across relay captures and inspect server scope selection before changing VLANs or pool sizes.",
+    arabic:
+        "احسب السعة وتحقّق من اختيار النطاق على حدة. قد تتوفر عناوين في النطاق المتوقع بينما يختار الخادم رابطاً آخر لهذا الطلب. عنوان giaddr الظاهر قرب الخادم دليل على المرحّل، وليس وحده إثباتاً للنطاق عند استخدام خيار اختيار الرابط أو سياسة الشبكات المشتركة أو تصنيف العملاء. في حالة DHCP capacity أضف Relay address: لعنوان المرحّل غير الصفري. لا تكتب Selection: giaddr-only إلا عند معرفة أن الخادم يستخدم شبكة فرعية واحدة بلا تجاوزات، أو استخدم Selection: link-selection مع Selection address: إذا ثبت أن الخادم يستخدم هذا العنوان. عند غياب دليل السياسة تبقى السعة المعروضة للنطاق المتوقع فقط. طابق الطلب في التقاطات المرحّل وافحص اختيار الخادم قبل تعديل VLAN أو حجم النطاق.",
+    sourceLabel: "https://www.rfc-editor.org/rfc/rfc3527.html#section-3",
+  ),
 ];
 
 /// Guard incident matches by requiring evidence from each independent group.
