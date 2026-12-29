@@ -185,6 +185,16 @@ FE80::2 0 - INCMP Gi0/1
       expect(nd, contains('لم يكتمل اكتشاف عنوان الجار'));
       expect(nd, contains('show ipv6 interface Gi0/1'));
       expect(await planJson(), before);
+
+      final linux = await send('''
+هل المسار هون واحد لكل المصادر؟
+host# ip route show table all
+default via 192.0.2.1 dev eth0 table 100
+blackhole default table 200
+''', stateWrites: 2);
+      expect(linux, contains('عدة جداول'));
+      expect(linux, contains('ip route get <destination> from <source>'));
+      expect(await planJson(), before);
     },
   );
 }

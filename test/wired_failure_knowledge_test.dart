@@ -13,6 +13,13 @@ typedef Trial = (
 
 const trials = <Trial>[
   (
+    'linux-source-policy-route',
+    'Linux chooses a different route depending on the source address. How can I check?',
+    'لينكس يختار مسارا مختلفا حسب عنوان المصدر',
+    'ip route get <destination> from <source>',
+    'ip rule show',
+  ),
+  (
     'ipv6-neighbor-stale',
     'My IPv6 neighbor is stale but ping works. Is this normal?',
     'جار ipv6 في حالة stale والحركة تعمل',
@@ -369,7 +376,7 @@ void main() {
         WiredFailureKnowledge.find("Only VLAN 204 doesn't cross the trunk")?.id,
         'wired-case-trunk-one-vlan',
       );
-      expect(WiredFailureKnowledge.cases, hasLength(25));
+      expect(WiredFailureKnowledge.cases, hasLength(26));
     },
   );
 

@@ -1,3 +1,5 @@
+import 'ipv6_tools.dart';
+
 /// Read-only analyzer for MikroTik RouterOS, Juniper Junos, Fortinet FortiGate,
 /// and Linux networking outputs/snippets.
 ///
@@ -8,6 +10,7 @@ class MultiVendorReport {
   final String vendor;
   final String command;
   final List<String> findings;
+  final List<String>? arabicFindings;
   final List<String> nextCommands;
   final Set<String> factTags;
 
@@ -15,6 +18,7 @@ class MultiVendorReport {
     required this.vendor,
     required this.command,
     required this.findings,
+    this.arabicFindings,
     required this.nextCommands,
     this.factTags = const {},
   });
@@ -336,6 +340,170 @@ class MultiVendorReader {
     );
   }
 
+  static MultiVendorReport? _linuxRoute(String text) {
+    final commandRe = RegExp(
+      r'^(?:[^\r\n]*[#$][ \t]+)?ip[ \t]+(?:(-[46])[ \t]+)?'
+      r'route(?:[ \t]+(.*))?$',
+      caseSensitive: false,
+    );
+    final lineRe = RegExp(
+      r'^(?:(unicast|local|broadcast|multicast|blackhole|unreachable|prohibit|throw|nat|anycast)[ \t]+)?'
+      r'(default|[a-f0-9:.]+(?:/\d{1,3})?)(?:[ \t]+(.*))?$',
+      caseSensitive: false,
+    );
+    final nextHop = RegExp(r'\b(?:via|dev|nexthop)\s+\S+');
+    final discard = {'blackhole', 'unreachable', 'prohibit', 'throw'};
+    final lines = text.split('\n').map((s) => s.trim()).toList();
+    final commands = lines
+        .map(commandRe.firstMatch)
+        .whereType<RegExpMatch>()
+        .toList();
+    final invocation = commands.firstOrNull;
+    final args = invocation?.group(2)?.trim() ?? '';
+    final lookup = RegExp(r'^get\b', caseSensitive: false).hasMatch(args);
+    final declaredAll = RegExp(
+      r'\b(?:table|vrf)\s+all\b',
+      caseSensitive: false,
+    ).hasMatch(args);
+    final tableNames = <String>{};
+    var rows = 0;
+    String? lookupRow;
+    final neighborFields = RegExp(
+      r"\blladdr\b|\b(?:REACHABLE|STALE|DELAY|PROBE|INCOMPLETE|FAILED|PERMANENT|NOARP)$",
+      caseSensitive: false,
+    );
+    var sawIpv6 = false;
+    var viaDefault = false;
+    var devDefault = false;
+    var multipathDefault = false;
+    var discardDefault = false;
+    for (var i = 0; i < lines.length; i++) {
+      final m = lineRe.firstMatch(lines[i]);
+      if (m == null) continue;
+      final type = m.group(1)?.toLowerCase() ?? 'unicast';
+      final dest = m.group(2)!.toLowerCase();
+      final fields = m.group(3) ?? '';
+      if (neighborFields.hasMatch(fields)) continue;
+      final addr = dest.split('/').first;
+      final prefix = dest.contains('/')
+          ? int.tryParse(dest.split('/').last)
+          : null;
+      final ipv6 =
+          addr.contains(':') &&
+          Ipv6Tools.parse(addr) != null &&
+          (prefix == null || prefix <= 128);
+      final octets = addr.split('.');
+      final ipv4 =
+          octets.length == 4 &&
+          octets.every((octet) {
+            final n = int.tryParse(octet);
+            return n != null && n >= 0 && n <= 255;
+          }) &&
+          (prefix == null || prefix <= 32);
+      if (dest != 'default' && !ipv6 && !ipv4) continue;
+      final multipath =
+          i + 1 < lines.length && lines[i + 1].startsWith('nexthop ');
+      if (!nextHop.hasMatch(fields) &&
+          !multipath &&
+          !(discard.contains(type) && invocation != null))
+        continue;
+      rows++;
+      if (lookup) lookupRow = lines[i];
+      final table = RegExp(
+        r'\btable\s+([A-Za-z0-9_.:-]+)',
+      ).firstMatch(fields)?.group(1);
+      tableNames.add(table ?? '');
+      sawIpv6 |=
+          ipv6 ||
+          RegExp(r'\bvia\s+(?:inet6\s+)?[a-fA-F0-9]*:').hasMatch(fields);
+      if (!const {'default', '0.0.0.0/0', '::/0'}.contains(dest)) continue;
+      if (discard.contains(type)) {
+        discardDefault = true;
+      } else if (multipath || fields.contains('nexthop ')) {
+        multipathDefault = true;
+      } else if (RegExp(r'\bvia\s+\S+').hasMatch(fields)) {
+        viaDefault = true;
+      } else if (RegExp(r'\bdev\s+\S+').hasMatch(fields)) {
+        devDefault = true;
+      }
+    }
+    if (rows == 0 && invocation == null) return null;
+    final family = invocation?.group(1) ?? (sawIpv6 ? '-6' : '');
+    final ip = family.isEmpty ? 'ip' : 'ip $family';
+    final next = ['$ip rule show', '$ip route get <destination> from <source>'];
+    final en = <String>[];
+    final ar = <String>[];
+    void add(String english, String arabic) {
+      en.add(english);
+      ar.add(arabic);
+    }
+
+    if (commands.length > 1 || declaredAll || tableNames.length > 1) {
+      add(
+        'This paste contains multiple routing tables or lookups. Compare one table or lookup at a time; a default in one table does not apply to every source.',
+        'تعرض المخرجات عدة جداول أو عمليات بحث. افحص جدولاً أو بحثاً واحداً في كل مرة؛ المسار الافتراضي في جدول لا ينطبق على كل مصادر الحركة.',
+      );
+    } else if (lookup) {
+      if (rows > 0) {
+        if (rows == 1 && lookupRow != null) {
+          add('Reported route: $lookupRow', 'المسار المعروض: $lookupRow');
+        }
+        add(
+          'This lookup shows a route only for that destination and policy context. It does not prove traffic reaches the destination.',
+          'تعرض عملية البحث مساراً لهذه الوجهة وضمن سياق السياسة فقط، ولا تثبت وصول الحركة إلى الوجهة.',
+        );
+      } else {
+        add(
+          'No readable route was returned for this lookup. Verify the source address, destination, and policy rules.',
+          'لم يظهر مسار قابل للقراءة في نتيجة البحث. تحقق من عنوان المصدر والوجهة وقواعد التوجيه.',
+        );
+      }
+    } else if (rows == 0) {
+      add(
+        'The capture contains no readable route rows. Paste the full route output for the intended family and table.',
+        'لا تظهر صفوف مسارات قابلة للقراءة. أرسل المخرجات الكاملة لعائلة العناوين والجدول المقصودين.',
+      );
+    } else {
+      if (viaDefault) {
+        add(
+          'A default via a next-hop address appears in the capture.',
+          'يظهر مسار افتراضي عبر عنوان قفزة تالية في هذه اللقطة.',
+        );
+      }
+      if (devDefault) {
+        add(
+          'A device-only default is present: a default route does not always need a via address.',
+          'يوجد مسار افتراضي عبر واجهة فقط؛ لا يلزم دائماً وجود عنوان قفزة تالية.',
+        );
+      }
+      if (multipathDefault) {
+        add(
+          'A multipath default is shown. Check the lookup for the actual flow before choosing a next hop.',
+          'يظهر مسار افتراضي متعدد المسارات. افحص البحث للاتصال الفعلي قبل تحديد القفزة التالية.',
+        );
+      }
+      if (discardDefault) {
+        add(
+          'A discard or policy fallback default is shown; do not treat it as a forwarding default.',
+          'يظهر مسار افتراضي للإسقاط أو لمتابعة قواعد السياسة؛ لا تعتبره مسار تمرير افتراضياً.',
+        );
+      }
+      if (!viaDefault && !devDefault && !multipathDefault && !discardDefault) {
+        add(
+          'No default is visible in these rows. This does not prove the host cannot reach remote networks: a more-specific route or a different policy table may apply.',
+          'لا يظهر مسار افتراضي في هذه الصفوف. هذا لا يثبت انقطاع الوصول إلى الشبكات البعيدة؛ قد ينطبق مسار أكثر تحديداً أو جدول سياسة آخر.',
+        );
+      }
+    }
+    return MultiVendorReport(
+      vendor: 'Linux',
+      command: lookup ? '$ip route get' : '$ip route',
+      findings: en,
+      arabicFindings: ar,
+      nextCommands: next,
+    );
+  }
+
   static MultiVendorReport? _linux(String text, String lower) {
     final isIpAddr =
         RegExp(
@@ -343,10 +511,6 @@ class MultiVendorReader {
           multiLine: true,
         ).hasMatch(lower) ||
         lower.contains('link/ether');
-    final isIpRoute = RegExp(
-      r'^(?:default\s+via|\d{1,3}(?:\.\d{1,3}){3}/\d+\s+dev)\b',
-      multiLine: true,
-    ).hasMatch(lower);
     final isSs =
         lower.contains('netid') && lower.contains('local address:port') ||
         RegExp(
@@ -360,33 +524,13 @@ class MultiVendorReader {
             lower.contains('action') ||
         (lower.contains('network:') && lower.contains('ethernets:'));
 
-    if (!isIpAddr && !isIpRoute && !isSs && !isFirewall) return null;
+    final route = _linuxRoute(text);
+    if (route != null) return route;
+    if (!isIpAddr && !isSs && !isFirewall) return null;
 
     final findings = <String>[];
     final next = <String>[];
     final facts = <String>{};
-
-    if (isIpRoute) {
-      final hasDefault = lower.contains('default via');
-      if (!hasDefault) {
-        facts.add('no_default_route');
-        findings.add(
-          'Linux `ip route` shows no `default via` gateway — host cannot '
-          'reach remote subnets (Cisco IOS equivalent: `show ip route`).',
-        );
-      } else {
-        findings.add('Linux `ip route` includes a `default via` gateway.');
-      }
-      next.add('ip addr show');
-      next.add('ip neigh show');
-      return MultiVendorReport(
-        vendor: 'Linux',
-        command: 'ip route',
-        findings: findings,
-        nextCommands: next,
-        factTags: facts,
-      );
-    }
 
     if (isIpAddr) {
       final hasApipa = lower.contains('169.254.');

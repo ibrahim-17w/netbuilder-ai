@@ -128,6 +128,7 @@ class UnifiedCliAnalyzer {
           command: explicitMv.command,
           vendor: explicitMv.vendor,
           findings: explicitMv.findings,
+          arabicFindings: explicitMv.arabicFindings,
           nextCommands: explicitMv.nextCommands,
           factTags: explicitMv.factTags,
         );
@@ -206,6 +207,7 @@ class UnifiedCliAnalyzer {
         command: mv.command,
         vendor: mv.vendor,
         findings: mv.findings,
+        arabicFindings: mv.arabicFindings,
         nextCommands: mv.nextCommands,
         factTags: mv.factTags,
       );

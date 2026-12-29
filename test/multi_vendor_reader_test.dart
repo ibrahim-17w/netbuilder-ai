@@ -2,6 +2,56 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/services/multi_vendor_reader.dart';
 
 void main() {
+  test('Linux route evidence recognizes link defaults and scoped lookup', () {
+    final dev = MultiVendorReader.analyze('''
+host# ip route show
+default dev ppp0 scope link
+192.0.2.0/24 dev eth0 proto kernel
+''')!;
+    expect(dev.findings.join(' '), contains('device-only default'));
+    expect(dev.factTags, isNot(contains('no_default_route')));
+    expect(
+      dev.nextCommands,
+      contains('ip route get <destination> from <source>'),
+    );
+    final get = MultiVendorReader.analyze('''
+host# ip -6 route get 2001:db8::5 from 2001:db8:1::7
+2001:db8::5 from 2001:db8:1::7 via fe80::1 dev eth0 src 2001:db8:1::7
+''')!;
+    expect(get.command, 'ip -6 route get');
+    expect(
+      get.findings.join(' '),
+      contains('only for that destination and policy context'),
+    );
+    expect(get.factTags, isNot(contains('no_default_route')));
+  });
+
+  test(
+    'Linux discard and multi-table defaults are not forwarding verdicts',
+    () {
+      final discard = MultiVendorReader.analyze('''
+host# ip route show table 100
+blackhole default proto static
+198.51.100.0/24 dev eth0
+''')!;
+      expect(
+        discard.findings.join(' '),
+        contains('discard or policy fallback'),
+      );
+      expect(
+        discard.findings.join(' '),
+        isNot(contains('device-only default')),
+      );
+      final mixed = MultiVendorReader.analyze('''
+host# ip route show table all
+default via 192.0.2.1 dev eth0 table 100
+blackhole default table 200
+''')!;
+      expect(mixed.findings.join(' '), contains('multiple routing tables'));
+      expect(mixed.findings.join(' '), isNot(contains('selected route')));
+    },
+  );
+
   test('reads MikroTik RouterOS routes and NAT', () {
     final route = MultiVendorReader.analyze('''
 /ip route print
@@ -83,7 +133,11 @@ end
 ''');
     expect(ipRoute, isNotNull);
     expect(ipRoute!.vendor, 'Linux');
-    expect(ipRoute.factTags, contains('no_default_route'));
+    expect(ipRoute.factTags, isNot(contains('no_default_route')));
+    expect(
+      ipRoute.findings.join(' '),
+      contains('not prove the host cannot reach remote networks'),
+    );
 
     final netplan = MultiVendorReader.analyze('''
 network:

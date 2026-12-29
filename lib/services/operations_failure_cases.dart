@@ -2,6 +2,44 @@ part of 'wired_failure_knowledge.dart';
 
 final _operationsFailureCases = <WiredFailureCase>[
   WiredFailureCase(
+    id: 'wired-case-linux-source-policy-route',
+    title: _l(
+      'Linux chooses a different route for different source addresses',
+      'لينكس يختار مساراً مختلفاً حسب عنوان المصدر',
+    ),
+    signals: [
+      'linux chooses a different route depending on the source address',
+      'linux route differs by source address',
+      'linux route lookup changes with the source address',
+      'لينكس يختار مسارا مختلفا حسب عنوان المصدر',
+    ],
+    symptom: _l(
+      'Linux policy rules can select a different routing table for the same destination depending on the source or another selector. A default shown in the main table is not necessarily the default for the failing connection.',
+      'قد تختار قواعد السياسة في لينكس جدول توجيه مختلفاً للوجهة نفسها حسب عنوان المصدر أو معيار آخر. ظهور مسار افتراضي في الجدول الرئيسي لا يعني أنه مسار الاتصال الفاشل.',
+    ),
+    lookalikes: _l(
+      'A different route is not always an error. Source routing policy or the application’s network namespace may make the difference intentional.',
+      'اختلاف المسار ليس خطأ دائماً. قد تكون سياسة توجيه المصدر أو مساحة الشبكة الخاصة بالتطبيق سبباً مقصوداً للاختلاف.',
+    ),
+    observe: _l(
+      'Read `ip rule show` and run `ip route get <destination> from <source>` for the actual source in the correct network namespace. When comparing IPv6, use the `ip -6` form.',
+      'اعرض `ip rule show` ونفّذ `ip route get <destination> from <source>` بعنوان المصدر الفعلي داخل مساحة الشبكة الصحيحة. استخدم صيغة `ip -6` عند فحص IPv6.',
+    ),
+    example: _l(
+      'Traffic from 192.0.2.8 may use table 100, while traffic from another local address to the same destination uses the main table.',
+      'قد تستخدم الحركة من 192.0.2.8 الجدول 100، بينما تستخدم الحركة من عنوان محلي مختلف إلى الوجهة نفسها الجدول الرئيسي.',
+    ),
+    fix: _l(
+      'If the selected route is wrong, correct the intended policy or its table rather than adding an unrelated default to the main table.',
+      'إذا كان المسار المختار خاطئاً فصحح السياسة المقصودة أو جدولها بدلاً من إضافة مسار افتراضي غير مرتبط في الجدول الرئيسي.',
+    ),
+    verify: _l(
+      'Repeat the lookup for the same destination and source, then test the actual application. The lookup does not prove successful packet delivery.',
+      'أعد البحث للوجهة والمصدر نفسيهما ثم اختبر التطبيق الفعلي. نجاح البحث عن المسار لا يثبت وصول الحزم.',
+    ),
+    source: 'https://man7.org/linux/man-pages/man8/ip-rule.8.html',
+  ),
+  WiredFailureCase(
     id: 'wired-case-ipv6-neighbor-stale',
     title: _l(
       'An IPv6 neighbor is STALE but traffic works',
