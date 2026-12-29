@@ -195,6 +195,17 @@ blackhole default table 200
       expect(linux, contains('عدة جداول'));
       expect(linux, contains('ip route get <destination> from <source>'));
       expect(await planJson(), before);
+
+      final policy = await send('''
+ليش في أكثر من قاعدة هون؟
+host# ip -6 rule show
+32766: from all lookup main
+120: from all fwmark 0x20/0xff lookup 220
+0: from all lookup local
+''', stateWrites: 2);
+      expect(policy, contains('الأولوية الرقمية الأصغر'));
+      expect(policy, contains('mark <fwmark>'));
+      expect(await planJson(), before);
     },
   );
 }

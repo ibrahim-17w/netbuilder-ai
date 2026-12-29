@@ -2,6 +2,43 @@ part of 'wired_failure_knowledge.dart';
 
 final _operationsFailureCases = <WiredFailureCase>[
   WiredFailureCase(
+    id: 'wired-case-linux-mark-policy-route',
+    title: _l(
+      'Linux policy selects a route by packet mark',
+      'سياسة لينكس تختار المسار حسب علامة الحزمة',
+    ),
+    signals: [
+      'linux route get without mark differs from the marked application',
+      'linux fwmark policy route lookup differs',
+      'أمر route get دون علامة يعطي مسارا مختلفا في لينكس',
+    ],
+    symptom: _l(
+      'A lookup without a packet mark cannot reproduce a flow whose matching rule requires a mark.',
+      'عملية البحث دون علامة حزمة لا تعيد إنتاج نتيجة اتصال تشترط قاعدته وجود علامة.',
+    ),
+    lookalikes: _l(
+      'The application may also use a different source address or network namespace. Finding a matching rule does not guarantee its table has a usable route.',
+      'قد يستخدم التطبيق عنوان مصدر أو مساحة شبكة مختلفة أيضاً. مطابقة قاعدة لا تضمن أن جدولها يحتوي على مسار صالح.',
+    ),
+    observe: _l(
+      'Read `ip rule show` for the rule priority and mark mask. If the application’s mark is known, compare `ip route get <destination> from <source> mark <fwmark>` with the same lookup without that mark in the same namespace.',
+      'افحص `ip rule show` لمعرفة الأولوية وقناع العلامة. إذا كانت علامة التطبيق معروفة فقارن `ip route get <destination> from <source> mark <fwmark>` مع البحث نفسه دون علامة وفي مساحة الشبكة نفسها.',
+    ),
+    example: _l(
+      'A rule matching mark 0x20/0xff looks at the low eight bits; use the real value seen for the flow rather than guessing from the rule alone.',
+      'القاعدة التي تطابق 0x20/0xff تفحص البتات الثمانية الدنيا. استخدم قيمة العلامة الفعلية للاتصال بدلاً من تخمينها من القاعدة وحدها.',
+    ),
+    fix: _l(
+      'Confirm the intended routing policy and the actual mark assignment before editing a rule or route.',
+      'تحقق من سياسة التوجيه المقصودة ومن إسناد العلامة الفعلي قبل تعديل قاعدة أو مسار.',
+    ),
+    verify: _l(
+      'Run the same scoped lookup again and then verify the application’s actual connection.',
+      'أعد عملية البحث بالسياق نفسه ثم اختبر اتصال التطبيق الفعلي.',
+    ),
+    source: 'https://man7.org/linux/man-pages/man8/ip-rule.8.html',
+  ),
+  WiredFailureCase(
     id: 'wired-case-linux-source-policy-route',
     title: _l(
       'Linux chooses a different route for different source addresses',

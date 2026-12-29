@@ -340,6 +340,141 @@ class MultiVendorReader {
     );
   }
 
+  static MultiVendorReport? _linuxPolicyRules(String text) {
+    final command = RegExp(
+      r'^(?:[^\r\n]*[#$][ \t]+)?ip[ \t]+(?:(-[46])[ \t]+)?'
+      r'rule(?:[ \t]+(?:show|list))?[ \t]*$',
+      caseSensitive: false,
+      multiLine: true,
+    );
+    final sourceRule = RegExp(
+      r'^(\d+):\s+(?:not\s+)?from\s+(\S+)\s+(.+)$',
+      caseSensitive: false,
+    );
+    final action = RegExp(
+      r'\b(?:lookup|table)\s+([A-Za-z0-9_.:-]+)'
+      r'|\b(blackhole|unreachable|prohibit)\s*$'
+      r'|\bgoto\s+(\d+)\s*$',
+      caseSensitive: false,
+    );
+    bool validSource(String source) {
+      if (source == 'all') return true;
+      final parts = source.split('/');
+      if (parts.length > 2) return false;
+      final prefix = parts.length == 2 ? int.tryParse(parts.last) : null;
+      if (parts.length == 2 && (prefix == null || prefix < 0)) return false;
+      if (Ipv6Tools.parse(parts.first) != null) {
+        return prefix == null || prefix <= 128;
+      }
+      final octets = parts.first.split('.');
+      return (prefix == null || prefix <= 32) &&
+          octets.length == 4 &&
+          octets.every((part) {
+            final n = int.tryParse(part);
+            return n != null && n >= 0 && n <= 255;
+          });
+    }
+
+    final commands = command.allMatches(text).toList();
+    final rows = <(int, int, String, String, String)>[];
+    var hasIpv6 = false;
+    for (final raw in text.split('\n')) {
+      final line = raw.trim();
+      final match = sourceRule.firstMatch(line);
+      if (match == null) continue;
+      final priority = int.tryParse(match.group(1)!);
+      final source = match.group(2)!;
+      if (priority == null || !validSource(source)) continue;
+      final act = action.firstMatch(match.group(3)!);
+      if (act == null) continue;
+      hasIpv6 |= source.contains(':');
+      final label = act.group(1) ?? act.group(2) ?? act.group(3)!;
+      final type = act.group(1) != null
+          ? 'lookup'
+          : act.group(2) != null
+          ? 'discard'
+          : 'goto';
+      rows.add((priority, rows.length, line, type, label));
+    }
+    if (commands.isEmpty && rows.isEmpty) return null;
+    final family = commands.firstOrNull?.group(1) ?? (hasIpv6 ? '-6' : '');
+    final ip = family.isEmpty ? 'ip' : 'ip $family';
+    final en = <String>[];
+    final ar = <String>[];
+    final next = <String>[];
+    void add(String english, String arabic) {
+      en.add(english);
+      ar.add(arabic);
+    }
+
+    if (commands.length > 1) {
+      add(
+        'This paste combines policy-rule dumps; use one family and capture at a time.',
+        'تجمع المخرجات عدة جداول لقواعد السياسة؛ أرسل لقطة واحدة لعائلة عناوين واحدة.',
+      );
+    } else if (rows.isEmpty) {
+      add(
+        'No readable policy-rule rows were found. Paste the complete rule list.',
+        'لا تظهر صفوف مقروءة لقواعد السياسة. أرسل القائمة الكاملة.',
+      );
+      next.add('$ip rule show');
+    } else {
+      final shared = rows.map((row) => row.$1).toSet().length < rows.length;
+      rows.sort((a, b) {
+        final cmp = a.$1.compareTo(b.$1);
+        return cmp == 0 ? a.$2.compareTo(b.$2) : cmp;
+      });
+      add(
+        'Policy rules are evaluated in ascending priority. This list does not prove which rule handled a packet.',
+        'تُفحص قواعد السياسة بدءاً بالأولوية الرقمية الأصغر. لا تثبت القائمة أي قاعدة عالجت حزمة بعينها.',
+      );
+      if (shared) {
+        add(
+          'Rules with a shared priority are displayed in pasted order; the capture alone cannot settle which matched first.',
+          'تُعرض القواعد ذات الأولوية المتساوية بترتيب ورودها؛ اللقطة وحدها لا تثبت أيها طابقت أولاً.',
+        );
+      }
+      for (final (_, _, line, type, label) in rows.take(40)) {
+        final (finding, arabic) = switch (type) {
+          'discard' => (
+            'discard action if matched',
+            'إجراء إسقاط إذا انطبقت القاعدة',
+          ),
+          'goto' => (
+            'continues at priority $label if matched',
+            'يتابع عند الأولوية $label إذا انطبقت القاعدة',
+          ),
+          _ => (
+            'looks in table $label if matched',
+            'يبحث في الجدول $label إذا انطبقت القاعدة',
+          ),
+        };
+        add('$line: $finding.', '$line: $arabic.');
+      }
+      if (rows.length > 40) {
+        add(
+          'Only the first 40 parsed rules are shown.',
+          'تم عرض أول 40 قاعدة مقروءة فقط.',
+        );
+      }
+      next.add('$ip route get <destination> from <source>');
+      if (rows.any((row) => RegExp(r'\bfwmark\b').hasMatch(row.$3))) {
+        add(
+          'For a marked flow, use the actual mark in the lookup.',
+          'عند فحص اتصال له علامة حزمة استخدم العلامة الفعلية في البحث.',
+        );
+        next.add('$ip route get <destination> from <source> mark <fwmark>');
+      }
+    }
+    return MultiVendorReport(
+      vendor: 'Linux',
+      command: '$ip rule show',
+      findings: en,
+      arabicFindings: ar,
+      nextCommands: next,
+    );
+  }
+
   static MultiVendorReport? _linuxRoute(String text) {
     final commandRe = RegExp(
       r'^(?:[^\r\n]*[#$][ \t]+)?ip[ \t]+(?:(-[46])[ \t]+)?'
@@ -405,8 +540,9 @@ class MultiVendorReader {
           i + 1 < lines.length && lines[i + 1].startsWith('nexthop ');
       if (!nextHop.hasMatch(fields) &&
           !multipath &&
-          !(discard.contains(type) && invocation != null))
+          !(discard.contains(type) && invocation != null)) {
         continue;
+      }
       rows++;
       if (lookup) lookupRow = lines[i];
       final table = RegExp(
@@ -524,6 +660,8 @@ class MultiVendorReader {
             lower.contains('action') ||
         (lower.contains('network:') && lower.contains('ethernets:'));
 
+    final rule = _linuxPolicyRules(text);
+    if (rule != null) return rule;
     final route = _linuxRoute(text);
     if (route != null) return route;
     if (!isIpAddr && !isSs && !isFirewall) return null;

@@ -13,6 +13,13 @@ typedef Trial = (
 
 const trials = <Trial>[
   (
+    'linux-mark-policy-route',
+    'My Linux route get without mark differs from the marked application. Why?',
+    'أمر route get دون علامة يعطي مسارا مختلفا في لينكس',
+    'ip route get <destination> from <source> mark <fwmark>',
+    'ip rule show',
+  ),
+  (
     'linux-source-policy-route',
     'Linux chooses a different route depending on the source address. How can I check?',
     'لينكس يختار مسارا مختلفا حسب عنوان المصدر',
@@ -376,7 +383,7 @@ void main() {
         WiredFailureKnowledge.find("Only VLAN 204 doesn't cross the trunk")?.id,
         'wired-case-trunk-one-vlan',
       );
-      expect(WiredFailureKnowledge.cases, hasLength(26));
+      expect(WiredFailureKnowledge.cases, hasLength(27));
     },
   );
 

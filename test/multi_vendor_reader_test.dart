@@ -2,6 +2,50 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/services/multi_vendor_reader.dart';
 
 void main() {
+  test(
+    'Linux ip rule orders custom selectors without claiming a selected path',
+    () {
+      final r = MultiVendorReader.analyze('''
+host# ip -6 rule show
+32766: from all lookup main
+100: from 2001:db8:1::/64 lookup 100
+200: from all fwmark 0x20/0xff lookup 220
+0: from all lookup local
+''')!;
+      final text = r.findings.join('\n');
+      expect(r.command, 'ip -6 rule show');
+      expect(text, contains('ascending priority'));
+      expect(text.indexOf('100:'), lessThan(text.indexOf('200:')));
+      expect(text, contains('does not prove which rule handled a packet'));
+      expect(
+        r.nextCommands,
+        contains('ip -6 route get <destination> from <source>'),
+      );
+      expect(r.factTags, isEmpty);
+    },
+  );
+
+  test(
+    'Linux ip rule flags terminal actions and will not invent rule ordering',
+    () {
+      final r = MultiVendorReader.analyze('''
+100: from 10.8.0.0/24 blackhole
+100: from all lookup 200
+32766: from all lookup main
+''')!;
+      final text = r.findings.join(' ');
+      expect(text, contains('shared priority'));
+      expect(text, contains('discard action if matched'));
+      expect(text, isNot(contains('traffic was dropped')));
+      expect(
+        MultiVendorReader.analyze(
+          '100: from the beginning lookup that reference',
+        ),
+        isNull,
+      );
+    },
+  );
+
   test('Linux route evidence recognizes link defaults and scoped lookup', () {
     final dev = MultiVendorReader.analyze('''
 host# ip route show
