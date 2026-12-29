@@ -5,6 +5,7 @@ part of 'wired_failure_knowledge.dart';
 final _enterpriseFailureCases = <WiredFailureCase>[
   WiredFailureCase(
     id: 'wired-case-ipv6-lease-no-default',
+    preferBeforeConcept: true,
     title: _l(
       'DHCPv6 leased an address, but the host has no default router',
       'حصل المضيف على عنوان DHCPv6 ولكن لا يوجد موجّه افتراضي',
@@ -45,6 +46,7 @@ final _enterpriseFailureCases = <WiredFailureCase>[
   ),
   WiredFailureCase(
     id: 'wired-case-ipv6-link-mtu-versus-path',
+    preferBeforeConcept: true,
     title: _l(
       'A 1500-byte IPv6 LAN has a smaller path MTU',
       'شبكة IPv6 محلية بحد 1500 بايت ومسار بحدّ أقل',

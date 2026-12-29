@@ -257,6 +257,16 @@ VLAN0010
       expect(span, contains('هذا المبدّل هو الجسر الجذري'));
       expect(span, contains('show spanning-tree vlan 10'));
       expect(await planJson(), before);
+
+      final arp = await send('''
+هل تأكد عنوان طبقة الوصلة هون؟
+R1#show ip arp
+Protocol  Address  Age (min)  Hardware Addr   Type   Interface
+Internet  192.0.2.2  0       Incomplete       ARPA   Vlan10
+''', stateWrites: 2);
+      expect(arp, contains('لم يكتمل اكتشاف عنوان طبقة الوصلة'));
+      expect(arp, contains('Vlan10'));
+      expect(await planJson(), before);
     },
   );
 }

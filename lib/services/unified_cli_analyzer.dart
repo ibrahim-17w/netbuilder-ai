@@ -1,3 +1,4 @@
+import 'arp_output_reader.dart';
 import 'discovery_neighbor_reader.dart';
 import 'ping_output_reader.dart';
 import 'trace_output_reader.dart';
@@ -180,6 +181,17 @@ class UnifiedCliAnalyzer {
         findings: discovery.findings,
         arabicFindings: discovery.arabicFindings,
         nextCommands: discovery.nextCommands,
+      );
+    }
+
+    final arp = ArpOutputReader.analyze(text);
+    if (arp != null) {
+      return UnifiedCliReport(
+        command: arp.command,
+        vendor: arp.vendor,
+        findings: arp.findings,
+        arabicFindings: arp.arabicFindings,
+        nextCommands: arp.nextCommands,
       );
     }
 

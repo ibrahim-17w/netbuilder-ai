@@ -2,6 +2,83 @@ part of 'wired_failure_knowledge.dart';
 
 final _operationsFailureCases = <WiredFailureCase>[
   WiredFailureCase(
+    id: 'wired-case-arp-same-ip-different-adapters',
+    preferBeforeConcept: true,
+    title: _l(
+      'Same IP appears with different MAC addresses on different adapters',
+      'العنوان نفسه يظهر بعنواني MAC مختلفين على محولين مختلفين',
+    ),
+    signals: [
+      'same ip shows different mac addresses on two adapters',
+      'same arp ip different mac on separate adapters',
+      'العنوان نفسه يظهر بعنواني mac مختلفين على محولين مختلفين',
+    ],
+    symptom: _l(
+      'Compare the address entries on the same adapter and in the same routing context. Separate interfaces and VRFs can legitimately have overlapping IP addresses.',
+      'قارن الإدخالات على المحوّل نفسه وضمن سياق التوجيه نفسه. قد تتداخل العناوين بصورة مشروعة بين واجهات أو VRF مختلفة.',
+    ),
+    lookalikes: _l(
+      'Two mappings within one scope warrant a fresh capture, but a gateway failover or changed interface can also change the observed MAC.',
+      'يستدعي اختلاف الربط داخل النطاق نفسه لقطة جديدة، لكن تبديل البوابة أو تغيير الواجهة قد يغيّر عنوان MAC الملاحظ أيضاً.',
+    ),
+    observe: _l(
+      'Use `arp -a` and read the Interface heading on Windows; on Linux use `ip -4 neigh show dev <iface>`. On a router include the relevant VRF. Compare captures with the same source, timestamp context, and intended segment.',
+      'استخدم `arp -a` واقرأ عنوان Interface في ويندوز، أو `ip -4 neigh show dev <iface>` في لينكس. على الموجّه حدّد VRF الصحيح. قارن لقطات للمصدر والوقت والشبكة المقصودة نفسها.',
+    ),
+    example: _l(
+      '192.0.2.1 under two different adapters is not evidence that two devices claim that address on one segment.',
+      'ظهور 192.0.2.1 تحت محوّلين مختلفين لا يثبت أن جهازين يستخدمان العنوان نفسه على الوصلة نفسها.',
+    ),
+    fix: _l(
+      'Only change the address configuration after confirming a genuine conflict in the same layer-2 segment.',
+      'لا تعدل إعدادات العناوين إلا بعد تأكيد تعارض حقيقي ضمن مقطع طبقة الوصلة نفسه.',
+    ),
+    verify: _l(
+      'Verify the neighbor entry again in the intended interface context and test the original flow.',
+      'تحقق من إدخال الجار مجدداً ضمن سياق الواجهة المطلوبة واختبر الاتصال الأصلي.',
+    ),
+    source:
+        'https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/arp',
+  ),
+  WiredFailureCase(
+    id: 'wired-case-arp-offlink-destination-incomplete',
+    preferBeforeConcept: true,
+    title: _l(
+      'An off-link destination is being resolved directly by ARP',
+      'يحاول الجهاز اكتشاف عنوان وجهة بعيدة مباشرة عبر ARP',
+    ),
+    signals: [
+      'arp for a remote destination is incomplete instead of the gateway',
+      'arp tries the remote address instead of the gateway',
+      'يحاول arp اكتشاف عنوان الوجهة البعيدة بدلا من البوابة',
+    ],
+    symptom: _l(
+      'For a destination reached through a next hop, Ethernet address resolution normally targets that next hop, not the remote destination itself.',
+      'بالنسبة إلى وجهة تُوصل عبر قفزة تالية، يستهدف اكتشاف عنوان إيثرنت القفزة التالية عادةً، لا الوجهة البعيدة نفسها.',
+    ),
+    lookalikes: _l(
+      'An overly broad prefix, an explicit on-link route, or an intentional Proxy ARP design can make a remote-looking address appear on-link.',
+      'قد تجعل بادئة واسعة أكثر من اللازم أو مسار مباشر صريح أو تصميم Proxy ARP مقصود عنواناً يبدو بعيداً وكأنه على الوصلة نفسها.',
+    ),
+    observe: _l(
+      'Read the route selected for the exact destination with `ip route get <destination>` or inspect the equivalent routing table. Compare the intended prefix and next hop with the actual ARP question.',
+      'اقرأ المسار المختار للوجهة نفسها باستخدام `ip route get <destination>` أو افحص جدول التوجيه المكافئ. قارن البادئة والقفزة التالية المقصودتين بسؤال ARP الفعلي.',
+    ),
+    example: _l(
+      'If 10.20.1.34/16 ARPs for 10.20.2.30 but both subnets are intended to be /24, confirm the host prefix before changing the gateway.',
+      'إذا حاول 10.20.1.34/16 اكتشاف 10.20.2.30 عبر ARP بينما التصميم يستخدم /24 لكلتا الشبكتين، تحقق من بادئة الجهاز قبل تغيير البوابة.',
+    ),
+    fix: _l(
+      'Correct the confirmed prefix or route only. Do not add a static ARP entry to hide an incorrect routing decision.',
+      'صحح البادئة أو المسار المؤكد خلله فقط. لا تضف إدخال ARP ثابتاً لإخفاء قرار توجيه خاطئ.',
+    ),
+    verify: _l(
+      'Verify address resolution now targets the intended next hop and repeat the original connectivity test.',
+      'تحقق من أن اكتشاف العنوان يستهدف القفزة التالية المقصودة ثم أعد اختبار الاتصال الأصلي.',
+    ),
+    source: 'https://www.rfc-editor.org/rfc/rfc826.html',
+  ),
+  WiredFailureCase(
     id: 'wired-case-stp-root-differs-by-vlan',
     title: _l(
       'Spanning tree shows different root bridges for two VLANs',
@@ -308,6 +385,7 @@ final _operationsFailureCases = <WiredFailureCase>[
   ),
   WiredFailureCase(
     id: 'wired-case-ipv6-neighbor-stale',
+    preferBeforeConcept: true,
     title: _l(
       'An IPv6 neighbor is STALE but traffic works',
       'جار IPv6 في حالة STALE والحركة تعمل',
@@ -346,6 +424,7 @@ final _operationsFailureCases = <WiredFailureCase>[
   ),
   WiredFailureCase(
     id: 'wired-case-ipv6-nd-incomplete',
+    preferBeforeConcept: true,
     title: _l(
       'An IPv6 neighbor stays INCOMPLETE',
       'يبقى جار IPv6 في حالة INCOMPLETE',
@@ -783,6 +862,7 @@ final _operationsFailureCases = <WiredFailureCase>[
 
   WiredFailureCase(
     id: 'wired-case-dns-different-response-codes',
+    preferBeforeConcept: true,
     title: _l(
       'DNS resolvers disagree: NXDOMAIN versus SERVFAIL',
       'اختلاف ردود محللات DNS: بين NXDOMAIN وSERVFAIL',
@@ -859,6 +939,7 @@ final _operationsFailureCases = <WiredFailureCase>[
   ),
   WiredFailureCase(
     id: 'wired-case-tcp-refused-versus-timeout',
+    preferBeforeConcept: true,
     title: _l(
       'TCP connection refused is different from a connection timeout',
       'رفض اتصال TCP ليس مثل انتهاء مهلة الاتصال',
@@ -902,6 +983,7 @@ final _operationsFailureCases = <WiredFailureCase>[
   ),
   WiredFailureCase(
     id: 'wired-case-arp-resolves-icmp-fails',
+    preferBeforeConcept: true,
     title: _l(
       'The gateway resolves in ARP but does not reply to ping',
       'تظهر البوابة في ARP لكنها لا ترد على Ping',
@@ -939,6 +1021,7 @@ final _operationsFailureCases = <WiredFailureCase>[
   ),
   WiredFailureCase(
     id: 'wired-case-dns-negative-cache-after-add',
+    preferBeforeConcept: true,
     title: _l(
       'An authoritative DNS answer is positive but a resolver still returns NXDOMAIN',
       'خادم DNS الموثوق يعيد السجل لكن المحلل ما زال يعيد NXDOMAIN',
@@ -976,6 +1059,7 @@ final _operationsFailureCases = <WiredFailureCase>[
   ),
   WiredFailureCase(
     id: 'wired-case-wifi-peers-isolation',
+    preferBeforeConcept: true,
     title: _l(
       'Wi-Fi clients reach the gateway but not each other',
       'أجهزة Wi-Fi تصل إلى البوابة ولا تصل إلى بعضها',

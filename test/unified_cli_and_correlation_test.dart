@@ -6,6 +6,66 @@ import 'package:net_builder/services/offline_assistant_service.dart';
 import 'package:net_builder/services/unified_cli_analyzer.dart';
 
 void main() {
+  test('ARP mappings stay attached to their Windows adapter', () {
+    final r = UnifiedCliAnalyzer.analyze('''
+Interface: 192.0.2.10 --- 0x4
+  Internet Address      Physical Address      Type
+  192.0.2.1              aa-bb-cc-dd-ee-01     dynamic
+  224.0.0.251            01-00-5e-00-00-fb     static
+Interface: 198.51.100.10 --- 0x7
+  Internet Address      Physical Address      Type
+  192.0.2.1              aa-bb-cc-dd-ee-02     dynamic
+''')!;
+    expect(r.command, 'arp -a');
+    expect(r.vendor, 'Windows');
+    final text = r.findings.join(' ');
+    expect(text, contains('192.0.2.1 on adapter 192.0.2.10'));
+    expect(text, contains('192.0.2.1 on adapter 198.51.100.10'));
+    expect(text, contains('multicast or broadcast'));
+    expect(text, isNot(contains('conflicting mappings')));
+    expect(r.fixes, isEmpty);
+  });
+
+  test(
+    'Cisco ARP preserves incomplete and conflicting entries without guessing',
+    () {
+      final r = UnifiedCliAnalyzer.analyze('''
+R1#show ip arp
+Protocol  Address  Age (min)  Hardware Addr   Type   Interface
+Internet  192.0.2.1  2       aaaa.bbbb.cccc   ARPA   Vlan10
+Internet  192.0.2.1  0       dddd.eeee.ffff   ARPA   Vlan10
+Internet  192.0.2.2  0       Incomplete       ARPA   Vlan10
+''')!;
+      final text = r.findings.join(' ');
+      expect(r.command, 'show ip arp');
+      expect(text, contains('conflicting mappings'));
+      expect(text, contains('does not prove a duplicate IP'));
+      expect(text, contains('192.0.2.2 on Vlan10: resolution not complete'));
+      expect(r.arabicFindings!.join(' '), contains('لم يكتمل'));
+    },
+  );
+
+  test(
+    'Linux IPv4 neighbor failure is read as ARP evidence rather than a route',
+    () {
+      final r = UnifiedCliAnalyzer.analyze('''
+host# ip -4 neigh show
+192.0.2.1 dev eth0 FAILED
+192.0.2.2 dev eth0 lladdr aa:bb:cc:dd:ee:ff STALE
+''')!;
+      expect(r.command, 'ip -4 neigh show');
+      expect(
+        r.findings.join(' '),
+        contains('192.0.2.1 on eth0: neighbor check failed'),
+      );
+      expect(
+        r.findings.join(' '),
+        contains('STALE is not a failure by itself'),
+      );
+      expect(r.fixes, isEmpty);
+    },
+  );
+
   test(
     'LLDP detail associates local and remote interfaces from the same block',
     () {
@@ -237,7 +297,10 @@ FE80:0:0:0:0:0:0:1 dev eth0 lladdr aa:bb:cc:dd:ee:ff STALE
         UnifiedCliAnalyzer.analyze('Why is my IPv6 neighbor STALE?'),
         isNull,
       );
-      expect(UnifiedCliAnalyzer.analyze('192.0.2.1 dev eth0 FAILED'), isNull);
+      expect(
+        UnifiedCliAnalyzer.analyze('192.0.2.1 dev eth0 FAILED')?.command,
+        'ip -4 neigh show',
+      );
     },
   );
 

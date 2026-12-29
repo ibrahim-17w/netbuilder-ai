@@ -13,6 +13,20 @@ typedef Trial = (
 
 const trials = <Trial>[
   (
+    'arp-same-ip-different-adapters',
+    'The same IP shows different MAC addresses on two adapters. Is this a conflict?',
+    'العنوان نفسه يظهر بعنواني mac مختلفين على محولين مختلفين',
+    'arp -a',
+    '192.0.2.1',
+  ),
+  (
+    'arp-offlink-destination-incomplete',
+    'ARP tries the remote address instead of the gateway. What do I check?',
+    'يحاول arp اكتشاف عنوان الوجهة البعيدة بدلا من البوابة',
+    'ip route get <destination>',
+    'Proxy ARP',
+  ),
+  (
     'stp-root-differs-by-vlan',
     'STP root differs between VLAN 10 and VLAN 20. Is this expected?',
     'الجسر الجذري مختلف بين vlans في stp',
@@ -425,7 +439,7 @@ void main() {
         WiredFailureKnowledge.find("Only VLAN 204 doesn't cross the trunk")?.id,
         'wired-case-trunk-one-vlan',
       );
-      expect(WiredFailureKnowledge.cases, hasLength(33));
+      expect(WiredFailureKnowledge.cases, hasLength(35));
     },
   );
 

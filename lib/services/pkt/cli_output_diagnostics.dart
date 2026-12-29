@@ -1,3 +1,4 @@
+import '../arp_output_reader.dart';
 import '../discovery_neighbor_reader.dart';
 import '../ping_output_reader.dart';
 import '../trace_output_reader.dart';
@@ -23,6 +24,17 @@ class CliOutputDiagnostics {
       // strict signature matches below.
     }
 
+    final arp = ArpOutputReader.analyze(text);
+    if (arp != null) {
+      return (
+        text:
+            '**${arp.command}**\n\n'
+            '${arp.findings.map((line) => '- $line').join('\n')}',
+        fixes: const [],
+        preview: '',
+        summary: '',
+      );
+    }
     final discovery = DiscoveryNeighborReader.analyze(text);
     if (discovery != null) {
       return (
@@ -69,13 +81,6 @@ class CliOutputDiagnostics {
   static final RegExp _macRow = RegExp(
     r'^(\d{1,4})\s+([0-9a-fA-F]{4}\.[0-9a-fA-F]{4}\.[0-9a-fA-F]{4})\s+'
     r'(dynamic|static|self)\s+(\S+)\s*$',
-    caseSensitive: false,
-  );
-
-  static final RegExp _arpRow = RegExp(
-    r'^Internet\s+(\d{1,3}(?:\.\d{1,3}){3})\s+(\S+)\s+'
-    r'(Incomplete|[0-9a-fA-F]{4}\.[0-9a-fA-F]{4}\.[0-9a-fA-F]{4})\s+'
-    r'(\S+)\s+(\S+)\s*$',
     caseSensitive: false,
   );
 
@@ -205,19 +210,6 @@ class CliOutputDiagnostics {
       return 'The switch has learned $address on port $portName in VLAN '
           '$vlan${type == 'static' ? ' (configured by hand)' : ''}: the '
           'device on that port has sent at least one frame.';
-    }
-
-    final arp = _arpRow.firstMatch(line);
-    if (arp != null) {
-      final ip = arp.group(1)!;
-      final entry = arp.group(3)!;
-      final iface = arp.group(5)!;
-      if (entry.toLowerCase() == 'incomplete') {
-        return 'ARP for $ip got no answer on $iface: no device with that '
-            'address is on this segment - a wrong address, a different VLAN, '
-            'or a host that is off.';
-      }
-      return '$ip is at $entry, reached through $iface.';
     }
 
     final route = _routeRow.firstMatch(line);

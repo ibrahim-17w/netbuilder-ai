@@ -612,15 +612,7 @@ class OfflineAssistantService {
         ? WiredFailureKnowledge.matchSymptoms(originalText)
         : const <WiredFailureCase>[];
     if ((reportedSymptoms.length > 1 ||
-            reportedSymptoms.any(
-              (c) =>
-                  c.id.startsWith('wired-case-ipv6-') ||
-                  c.id == 'wired-case-dns-different-response-codes' ||
-                  c.id == 'wired-case-tcp-refused-versus-timeout' ||
-                  c.id == 'wired-case-arp-resolves-icmp-fails' ||
-                  c.id == 'wired-case-dns-negative-cache-after-add' ||
-                  c.id == 'wired-case-wifi-peers-isolation',
-            )) &&
+            reportedSymptoms.any((c) => c.preferBeforeConcept)) &&
         (plan == null ||
             ReachabilityQuestion.parseQuestion(t, plan).question == null) &&
         UnifiedCliAnalyzer.analyze(rawText) == null) {

@@ -15,6 +15,7 @@ class WiredFailureCase {
     required this.title,
     required this.signals,
     this.requiredSignalGroups = const [],
+    this.preferBeforeConcept = false,
     required this.symptom,
     required this.lookalikes,
     required this.observe,
@@ -33,6 +34,10 @@ class WiredFailureCase {
       fix,
       verify;
   final List<String> signals;
+
+  /// An exact operational symptom should be handled before generic theory.
+  /// Captured command output and active plan questions still take priority.
+  final bool preferBeforeConcept;
 
   /// Alternative symptom wording. One phrase in every group must be present.
   /// Keep groups narrow enough to distinguish a symptom from a topic.
