@@ -456,7 +456,7 @@ extension _ChatScreenSend on _ChatScreenState {
       body
         ..writeln()
         ..writeln()
-        ..writeln('**Cross-turn deduction:**');
+        ..writeln('**Possible connections to verify:**');
       for (final c in correlations) {
         body.writeln('- **${c.title}** — ${c.explanation}');
         for (final cmd in c.nextCommands) {
@@ -2425,19 +2425,27 @@ extension _ChatScreenSend on _ChatScreenState {
     // output is answered by the deterministic readers before any parse or
     // model: the command the user already ran becomes findings and the next
     // check, and the case keeps what was already proven.
-    final trunkEvidence = _pending.isEmpty
+    final pairedEvidence = _pending.isEmpty
+        ? CrossDeviceEvidence.review(
+            text,
+            arabic: CountedAddition.usesArabic(text),
+          )
+        : null;
+    final trunkEvidence = _pending.isEmpty && pairedEvidence == null
         ? TrunkOutputDiagnosis.maybeAnswer(
             text,
             arabic: CountedAddition.usesArabic(text),
           )
         : null;
-    final dnsEvidence = _pending.isEmpty && trunkEvidence == null
+    final dnsEvidence =
+        _pending.isEmpty && pairedEvidence == null && trunkEvidence == null
         ? DnsOutputDiagnosis.maybeAnswer(
             text,
             arabic: CountedAddition.usesArabic(text),
           )
         : null;
-    final interpretedOutput = trunkEvidence?.text ?? dnsEvidence;
+    final interpretedOutput =
+        pairedEvidence?.text ?? trunkEvidence?.text ?? dnsEvidence;
     if (interpretedOutput != null) {
       // Pasted output is useful to the diagnosis, never authorization for a
       // file edit or a replacement for evidence tied to a particular .pkt.
@@ -2458,7 +2466,9 @@ extension _ChatScreenSend on _ChatScreenState {
       _state.diagnosisCaseJson = prior
           .add(
             DiagnosisCheck(
-              command: trunkEvidence == null ? 'dig' : 'show interfaces trunk',
+              command:
+                  pairedEvidence?.command ??
+                  (trunkEvidence == null ? 'dig' : 'show interfaces trunk'),
               findings: [interpretedOutput],
               nextCommands: [?trunkEvidence?.nextCommand],
               facts: const [],

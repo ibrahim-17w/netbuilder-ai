@@ -58,7 +58,9 @@ class LocalRagService {
         sb.writeln('- `${check.command}`: $summary');
       }
       for (final c in correlations.take(2)) {
-        sb.writeln('- Correlation [${c.title}]: ${c.explanation}');
+        sb.writeln(
+          '- Hypothesis, not a confirmed cause [${c.title}]: ${c.explanation}',
+        );
       }
     }
 

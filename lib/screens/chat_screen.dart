@@ -39,6 +39,7 @@ import '../services/dhcp_troubleshooter.dart';
 import '../services/diagnosis_case.dart';
 import '../services/dialogue_followup.dart';
 import '../services/file_dialogs.dart';
+import '../services/cross_device_evidence.dart';
 import '../services/trunk_output_diagnosis.dart';
 import '../services/dns_output_diagnosis.dart';
 import '../services/unified_cli_analyzer.dart';

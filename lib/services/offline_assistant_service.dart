@@ -69,6 +69,7 @@ import 'scope_gate.dart';
 import 'text_normalization_pipeline.dart';
 import 'topology_reasoner.dart';
 import 'troubleshoot_flows.dart';
+import 'cross_device_evidence.dart';
 import 'trunk_output_diagnosis.dart';
 import 'wired_failure_knowledge.dart';
 import 'dns_output_diagnosis.dart';
@@ -589,6 +590,14 @@ class OfflineAssistantService {
     );
     if (guardrail != null) return guardrail;
     if (!responsePreferences.configurationOnly && clarifyingQuestions.isEmpty) {
+      final paired = CrossDeviceEvidence.review(originalText, arabic: arabic);
+      if (paired != null) {
+        return AssistantReply(
+          paired.text,
+          intent: 'howto',
+          readOnlyDiagnostics: true,
+        );
+      }
       final observed = TrunkOutputDiagnosis.maybeAnswer(
         originalText,
         arabic: arabic,

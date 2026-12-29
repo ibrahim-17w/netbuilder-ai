@@ -11,6 +11,32 @@ void main() {
   databaseFactory = databaseFactoryFfi;
 
   test(
+    'paired route evidence stays local and read-only even with cloud enabled',
+    () async {
+      final result = await AssistantPipeline.evaluate(
+        rawText: r'''
+Compare the route in each direction.
+alice@edge-a:~$ ip route get 198.51.100.8 from 192.0.2.4
+198.51.100.8 from 192.0.2.4 via 192.0.2.1 dev eth0
+bob@edge-b:~$ ip route get 192.0.2.4 from 198.51.100.8
+RTNETLINK answers: Network is unreachable
+''',
+        target: 'packet-tracer',
+        allowsCloud: true,
+        autoOnlineLookup: true,
+        semanticSearch: (_) async => throw StateError('No cloud lookup needed'),
+      );
+      expect(result.offlineReply?.readOnlyDiagnostics, isTrue);
+      expect(result.offlineReply?.repairedPlan, isNull);
+      expect(result.offlineReply?.text, contains('edge-a'));
+      expect(result.offlineReply?.text, contains('edge-b'));
+      expect(result.cliReport, isNull);
+      expect(result.ragHits, isEmpty);
+      expect(result.shouldAutoLookup, isFalse);
+    },
+  );
+
+  test(
     'pipeline reads a specific pasted trunk table before generic CLI or retrieval',
     () async {
       final result = await AssistantPipeline.evaluate(

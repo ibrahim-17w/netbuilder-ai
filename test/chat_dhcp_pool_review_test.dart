@@ -301,6 +301,46 @@ Ethernet adapter Office:
       expect(linuxAddr, contains('الحالة التشغيلية DOWN'));
       expect(linuxAddr, contains('لا يظهر حامل للوصلة'));
       expect(await planJson(), before);
+
+      final paired = await send(r'''
+ليش ما عم يرجع الترافيك؟
+alice@edge-a:~$ ip route get 198.51.100.8 from 192.0.2.4
+198.51.100.8 from 192.0.2.4 via 192.0.2.1 dev eth0
+bob@edge-b:~$ ip route get 192.0.2.4 from 198.51.100.8
+RTNETLINK answers: Network is unreachable
+''');
+      expect(paired, contains('edge-a'));
+      expect(paired, contains('edge-b'));
+      expect(paired, contains('192.0.2.1'));
+      expect(await planJson(), before);
+
+      final linked = await send('''
+Check VLAN 20 on this link
+Link: SW1 Gi0/1 <-> SW2 Gi0/2
+SW1#show interfaces trunk
+Port Mode Encapsulation Status Native vlan
+Gi0/1 on 802.1q trunking 1
+Port Vlans allowed on trunk
+Gi0/1 1,20
+Port Vlans allowed and active in management domain
+Gi0/1 1,20
+Port Vlans in spanning tree forwarding state and not pruned
+Gi0/1 1,20
+SW2#show interfaces trunk
+Port Mode Encapsulation Status Native vlan
+Gi0/2 on 802.1q trunking 1
+Port Vlans allowed on trunk
+Gi0/2 1
+Port Vlans allowed and active in management domain
+Gi0/2 1
+Port Vlans in spanning tree forwarding state and not pruned
+Gi0/2 1
+''');
+      expect(linked, contains('SW1'));
+      expect(linked, contains('SW2'));
+      expect(linked, contains('VLAN 20'));
+      expect(linked, contains('SW2 Gi0/2: not allowed'));
+      expect(await planJson(), before);
     },
   );
 }

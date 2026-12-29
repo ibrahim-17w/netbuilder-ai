@@ -1,4 +1,5 @@
 import 'network_study_exam_evidence.dart';
+import 'network_study_paired_evidence.dart';
 import 'net_design_knowledge.dart';
 import 'network_study_specialized_evidence.dart';
 import 'network_study_diagnostics_followthrough.dart';
@@ -50,6 +51,7 @@ class NetworkStudy {
         ...networkStudyDiagnosticsFollowthrough,
         ...networkStudySpecializedEvidence,
         ...networkStudyExamEvidence,
+        ...networkStudyPairedEvidence,
         ...networkStudyValidation,
         ...networkStudySwitching,
         ...networkStudyStorageNetworks,
@@ -1175,7 +1177,10 @@ class NetworkStudy {
   static Map<String, List<(String, List<List<String>>)>>
   _indexContextualQuestions() {
     final index = <String, List<(String, List<List<String>>)>>{};
-    for (final (id, groups) in contextualOperationalRules) {
+    for (final (id, groups) in const [
+      ...contextualOperationalRules,
+      ...pairedEvidenceRules,
+    ]) {
       final phrases = [
         for (final group in groups)
           [for (final alternative in group) _normalized(alternative)],

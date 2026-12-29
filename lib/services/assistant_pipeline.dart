@@ -11,6 +11,7 @@ import 'networking_lookup_service.dart';
 import 'offline_assistant_service.dart';
 import 'phrasing_memory_service.dart';
 import 'text_normalization_pipeline.dart';
+import 'cross_device_evidence.dart';
 import 'trunk_output_diagnosis.dart';
 import 'dns_output_diagnosis.dart';
 import 'unified_cli_analyzer.dart';
@@ -72,20 +73,30 @@ class AssistantPipeline {
     Future<List<UnifiedKnowledgeHit>> Function(String query)? semanticSearch,
     bool detectCli = true,
   }) async {
-    final trunkEvidence = detectCli && clarifyingQuestions.isEmpty
+    final pairedEvidence = detectCli && clarifyingQuestions.isEmpty
+        ? CrossDeviceEvidence.review(
+            rawText,
+            arabic: RegExp(r'[\u0621-\u064a]').hasMatch(rawText),
+          )
+        : null;
+    final trunkEvidence =
+        detectCli && clarifyingQuestions.isEmpty && pairedEvidence == null
         ? TrunkOutputDiagnosis.maybeAnswer(
             rawText,
             arabic: RegExp(r'[\u0621-\u064a]').hasMatch(rawText),
           )
         : null;
     final dnsEvidence =
-        detectCli && clarifyingQuestions.isEmpty && trunkEvidence == null
+        detectCli &&
+            clarifyingQuestions.isEmpty &&
+            pairedEvidence == null &&
+            trunkEvidence == null
         ? DnsOutputDiagnosis.maybeAnswer(
             rawText,
             arabic: RegExp(r'[\u0621-\u064a]').hasMatch(rawText),
           )
         : null;
-    final observed = trunkEvidence?.text ?? dnsEvidence;
+    final observed = pairedEvidence?.text ?? trunkEvidence?.text ?? dnsEvidence;
     if (observed != null) {
       return PipelineDecision(
         rawText: rawText,

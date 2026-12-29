@@ -780,31 +780,68 @@ Gi0/1       1,10
       final decoded = DiagnosisCase.decode(dCase.encode());
       expect(decoded.allFacts, containsAll(['apipa_169']));
 
-      // Simulate explicit missing trunk VLAN + APIPA correlation and other pairs
+      // These tags can come from different devices. Preserve the leads,
+      // but neither confirm a root cause nor recommend configuration edits.
       const multi = DiagnosisCase(
         checks: [
           DiagnosisCheck(
             command: 'ipconfig',
-            findings: ['APIPA'],
+            findings: ['APIPA on adapter Office'],
             nextCommands: [],
-            facts: ['apipa_169', 'ping_timeout'],
+            facts: ['apipa_169'],
           ),
           DiagnosisCheck(
             command: 'show interfaces trunk',
-            findings: ['VLAN 20 missing'],
+            findings: ['VLAN 20 missing on SW2'],
             nextCommands: [],
-            facts: ['trunk_missing_vlan', 'no_default_route'],
+            facts: ['trunk_missing_vlan'],
+          ),
+          DiagnosisCheck(
+            command: 'show interfaces status',
+            findings: ['SW3 Gi0/4 is err-disabled'],
+            nextCommands: [],
+            facts: ['err_disabled'],
+          ),
+          DiagnosisCheck(
+            command: 'ping',
+            findings: ['198.51.100.9 timed out'],
+            nextCommands: [],
+            facts: ['ping_timeout'],
+          ),
+          DiagnosisCheck(
+            command: 'show ip route',
+            findings: ['No default route in a separately captured table'],
+            nextCommands: [],
+            facts: ['no_default_route'],
+          ),
+          DiagnosisCheck(
+            command: 'show access-lists',
+            findings: [
+              'Cumulative deny counters; no controlled before/after comparison',
+            ],
+            nextCommands: [],
+            facts: ['acl_deny_hits'],
           ),
         ],
       );
-      final correlations = multi.correlate();
-      expect(
-        correlations.map((c) => c.title),
-        containsAll([
-          'DHCP blocked by missing VLAN on trunk',
-          'Ping timeout caused by missing default/return route',
-        ]),
-      );
+      final correlations = DiagnosisCase.decode(multi.encode()).correlate();
+      expect(correlations.map((c) => c.title), [
+        'APIPA and a possible missing VLAN on trunk',
+        'APIPA and a reported down or err-disabled port',
+        'Ping timeout and possible missing default/return route',
+        'Ping timeout and reported ACL deny counters',
+      ]);
+      expect(correlations.map((c) => c.nextCommands), [
+        ['show interfaces trunk', 'show vlan id <vlan-id>'],
+        ['show interfaces <iface>', 'show interfaces status err-disabled'],
+        ['show ip route <destination>', 'show ip route <source>'],
+        ['show ip interface <iface>', 'show access-lists'],
+      ]);
+      expect(correlations[0].explanation, contains('same client'));
+      expect(correlations[1].explanation, contains('do not establish'));
+      expect(correlations[2].explanation, contains('more-specific route'));
+      expect(correlations[3].explanation, contains('cumulative deny count'));
+      expect(DiagnosisCase(checks: [multi.checks.first]).correlate(), isEmpty);
 
       const ospfCase = DiagnosisCase(
         checks: [

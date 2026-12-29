@@ -37,8 +37,8 @@ class DiagnosisCheck {
       value is List ? [for (final item in value) '$item'] : const <String>[];
 }
 
-/// A cross-turn root-cause deduction connecting facts observed across
-/// separate troubleshooting outputs in the same [DiagnosisCase].
+/// A possible connection between observations in one [DiagnosisCase].
+/// Separate fact tags do not establish a shared device, VLAN, or flow.
 class DiagnosisCorrelation {
   final String title;
   final String explanation;
@@ -85,8 +85,8 @@ class DiagnosisCase {
   /// All accumulated fact tags across checks in this case.
   Set<String> get allFacts => {for (final check in checks) ...check.facts};
 
-  /// Connects evidence seen across separate pasted outputs into concrete
-  /// root-cause hypotheses.
+  /// Suggests read-only checks for hypotheses raised by separate captures.
+  /// Untyped fact tags must not be treated as proof of the same incident.
   List<DiagnosisCorrelation> correlate() {
     final facts = allFacts;
     if (facts.isEmpty) return const [];
@@ -95,14 +95,12 @@ class DiagnosisCase {
     if (facts.contains('apipa_169') && facts.contains('trunk_missing_vlan')) {
       out.add(
         const DiagnosisCorrelation(
-          title: 'DHCP blocked by missing VLAN on trunk',
+          title: 'APIPA and a possible missing VLAN on trunk',
           explanation:
-              'Client fell back to 169.254.x.x (APIPA) and the trunk is missing '
-              'the client VLAN, preventing DHCP Discover frames from reaching the server/relay.',
-          nextCommands: [
-            'switchport trunk allowed vlan add <vlan-id>',
-            'show interfaces trunk',
-          ],
+              'Confirm the link-local address is on the affected client adapter '
+              'and the missing VLAN serves that same client on this trunk '
+              'toward its DHCP server or relay. Separate captures do not establish that link.',
+          nextCommands: ['show interfaces trunk', 'show vlan id <vlan-id>'],
         ),
       );
     }
@@ -112,24 +110,28 @@ class DiagnosisCase {
             facts.contains('port_security_violation'))) {
       out.add(
         const DiagnosisCorrelation(
-          title: 'DHCP failing due to down or err-disabled port',
+          title: 'APIPA and a reported down or err-disabled port',
           explanation:
-              'Client has a 169.254.x.x APIPA address while an interface along '
-              'the path is shutdown or err-disabled.',
-          nextCommands: ['show interfaces status err-disabled', 'no shutdown'],
+              'Confirm the reported port serves the affected client or carries its VLAN. '
+              'The link-local address and port observation do not establish the same failure.',
+          nextCommands: [
+            'show interfaces <iface>',
+            'show interfaces status err-disabled',
+          ],
         ),
       );
     }
     if (facts.contains('ping_timeout') && facts.contains('no_default_route')) {
       out.add(
         const DiagnosisCorrelation(
-          title: 'Ping timeout caused by missing default/return route',
+          title: 'Ping timeout and possible missing default/return route',
           explanation:
-              'Packets time out and the routing table has no default route '
-              '(0.0.0.0/0), so off-subnet forwarding or return traffic is dropped.',
+              'Check the route to the actual ping destination on the forward path '
+              'and to the source on the return path, in the correct table or VRF. '
+              'A missing default does not rule out a more-specific route.',
           nextCommands: [
-            'show ip route',
-            'ip route 0.0.0.0 0.0.0.0 <next-hop>',
+            'show ip route <destination>',
+            'show ip route <source>',
           ],
         ),
       );
@@ -137,11 +139,12 @@ class DiagnosisCase {
     if (facts.contains('ping_timeout') && facts.contains('acl_deny_hits')) {
       out.add(
         const DiagnosisCorrelation(
-          title: 'Ping blocked by ACL deny rule',
+          title: 'Ping timeout and reported ACL deny counters',
           explanation:
-              'ICMP requests time out and an ACL deny entry has active hit '
-              'counters matching traffic.',
-          nextCommands: ['show access-lists', 'show ip interface <iface>'],
+              'Confirm which ACL is applied to the affected interface and direction, '
+              'then compare before-and-after counters for the same source and destination. '
+              'A cumulative deny count does not identify the ping.',
+          nextCommands: ['show ip interface <iface>', 'show access-lists'],
         ),
       );
     }
