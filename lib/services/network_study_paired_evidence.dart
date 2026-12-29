@@ -186,6 +186,23 @@ const List<NetworkStudyEntry> networkStudyPairedEvidence = [
     sourceLabel:
         "https://www.cisco.com/c/en/us/td/docs/switches/lan/c9000/lyr2-fwd/etherchannel/etherchannel-configuration-guide/m_ethernetchannel.html",
   ),
+
+  NetworkStudyEntry(
+    id: "infer-ipv4-route-withdrawal",
+    title: "Derive which IPv4 destinations change after a next hop fails",
+    titleAr: "استنتج الوجهات التي يتغيّر مسارها بعد تعطّل القفزة التالية",
+    aliases: [
+      "derive a routing counterfactual from candidate facts",
+      "استنتج أثر تعطل القفزة التالية من مسارات IPv4 المرشّحة",
+      "route candidates unusable versus most specific installed route",
+    ],
+    english:
+        "Treat installation and forwarding as two steps. Within one exact prefix, compare the eligible route sources; a lower administrative distance does not make a less-specific installed route win forwarding. Then choose the longest installed match for each destination. Repeat after removing the failed next hop. If the leading candidate's reachability is unknown, show the outcomes that are still possible rather than presenting a guess as installed. In NetBuilder start with Routing candidates: followed by lines such as 192.0.2.0/24 via 203.0.113.8 AD 110 ready. Add Destinations: with comma-separated IPv4 addresses and optionally If 203.0.113.8 fails. Omitted status means unknown. Equal ranks alone do not establish ECMP.",
+    arabic:
+        "افصل بين تثبيت المسار والتمرير. قارن المسارات المؤهّلة داخل البادئة نفسها؛ لا تجعل المسافة الإدارية الأصغر مساراً مثبّتاً أقل تخصيصاً يفوز في التمرير. ثم اختر أطول بادئة مثبّتة مطابقة لكل وجهة. أعد الحساب بعد إزالة القفزة المتعطّلة. إذا كانت قابلية الوصول إلى القفزة الأعلى ترتيباً مجهولة، اعرض النتائج المحتملة بدلاً من الادّعاء بتثبيت المسار. في NetBuilder ابدأ بـ Routing candidates: ثم أسطر مثل 192.0.2.0/24 via 203.0.113.8 AD 110 ready. أضف Destinations: للوجهات، ويمكن إضافة If 203.0.113.8 fails. عدم ذكر الحالة يعني أنها مجهولة، والتعادل وحده لا يثبت ECMP.",
+    sourceLabel:
+        "https://www.cisco.com/c/en/us/support/docs/ip/border-gateway-protocol-bgp/15986-admin-distance.html",
+  ),
 ];
 
 /// Guard incident matches by requiring evidence from each independent group.

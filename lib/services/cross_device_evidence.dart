@@ -1,3 +1,4 @@
+import 'route_counterfactual_evidence.dart';
 import 'lacp_raw_evidence.dart';
 import 'hsrp_raw_evidence.dart';
 import 'ios_route_pair_evidence.dart';
@@ -14,6 +15,10 @@ abstract final class CrossDeviceEvidence {
     required bool arabic,
   }) {
     if (!raw.contains('\n')) return null;
+    final whatIf = RouteCounterfactualEvidence.reply(raw, arabic: arabic);
+    if (whatIf != null) {
+      return (command: 'Route candidate reasoning', text: whatIf);
+    }
     final lacpRaw = LacpRawEvidence.reply(raw, arabic: arabic);
     if (lacpRaw != null) {
       return (command: 'LACP port-channel capture', text: lacpRaw);
