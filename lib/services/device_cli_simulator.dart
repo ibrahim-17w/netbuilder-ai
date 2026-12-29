@@ -2619,7 +2619,7 @@ class DeviceCliSession {
 
     final cfg = _typedInstanceFor(device);
     final combinedOspf =
-        cfg?.protocol.trim().toLowerCase() == 'ospf' &&
+        (cfg?.protocol ?? intent.routing).trim().toLowerCase() == 'ospf' &&
         LabStaticRoutes.hasMixedOspf(intent);
     final equalCostPaths =
         <String, Set<({String hop, String port, int cost})>>{};

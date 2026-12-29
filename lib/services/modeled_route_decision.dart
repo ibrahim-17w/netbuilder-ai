@@ -86,14 +86,17 @@ abstract final class ModeledRouteDecision {
         ));
       }
     }
-    for (final inst in plan.routingInstances.where((r) => r.device == device)) {
-      final mixed =
-          inst.protocol.trim().toLowerCase() == 'ospf' &&
-          (LabStaticRoutes.hasMixedOspf(plan) || includeModeledOspf);
+    final configured = plan.routingInstanceFor(device);
+    final useOspfModel =
+        (configured?.protocol ?? plan.routing).trim().toLowerCase() == 'ospf' &&
+        (LabStaticRoutes.hasMixedOspf(plan) || includeModeledOspf);
+    if (useOspfModel) {
       final ambiguous = <String>{};
-      final learned = mixed
-          ? LabStaticRoutes.ospf(plan, device, ambiguousPrefixes: ambiguous)
-          : const <String, ({String hop, String port, int cost})>{};
+      final learned = LabStaticRoutes.ospf(
+        plan,
+        device,
+        ambiguousPrefixes: ambiguous,
+      );
       for (final e in learned.entries) {
         final prefix = NetworkTools.parseCidr(e.key)!;
         if (!_covers(prefix.$1, prefix.$2, target)) continue;
@@ -106,6 +109,10 @@ abstract final class ModeledRouteDecision {
           multiplePaths: ambiguous.contains(e.key),
         ));
       }
+    }
+    for (final inst in plan.routingInstances.where((r) => r.device == device)) {
+      final mixed =
+          inst.protocol.trim().toLowerCase() == 'ospf' && useOspfModel;
       for (final route in inst.staticRoutes) {
         final base = NetworkTools.ipToInt(route.prefix.trim());
         final length = route.prefixLength;

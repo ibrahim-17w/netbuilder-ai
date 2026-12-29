@@ -1474,12 +1474,20 @@ class TopologyReasoner {
             _routingKinds.contains(inst.protocol.trim().toLowerCase()))
           inst,
     ];
-    if (instances.isEmpty) return null;
+    final mixed =
+        LabStaticRoutes.hasMixedOspf(plan) &&
+        routersOnPath.any(
+          (node) =>
+              (plan.routingInstanceFor(node)?.protocol ?? plan.routing)
+                  .trim()
+                  .toLowerCase() ==
+              'ospf',
+        );
+    if (instances.isEmpty && !mixed) return null;
 
-    // When OSPF and a floating static coexist, check the actual first hop
-    // for the request and reply, not just the presence of a router process.
-    if (LabStaticRoutes.hasMixedOspf(plan) &&
-        instances.any((i) => i.protocol.trim().toLowerCase() == 'ospf')) {
+    // Try the actual learned/static next hops even if the gateway inherits
+    // its OSPF settings and the static route is on another router.
+    if (mixed) {
       final selected = <String>[];
       for (final (target, reverse) in [(destCidr, false), (srcCidr, true)]) {
         final ip = target.split('/').first;

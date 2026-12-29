@@ -569,15 +569,47 @@ void main() {
           .join(' ');
       expect(routes, contains('via 10.0.0.2'));
       expect(routes, contains('via 10.0.0.6'));
-      for (final order in [plan.links, plan.links.reversed.toList()]) {
-        final path = walk(plan.copyWith(links: order));
-        expect(path.reachable, isNull);
-        expect(
-          path.ladder.any(
-            (step) => step.detail.contains('equal-cost alternatives'),
-          ),
-          isTrue,
+      for (final typed in [true, false]) {
+        final candidate = typed
+            ? plan
+            : plan.copyWith(
+                routingInstances: plan.routingInstances
+                    .where((r) => r.device == 'R2')
+                    .toList(),
+              );
+        final inheritedDecision = ModeledRouteDecision.explain(
+          candidate,
+          'R1',
+          '198.51.100.10',
         );
+        expect(
+          inheritedDecision.explanation,
+          contains('equal-cost alternatives'),
+        );
+        final inheritedCli = DeviceCliSession(
+          intent: candidate,
+          deviceName: 'R1',
+        )..handle('enable');
+        final inheritedRoutes = inheritedCli
+            .handle('show ip route')
+            .lines
+            .where((line) => line.contains('198.51.100.0'))
+            .join(' ');
+        expect(inheritedRoutes, contains('via 10.0.0.2'));
+        expect(inheritedRoutes, contains('via 10.0.0.6'));
+        for (final order in [
+          candidate.links,
+          candidate.links.reversed.toList(),
+        ]) {
+          final path = walk(candidate.copyWith(links: order));
+          expect(path.reachable, isNull);
+          expect(
+            path.ladder.any(
+              (step) => step.detail.contains('equal-cost alternatives'),
+            ),
+            isTrue,
+          );
+        }
       }
     },
   );
