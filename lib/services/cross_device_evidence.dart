@@ -1,3 +1,4 @@
+import 'hsrp_raw_evidence.dart';
 import 'ios_route_pair_evidence.dart';
 import 'hsrp_snapshot_evidence.dart';
 import 'lacp_layered_evidence.dart';
@@ -18,6 +19,8 @@ abstract final class CrossDeviceEvidence {
     }
     final hsrp = HsrpSnapshotEvidence.reply(raw, arabic: arabic);
     if (hsrp != null) return (command: 'HSRP tracking evidence', text: hsrp);
+    final hsrpRaw = HsrpRawEvidence.reply(raw, arabic: arabic);
+    if (hsrpRaw != null) return (command: 'show standby', text: hsrpRaw);
     final dhcp = DhcpRelayEvidence.reply(raw, arabic: arabic);
     if (dhcp != null) return (command: 'DHCPv4 relay evidence', text: dhcp);
     final iosRoutes = IosRoutePairEvidence.reply(raw, arabic: arabic);

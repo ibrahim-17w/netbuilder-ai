@@ -411,6 +411,25 @@ Dist-B role=standby base=101 effective=101 preempt=on track=up decrement=0
       expect(hsrp, contains('at least 24'));
       expect(hsrp, contains('does not prove traffic delivery'));
       expect(await planJson(), before);
+
+      final rawHsrp = await send('''
+R-A#show standby
+Vlan72 - Group 90 State is Active
+  Virtual IP address is 198.51.100.65
+  Active router is local
+  Standby router is 198.51.100.67, priority 101
+  Priority 104 (configured 124)
+  Track object 17 state Down decrement 20
+R-B#show standby
+Vlan72 - Group 90 State is Standby
+  Virtual IP address is 198.51.100.65
+  Active router is 198.51.100.66, priority 104
+  Standby router is local
+  Priority 101 (configured 101)
+''');
+      expect(rawHsrp, contains('R-A Vlan72 is Active at 104'));
+      expect(rawHsrp, contains('124 - 20 = 104'));
+      expect(await planJson(), before);
     },
   );
 }

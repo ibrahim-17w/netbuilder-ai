@@ -150,6 +150,24 @@ const List<NetworkStudyEntry> networkStudyPairedEvidence = [
     sourceLabel:
         "https://www.cisco.com/c/en/us/td/docs/routers/sdwan/command/iosxe/qualified-cli-command-reference-guide/m-troubleshooting-commands.pdf#page=174",
   ),
+
+  NetworkStudyEntry(
+    id: "read-ios-hsrp-standby",
+    title: "What Cisco HSRP output should I paste to troubleshoot failover?",
+    titleAr: "ما المخرجات التي أرسلها لتشخيص تبديل البوابة في Cisco HSRP؟",
+    aliases: [
+      "read two raw Cisco show standby outputs",
+      "اقرأ ناتج Cisco show standby من الموجهين",
+      "paste full HSRP output with router names",
+      "ألصق مخرجات HSRP الكاملة مع أسماء الموجهات",
+    ],
+    english:
+        "Paste the complete Cisco show standby command and response from both named routers on the same segment, collected at about the same time. Do not replace it with show standby brief. Keep interface, group, virtual IP, local and peer roles, priority, preemption, and tracking lines. If more than one group matches, paste the affected group from each router. NetBuilder compares reported effective priorities and checks whether the shown tracking decrements reconcile. A conflicting peer priority may be a timing issue; compare fresh captures before adjusting priorities. HSRP state is not a test of client forwarding.",
+    arabic:
+        "ألصق أمر Cisco show standby ومخرجاته الكاملة من موجّهين معروفين على الشبكة نفسها وفي الوقت نفسه تقريباً. لا تستبدله بـ show standby brief. احتفظ بالواجهة والمجموعة والعنوان الافتراضي والدور المحلي ودور النظير والأولوية والاستباق والتتبّع. إذا تطابقت مجموعات متعددة، فأرسل المجموعة المتأثرة من كل موجّه. يقارن NetBuilder الأولويات الفعلية ويتحقق من اتساق خصومات التتبّع الظاهرة. قد يكون اختلاف أولوية النظير سببه توقيت الالتقاط؛ أعد جمع المخرجين قبل تعديل الأولويات. حالة HSRP لا تثبت تمرير بيانات العميل.",
+    sourceLabel:
+        "https://www.cisco.com/c/en/us/support/docs/ip/hot-standby-router-protocol-hsrp/13780-6.html",
+  ),
 ];
 
 /// Guard incident matches by requiring evidence from each independent group.
