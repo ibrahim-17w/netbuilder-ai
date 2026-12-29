@@ -13,6 +13,20 @@ typedef Trial = (
 
 const trials = <Trial>[
   (
+    'ipv6-neighbor-stale',
+    'My IPv6 neighbor is stale but ping works. Is this normal?',
+    'جار ipv6 في حالة stale والحركة تعمل',
+    'ip -6 neigh show dev <iface>',
+    'STALE',
+  ),
+  (
+    'ipv6-nd-incomplete',
+    'My IPv6 neighbor stays incomplete. What can I check?',
+    'جار ipv6 يبقى في حالة incomplete',
+    'show ipv6 interface <iface>',
+    'Neighbor Advertisement',
+  ),
+  (
     'no-default-specific-routes-work',
     'There is no default route but specific routes still work. How do I check?',
     'لا يوجد مسار افتراضي لكن بعض الشبكات البعيدة تعمل',
@@ -355,7 +369,7 @@ void main() {
         WiredFailureKnowledge.find("Only VLAN 204 doesn't cross the trunk")?.id,
         'wired-case-trunk-one-vlan',
       );
-      expect(WiredFailureKnowledge.cases, hasLength(23));
+      expect(WiredFailureKnowledge.cases, hasLength(25));
     },
   );
 

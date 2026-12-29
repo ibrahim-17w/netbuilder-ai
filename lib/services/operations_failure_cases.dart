@@ -2,6 +2,82 @@ part of 'wired_failure_knowledge.dart';
 
 final _operationsFailureCases = <WiredFailureCase>[
   WiredFailureCase(
+    id: 'wired-case-ipv6-neighbor-stale',
+    title: _l(
+      'An IPv6 neighbor is STALE but traffic works',
+      'جار IPv6 في حالة STALE والحركة تعمل',
+    ),
+    signals: [
+      'ipv6 neighbor stale but traffic works',
+      'ipv6 neighbor is stale but ping works',
+      'ipv6 neighbor cache stale normal',
+      'جار ipv6 في حالة stale والحركة تعمل',
+    ],
+    symptom: _l(
+      'STALE is a cached link-layer mapping without recent reachability confirmation. It does not by itself mean a failed neighbor.',
+      'تعني STALE وجود ربط مخزّن لعنوان طبقة الوصلة دون تأكيد حديث لإمكانية الوصول. ولا تعني وحدها فشل الجار.',
+    ),
+    lookalikes: _l(
+      'INCOMPLETE means address resolution has not completed. Linux FAILED records a failed attempt. Neither state by itself identifies the cause.',
+      'تعني INCOMPLETE أن اكتشاف عنوان الجار لم يكتمل. وتسجل FAILED في لينكس محاولة فاشلة. لا تكفي أي من الحالتين وحدها لتحديد السبب.',
+    ),
+    observe: _l(
+      'Use `ip -6 neigh show dev <iface>` on Linux or `show ipv6 neighbors` on IOS. Compare the same address on the same interface before and after normal traffic.',
+      'استخدم `ip -6 neigh show dev <iface>` على لينكس أو `show ipv6 neighbors` على IOS. قارن العنوان نفسه على الواجهة نفسها قبل مرور الحركة العادية وبعدها.',
+    ),
+    example: _l(
+      'The same link-local address can appear on two interfaces and refer to different neighbors.',
+      'قد يظهر العنوان المحلي للوصلة نفسه على واجهتين ويشير إلى جارين مختلفين.',
+    ),
+    fix: _l(
+      'If traffic works, leave normal cache aging alone. Do not flush the table just because a row says STALE.',
+      'إذا كانت الحركة تعمل فاترك التقادم الطبيعي للذاكرة المؤقتة. لا تمسح الجدول لمجرد ظهور STALE.',
+    ),
+    verify: _l(
+      'Repeat the application test and verify the relevant interface and next hop.',
+      'أعد اختبار التطبيق وتحقق من الواجهة والقفزة التالية المعنيتين.',
+    ),
+    source: 'https://www.rfc-editor.org/rfc/rfc4861.html#section-7.3.2',
+  ),
+  WiredFailureCase(
+    id: 'wired-case-ipv6-nd-incomplete',
+    title: _l(
+      'An IPv6 neighbor stays INCOMPLETE',
+      'يبقى جار IPv6 في حالة INCOMPLETE',
+    ),
+    signals: [
+      'ipv6 neighbor stays incomplete',
+      'ipv6 neighbor discovery stays incomplete',
+      'ndp stays incomplete for the next hop',
+      'جار ipv6 يبقى في حالة incomplete',
+    ],
+    symptom: _l(
+      'A persistent INCOMPLETE state means link-layer address resolution is not finishing for that neighbor on that interface.',
+      'تعني حالة INCOMPLETE المستمرة أن اكتشاف عنوان طبقة الوصلة لا يكتمل لهذا الجار على هذه الواجهة.',
+    ),
+    lookalikes: _l(
+      'A brief INCOMPLETE state can appear during initial resolution. A neighbor that resolves normally while an application fails needs a separate route or service check.',
+      'قد تظهر حالة INCOMPLETE لفترة وجيزة عند بدء الاكتشاف. إذا اكتمل الاكتشاف وفشل التطبيق فافحص المسار أو الخدمة بشكل منفصل.',
+    ),
+    observe: _l(
+      'Check `show ipv6 neighbors` and `show ipv6 interface <iface>` on IOS, or `ip -6 addr show dev <iface>` on Linux. Confirm the exact link and whether a Neighbor Solicitation gets the matching Neighbor Advertisement.',
+      'افحص `show ipv6 neighbors` و`show ipv6 interface <iface>` على IOS أو `ip -6 addr show dev <iface>` على لينكس. تحقق من الوصلة المعنية وهل تحصل رسالة Neighbor Solicitation على رد Neighbor Advertisement الموافق.',
+    ),
+    example: _l(
+      'A solicitation seen on the sending interface but not on the peer supports checking the VLAN or link path before blaming routing.',
+      'إذا ظهرت رسالة الطلب على واجهة الإرسال ولم تصل للطرف الآخر فافحص VLAN أو مسار الوصلة قبل لوم التوجيه.',
+    ),
+    fix: _l(
+      'Correct only a confirmed addressing, VLAN, link, or local filtering issue. Do not assume the default route caused same-link address resolution to fail.',
+      'صحح فقط المشكلة المؤكدة في العنونة أو VLAN أو الوصلة أو التصفية المحلية. لا تفترض أن المسار الافتراضي تسبب في فشل الاكتشاف على الوصلة نفسها.',
+    ),
+    verify: _l(
+      'Verify the expected link-layer mapping appears on the correct interface and repeat the original traffic test.',
+      'تحقق من ظهور ربط طبقة الوصلة المتوقع على الواجهة الصحيحة وأعد اختبار الحركة الأصلي.',
+    ),
+    source: 'https://www.rfc-editor.org/rfc/rfc4861.html#section-7.2.2',
+  ),
+  WiredFailureCase(
     id: 'wired-case-no-default-specific-routes-work',
     title: _l(
       'No default route, but some remote networks still work',

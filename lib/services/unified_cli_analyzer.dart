@@ -1,3 +1,4 @@
+import 'ipv6_neighbor_cache_reader.dart';
 import 'multi_vendor_reader.dart';
 import 'pkt/cli_output_diagnostics.dart';
 import 'show_output_reader.dart';
@@ -131,6 +132,17 @@ class UnifiedCliAnalyzer {
           factTags: explicitMv.factTags,
         );
       }
+    }
+
+    final neighbor = Ipv6NeighborCacheReader.analyze(text);
+    if (neighbor != null) {
+      return UnifiedCliReport(
+        command: neighbor.command,
+        vendor: neighbor.vendor,
+        findings: neighbor.findings,
+        arabicFindings: neighbor.arabicFindings,
+        nextCommands: neighbor.nextCommands,
+      );
     }
 
     // 2. New specialized Cisco IOS show-output readers (NAT, BGP, EtherChannel,

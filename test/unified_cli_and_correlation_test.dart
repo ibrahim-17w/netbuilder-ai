@@ -5,6 +5,68 @@ import 'package:net_builder/services/offline_assistant_service.dart';
 import 'package:net_builder/services/unified_cli_analyzer.dart';
 
 void main() {
+  test('IPv6 neighbor cache separates stale, incomplete and usable states', () {
+    const text = '''
+R1#show ipv6 neighbors
+IPv6 Address Age Link-layer Addr State Interface
+FE80::1 12 aaaa.bbbb.cccc STALE Gi0/0
+FE80::1 0 - INCMP Gi0/1
+2001:db8::3 0 aaaa.bbbb.dddd REACH Gi0/1
+''';
+    final r = UnifiedCliAnalyzer.analyze(text)!;
+    expect(r.command, 'show ipv6 neighbors');
+    expect(r.findings.join(' '), contains('FE80::1 on Gi0/0: STALE'));
+    expect(r.findings.join(' '), contains('FE80::1 on Gi0/1: INCOMPLETE'));
+    expect(r.findings.join(' '), contains('not a fault by itself'));
+    expect(r.findings.join(' '), contains('has not completed'));
+    expect(r.nextCommands, contains('show ipv6 interface Gi0/1'));
+    expect(r.arabicFindings!.join(' '), contains('لا يعني وجود عطل'));
+    expect(r.fixes, isEmpty);
+  });
+
+  test(
+    'Linux IPv6 neighbor evidence keeps device scope and does not prove a cause',
+    () {
+      final r = UnifiedCliAnalyzer.analyze('''
+router# ip -6 neigh show
+fe80::1 dev eth0 lladdr aa:bb:cc:dd:ee:ff router STALE
+fe80::1 dev eth1 FAILED
+2001:db8::9 dev eth1 lladdr aa:bb:cc:dd:ee:21 PROBE
+''')!;
+      expect(r.vendor, 'Linux');
+      expect(r.findings.join(' '), contains('fe80::1 on eth1: FAILED'));
+      expect(r.findings.join(' '), contains('does not identify the cause'));
+      expect(r.nextCommands, contains('ip -6 neigh show dev eth1'));
+      expect(r.nextCommands, everyElement(startsWith('ip ')));
+      expect(r.fixes, isEmpty);
+    },
+  );
+
+  test(
+    'Neighbor cache refuses contradictory and header-only pasted evidence',
+    () {
+      final r = UnifiedCliAnalyzer.analyze('''
+router# ip -6 neigh show
+fe80::1 dev eth0 FAILED
+FE80:0:0:0:0:0:0:1 dev eth0 lladdr aa:bb:cc:dd:ee:ff STALE
+''')!;
+      expect(r.findings.single, contains('different states'));
+      expect(
+        r.findings.join(' '),
+        isNot(contains('address resolution failed')),
+      );
+      final empty = UnifiedCliAnalyzer.analyze(
+        'IPv6 Address Age Link-layer Addr State Interface',
+      )!;
+      expect(empty.findings.single, contains('no readable neighbor rows'));
+      expect(
+        UnifiedCliAnalyzer.analyze('Why is my IPv6 neighbor STALE?'),
+        isNull,
+      );
+      expect(UnifiedCliAnalyzer.analyze('192.0.2.1 dev eth0 FAILED'), isNull);
+    },
+  );
+
   test(
     'NAT counts non-TCP mappings and does not assume they carry packets',
     () {

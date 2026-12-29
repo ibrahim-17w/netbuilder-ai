@@ -173,6 +173,18 @@ Pro Inside global Inside local Outside local Outside global
       expect(nat, contains('لا تثبت مرور الحزم'));
       expect(nat, contains('show ip nat statistics'));
       expect(await planJson(), before);
+
+      final nd = await send('''
+شو يعني حالة الجار هون؟
+R1#show ipv6 neighbors
+IPv6 Address Age Link-layer Addr State Interface
+FE80::1 12 aaaa.bbbb.cccc STALE Gi0/0
+FE80::2 0 - INCMP Gi0/1
+''', stateWrites: 2);
+      expect(nd, contains('لا يعني وجود عطل'));
+      expect(nd, contains('لم يكتمل اكتشاف عنوان الجار'));
+      expect(nd, contains('show ipv6 interface Gi0/1'));
+      expect(await planJson(), before);
     },
   );
 }
