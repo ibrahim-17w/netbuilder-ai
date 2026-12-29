@@ -812,13 +812,45 @@ class _TrunkCarriesCheck extends LabCheck {
         linkEn.add('${row.b.name} ${b.name}: ${right.detail}');
         linkAr.add('${row.a.name} ${a.name}: ${left.detail}');
         linkAr.add('${row.b.name} ${b.name}: ${right.detail}');
-        if (left.carries == true && right.carries == true) continue;
-        if (left.carries == null || right.carries == null) {
-          linkUnknown = true;
-        } else {
+        if (left.carries == false || right.carries == false) {
           linkFailed = true;
           linkEn.add('VLAN $vlan does not cross this link end to end.');
-          linkAr.add('VLAN $vlan لا يعبر هذا الرابط من الطرفين.');
+          linkAr.add(
+            'VLAN $vlan \u0644\u0627 \u064a\u0639\u0628\u0631 \u0627\u0644\u0631\u0627\u0628\u0637 \u0628\u064a\u0646 \u0627\u0644\u0637\u0631\u0641\u064a\u0646.',
+          );
+        } else if (left.carries == null || right.carries == null) {
+          linkUnknown = true;
+        } else if (fixedCables != null) {
+          // In fixed incident labs, prove the service VLAN maps to itself,
+          // not just that each port mentions it in the allow-list.
+          final nativeA = a.nativeVlan, nativeB = b.nativeVlan;
+          if (nativeA == null || nativeB == null) {
+            linkUnknown = true;
+            linkEn.add('Native VLAN could not be verified on both ports.');
+          } else if ((nativeA == vlan) != (nativeB == vlan)) {
+            // Global native tagging can alter untagged behavior; the saved
+            // trunk check does not simulate that platform-dependent mode.
+            final tagNative = RegExp(
+              r'^\s*vlan dot1q tag native\s*$',
+              caseSensitive: false,
+              multiLine: true,
+            );
+            if (tagNative.hasMatch(row.a.config) ||
+                tagNative.hasMatch(row.b.config)) {
+              linkUnknown = true;
+              linkEn.add(
+                'Native tagging policy requires a device or simulator check.',
+              );
+            } else {
+              linkFailed = true;
+              linkEn.add(
+                'VLAN $vlan is native on only one end ($nativeA vs $nativeB); the two ports do not carry that service VLAN the same way.',
+              );
+              linkAr.add(
+                'VLAN $vlan \u0623\u0635\u0644\u064a\u0629 \u0639\u0644\u0649 \u0637\u0631\u0641 \u0648\u0627\u062d\u062f \u0641\u0642\u0637 ($nativeA / $nativeB).',
+              );
+            }
+          }
         }
       }
       if (!linkFailed && !linkUnknown) {

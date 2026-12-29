@@ -105,6 +105,22 @@ class LabInterface {
 
   bool get isShutdown => lines.any((line) => line.toLowerCase() == 'shutdown');
 
+  /// IEEE 802.1Q native VLAN for this modeled IOS/Packet Tracer trunk.
+  /// A malformed explicit setting is not evidence that VLAN 1 was selected.
+  int? get nativeVlan {
+    for (final line in lines.reversed) {
+      final normalized = line.trim().toLowerCase().replaceAll(
+        RegExp(r'\s+'),
+        ' ',
+      );
+      if (normalized == 'no switchport trunk native vlan') return 1;
+      if (!normalized.startsWith('switchport trunk native vlan')) continue;
+      final value = int.tryParse(normalized.split(' ').last);
+      return value != null && value >= 1 && value <= 4094 ? value : null;
+    }
+    return 1;
+  }
+
   /// The explicit access VLAN, from `switchport access vlan N`.
   int? get accessVlan {
     for (final line in lines) {
@@ -172,6 +188,12 @@ class LabInterface {
 
   /// Does this port carry [vlan]? Null when the saved lines do not decide.
   ({bool? carries, String detail}) carries(int vlan) {
+    if (isShutdown) {
+      return (
+        carries: false,
+        detail: 'interface is administratively shut down',
+      );
+    }
     if (isTrunk) {
       final allowed = trunkAllowed;
       if (allowed == null) {

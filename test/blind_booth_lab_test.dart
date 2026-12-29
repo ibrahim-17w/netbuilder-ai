@@ -81,6 +81,74 @@ void main() {
               .name,
           'notChecked',
         );
+        final trunk = e.switchLinks.single;
+        final left = trunk.a;
+        final right = trunk.b;
+        final leftPort = left.portFor(trunk.link.aIf)!;
+        final rightPort = right.portFor(trunk.link.bIf)!;
+        final vlan = leftPort.trunkAllowed!.first;
+        LabDevice replace(LabDevice device, LabInterface port, String command) {
+          final pattern = RegExp(
+            '^interface ${RegExp.escape(port.name)}'
+            r'[ \t]*\r?\n(?:[ \t][^\r\n]*\r?\n)*',
+            multiLine: true,
+            caseSensitive: false,
+          );
+          final config = device.config.replaceFirstMapped(pattern, (m) {
+            final block = m[0]!.replaceAll('\r\n', '\n');
+            if (command == 'shutdown' && block.contains('no shutdown')) {
+              return block.replaceFirst('no shutdown', 'shutdown');
+            }
+            return '$block $command\n';
+          });
+          expect(config, isNot(device.config));
+          return LabDevice(
+            name: device.name,
+            type: device.type,
+            model: device.model,
+            config: config,
+            configObserved: true,
+            parsed: LabConfig.parse(config),
+            vlanIds: device.vlanIds,
+            dhcpPools: device.dhcpPools,
+            ports: device.ports,
+            serviceStates: device.serviceStates,
+          );
+        }
+
+        String verdict({String? leftCommand, String? rightCommand}) => check
+            .evaluate(
+              LabEvidence(
+                decoded: true,
+                inventoryComplete: true,
+                devices: [
+                  for (final device in e.devices)
+                    if (device.name == left.name && leftCommand != null)
+                      replace(device, leftPort, leftCommand)
+                    else if (device.name == right.name && rightCommand != null)
+                      replace(device, rightPort, rightCommand)
+                    else
+                      device,
+                ],
+                links: e.links,
+                artifactHash: '',
+              ),
+            )
+            .status
+            .name;
+
+        expect(verdict(leftCommand: 'shutdown'), 'failed');
+        expect(
+          verdict(rightCommand: 'switchport trunk native vlan $vlan'),
+          'failed',
+        );
+        expect(
+          verdict(
+            leftCommand: 'switchport trunk native vlan 900',
+            rightCommand: 'switchport trunk native vlan 901',
+          ),
+          'passed',
+        );
         if (area == 'hilltop') {
           final copy = await LabFileTools.repairTrunk(starter, {34, 52});
           expect(
