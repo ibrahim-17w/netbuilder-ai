@@ -2,6 +2,15 @@ import '../models/network_intent.dart';
 import '../models/typed_plan_config.dart';
 import 'ipv6_tools.dart';
 
+typedef Ipv6LabRoute = ({
+  String cidr,
+  int length,
+  int distance,
+  String code,
+  String? iface,
+  String? nextHop,
+});
+
 /// Evidence-based IPv6 lab: directly cabled, configured unicast interfaces
 /// and explicit next-hop routes. No operating-system sockets or host traffic.
 abstract final class Ipv6Lab {
@@ -104,6 +113,67 @@ abstract final class Ipv6Lab {
     return [for (final rs in best.values) ...rs];
   }
 
+  /// Local, connected and directly resolved static routes only. Keep tied
+  /// candidates instead of choosing one by insertion order.
+  static List<Ipv6LabRoute> lookup(
+    NetworkIntent plan,
+    String node,
+    String target,
+  ) {
+    final candidates = <Ipv6LabRoute>{};
+    for (final row in rows(plan, node).where((a) => up(plan, a))) {
+      final address = host(row);
+      final info = Ipv6Tools.prefixInfo(row.ip6Cidr!)!;
+      final cidr = '${info["network"]}${info["prefix"]}';
+      if (address == target) {
+        candidates.add((
+          cidr: '$address/128',
+          length: 128,
+          distance: -1,
+          code: 'L',
+          iface: row.iface,
+          nextHop: null,
+        ));
+      }
+      if (matches(target, cidr)) {
+        candidates.add((
+          cidr: cidr,
+          length: int.parse(cidr.split('/').last),
+          distance: 0,
+          code: 'C',
+          iface: row.iface,
+          nextHop: null,
+        ));
+      }
+    }
+    for (final route in active(plan, node)) {
+      final cidr = '${route.prefix}/${route.prefixLength}';
+      if (matches(target, cidr)) {
+        candidates.add((
+          cidr: cidr,
+          length: route.prefixLength,
+          distance: route.administrativeDistance ?? 1,
+          code: 'S',
+          iface: null,
+          nextHop: Ipv6Tools.compress(route.nextHop),
+        ));
+      }
+    }
+    final ordered = candidates.toList()
+      ..sort((a, b) {
+        final prefix = b.length.compareTo(a.length);
+        return prefix != 0 ? prefix : a.distance.compareTo(b.distance);
+      });
+    if (ordered.isEmpty) return const [];
+    return ordered
+        .where(
+          (r) =>
+              r.length == ordered.first.length &&
+              r.distance == ordered.first.distance,
+        )
+        .toList();
+  }
+
   static String ping(NetworkIntent p, String node, String raw) {
     if (raw == '::1') {
       return 'Simulated IPv6 echo reply from ::1 (local loopback).';
@@ -146,41 +216,31 @@ abstract final class Ipv6Lab {
           );
         }
         final peers = links(p, current).toList();
-        final direct = peers
-            .where((l) => host(l.remote) == destination)
+        final routes = lookup(p, current, destination);
+        if (routes.isEmpty) {
+          return (
+            source: null,
+            error: 'no modeled direct link or static route at $current',
+          );
+        }
+        if (routes.length != 1) {
+          return (source: null, error: 'no unique next hop at $current');
+        }
+        final route = routes.single;
+        final matching = peers
+            .where(
+              (link) => route.nextHop != null
+                  ? host(link.remote) == route.nextHop
+                  : route.iface != null &&
+                        NetworkIntent.ifaceKey(link.local.iface) ==
+                            NetworkIntent.ifaceKey(route.iface!) &&
+                        host(link.remote) == destination,
+            )
             .toList();
-        if (direct.length > 1) {
-          return (source: null, error: 'ambiguous interface');
+        if (matching.length != 1) {
+          return (source: null, error: 'no unique next hop at $current');
         }
-        var step = direct.firstOrNull;
-        if (step == null) {
-          final routes =
-              active(p, current)
-                  .where(
-                    (r) =>
-                        matches(destination, '${r.prefix}/${r.prefixLength}'),
-                  )
-                  .toList()
-                ..sort((a, b) => b.prefixLength.compareTo(a.prefixLength));
-          if (routes.isEmpty) {
-            return (
-              source: null,
-              error: 'no modeled direct link or static route at $current',
-            );
-          }
-          final longest = routes.first.prefixLength;
-          final hops = {
-            for (final r in routes.where((r) => r.prefixLength == longest))
-              Ipv6Tools.compress(r.nextHop),
-          };
-          final viable = peers
-              .where((l) => hops.contains(host(l.remote)))
-              .toList();
-          if (viable.length != 1) {
-            return (source: null, error: 'no unique next hop at $current');
-          }
-          step = viable.single;
-        }
+        final step = matching.single;
         source ??= host(step.local);
         current = step.remote.node;
       }

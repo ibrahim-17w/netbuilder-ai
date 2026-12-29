@@ -1041,7 +1041,7 @@ class DeviceCliSession {
       // the typed word is a prefix of it.
       _CmdPattern('flash', ['show', 'flash:']),
       _CmdPattern('ipv6-brief', ['show', 'ipv6', 'interface', 'brief']),
-      _CmdPattern('ipv6-route-show', ['show', 'ipv6', 'route']),
+      _CmdPattern('ipv6-route-show', ['show', 'ipv6', 'route'], extra: true),
       _CmdPattern(
         'no-ipv6-address',
         ['no', 'ipv6', 'address'],
@@ -1868,7 +1868,26 @@ class DeviceCliSession {
       case 'ipv6-brief':
         return CliReply(_ipv6Brief());
       case 'ipv6-route-show':
-        return CliReply(_ipv6Table());
+        if (original.length == 3) return CliReply(_ipv6Table());
+        if (original.length != 4) {
+          return const CliReply(['% Supply one unicast IPv6 destination.']);
+        }
+        final ip = Ipv6Lab.address(original[3]);
+        if (ip == null || RegExp(r'^fe[89ab]').hasMatch(ip)) {
+          return const CliReply([
+            '% Supply an unscoped global or unique-local IPv6 destination.',
+          ]);
+        }
+        final choices = Ipv6Lab.lookup(intent, _canonicalDevice, ip);
+        return CliReply([
+          'IPv6 lookup for $ip (saved model only; live forwarding is not verified)',
+          if (choices.isEmpty) '% No matching active modeled IPv6 route.',
+          if (choices.length > 1)
+            'Multiple equal choices; no unique next hop verified.',
+          for (final route in choices)
+            '${route.code}  ${route.cidr} '
+                '${route.nextHop == null ? "on ${route.iface}" : "[${route.distance}/0] via ${route.nextHop}"}',
+        ]);
       case 'no-ipv6-address':
         return _ipv6Address(original, remove: true);
       case 'no-ipv6-route':

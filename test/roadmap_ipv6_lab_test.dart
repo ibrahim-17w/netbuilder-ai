@@ -138,6 +138,30 @@ void main() {
       );
     },
   );
+  test('IPv6 exact lookup and ping agree on a more-specific static route', () {
+    final p = configure(lab(), 'R2', [
+      'ipv6 route 2001:db8:a::1/128 2001:db8:b::2',
+    ]);
+    final r = session(p, 'R2');
+    expect(
+      r.handle('show ipv6 route 2001:DB8:A::1').lines.join(' '),
+      contains('S  2001:db8:a::1/128 [1/0] via 2001:db8:b::2'),
+    );
+    expect(
+      r.handle('ping ipv6 2001:db8:a::1').lines.join(' '),
+      contains('not verified'),
+    );
+    expect(
+      r.handle('show ipv6 route 2001:db8:b::2').lines.join(' '),
+      contains('C  2001:db8:b::/64 on Gi0/1'),
+    );
+    expect(
+      r.handle('ping ipv6 2001:db8:b::2').lines.join(' '),
+      contains('echo reply'),
+    );
+    expect(r.handle('show ipv6 route fe80::1').lines.single, startsWith('%'));
+  });
+
   test(
     'invalid IPv6 inputs and dual-stack changes do not damage another address family',
     () {
