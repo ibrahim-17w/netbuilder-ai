@@ -1,3 +1,4 @@
+import 'mac_table_reader.dart';
 import 'arp_output_reader.dart';
 import 'discovery_neighbor_reader.dart';
 import 'ping_output_reader.dart';
@@ -192,6 +193,17 @@ class UnifiedCliAnalyzer {
         findings: arp.findings,
         arabicFindings: arp.arabicFindings,
         nextCommands: arp.nextCommands,
+      );
+    }
+
+    final mac = MacTableReader.analyze(text);
+    if (mac != null) {
+      return UnifiedCliReport(
+        command: 'show mac address-table',
+        vendor: 'Cisco IOS',
+        findings: mac.findings,
+        arabicFindings: mac.arabicFindings,
+        nextCommands: mac.nextCommands,
       );
     }
 

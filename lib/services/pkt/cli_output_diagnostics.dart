@@ -1,3 +1,4 @@
+import '../mac_table_reader.dart';
 import '../arp_output_reader.dart';
 import '../discovery_neighbor_reader.dart';
 import '../ping_output_reader.dart';
@@ -30,6 +31,17 @@ class CliOutputDiagnostics {
         text:
             '**${arp.command}**\n\n'
             '${arp.findings.map((line) => '- $line').join('\n')}',
+        fixes: const [],
+        preview: '',
+        summary: '',
+      );
+    }
+    final mac = MacTableReader.analyze(text);
+    if (mac != null) {
+      return (
+        text:
+            '**show mac address-table**\n\n'
+            '${mac.findings.map((line) => '- $line').join('\n')}',
         fixes: const [],
         preview: '',
         summary: '',
@@ -75,12 +87,6 @@ class CliOutputDiagnostics {
     r'((?:[A-Za-z].*?\s+){0,3})?'
     r'(connected|notconnect|err-disabled|disabled|suspended|monitoring)\s+'
     r'(\S+)\s+(a-full|a-half|full|half|auto)\s+(\S+)\s+(\S+)\s*$',
-    caseSensitive: false,
-  );
-
-  static final RegExp _macRow = RegExp(
-    r'^(\d{1,4})\s+([0-9a-fA-F]{4}\.[0-9a-fA-F]{4}\.[0-9a-fA-F]{4})\s+'
-    r'(dynamic|static|self)\s+(\S+)\s*$',
     caseSensitive: false,
   );
 
@@ -195,21 +201,6 @@ class CliOutputDiagnostics {
               'suspended. `show vlan brief` shows whether VLAN $vlan is there.';
       }
       return 'Port $name reports "$status" (VLAN $vlan, $duplex, $speed).';
-    }
-
-    final mac = _macRow.firstMatch(line);
-    if (mac != null) {
-      final vlan = mac.group(1)!;
-      final address = mac.group(2)!;
-      final type = mac.group(3)!.toLowerCase();
-      final portName = mac.group(4)!;
-      if (type == 'self') {
-        return '$address is the switch\'s own address on $portName '
-            '(VLAN $vlan).';
-      }
-      return 'The switch has learned $address on port $portName in VLAN '
-          '$vlan${type == 'static' ? ' (configured by hand)' : ''}: the '
-          'device on that port has sent at least one frame.';
     }
 
     final route = _routeRow.firstMatch(line);

@@ -6,6 +6,46 @@ import 'package:net_builder/services/offline_assistant_service.dart';
 import 'package:net_builder/services/unified_cli_analyzer.dart';
 
 void main() {
+  test(
+    'MAC table keeps VLAN scope and does not mistake static records for learning',
+    () {
+      final r = UnifiedCliAnalyzer.analyze('''
+SW1#show mac address-table
+Vlan    Mac Address       Type        Ports
+10      aaaa.bbbb.cccc    DYNAMIC     Po1
+20      aaaa.bbbb.cccc    DYNAMIC     Gi0/2
+All     0100.0ccc.cccc    STATIC      CPU
+''')!;
+      expect(r.command, 'show mac address-table');
+      final text = r.findings.join(' ');
+      expect(text, contains('VLAN 10: aaaa.bbbb.cccc learned toward Po1'));
+      expect(text, contains('VLAN 20: aaaa.bbbb.cccc learned toward Gi0/2'));
+      expect(text, contains('static or system entry'));
+      expect(text, contains('does not prove direct attachment'));
+      expect(text, isNot(contains('different ports in the same VLAN')));
+      expect(
+        r.arabicFindings!.join(' '),
+        contains('لا يثبت أن الجهاز متصل مباشرة'),
+      );
+      expect(r.fixes, isEmpty);
+    },
+  );
+
+  test('MAC records in the same VLAN can disagree without proving a loop', () {
+    final r = UnifiedCliAnalyzer.analyze('''
+Vlan Mac Address Type Ports
+10 aaaa.bbbb.cccc DYNAMIC Gi0/1
+10 aaaa.bbbb.cccc DYNAMIC Gi0/2
+''')!;
+    expect(r.findings.join(' '), contains('different ports in the same VLAN'));
+    expect(r.findings.join(' '), contains('does not prove a loop'));
+    expect(r.nextCommands, contains('show mac address-table vlan 10'));
+    expect(
+      CliOutputDiagnostics.analyze('10 aaaa.bbbb.cccc STATIC Gi0/1')!.text,
+      isNot(contains('has sent at least one frame')),
+    );
+  });
+
   test('ARP mappings stay attached to their Windows adapter', () {
     final r = UnifiedCliAnalyzer.analyze('''
 Interface: 192.0.2.10 --- 0x4

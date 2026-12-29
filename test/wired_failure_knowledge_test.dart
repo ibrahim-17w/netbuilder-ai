@@ -13,6 +13,13 @@ typedef Trial = (
 
 const trials = <Trial>[
   (
+    'mac-learned-toward-uplink',
+    'A MAC address learned on an uplink not the access port. Where is the device?',
+    'عنوان mac متعلم على الوصلة الصاعدة وليس منفذ الوصول',
+    'show mac address-table vlan <vlan>',
+    'Gi0/8',
+  ),
+  (
     'arp-same-ip-different-adapters',
     'The same IP shows different MAC addresses on two adapters. Is this a conflict?',
     'العنوان نفسه يظهر بعنواني mac مختلفين على محولين مختلفين',
@@ -439,7 +446,7 @@ void main() {
         WiredFailureKnowledge.find("Only VLAN 204 doesn't cross the trunk")?.id,
         'wired-case-trunk-one-vlan',
       );
-      expect(WiredFailureKnowledge.cases, hasLength(35));
+      expect(WiredFailureKnowledge.cases, hasLength(36));
     },
   );
 

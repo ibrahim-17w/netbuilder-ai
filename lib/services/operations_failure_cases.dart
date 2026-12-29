@@ -2,6 +2,45 @@ part of 'wired_failure_knowledge.dart';
 
 final _operationsFailureCases = <WiredFailureCase>[
   WiredFailureCase(
+    id: 'wired-case-mac-learned-toward-uplink',
+    preferBeforeConcept: true,
+    title: _l(
+      'A MAC learned on an uplink is not necessarily directly connected',
+      'عنوان MAC على وصلة صاعدة لا يحدد منفذ الجهاز النهائي',
+    ),
+    signals: [
+      'mac address learned on an uplink not the access port',
+      'mac learned on the uplink but where is the device',
+      'عنوان mac متعلم على الوصلة الصاعدة وليس منفذ الوصول',
+    ],
+    symptom: _l(
+      'A dynamic entry points toward the direction frames arrived. If that direction is an uplink, the endpoint may be behind another switch.',
+      'يشير الإدخال الديناميكي إلى الاتجاه الذي جاءت منه الإطارات. إذا كان الاتجاه وصلة صاعدة فقد يكون الجهاز خلف مبدّل آخر.',
+    ),
+    lookalikes: _l(
+      'A static or system entry does not prove the host sent a frame. A MAC can also appear legitimately in separate VLANs.',
+      'الإدخال الثابت أو الخاص بالنظام لا يثبت أن الجهاز أرسل إطاراً. وقد يظهر عنوان MAC نفسه بصورة مشروعة في VLAN مختلفة.',
+    ),
+    observe: _l(
+      'Use `show mac address-table vlan <vlan>`. If the entry points to an uplink, identify the peer with `show lldp neighbors detail` or the wiring diagram and repeat the lookup in that VLAN.',
+      'استخدم `show mac address-table vlan <vlan>`. إذا أشار الإدخال إلى وصلة صاعدة فحدّد الجار عبر `show lldp neighbors detail` أو المخطط وكرر البحث في VLAN نفسها.',
+    ),
+    example: _l(
+      'SW1 learns an address on Po1 toward SW2, which sees it on Gi0/8 in the same VLAN. Inspect Gi0/8 on SW2 instead of treating Po1 as the host port.',
+      'يتعلم SW1 العنوان على Po1 باتجاه SW2، ويراه SW2 على Gi0/8 في VLAN نفسها. افحص Gi0/8 على SW2 بدلاً من اعتبار Po1 منفذ الجهاز.',
+    ),
+    fix: _l(
+      'Verify the access port and the reported traffic problem before changing the uplink.',
+      'تحقق من منفذ الوصول ومن مشكلة الحركة المذكورة قبل تعديل الوصلة الصاعدة.',
+    ),
+    verify: _l(
+      'Repeat the lookup in the intended VLAN and test the actual endpoint.',
+      'كرر البحث في VLAN المقصودة واختبر الجهاز الفعلي.',
+    ),
+    source:
+        'https://www.cisco.com/c/en/us/td/docs/switches/lan/catalyst2960x/software/15_2_5_e/command_reference/b_1525e_consolidated_2960x_cr/b_1525e_consolidated_2960x_cr_chapter_01011.pdf#page=104',
+  ),
+  WiredFailureCase(
     id: 'wired-case-arp-same-ip-different-adapters',
     preferBeforeConcept: true,
     title: _l(

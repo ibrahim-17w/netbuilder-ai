@@ -267,6 +267,17 @@ Internet  192.0.2.2  0       Incomplete       ARPA   Vlan10
       expect(arp, contains('لم يكتمل اكتشاف عنوان طبقة الوصلة'));
       expect(arp, contains('Vlan10'));
       expect(await planJson(), before);
+
+      final mac = await send('''
+يعني هالجهاز موصول مباشرة؟
+SW#show mac address-table
+Vlan Mac Address Type Ports
+10 aaaa.bbbb.cccc DYNAMIC Po1
+20 aaaa.bbbb.cccc DYNAMIC Gi0/2
+''', stateWrites: 2);
+      expect(mac, contains('Po1'));
+      expect(mac, contains('لا يثبت أن الجهاز متصل مباشرة'));
+      expect(await planJson(), before);
     },
   );
 }
