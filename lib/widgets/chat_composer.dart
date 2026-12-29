@@ -502,7 +502,19 @@ class ChatComposer extends StatelessWidget {
                         message: onLookup == null
                             ? 'Look up online (Cloud mode required)'
                             : 'Look up online',
-                        child: narrow
+                        child:
+                            phoneComposer &&
+                                (width < 370 ||
+                                    MediaQuery.textScalerOf(context).scale(10) >
+                                        13)
+                            ? IconButton(
+                                icon: const Icon(
+                                  Icons.travel_explore,
+                                  size: 19,
+                                ),
+                                onPressed: busy || editing ? null : onLookup,
+                              )
+                            : narrow
                             ? TextButton(
                                 style: TextButton.styleFrom(
                                   minimumSize: const Size(50, 48),
@@ -635,15 +647,21 @@ class ChatComposer extends StatelessWidget {
                               children: [
                                 attach,
                                 tools,
-                                ?lookup,
-                                ?voice,
                                 IconButton(
                                   key: const ValueKey('expand-prompt-draft'),
                                   icon: const Icon(Icons.open_in_full),
                                   tooltip: 'Expand draft',
                                   onPressed: () => _expandDraft(context),
                                 ),
-                                const Spacer(),
+                                Expanded(
+                                  child: SingleChildScrollView(
+                                    scrollDirection: Axis.horizontal,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [?lookup, ?voice],
+                                    ),
+                                  ),
+                                ),
                                 submit,
                               ],
                             ),

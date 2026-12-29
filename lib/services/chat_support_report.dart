@@ -28,19 +28,19 @@ class ChatSupportReport {
     caseSensitive: false,
   );
   static final _credential = RegExp(
-    r'''\b(?:authorization|proxy-authorization|cookie|set-cookie|api[-_ ]?key|access[-_ ]?token|refresh[-_ ]?token|client[-_ ]?secret)\b[ 	]*["']?[ 	]*[:=][ 	]*[^\r\n]+''',
+    r'''(?:\b(?:authorization|proxy-authorization|cookie|set-cookie|api[-_ ]?key|(?:(?:access|refresh|auth|id)[-_ ]?)?token|client[-_ ]?secret|password|passphrase|passwd|psk|community[-_ ]?string)\b|كلمة[ \t]+(?:المرور|السر)|مفتاح[ \t]+(?:واجهة[ \t]+البرمجة|API))[ \t]*["']?[ \t]*[:=][ \t]*[^\r\n]+''',
     caseSensitive: false,
   );
   static final _knownToken = RegExp(
-    r'\b(?:Bearer[ 	]+[A-Za-z0-9_.~+/=-]+|(?:sk-[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{14,}|github_pat_[A-Za-z0-9_]{14,}|xox[baprs]-[A-Za-z0-9-]{12,}|(?:AKIA|ASIA)[A-Z0-9]{16}))\b',
+    r'\b(?:(?:Bearer|Basic)[ \t]+[A-Za-z0-9_.~+/=-]+|(?:sk-[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{14,}|github_pat_[A-Za-z0-9_]{14,}|xox[baprs]-[A-Za-z0-9-]{12,}|(?:AKIA|ASIA)[A-Z0-9]{16}))\b',
     caseSensitive: false,
   );
   static final _email = RegExp(
-    r'[\p{L}\p{N}.+_-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.[\p{L}]{2,}',
+    r'(?<![\p{L}\p{N}.+_-])[\p{L}\p{N}.+_-]{1,254}@[\p{L}\p{N}-]{1,63}(?:\.[\p{L}\p{N}-]{1,63}){0,12}\.[\p{L}]{2,63}',
     unicode: true,
   );
   static final _uriUserInfo = RegExp(
-    r'([a-z][a-z0-9+.-]*://)[^\s/@]+@',
+    r'\b([a-z][a-z0-9+.-]{0,31}://)[^\s/@]+@',
     caseSensitive: false,
   );
   static final _path = RegExp(

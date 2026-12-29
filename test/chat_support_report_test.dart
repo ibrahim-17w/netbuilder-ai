@@ -160,6 +160,35 @@ void main() {
     },
   );
 
+  test(
+    'Arabic and generic credential labels are removed before request bytes',
+    () async {
+      const submitted =
+          'كلمة المرور: syntheticArabic882\ntoken = syntheticToken883\npassword: [redacted].\nWarning: Basic syntheticAuth884';
+      final reviewed = ChatSupportReport.redact(submitted);
+      expect(reviewed, contains('Warning: [redacted]'));
+      final transport = MockClient((request) async {
+        for (final fragment in [
+          'syntheticArabic882',
+          'syntheticToken883',
+          'syntheticAuth884',
+        ]) {
+          expect(request.body, isNot(contains(fragment)));
+        }
+        return http.Response(jsonEncode({'ok': true, 'id': id}), 200);
+      });
+      expect(
+        await ChatSupportReport.send(
+          transcript: reviewed,
+          id: id,
+          consent: true,
+          client: transport,
+        ),
+        id,
+      );
+    },
+  );
+
   Future<void> open(
     WidgetTester tester, {
     required Future<String> Function(String, String) send,

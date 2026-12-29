@@ -88,27 +88,61 @@ void main() {
         final rightPort = right.portFor(trunk.link.bIf)!;
         final vlan = leftPort.trunkAllowed!.first;
         LabDevice replace(LabDevice device, LabInterface port, String command) {
-          final pattern = RegExp(
-            '^interface ${RegExp.escape(port.name)}'
-            r'[ \t]*\r?\n(?:[ \t][^\r\n]*\r?\n)*',
-            multiLine: true,
+          // Packet Tracer's evidence reader removes indentation; use IOS
+          // block boundaries, not indentation, to place the final command.
+          final lines = device.config.split('\n');
+          final interfaceLine = RegExp(
+            r'^interface\s+(\S+)$',
             caseSensitive: false,
           );
-          final config = device.config.replaceFirstMapped(pattern, (m) {
-            final block = m[0]!.replaceAll('\r\n', '\n');
-            if (command == 'shutdown' && block.contains('no shutdown')) {
-              return block.replaceFirst('no shutdown', 'shutdown');
+          final ports = [
+            for (var i = 0; i < lines.length; i++)
+              if (interfaceLine.firstMatch(lines[i].trim()) case final match?)
+                if (canonicalInterface(match[1]!) ==
+                    canonicalInterface(port.name))
+                  i,
+          ];
+          expect(
+            ports,
+            hasLength(1),
+            reason: 'Fixture must name one trunk stanza',
+          );
+          var end = ports.single + 1;
+          while (end < lines.length) {
+            final line = lines[end].trim().toLowerCase();
+            if (line.isEmpty ||
+                line == '!' ||
+                line == 'exit' ||
+                line == 'end' ||
+                interfaceLine.hasMatch(line)) {
+              break;
             }
-            return '$block $command\n';
-          });
-          expect(config, isNot(device.config));
+            end++;
+          }
+          lines.insert(end, ' $command');
+          final config = lines.join('\n');
+          final parsed = LabConfig.parse(config);
+          final mutatedPort = parsed.interfaceNamed(port.name)!;
+          if (command == 'shutdown') {
+            expect(
+              mutatedPort.isShutdown,
+              isTrue,
+              reason: 'Fixture port must actually be shut',
+            );
+          } else {
+            expect(
+              mutatedPort.nativeVlan,
+              int.parse(command.split(' ').last),
+              reason: 'Fixture port must actually use the mutated native VLAN',
+            );
+          }
           return LabDevice(
             name: device.name,
             type: device.type,
             model: device.model,
             config: config,
             configObserved: true,
-            parsed: LabConfig.parse(config),
+            parsed: parsed,
             vlanIds: device.vlanIds,
             dhcpPools: device.dhcpPools,
             ports: device.ports,

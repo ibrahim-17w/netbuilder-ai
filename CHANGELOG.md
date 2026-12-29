@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Chat Tools includes diagnostic templates for interface counters, DHCP, optics, DNS, OSPF, discovery and incident timelines. Inserting a template never sends it; existing drafts can be kept by copying instead.
+- Offline diagnostics compare supported captures, preserve same-incident DHCP observations across chat turns, and show evidence gaps without changing the open plan. Topology save previews compare supported saved checks before and after an edit.
+- Chat reports show a text-only consent preview, redact common credentials and emails locally, and remain unavailable in Local AI and Offline modes. Sending reports requires the updated NetBuilder website; the transcript is private to signed-in administrators.
+- Fixed narrow chat layouts and kept Send available on phones with large text. Corrected a modeled IPv4 ping case when the destination router owns the exact address on the final transit link.
+
 ## 1.3.8
 
 - The universal Android download uses build 5015 so it can update older architecture-specific releases (previous build codes up to 4013) without uninstalling or losing app data.

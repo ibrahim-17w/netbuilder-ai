@@ -285,6 +285,48 @@ void main() {
   );
 
   test(
+    'a more-specific connected route on the wrong port cannot prove IPv4 delivery',
+    () {
+      final original = recipe('dual-stack-static-return').plan;
+      final changed = original.copyWith(
+        nodes: [
+          ...original.nodes,
+          const NetNode(name: 'OtherSwitch', type: 'switch', model: '2960'),
+        ],
+        links: [
+          ...original.links,
+          const NetLink(a: 'R2', aIf: 'g0/2', b: 'OtherSwitch', bIf: 'f0/1'),
+        ],
+        addressing: [
+          ...original.addressing,
+          const InterfaceAddr(node: 'R2', iface: 'g0/2', ipCidr: '10.2.0.7/31'),
+        ],
+      );
+      final decision = ModeledRouteDecision.explain(changed, 'R2', '10.2.0.6');
+      expect(
+        NetworkIntent.ifaceKey(decision.egress ?? ''),
+        NetworkIntent.ifaceKey('g0/2'),
+      );
+      expect(decision.nextHop, isNull);
+      final verdict = TopologyReasoner.explain(
+        plan: changed,
+        from: 'R1',
+        to: 'R3',
+        target: 'can R1 ping 10.2.0.6',
+      );
+      expect(verdict.reachable, isNull);
+      expect(verdict.ladder.last.atDevice, 'R2');
+      expect(
+        verdict.ladder.last.detail,
+        contains('outside the verified forwarding path'),
+      );
+      final router = DeviceCliSession(intent: changed, deviceName: 'R1')
+        ..handle('enable');
+      expect(output(router, 'ping 10.2.0.6'), contains('0 percent (0/5)'));
+    },
+  );
+
+  test(
     'area border keeps the good adjacency when the second area mismatches',
     () {
       final lab = recipe('ospf-area-border');

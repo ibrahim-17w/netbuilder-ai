@@ -1832,6 +1832,21 @@ class TopologyReasoner {
               seen.length == ordered.length) {
             break;
           }
+          // The destination router itself may own the exact address on the
+          // last transit link. In that case the penultimate router sends it
+          // directly on that link; no extra static next hop is needed.
+          if (!diverged &&
+              seen.length + 1 == ordered.length &&
+              router == ordered[ordered.length - 2] &&
+              _connectedFinalRouter(
+                plan,
+                pathLinks,
+                router,
+                ordered.last,
+                ip,
+              )) {
+            break;
+          }
           return uncertain(
             router,
             '$direction route to $ip reaches a '
@@ -1920,6 +1935,55 @@ class TopologyReasoner {
           'Typed static routes cover both directions on the verified path ($names).',
       command: 'show ip route',
     );
+  }
+
+  /// Prove directly connected delivery only to the final router's exact
+  /// address on the already checked link selected by the routing table.
+  static bool _connectedFinalRouter(
+    NetworkIntent plan,
+    List<NetLink> pathLinks,
+    String router,
+    String finalRouter,
+    String ip,
+  ) {
+    final decision = ModeledRouteDecision.explain(plan, router, ip);
+    final egress = decision.egress;
+    if (egress == null || decision.discard || decision.nextHop != null) {
+      return false;
+    }
+    final port = NetworkIntent.ifaceKey(egress);
+    final target = NetworkTools.ipToInt(ip);
+    if (target == null) return false;
+    for (final link in pathLinks) {
+      final left = link.a == router && link.b == finalRouter;
+      final right = link.b == router && link.a == finalRouter;
+      if (!left && !right) continue;
+      final near = left ? link.aIf : link.bIf;
+      final far = left ? link.bIf : link.aIf;
+      if (NetworkIntent.ifaceKey(near) != port ||
+          plan.interfaceConfigFor(router, near)?.shutdown == true ||
+          plan.interfaceConfigFor(finalRouter, far)?.shutdown == true) {
+        continue;
+      }
+      for (final endpoint in plan.addressing) {
+        if (endpoint.node != finalRouter ||
+            NetworkIntent.ifaceKey(endpoint.iface) !=
+                NetworkIntent.ifaceKey(far) ||
+            NetworkTools.ipToInt(endpoint.ipCidr.split('/').first.trim()) !=
+                target) {
+          continue;
+        }
+        if (plan.addressing.any(
+          (local) =>
+              local.node == router &&
+              NetworkIntent.ifaceKey(local.iface) == port &&
+              NetworkTools.sameSubnet(local.ipCidr, endpoint.ipCidr),
+        )) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /// No address fallback: the only suggested hop is the actual facing

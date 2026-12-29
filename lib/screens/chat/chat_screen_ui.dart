@@ -446,7 +446,11 @@ extension _ChatScreenUi on _ChatScreenState {
     // what is left is the one bar a chat needs.
     return LayoutBuilder(
       builder: (context, constraints) {
-        final showLabels = constraints.maxWidth >= 560;
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final showLabels =
+            constraints.maxWidth >= 780 * (scale < 1 ? 1 : scale);
+        final showReport = constraints.maxWidth >= 290;
+        final showExport = constraints.maxWidth >= 240;
         return Container(
           width: double.infinity,
           padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
@@ -503,20 +507,24 @@ extension _ChatScreenUi on _ChatScreenState {
                 showLabel: showLabels,
                 onPressed: _openSearch,
               ),
-              headerAction(
-                tooltip: 'Export all chats for training',
-                icon: _exportingChats
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.download_outlined, size: 18),
-                label: 'Export',
-                showLabel: showLabels,
-                onPressed: _exportingChats ? null : _exportAllChatsForTraining,
-              ),
-              if (_messages.any((m) => !m.isError && m.text.isNotEmpty))
+              if (showExport)
+                headerAction(
+                  tooltip: 'Export all chats for training',
+                  icon: _exportingChats
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.download_outlined, size: 18),
+                  label: 'Export',
+                  showLabel: showLabels,
+                  onPressed: _exportingChats
+                      ? null
+                      : _exportAllChatsForTraining,
+                ),
+              if (showReport &&
+                  _messages.any((m) => !m.isError && m.text.isNotEmpty))
                 headerAction(
                   tooltip: 'Report this chat to NetBuilder',
                   icon: const Icon(Icons.flag_outlined, size: 18),
@@ -991,6 +999,28 @@ extension _ChatScreenUi on _ChatScreenState {
     }
   }
 
+  Future<void> _openDiagnosticTemplates() async {
+    final conversation = _conversation;
+    final arabic = Localizations.localeOf(context).languageCode == 'ar';
+    bool available() =>
+        _input.text.isEmpty && !_busy && _editingMessage == null;
+    final draft = await showDiagnosticTemplates(
+      context,
+      allowInsert: available(),
+      arabic: arabic,
+    );
+    if (!mounted ||
+        draft == null ||
+        _conversation != conversation ||
+        !available()) {
+      return;
+    }
+    _input.value = TextEditingValue(
+      text: draft,
+      selection: TextSelection.collapsed(offset: draft.length),
+    );
+  }
+
   /// The two capture actions, and a way through to everything else.
   ///
   /// Run controls, the ledger, GNS3, live context and the project name are not
@@ -1120,7 +1150,56 @@ extension _ChatScreenUi on _ChatScreenState {
                 },
               ),
               const Divider(height: 1),
+              if (_messages.any((m) => !m.isError && m.text.isNotEmpty))
+                ListTile(
+                  leading: const Icon(Icons.flag_outlined),
+                  title: Text(
+                    Localizations.localeOf(context).languageCode == 'ar'
+                        ? 'إرسال بلاغ المحادثة'
+                        : 'Report this chat to NetBuilder',
+                  ),
+                  subtitle: Text(
+                    Localizations.localeOf(context).languageCode == 'ar'
+                        ? 'راجع النص ووافق قبل الإرسال'
+                        : 'Review and confirm the text before sending',
+                  ),
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    _reportCurrentChat();
+                  },
+                ),
+              ListTile(
+                leading: const Icon(Icons.download_outlined),
+                title: const Text('Export all chats for training'),
+                subtitle: const Text(
+                  'Save a file on this device; nothing is uploaded.',
+                ),
+                enabled: !_exportingChats,
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  _exportAllChatsForTraining();
+                },
+              ),
+              const Divider(height: 1),
               _sheetHeader(theme, 'Diagnostics'),
+              ListTile(
+                key: const ValueKey('open-diagnostic-templates'),
+                leading: const Icon(Icons.assignment_outlined),
+                title: Text(
+                  Localizations.localeOf(context).languageCode == 'ar'
+                      ? 'قوالب التشخيص'
+                      : 'Diagnostic templates',
+                ),
+                subtitle: Text(
+                  Localizations.localeOf(context).languageCode == 'ar'
+                      ? 'ابدأ بمسودة منظمة للأدلة من دون إرسالها'
+                      : 'Start a formatted evidence draft without sending it',
+                ),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  _openDiagnosticTemplates();
+                },
+              ),
               // The model's state and the token report used to live in the
               // header and above the composer. As permanent furniture they
               // made the chat look like a console; as answers to "why did
