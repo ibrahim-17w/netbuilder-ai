@@ -2262,7 +2262,11 @@ extension _ChatScreenPkt on _ChatScreenState {
             ChatAction(
               kind: 'pkt_export',
               summary: 'Save it to a folder you can browse',
-              payload: {'path': path, 'name': filename},
+              payload: {
+                'path': path,
+                'name': filename,
+                'generatedSha256': evidence.artifactHash,
+              },
             ),
         ],
       );
@@ -3367,7 +3371,11 @@ extension _ChatScreenPkt on _ChatScreenState {
           ChatAction(
             kind: 'pkt_export',
             summary: 'Save fixed copy to folder',
-            payload: {'path': fixedPath, 'name': fixedName},
+            payload: {
+              'path': fixedPath,
+              'name': fixedName,
+              'generatedSha256': '${res['sha256'] ?? ''}',
+            },
           ),
           ChatAction(
             kind: 'pkt_scan',
@@ -3460,17 +3468,28 @@ extension _ChatScreenPkt on _ChatScreenState {
     if (!file.existsSync()) {
       return 'That file is gone from this device ($path).';
     }
-    final companion = File('$path.netbuilder.json');
+    final expected = '${action.payload['generatedSha256'] ?? ''}'
+        .trim()
+        .toLowerCase();
+    final bytes = await pktReadReviewedSnapshot(file, expected);
+    if (bytes == null) {
+      return 'This card has no matching reviewed revision. Open the .pkt as a new inspection and save from there.';
+    }
+    if (!mounted) return 'The review closed before saving.';
+    // A companion found at a neighboring path is not itself bound to the
+    // reviewed revision. Do not export it as if it were proof.
     final result = await PktExportService.saveToChosenFolder(
       file,
-      companion: companion.existsSync() ? companion : null,
+      exactSnapshot: bytes,
     );
-    if (result.cancelled && result.prompted && result.path.isEmpty) {
+    if (result.failed || result.cancelled || result.path.isEmpty) {
       return result.message;
     }
-    if (!mounted) return result.message;
-    _appendSystem('**Saved.** ${result.message}');
-    return result.message;
+    final message =
+        '${result.message}'
+        '${result.readBackVerified ? '' : ' The destination could not be independently read back.'}';
+    if (mounted) _appendSystem('**Saved.** $message');
+    return message;
   }
 
   /// Re-audit the result and report what the engine actually finds now.

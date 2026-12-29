@@ -10,7 +10,8 @@ param(
     [Parameter(Mandatory)][double[]]$ZoomMs,
     [Parameter(Mandatory)][double[]]$SearchMs,
     [Parameter(Mandatory)][double[]]$ExportMs,
-    [Parameter(Mandatory)][double[]]$PssMiB
+    [Parameter(Mandatory)][double[]]$PssMiB,
+    [switch]$ComparePhysicalBudgets
 )
 
 function Get-BenchmarkSummary([double[]]$Samples) {
@@ -30,12 +31,13 @@ function Get-BenchmarkSummary([double[]]$Samples) {
     [ordered]@{
         count = $sorted.Count
         median = [Math]::Round($median, 3)
+        p95 = [Math]::Round($sorted[[int][Math]::Ceiling($sorted.Count * 0.95) - 1], 3)
         max = [Math]::Round($sorted[-1], 3)
     }
 }
 
-[ordered]@{
-    schemaVersion = 1
+$result = [ordered]@{
+    schemaVersion = 2
     provenance = 'manual measurements; not independently verified'
     deviceKind = $DeviceKind
     androidApi = $AndroidApi
@@ -46,4 +48,42 @@ function Get-BenchmarkSummary([double[]]$Samples) {
     searchMs = Get-BenchmarkSummary $SearchMs
     exportMs = Get-BenchmarkSummary $ExportMs
     totalPssMiB = Get-BenchmarkSummary $PssMiB
-} | ConvertTo-Json -Depth 4
+}
+if ($ComparePhysicalBudgets) {
+    $targets = switch ($DeviceCount) {
+        317 { [ordered]@{ panMs = 32; zoomMs = 32; searchMs = 180; exportMs = 12000; totalPssMiB = 450 } }
+        1000 { [ordered]@{ panMs = 46; zoomMs = 46; searchMs = 300; exportMs = 35000; totalPssMiB = 600 } }
+    }
+    if ($DeviceKind -ne 'physical') {
+        $result.physicalBudget = [ordered]@{ status = 'unverified'; reason = 'physical device required' }
+    } elseif ($null -eq $targets) {
+        $result.physicalBudget = [ordered]@{ status = 'unverified'; reason = 'unsupported fixture size' }
+    } else {
+        $checks = [ordered]@{}
+        $hadFailure = $false
+        $hadGap = $false
+        foreach ($metric in $targets.Keys) {
+            $summary = $result[$metric]
+            $stat = if ($metric -eq 'totalPssMiB') { 'max' } else { 'p95' }
+            $measured = $summary[$stat]
+            $state = if ($summary['count'] -lt 20) {
+                $hadGap = $true
+                'unverified'
+            } elseif ($measured -gt $targets[$metric]) {
+                $hadFailure = $true
+                'exceeds target'
+            } else { 'within target' }
+            $checks[$metric] = [ordered]@{
+                statistic = $stat
+                measured = $measured
+                target = $targets[$metric]
+                status = $state
+            }
+        }
+        $result.physicalBudget = [ordered]@{
+            status = if ($hadFailure) { 'exceeds target' } elseif ($hadGap) { 'unverified' } else { 'within target' }
+            checks = $checks
+        }
+    }
+}
+$result | ConvertTo-Json -Depth 6

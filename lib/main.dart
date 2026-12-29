@@ -42,6 +42,7 @@ import 'services/layout_intent.dart';
 import 'services/layout_preference_service.dart';
 import 'services/topology_draft_store.dart';
 import 'services/pkt/pkt_export_service.dart';
+import 'services/pkt_handoff_receipt.dart';
 import 'services/pkt_build_job_service.dart';
 import 'services/settings_service.dart';
 import 'services/startup_service.dart';
@@ -190,6 +191,9 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
   bool _storeErrorShown = false;
   bool _tourStarted = false;
   bool _openedIncomingPkt = false;
+  bool _incomingReady = false;
+  bool _showingIncoming = false;
+  final _incomingQueue = <IncomingPktFile>[];
   String? _storeError;
   StreamSubscription<IncomingPktFile>? _incomingPktSub;
 
@@ -224,46 +228,78 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
 
   Future<void> _initIncomingPkt() async {
     final initial = await _incomingPkt.start();
-    if (initial != null && mounted) {
-      _openIncomingPkt(initial);
+    if (!mounted) return;
+    _incomingReady = true;
+    if (initial != null) {
+      _openedIncomingPkt = true;
+      _incomingQueue.insert(0, initial);
     }
+    unawaited(_showNextIncomingPkt());
   }
 
   void _openIncomingPkt(IncomingPktFile file) {
     if (!mounted) return;
     _openedIncomingPkt = true;
     if (file.hasError) {
-      _messengerKey.currentState?.showSnackBar(
-        SnackBar(
-          content: Text(file.error!),
-          duration: const Duration(seconds: 8),
-        ),
+      _showIncomingNote(file.error!);
+      return;
+    }
+    if (_incomingQueue.length >= 8) {
+      _showIncomingNote(
+        'The file queue is full. Reopen this file after reviewing the others.',
       );
+      return;
+    }
+    _incomingQueue.add(file);
+    if (_showingIncoming && _incomingQueue.length == 1) {
+      _showIncomingNote('Next file queued. Go back to open it.');
+    }
+    unawaited(_showNextIncomingPkt());
+  }
+
+  void _showIncomingNote(String message) {
+    _messengerKey.currentState?.showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 8)),
+    );
+  }
+
+  Future<void> _showNextIncomingPkt() async {
+    if (!mounted ||
+        !_incomingReady ||
+        _showingIncoming ||
+        _incomingQueue.isEmpty) {
       return;
     }
     final nav = _navKey.currentState;
     if (nav == null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _openIncomingPkt(file);
-      });
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => unawaited(_showNextIncomingPkt()),
+      );
       return;
     }
+    final file = _incomingQueue.removeAt(0);
+    if (file.hasError) {
+      _showIncomingNote(file.error!);
+      unawaited(_showNextIncomingPkt());
+      return;
+    }
+    _showingIncoming = true;
     unawaited(AppDiagnostics.instance.record('incoming_pkt', file.name));
-    nav.popUntil(
-      (route) =>
-          route.settings.name != _incomingPktRouteName ||
-          route.popDisposition == RoutePopDisposition.doNotPop,
-    );
-    nav.push(
-      MaterialPageRoute<void>(
-        settings: const RouteSettings(name: _incomingPktRouteName),
-        builder: (_) => PktViewerScreen(
-          filePath: file.path,
-          displayName: file.name,
-          intent: null,
+    try {
+      await nav.push(
+        MaterialPageRoute<void>(
+          settings: const RouteSettings(name: _incomingPktRouteName),
+          builder: (_) => PktViewerScreen(
+            filePath: file.path,
+            displayName: file.name,
+            intent: null,
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      _showingIncoming = false;
+      if (mounted) unawaited(_showNextIncomingPkt());
+    }
   }
 
   void _onStartupChanged() {
@@ -309,17 +345,38 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
   Future<void> _savePhoneBuildJob() async {
     final jobs = PktBuildJobService.instance;
     final result = jobs.result;
-    if (result == null) return;
+    final reviewed = jobs.currentEntry;
+    if (result == null || reviewed == null) return;
+    final bytes = await pktReadReviewedSnapshot(
+      result.file,
+      reviewed.artifactHash,
+    );
+    if (!mounted) return;
+    if (bytes == null || jobs.currentJobId != reviewed.id) {
+      _messengerKey.currentState?.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'The reviewed .pkt changed, disappeared, or was replaced by another build. Review it again before saving.',
+          ),
+        ),
+      );
+      return;
+    }
     final exported = await PktExportService.saveToChosenFolder(
       result.file,
       suggestedName: result.file.uri.pathSegments.last,
+      exactSnapshot: bytes,
     );
     if (!mounted) return;
-    if (!exported.cancelled && exported.path.isNotEmpty) {
-      jobs.markSaved(exported.path);
+    if (!exported.failed && !exported.cancelled && exported.path.isNotEmpty) {
+      jobs.markHistoryItemSaved(reviewed.id, exported.path);
     }
     _messengerKey.currentState?.showSnackBar(
-      SnackBar(content: Text(exported.message)),
+      SnackBar(
+        content: Text(
+          '${exported.message}${exported.cancelled || exported.failed || exported.readBackVerified ? '' : ' The destination could not be independently read back.'}',
+        ),
+      ),
     );
   }
 
@@ -501,7 +558,7 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
     openChat: ({required project, prefill = ''}) =>
         _openChat(project: project, prefill: prefill),
     applyLayout: _applyLayout,
-    savePlanEdit: _savePlanEdit,
+    savePlanEdit: _bindOpenPlanEditor(),
     saveBlankPlan: (intent) => _savePlanEdit(intent, newProject: true),
   );
 
@@ -667,6 +724,21 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
     );
   }
 
+  Future<void> Function(NetworkIntent) _bindOpenPlanEditor() {
+    // A route that outlives the shell's active project still owns its original
+    // plan, not whichever record has since been opened (even with the same name).
+    final record = _openRecord;
+    final scope = _openIntent?.buildRevision;
+    return (draft) async {
+      if (!mounted ||
+          !identical(_openRecord, record) ||
+          _openIntent?.buildRevision != scope) {
+        throw const TopologySaveConflict();
+      }
+      await _savePlanEdit(draft);
+    };
+  }
+
   Future<void> _savePlanEdit(
     NetworkIntent intent, {
     bool newProject = false,
@@ -674,6 +746,7 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
     // A blank-canvas save must not parent to whatever plan happens to be
     // open: only lineage-match when the project is the one already open.
     final open = _openRecord;
+    final beforeEdit = _openIntent;
     final previous = !newProject && open?.projectName == intent.projectName
         ? open
         : null;
@@ -684,6 +757,11 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
       previous: previous,
     );
     if (!mounted) return;
+    // The save is already durable in its original lineage. A project opened
+    // while the save was in flight must not get replaced in the current view.
+    if (!identical(_openRecord, open) || !identical(_openIntent, beforeEdit)) {
+      return;
+    }
     setState(() {
       _openIntent = intent;
       _openRecord = saved;
@@ -1034,7 +1112,7 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
                                     onToolkit: () => _push(
                                       NetworkToolkitScreen(
                                         intent: _openIntent,
-                                        onSavePlan: _savePlanEdit,
+                                        onSavePlan: _bindOpenPlanEditor(),
                                       ),
                                     ),
                                     planProject: _openIntent == null
@@ -1059,7 +1137,7 @@ class _NetBuilderAppState extends State<NetBuilderApp> {
                                     onToolkit: () => _push(
                                       NetworkToolkitScreen(
                                         intent: _openIntent,
-                                        onSavePlan: _savePlanEdit,
+                                        onSavePlan: _bindOpenPlanEditor(),
                                       ),
                                     ),
                                   ),

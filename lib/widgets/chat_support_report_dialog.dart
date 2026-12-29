@@ -133,8 +133,8 @@ class _ChatSupportReportDialogState extends State<ChatSupportReportDialog> {
             children: [
               Text(
                 _say(
-                  'Only the text below will be uploaded to the NetBuilder website for its administrators to review. It stays in the dashboard until an administrator deletes it. No attachments, other chats, or device logs are included.',
-                  'سيُرفع النص أدناه فقط إلى موقع NetBuilder لمراجعته من قبل مسؤولي الموقع، وسيبقى في لوحة الإدارة حتى يحذفه أحدهم. لا يتضمن البلاغ ملفات أو محادثات أخرى أو سجلات الجهاز.',
+                  'Only the text below goes to NetBuilder administrators. Reports are available in the dashboard for up to 30 days and may be deleted sooner. To request deletion, use Support and include the report reference. No attachments, other chats, or device logs are included.',
+                  'سيُرسل النص أدناه فقط إلى مسؤولي NetBuilder. يظهر التقرير في لوحة الإدارة لمدة تصل إلى 30 يومًا، وقد يُحذف قبل ذلك. يمكنك طلب الحذف من صفحة الدعم باستخدام رقم التقرير. لا تُرفق ملفات أو محادثات أخرى أو سجلات الجهاز.',
                 ),
               ),
               const SizedBox(height: 10),
@@ -145,7 +145,44 @@ class _ChatSupportReportDialogState extends State<ChatSupportReportDialog> {
                 ),
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 8),
+              PopupMenuButton<String>(
+                key: const ValueKey('support-report-category-only'),
+                enabled: !_sending,
+                tooltip: _say(
+                  'Start with an issue category only',
+                  'ابدأ بتصنيف المشكلة فقط',
+                ),
+                onSelected: (category) => setState(() {
+                  _text.text = 'Issue category: $category';
+                  _consent = false;
+                  _error = null;
+                }),
+                itemBuilder: (_) => [
+                  for (final entry in [
+                    ('Incorrect answer', 'نتيجة غير صحيحة'),
+                    ('Creating or opening a file', 'إنشاء ملف أو فتحه'),
+                    ('App interface', 'مشكلة في واجهة التطبيق'),
+                    ('Other issue', 'مشكلة أخرى'),
+                  ])
+                    PopupMenuItem(
+                      value: entry.$1,
+                      child: Text(_say(entry.$1, entry.$2)),
+                    ),
+                ],
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    _say(
+                      'Start with an issue category only',
+                      'ابدأ بتصنيف المشكلة فقط',
+                    ),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
+                ),
+              ),
               TextField(
                 key: const ValueKey('support-report-preview'),
                 controller: _text,
@@ -172,6 +209,20 @@ class _ChatSupportReportDialogState extends State<ChatSupportReportDialog> {
                   _error = null;
                 }),
               ),
+              if (_error != null)
+                Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              if (_sending) const LinearProgressIndicator(),
+            ],
+          ),
+        ),
+        actions: [
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
               CheckboxListTile(
                 key: const ValueKey('support-report-consent'),
                 contentPadding: EdgeInsets.zero,
@@ -187,24 +238,23 @@ class _ChatSupportReportDialogState extends State<ChatSupportReportDialog> {
                     ? null
                     : (v) => setState(() => _consent = v == true),
               ),
-              if (_error != null)
-                Text(
-                  _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              if (_sending) const LinearProgressIndicator(),
+              OverflowBar(
+                alignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: _sending
+                        ? null
+                        : () => Navigator.of(context).pop(),
+                    child: Text(_say('Cancel', 'إلغاء')),
+                  ),
+                  FilledButton(
+                    key: const ValueKey('support-report-send'),
+                    onPressed: _consent && valid && !_sending ? _send : null,
+                    child: Text(_say('Send report', 'إرسال البلاغ')),
+                  ),
+                ],
+              ),
             ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: _sending ? null : () => Navigator.of(context).pop(),
-            child: Text(_say('Cancel', 'إلغاء')),
-          ),
-          FilledButton(
-            key: const ValueKey('support-report-send'),
-            onPressed: _consent && valid && !_sending ? _send : null,
-            child: Text(_say('Send report', 'إرسال البلاغ')),
           ),
         ],
       ),

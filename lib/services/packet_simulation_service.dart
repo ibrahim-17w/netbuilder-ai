@@ -16,13 +16,9 @@
 //   the plan (links, addressing rows, node types). Where the plan cannot
 //   supply a fact - a DNS server device, a MAC address, a lease length -
 //   the detail says so instead of inventing one.
-// * DHCP DORA (Discover, Offer, Request, Ack) is emitted only when the
-//   plan models both sides: the source node has
-//   `serviceRules['addressing']['mode'] == 'dhcp'`, and some node is a
-//   DHCP server (a server with the `dhcp` service, or a device whose
-//   `dhcp` rule is a server / has pools). A static host emits nothing; a
-//   DHCP client with no server in the plan emits nothing because the
-//   exchange would time out instead of leasing.
+// * A DHCP address in the plan is not an observation of a DORA exchange.
+//   Read an existing, unexpired simulated CLI lease if one exists. Otherwise
+//   show the DHCP status as unavailable; no synthetic Offer or Ack.
 // * ACL and NAT teaching notes are added on delivered traces when the
 //   typed plan carries them: a routing hop's interface with `aclIn` /
 //   `aclOut` gets an `aclCheck` event naming the matched rule (or the
@@ -39,15 +35,9 @@
 //   reply is a fresh packet originated by the destination, so its TTL
 //   starts at 64 again and decrements on the way back.
 //
-// DNS rule (the one modelling choice worth stating plainly): a
-// dnsQuery/dnsReply pair is emitted ONLY when the target was given as a
-// name that is NOT an IP literal AND the source and target share no
-// addressed subnet - i.e. a same-subnet ARP would not suffice to reach
-// the target, so the name must be resolved to an address first. On a
-// shared subnet ARP alone resolves the neighbour and no DNS is claimed.
-// The pair models the plan's own name->address table (the node name plus
-// its addressing row); it does not claim a DNS server device exists in
-// the plan or was reachable.
+// Device names are resolved from the plan's own inventory before ARP, on
+// the same or different subnets. This is a model lookup, never a DNS query
+// or evidence of an answer from a configured server.
 //
 // Self-ping: pinging a device by its own name or any of its own
 // addresses is delivered trivially on the loopback, with no ARP, DNS,
@@ -60,6 +50,7 @@
 
 import '../models/network_intent.dart';
 import '../models/typed_plan_config.dart';
+import 'device_cli_simulator.dart';
 import 'network_tools.dart';
 import 'topology_reasoner.dart';
 
@@ -73,6 +64,9 @@ enum PduKind {
   dhcpAck,
   dnsQuery,
   dnsReply,
+
+  /// A plan fact or lookup, not a packet on the wire.
+  modeledContext,
   icmpEchoRequest,
   icmpEchoReply,
   routedHop,
@@ -90,8 +84,8 @@ enum PduKind {
 /// at). [fromDevice] is the previous hop that handed the packet to
 /// [atDevice] (or the originator, at the source); [toDevice] is the next
 /// hop / intended recipient. Either is null when no such device is
-/// honestly known - a DNS reply, for example, is answered by no device
-/// the plan names, so its sender stays null rather than being invented.
+/// honestly known. A plan observation is not a sent packet and may name
+/// neither endpoint.
 class PduEvent {
   final PduKind kind;
   final String atDevice;
@@ -253,13 +247,6 @@ class PacketSimulationService {
         toCidr != null &&
         NetworkTools.sameSubnet(fromCidr, toCidr);
 
-    // DNS rule (see file doc): only a non-IP-literal target name, and
-    // only when the two ends share no addressed subnet. A missing or
-    // invalid address on either end cannot prove a shared subnet, so it
-    // counts as not shared - the name still resolves to a plan node by
-    // name, and the addressing fault is what the reasoner then blocks on.
-    final needsDns = !toRes.isIpLiteral && !sameSubnet;
-
     final verdict = TopologyReasoner.explain(
       plan: intent,
       from: fromName,
@@ -268,30 +255,16 @@ class PacketSimulationService {
     );
 
     final events = <PduEvent>[];
-    _addDhcpDora(intent, fromName, fromCidr, events);
-    if (needsDns) {
+    _addDhcpContext(intent, fromName, fromCidr, events);
+    if (!toRes.isIpLiteral) {
       events.add(
         PduEvent(
-          kind: PduKind.dnsQuery,
+          kind: PduKind.modeledContext,
           atDevice: fromName,
-          fromDevice: fromName,
           detail:
-              "DNS query from $fromName: resolve '$toRaw' to an address "
-              'before sending ICMP - the target was given as a name (not '
-              'an IP literal) and $fromName and $toName share no '
-              'addressed subnet, so a same-subnet ARP would not suffice.',
-        ),
-      );
-      events.add(
-        PduEvent(
-          kind: PduKind.dnsReply,
-          atDevice: fromName,
-          toDevice: fromName,
-          detail:
-              "DNS reply to $fromName: '$toRaw' is $toName"
-              '${toIp == null ? ', for which the plan carries no usable IPv4 address' : ' at $toIp'}'
-              ' - resolved from the plan\'s own node/addressing table; '
-              'no DNS server device is claimed.',
+              "Plan name lookup: '$toRaw' selects $toName"
+              '${toIp == null ? ' (no usable IPv4 address in the plan)' : ' at $toIp'}. '
+              'This is not a DNS response. ARP resolves the local next-hop address separately.',
         ),
       );
     }
@@ -812,99 +785,27 @@ class PacketSimulationService {
     return false;
   }
 
-  static NetNode? _dhcpServerNode(NetworkIntent intent) {
-    for (final n in intent.nodes) {
-      final type = n.type.trim().toLowerCase();
-      if (type == 'server' &&
-          n.services.any((s) => s.trim().toLowerCase() == 'dhcp')) {
-        return n;
-      }
-      final rule = n.serviceRules['dhcp'];
-      if (rule is Map && (rule['mode'] == 'server' || rule['pools'] is List)) {
-        return n;
-      }
-    }
-    return null;
-  }
-
-  /// DORA teaching trace (see the DHCP rule in the file doc): four events
-  /// naming the client and the plan's DHCP server, with what the plan does
-  /// and does not state about the lease.
-  static void _addDhcpDora(
+  static void _addDhcpContext(
     NetworkIntent intent,
     String fromName,
     String? fromCidr,
     List<PduEvent> events,
   ) {
     if (!_isDhcpClient(intent, fromName)) return;
-    final server = _dhcpServerNode(intent);
-    if (server == null || server.name.toLowerCase() == fromName.toLowerCase()) {
-      return;
-    }
-    final serverCidr = _endpointCidr(intent, server.name);
-    final onLink =
-        fromCidr != null &&
-        serverCidr != null &&
-        NetworkTools.sameSubnet(fromCidr, serverCidr);
-    final String reach;
-    if (onLink) {
-      reach =
-          '${server.name} is on the same subnet, so the broadcast reaches '
-          'it directly';
-    } else if (fromCidr == null) {
-      reach =
-          'the plan does not state a leased subnet for $fromName, so '
-          'whether ${server.name} is on-link or reached through a relay is '
-          'not claimed';
-    } else {
-      reach =
-          '${server.name} is off-subnet, so the broadcast is relayed through '
-          'the gateway (ip helper-address)';
-    }
+    final lease = DeviceCliSession.offlineLeaseEvidence(intent, fromName);
+    final planIp = _ipOf(fromCidr);
+    final detail = lease == null
+        ? 'DHCP lease not observed for $fromName. '
+              '${planIp == null ? 'No usable client address is in the plan.' : 'The ping uses plan address $planIp, not a verified lease.'} '
+              'Check the client lease, server scope and relay if needed.'
+        : 'Existing simulated lease for $fromName: ${lease.ip} from ${lease.server} '
+              '(pool ${lease.pool}). No DHCP packets were exchanged in this trace. '
+              '${planIp == lease.ip ? '' : 'The modeled ping uses the separately specified plan address, not that lease.'}';
     events.add(
       PduEvent(
-        kind: PduKind.dhcpDiscover,
+        kind: PduKind.modeledContext,
         atDevice: fromName,
-        fromDevice: fromName,
-        toDevice: server.name,
-        detail:
-            'DHCP Discover (DORA 1/4): $fromName broadcasts "any DHCP '
-            'server?" - $reach. The plan models $fromName as a DHCP client.',
-      ),
-    );
-    events.add(
-      PduEvent(
-        kind: PduKind.dhcpOffer,
-        atDevice: server.name,
-        fromDevice: server.name,
-        toDevice: fromName,
-        detail:
-            'DHCP Offer (DORA 2/4): ${server.name} offers a lease from its '
-            'pool to $fromName. Lease length and pool maths are not '
-            'simulated.',
-      ),
-    );
-    events.add(
-      PduEvent(
-        kind: PduKind.dhcpRequest,
-        atDevice: fromName,
-        fromDevice: fromName,
-        toDevice: server.name,
-        detail:
-            'DHCP Request (DORA 3/4): $fromName formally requests the offered '
-            'lease from ${server.name}.',
-      ),
-    );
-    events.add(
-      PduEvent(
-        kind: PduKind.dhcpAck,
-        atDevice: server.name,
-        fromDevice: server.name,
-        toDevice: fromName,
-        detail:
-            'DHCP Ack (DORA 4/4): ${server.name} confirms the lease for '
-            '$fromName; the client now has an address and gateway and can '
-            'send the ping.',
+        detail: detail.trim(),
       ),
     );
   }

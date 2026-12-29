@@ -60,6 +60,39 @@ class PickedFile {
     if (platformFile != null) return platformFile.readAsBytes();
     throw StateError('Picked file "$name" has no readable content.');
   }
+
+  /// Bound actual bytes as well as picker metadata (which can be missing or
+  /// stale for Android content URIs), before reporting data to a restorer.
+  Future<Uint8List> readBounded(
+    int maxBytes, {
+    void Function(int received, int? total)? onProgress,
+  }) async {
+    final total = await length();
+    if (total != null && total > maxBytes) {
+      throw const FormatException('This backup is larger than 50 MB.');
+    }
+    final bytes = _bytes;
+    if (bytes != null) {
+      if (bytes.length > maxBytes) {
+        throw const FormatException('This backup is larger than 50 MB.');
+      }
+      onProgress?.call(bytes.length, total);
+      return bytes;
+    }
+    final platformFile = _platformFile;
+    if (platformFile == null) {
+      throw StateError('Picked file "$name" has no readable content.');
+    }
+    final buffer = BytesBuilder(copy: false);
+    await for (final chunk in platformFile.readAsByteStream()) {
+      if (buffer.length + chunk.length > maxBytes) {
+        throw const FormatException('This backup is larger than 50 MB.');
+      }
+      buffer.add(chunk);
+      onProgress?.call(buffer.length, total);
+    }
+    return buffer.takeBytes();
+  }
 }
 
 /// The displayable path for a URI a save dialog returned: a real filesystem

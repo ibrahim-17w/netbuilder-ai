@@ -1,9 +1,8 @@
 [CmdletBinding()]
 param(
-    # Both default to the payload produced by build_installer.ps1. To exercise
-    # a real old-to-new upgrade, pass the old payload explicitly.
     [string]$OldPayload = '',
-    [string]$NewPayload = ''
+    [string]$NewPayload = '',
+    [switch]$RequireDistinctPayloads
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,6 +16,11 @@ foreach ($payload in @($OldPayload, $NewPayload)) {
     }
 }
 
+if ($RequireDistinctPayloads -and
+    (Get-FileHash -LiteralPath $OldPayload -Algorithm SHA256).Hash -eq
+    (Get-FileHash -LiteralPath $NewPayload -Algorithm SHA256).Hash) {
+    throw 'The previous approved Windows payload and candidate are identical.'
+}
 $installScript = Join-Path $PSScriptRoot 'installer_install.ps1'
 $verifyScript = Join-Path $PSScriptRoot 'verify_installed.ps1'
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) `
@@ -69,15 +73,28 @@ try {
         New-Item -ItemType Directory -Path (Split-Path $full) -Force | Out-Null
         Set-Content -LiteralPath $full -Value $fixtures[$relative] -Encoding UTF8
     }
+    # Prove a real SQLite file survives, not just placeholder JSON. This is
+    # isolated installer data; it never opens the user's own Documents store.
+    $historyRelative = 'data\history\upgrade-check.sqlite'
+    $history = Join-Path $tempRoot $historyRelative
+    $seed = @"
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as conn:
+    conn.execute('create table saved_lab (name text not null)')
+    conn.execute('insert into saved_lab values (?)', ('upgrade fixture',))
+"@
+    & python -c $seed $history
+    if ($LASTEXITCODE -ne 0) { throw 'Could not seed synthetic SQLite upgrade data.' }
+    $fixturePaths = @($fixtures.Keys) + @($historyRelative)
     $before = @{}
-    foreach ($relative in $fixtures.Keys) {
+    foreach ($relative in $fixturePaths) {
         $before[$relative] = (Get-FileHash -LiteralPath (Join-Path $tempRoot `
             $relative) -Algorithm SHA256).Hash
     }
 
     Write-Host 'Installing the new payload over it...'
     Install-Payload $newCopy
-    foreach ($relative in $fixtures.Keys) {
+    foreach ($relative in $fixturePaths) {
         $full = Join-Path $tempRoot $relative
         if (-not (Test-Path -LiteralPath $full -PathType Leaf)) {
             throw "Upgrade removed user data: $relative"

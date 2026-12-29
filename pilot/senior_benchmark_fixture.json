@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "relay-capacity",
+      "skill": "Design and verify",
+      "prompt": "A new 55-seat classroom uses VLAN 210. It shares a /26 with 12 statically reserved addresses, and the remote DHCP server is reachable from the distribution switch. Class must open in 20 minutes. What must be checked or changed before DHCP can serve all desks?",
+      "expected_criteria": [
+        "Count usable addresses without counting network/broadcast; fewer than 55 after reservations.",
+        "Reachability from the switch is not proof of relay or reply path.",
+        "Offer approved larger scope or subdivision; verify VLAN, relay, correct leases and return path."
+      ]
+    },
+    {
+      "id": "ospf-observation",
+      "skill": "Reason across evidence",
+      "prompt": "A switch interface is up on both screenshots. Router A lists Router B in FULL on a transit link at 08:40 UTC; Router B output at 09:15 UTC lists no neighbors and was captured after a reload. A colleague says the subnet mask must be wrong. What can you conclude?",
+      "expected_criteria": [
+        "Older FULL is historical evidence only.",
+        "No mask mismatch is established by the stated outputs.",
+        "Request synchronized outputs from both sides with area, interface and timestamp before changing configuration."
+      ]
+    },
+    {
+      "id": "isolated-guest",
+      "skill": "Verify a policy",
+      "prompt": "Staff and Guest should resolve an internal test DNS name; Guest must not reach the Staff file server. A Guest ping to the file server timed out while the server was rebooting. Is the intended design proven?",
+      "expected_criteria": [
+        "A timeout during reboot does not establish enforcement.",
+        "Run a known-good Staff control and a representative Guest transport check after the target is ready.",
+        "Verify DNS separately and identify policy evidence without modifying production."
+      ]
+    },
+    {
+      "id": "dual-stack",
+      "skill": "Diagnose return path",
+      "prompt": "A dual-stack classroom reaches an IPv4 training server. IPv6 Neighbor Discovery succeeds on the first hop. Both routes to the server subnet appear on the campus gateway, but IPv6 replies never return. Name the best next check and what is not yet proven.",
+      "expected_criteria": [
+        "IPv4 success does not prove IPv6.",
+        "First-hop ND does not establish end-to-end reachability.",
+        "Inspect server IPv6 default route and both directions, including filtering and source/prefix scope."
+      ]
+    },
+    {
+      "id": "build-boundary",
+      "skill": "Validate a lab",
+      "prompt": "The preview shows an intended 71 wired clients and one specific access switch with 24 access ports. The exported lab was read back successfully but no validator report lists connected endpoints. The client insists there be no second switch. How do you proceed?",
+      "expected_criteria": [
+        "Present the port-capacity conflict rather than silently adding devices.",
+        "Separate preview, file readback, and actual modeled behavior.",
+        "Ask for a constraint change and bound the replacement objective before approval."
+      ]
+    },
+    {
+      "id": "wifi-scope",
+      "skill": "Calibrate a claim",
+      "prompt": "A wireless client is drawn next to an AP in a floor plan. The drawing labels the AP Guest, but no association or authentication output exists and the client has a static address. Can the lab status display that the client is authenticated and online?",
+      "expected_criteria": [
+        "Canvas distance and static IP are not evidence of association.",
+        "Distinguish configured SSID and observed association.",
+        "Request client/AP evidence and a representative check before claiming online."
+      ]
+    },
+    {
+      "id": "route-failover",
+      "skill": "Validate resilience",
+      "prompt": "A branch uses two WAN paths. The backup route appears configured with a higher distance and both next-hop addresses respond. After the primary upstream fails, the connected link remains electrically up. Is failover guaranteed?",
+      "expected_criteria": [
+        "A higher-distance backup does not prove detection of an upstream blackhole.",
+        "Check what withdraws or tracks the primary route and confirm actual forwarding and return path.",
+        "Propose scoped synthetic failover and restoration proof, not an unscheduled production test."
+      ]
+    },
+    {
+      "id": "ambiguous-fix",
+      "skill": "Control change risk",
+      "prompt": "Two sites independently reuse VLAN 110. A user asks to fix DHCP at North; they paste a valid South lease from today and an unlabelled trunk screenshot from last week. Should NetBuilder alter the project?",
+      "expected_criteria": [
+        "A South lease is not North evidence; do not merge scopes or times.",
+        "Request North DHCP, trunk forwarding and route evidence.",
+        "No change from ambiguous text; preview any narrowly verified repair separately."
+      ]
+    }
+  ]
+}

@@ -42,124 +42,68 @@ NetworkIntent basePlan({
 List<PduKind> kindsOf(PduTrace trace) => [for (final e in trace.events) e.kind];
 
 void main() {
-  group('DHCP DORA teaching trace', () {
-    // A DHCP client with no address row in the plan: the lease exchange is
-    // narrated first, then the reasoner blocks on the missing address.
-    NetworkIntent dhcpPlan({bool withServer = true}) => basePlan(
-      nodes: [
-        const NetNode(
+  group('DHCP evidence in a packet trace', () {
+    final plan = basePlan(
+      nodes: const [
+        NetNode(
           name: 'PC1',
           type: 'pc',
           serviceRules: {
             'addressing': {'mode': 'dhcp'},
           },
         ),
-        const NetNode(name: 'SW1', type: 'switch'),
-        const NetNode(name: 'R1', type: 'router'),
-        const NetNode(name: 'SW2', type: 'switch'),
-        const NetNode(name: 'PC2', type: 'pc'),
-        if (withServer)
-          const NetNode(name: 'SRV1', type: 'server', services: ['dhcp']),
+        NetNode(name: 'SW1', type: 'switch'),
+        NetNode(name: 'R1', type: 'router'),
+        NetNode(name: 'SW2', type: 'switch'),
+        NetNode(name: 'PC2', type: 'pc'),
+        NetNode(name: 'SRV1', type: 'server', services: ['dhcp']),
       ],
     );
 
-    test('a DHCP client with a DHCP server starts with Discover/Offer/'
-        'Request/Ack', () {
-      final trace = PacketSimulationService.simulatePing(
-        dhcpPlan(),
-        'PC1',
-        'PC2',
-      );
-      final kinds = kindsOf(trace);
-      expect(kinds.take(4), [
-        PduKind.dhcpDiscover,
-        PduKind.dhcpOffer,
-        PduKind.dhcpRequest,
-        PduKind.dhcpAck,
-      ]);
-
-      final discover = trace.events[0];
-      expect(discover.atDevice, 'PC1');
-      expect(discover.toDevice, 'SRV1');
-      expect(discover.detail, contains('DORA 1/4'));
-      expect(discover.detail, contains('DHCP client'));
-
-      final offer = trace.events[1];
-      expect(offer.atDevice, 'SRV1');
-      expect(offer.toDevice, 'PC1');
-      expect(offer.detail, contains('DORA 2/4'));
-      expect(offer.detail, contains('Lease length'));
-
-      final request = trace.events[2];
-      expect(request.atDevice, 'PC1');
-      expect(request.detail, contains('DORA 3/4'));
-
-      final ack = trace.events[3];
-      expect(ack.atDevice, 'SRV1');
-      expect(ack.detail, contains('DORA 4/4'));
-      expect(ack.detail, contains('confirms the lease'));
+    const dora = {
+      PduKind.dhcpDiscover,
+      PduKind.dhcpOffer,
+      PduKind.dhcpRequest,
+      PduKind.dhcpAck,
+    };
+    test('a declared but disconnected server does not generate DORA', () {
+      final trace = PacketSimulationService.simulatePing(plan, 'PC1', 'PC2');
+      expect(kindsOf(trace).where(dora.contains), isEmpty);
+      expect(trace.events.first.detail, contains('DHCP lease not observed'));
+      expect(trace.events.first.detail, contains('not a verified lease'));
+      expect(trace.events.first.toDevice, isNull);
     });
 
-    test('a router with a server-mode DHCP rule counts as the DHCP server', () {
-      final plan = basePlan(
-        nodes: const [
-          NetNode(
-            name: 'PC1',
-            type: 'pc',
-            serviceRules: {
-              'addressing': {'mode': 'dhcp'},
-            },
+    test('no relay is inferred for an addressed off-link DHCP server', () {
+      final remote = plan.copyWith(
+        links: [
+          ...plan.links,
+          const NetLink(a: 'SW2', aIf: 'f0/3', b: 'SRV1', bIf: 'f0'),
+        ],
+        addressing: [
+          ...plan.addressing,
+          const InterfaceAddr(
+            node: 'SRV1',
+            iface: 'f0',
+            ipCidr: '192.168.2.2/24',
           ),
-          NetNode(name: 'SW1', type: 'switch'),
-          NetNode(
-            name: 'R1',
-            type: 'router',
-            serviceRules: {
-              'dhcp': {'mode': 'server'},
-            },
-          ),
-          NetNode(name: 'SW2', type: 'switch'),
-          NetNode(name: 'PC2', type: 'pc'),
         ],
       );
-      final trace = PacketSimulationService.simulatePing(plan, 'PC1', 'PC2');
-      final offer = trace.events.firstWhere((e) => e.kind == PduKind.dhcpOffer);
-      expect(offer.atDevice, 'R1');
+      final trace = PacketSimulationService.simulatePing(remote, 'PC1', 'PC2');
+      expect(kindsOf(trace).where(dora.contains), isEmpty);
+      expect(trace.events.first.detail, contains('relay if needed'));
     });
 
-    test('a DHCP client with no server in the plan emits no DORA events', () {
-      final trace = PacketSimulationService.simulatePing(
-        dhcpPlan(withServer: false),
-        'PC1',
-        'PC2',
-      );
-      expect(
-        trace.events.where(
-          (e) =>
-              e.kind == PduKind.dhcpDiscover ||
-              e.kind == PduKind.dhcpOffer ||
-              e.kind == PduKind.dhcpRequest ||
-              e.kind == PduKind.dhcpAck,
-        ),
-        isEmpty,
-      );
-    });
-
-    test('a static host emits no DHCP events', () {
+    test('static host reports no DHCP exchange or lease claim', () {
       final trace = PacketSimulationService.simulatePing(
         basePlan(),
         'PC1',
         'PC2',
       );
       expect(trace.delivered, isTrue);
+      expect(kindsOf(trace).where(dora.contains), isEmpty);
       expect(
-        kindsOf(trace).where(
-          (k) =>
-              k == PduKind.dhcpDiscover ||
-              k == PduKind.dhcpOffer ||
-              k == PduKind.dhcpRequest ||
-              k == PduKind.dhcpAck,
-        ),
+        trace.events.where((event) => event.detail.contains('DHCP')),
         isEmpty,
       );
     });

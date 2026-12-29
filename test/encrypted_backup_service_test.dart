@@ -72,4 +72,24 @@ void main() {
       throwsArgumentError,
     );
   });
+  test('a v1 envelope rejects unsupported costs and field lengths', () async {
+    final record =
+        jsonDecode(await EncryptedBackupService.encrypt('fixture', _password))
+            as Map<String, dynamic>;
+    for (final replacement in <Map<String, dynamic>>[
+      {'iterations': 2000000000},
+      {'iterations': 1},
+      {'nonce': 'AAAA'},
+      {'salt': 'A' * 200},
+      {'mac': 'AAAA'},
+    ]) {
+      await expectLater(
+        EncryptedBackupService.decrypt(
+          jsonEncode({...record, ...replacement}),
+          _password,
+        ),
+        throwsFormatException,
+      );
+    }
+  });
 }

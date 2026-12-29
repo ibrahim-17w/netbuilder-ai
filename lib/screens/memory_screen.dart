@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../services/file_dialogs.dart';
@@ -128,6 +129,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
   bool _includeScreenshots = false;
   bool _diagnosticsBusy = false;
   bool _backupBusy = false;
+  String? _backupStage;
   bool _restoreGuardAvailable = false;
   String? _diagnosticsPath;
   _MemoryTab _tab = _MemoryTab.rules;
@@ -912,49 +914,95 @@ class _MemoryScreenState extends State<MemoryScreen> {
     }
   }
 
+  static (int, Map<String, int>) _previewMemoryBackup(String contents) {
+    final preview = jsonDecode(contents);
+    if (preview is! Map) {
+      throw const FormatException('This is not a NetBuilder backup.');
+    }
+    final version = preview['schemaVersion'];
+    if (version is! int ||
+        version < 1 ||
+        version > MemoryService.exportSchemaVersion) {
+      throw const FormatException('This backup version is not supported.');
+    }
+    final counts = <String, int>{};
+    for (final (key, since) in [
+      ('builds', 1),
+      ('attempts', 1),
+      ('rules', 1),
+      ('conversations', 4),
+      ('chat', 3),
+      ('changes', 4),
+      ('phrasing', 2),
+      ('learnedAnswers', 5),
+      ('concepts', 6),
+      ('clarificationAnswers', 4),
+    ]) {
+      final rows = preview[key];
+      if (rows == null && version < since) continue;
+      if (rows is! List ||
+          rows.length > 100000 ||
+          rows.any((row) => row is! Map)) {
+        throw FormatException('Backup section "$key" is invalid or too large.');
+      }
+      counts[key] = rows.length;
+    }
+    final prefs = preview['prefs'];
+    if (prefs is! Map ||
+        counts.values.fold(prefs.length, (n, count) => n + count) > 150000) {
+      throw const FormatException(
+        'Backup preferences or record count are invalid.',
+      );
+    }
+    return (version, counts);
+  }
+
   Future<void> _restoreMemoryBackup() async {
     if (_backupBusy) return;
     final memory = context.read<MemoryService>();
     final messenger = ScaffoldMessenger.maybeOf(context);
-    final file = await FileDialogs.instance.pickFile(
-      dialogTitle: 'Choose a NetBuilder memory backup',
-      type: FileType.custom,
-      allowedExtensions: const ['json'],
-    );
-    if (file == null || !mounted) return;
+    setState(() => _backupBusy = true);
     try {
-      if ((await file.length()) case final size? when size > 50 * 1024 * 1024) {
-        throw const FormatException('This backup is larger than 50 MB.');
-      }
-      final bytes = await file.readBytes();
-      var contents = utf8.decode(bytes);
-      if (EncryptedBackupService.isEncrypted(contents)) {
+      final file = await FileDialogs.instance.pickFile(
+        dialogTitle: 'Choose a NetBuilder memory backup',
+        type: FileType.custom,
+        allowedExtensions: const ['json'],
+      );
+      if (file == null || !mounted) return;
+      setState(() => _backupStage = 'Reading backup…');
+      var lastPercent = -10;
+      final bytes = await file.readBounded(
+        EncryptedBackupService.maxEnvelopeBytes,
+        onProgress: (received, total) {
+          if (!mounted || total == null || total <= 0) return;
+          final percent = (received * 100 ~/ total).clamp(0, 100).toInt();
+          if (percent == 100 || percent >= lastPercent + 10) {
+            lastPercent = percent;
+            setState(() => _backupStage = 'Reading backup… $percent%');
+          }
+        },
+      );
+      if (!mounted) return;
+      setState(() => _backupStage = 'Validating backup…');
+      var contents = await compute(utf8.decode, bytes);
+      if (await compute(EncryptedBackupService.isEncrypted, contents)) {
+        if (!mounted) return;
         final password = await _promptBackupPassword();
         if (password == null || !mounted) return;
-        contents = await EncryptedBackupService.decrypt(contents, password);
+        setState(
+          () => _backupStage = 'Checking backup password and integrity…',
+        );
+        contents = await compute(
+          (input) => EncryptedBackupService.decrypt(input.$1, input.$2),
+          (contents, password),
+        );
       }
-      final preview = jsonDecode(contents);
-      if (preview is! Map) {
-        throw const FormatException('This is not a NetBuilder backup.');
-      }
-      final counts = <String, int>{};
-      for (final key in [
-        'builds',
-        'attempts',
-        'rules',
-        'conversations',
-        'chat',
-        'changes',
-        'phrasing',
-        'learnedAnswers',
-        'clarificationAnswers',
-      ]) {
-        if (preview[key] is List) counts[key] = (preview[key] as List).length;
-      }
+      final review = await compute(_previewMemoryBackup, contents);
+      if (!mounted) return;
+      final (version, counts) = review;
       final details = counts.entries
           .map((e) => '${e.value} ${e.key}')
           .join(' · ');
-      final version = preview['schemaVersion'] ?? 'unknown';
       if (!mounted) return;
       var preferBackupSettings = false;
       final choice = await showDialog<(String, bool)?>(
@@ -1011,7 +1059,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
         ),
       );
       if (choice == null || !mounted) return;
-      setState(() => _backupBusy = true);
+      setState(() => _backupStage = 'Restoring backup. Keep the app open…');
       final restored = choice.$1 == 'merge'
           ? await memory.mergeJson(contents, preferBackupSettings: choice.$2)
           : await memory.restoreJson(contents);
@@ -1036,7 +1084,12 @@ class _MemoryScreenState extends State<MemoryScreen> {
         ),
       );
     } finally {
-      if (mounted) setState(() => _backupBusy = false);
+      if (mounted) {
+        setState(() {
+          _backupBusy = false;
+          _backupStage = null;
+        });
+      }
     }
   }
 
@@ -3009,6 +3062,17 @@ class _MemoryScreenState extends State<MemoryScreen> {
               'Export or restore local networks, chats, rules, and preferences. '
               'Passwords, keys, and the separate Packet Tracer journal are excluded.',
           children: [
+            if (_backupStage case final stage?)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Semantics(liveRegion: true, child: Text(stage)),
+                    const LinearProgressIndicator(),
+                  ],
+                ),
+              ),
             Wrap(
               spacing: AppTheme.s8,
               runSpacing: AppTheme.s8,

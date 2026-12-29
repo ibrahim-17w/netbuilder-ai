@@ -51,7 +51,21 @@ abstract final class IosRoutePairEvidence {
   static final _nextIp = RegExp(r'^([\d.]+)(?:[\s,]|$)');
   static final _hostIp = RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}$');
 
-  static String? reply(String raw, {required bool arabic}) {
+  static String? reply(
+    String raw, {
+    required bool arabic,
+    void Function(
+      ({
+        String vrf,
+        String left,
+        String from,
+        String right,
+        String to,
+        String reverse,
+      }),
+    )?
+    onObservedVrf,
+  }) {
     if (raw.length > 20000 ||
         !raw.contains('\n') ||
         (!raw.toLowerCase().contains('flow:') &&
@@ -61,7 +75,7 @@ abstract final class IosRoutePairEvidence {
     }
     String say(String en, String ar) => arabic ? ar : en;
     final lines = raw.split('\n').map((line) => line.trim()).toList();
-    final vrf = _vrfReply(lines, arabic: arabic);
+    final vrf = _vrfReply(lines, arabic: arabic, onObserved: onObservedVrf);
     if (vrf != null) return vrf;
     final flows = lines.map(_flow.firstMatch).nonNulls.toList();
     final hint = say(
@@ -156,7 +170,21 @@ abstract final class IosRoutePairEvidence {
     ].join('\n');
   }
 
-  static String? _vrfReply(List<String> lines, {required bool arabic}) {
+  static String? _vrfReply(
+    List<String> lines, {
+    required bool arabic,
+    void Function(
+      ({
+        String vrf,
+        String left,
+        String from,
+        String right,
+        String to,
+        String reverse,
+      }),
+    )?
+    onObserved,
+  }) {
     final declarations = lines.where(_vrfMarker.hasMatch).toList();
     if (declarations.isEmpty) return null;
     String say(String en, String ar) => arabic ? ar : en;
@@ -261,6 +289,17 @@ abstract final class IosRoutePairEvidence {
       );
     }
 
+    final reverse = read(right, from);
+    if (reverse != _IosRouteState.unknown) {
+      onObserved?.call((
+        vrf: context,
+        left: left,
+        from: from,
+        right: right,
+        to: to,
+        reverse: reverse.name,
+      ));
+    }
     return [
       describe(left, to, forward: true),
       describe(right, from, forward: false),

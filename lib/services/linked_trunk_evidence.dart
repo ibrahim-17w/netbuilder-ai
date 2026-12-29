@@ -47,7 +47,21 @@ abstract final class LinkedTrunkEvidence {
       ptPortName(s).replaceFirst(RegExp(r'^portchannel(?=\d)'), 'po');
   static String _label(_End e) => [e.host, e.port].join(' ');
 
-  static String? reply(String raw, {required bool arabic}) {
+  static String? reply(
+    String raw, {
+    required bool arabic,
+    void Function(
+      ({
+        String left,
+        String right,
+        int vlan,
+        bool bothForward,
+        bool nativeKnown,
+        bool nativeMismatch,
+      }),
+    )?
+    onObserved,
+  }) {
     if (!raw.contains('\n') ||
         raw.length > 64000 ||
         !raw.toLowerCase().contains('trunk')) {
@@ -209,6 +223,14 @@ abstract final class LinkedTrunkEvidence {
                 '\u062a\u062d\u0642\u0642 \u0645\u0646 \u0627\u0644\u0648\u0633\u0645 \u0639\u0644\u0649 \u0627\u0644\u0637\u0631\u0641\u064a\u0646 \u0642\u0628\u0644 \u0627\u0639\u062a\u0628\u0627\u0631 \u0627\u0644\u062e\u062f\u0645\u0629 \u0633\u0644\u064a\u0645\u0629.',
           );
     final idx = states.indexWhere((s) => s != TrunkObservationState.forwarding);
+    onObserved?.call((
+      left: '${ends.first.host}:${_portKey(ends.first.port)}',
+      right: '${ends.last.host}:${_portKey(ends.last.port)}',
+      vlan: target,
+      bothForward: idx == -1,
+      nativeKnown: a != null && b != null,
+      nativeMismatch: nativeEnd != null,
+    ));
     final conclusion = idx == -1
         ? say(
             'Both ports list VLAN $target as forwarding. That does not prove end-to-end delivery.',

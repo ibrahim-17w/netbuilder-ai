@@ -1988,6 +1988,14 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
             vlans: _vlansFor(widget.intent),
             issues: widget.nodeIssues ?? const {},
             links: widget.intent.links,
+            showStpEstimate: widget.stpRoles.values.contains(
+              StpPortRole.alternate,
+            ),
+            showWirelessProximity: widget.intent.nodes.any(
+              (n) =>
+                  ptGlyphKind(n.type) == PtGlyphKind.wirelessAp ||
+                  ptGlyphKind(n.type) == PtGlyphKind.wirelessRouter,
+            ),
           ),
       ],
     );
@@ -2068,6 +2076,7 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
           selected: widget.selectedNode,
           selectedNodes: widget.selectedNodes,
           scopeNodes: widget.scopeNodes,
+          showWirelessProximity: widget.showLegend,
           focusedCable: widget.focusedCable,
           vlanIds: vlans,
           visibleRect: visibleRect,
@@ -2077,7 +2086,7 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
           traceFailedAtActive: widget.traceFailedAtActive,
           downIfaces: widget.downIfaces,
           poweredOffNodes: widget.poweredOffNodes,
-          stpRoles: widget.stpRoles,
+          stpRoles: widget.showLegend ? widget.stpRoles : const {},
           ospfAdjacency: widget.ospfAdjacency,
           packetLink: widget.packetListenable == null
               ? widget.packetLink
@@ -2946,12 +2955,16 @@ class TopologyLegend extends StatelessWidget {
   final Map<String, int> vlans;
   final Map<String, List<String>> issues;
   final List<NetLink> links;
+  final bool showWirelessProximity;
+  final bool showStpEstimate;
 
   const TopologyLegend({
     super.key,
     required this.vlans,
     this.issues = const {},
     this.links = const [],
+    this.showWirelessProximity = false,
+    this.showStpEstimate = false,
   });
 
   @override
@@ -2985,6 +2998,22 @@ class TopologyLegend extends StatelessWidget {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text('Key', style: style),
+          if (showStpEstimate)
+            Text(
+              Localizations.localeOf(context).languageCode == 'ar'
+                  ? 'الماسات البرتقالية تقدير للشجرة الممتدة، لا تثبت حالة VLAN.'
+                  : 'Orange diamonds: schematic spanning-tree estimate, not confirmed per-VLAN state.',
+              key: const ValueKey('canvas-stp-estimate'),
+              style: style,
+            ),
+          if (showWirelessProximity)
+            Text(
+              Localizations.localeOf(context).languageCode == 'ar'
+                  ? 'الأقواس الخضراء تقريب بصري للمسافة، وليست اتصال Wi‑Fi مؤكداً.'
+                  : 'Green arcs show Wi‑Fi proximity only, not client association.',
+              key: const ValueKey('canvas-wifi-proximity'),
+              style: style,
+            ),
           for (final id in {
             for (final link in links)
               PacketTracerCatalog.instance.cable(link.cable)?.id ?? 'unknown',
@@ -3189,6 +3218,7 @@ class TopologyFrame {
 /// The same workspace renderer is used by gallery cards and interactive views.
 class TopologyDiagramPainter extends CustomPainter {
   final Set<String>? scopeNodes;
+  final bool showWirelessProximity;
   final NetLink? focusedCable;
   final NetworkIntent intent;
   final Map<String, Offset> positions;
@@ -3275,6 +3305,7 @@ class TopologyDiagramPainter extends CustomPainter {
     this.canvasNotes = const [],
     this.canvasRects = const [],
     this.scopeNodes,
+    this.showWirelessProximity = false,
     this.focusedCable,
     this.vlanIds,
     this.visibleRect,
@@ -3360,9 +3391,12 @@ class TopologyDiagramPainter extends CustomPainter {
         );
       }
     }
-    // Wireless associations: dashed arcs from each AP to its clients,
-    // under the wired cables (they are radio, not copper).
-    for (final (ap, client) in ptWirelessAssociations(intent, positions)) {
+    // Draw proximity hints only when the screen shows their explanatory
+    // legend. An unlabeled arc is not evidence of a configured association.
+    for (final (ap, client)
+        in showWirelessProximity
+            ? ptWirelessAssociations(intent, positions)
+            : const <(String, String)>[]) {
       final a = positions[ap];
       final b = positions[client];
       if (a == null || b == null) continue;
@@ -4060,6 +4094,7 @@ class TopologyDiagramPainter extends CustomPainter {
       old.dragging != dragging ||
       old.selected != selected ||
       !setEquals(old.scopeNodes, scopeNodes) ||
+      old.showWirelessProximity != showWirelessProximity ||
       !identical(old.focusedCable, focusedCable) ||
       (!identical(old.selectedNodes, selectedNodes) &&
           !setEquals(old.selectedNodes, selectedNodes)) ||

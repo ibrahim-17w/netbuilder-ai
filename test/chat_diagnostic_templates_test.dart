@@ -3,6 +3,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/widgets/chat_diagnostic_templates.dart';
 
 void main() {
+  test(
+    'cross-layer review drafts one explicit scope and four optional captures',
+    () {
+      const template = DiagnosticTemplate.scopedReview;
+      expect(template.label(false), 'Review related evidence');
+      expect(template.label(true), isNot(template.label(false)));
+      expect(template.detail(false), contains('omit blocks'));
+      expect(template.draft, startsWith('Evidence review:'));
+      expect(template.draft, contains('chaddr=<client-mac>'));
+      expect(
+        template.draft,
+        contains('link=<switch-a>:<port-a>,<switch-b>:<port-b>'),
+      );
+      for (final kind in ['relay', 'pool', 'trunk', 'return']) {
+        expect(template.draft, contains('Evidence $kind-a: $kind device='));
+      }
+      expect(template.draft, contains('show ip route vrf'));
+    },
+  );
+
   testWidgets('a diagnostic template inserts into a draft only if chosen', (
     tester,
   ) async {

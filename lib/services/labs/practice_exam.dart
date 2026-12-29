@@ -15,7 +15,8 @@ class PracticeExam {
   static const version = 'ccna-network-foundations-1';
   static const duration = Duration(minutes: 45);
   static const fieldId = 'netbuilder-field-assessment-1';
-  static const fieldRetakeId = 'netbuilder-field-assessment-2';
+  static const fieldRetakeId = 'netbuilder-field-assessment-3';
+  static const fieldLegacyRetakeId = 'netbuilder-field-assessment-2';
   static const fieldLabId = 'labs-netbuilder-field-recovery';
   static const _questionIds = [
     'subnet-hosts-27',
@@ -172,31 +173,40 @@ class PracticeExam {
         GradedLabCatalog.byId('labs-ospf-repair')!,
       ],
     ),
-    PracticeExamForm.field(
-      id: fieldRetakeId,
-      title: 'NetBuilder Field Assessment: Form B',
-      titleAr: 'تقييم NetBuilder العملي للشبكات: النموذج ب',
-      duration: const Duration(minutes: 65),
-      questions: _fieldCases().map((question) {
-        final replacement = retakeAssessmentBank[question.id];
-        return replacement == null ? question : _fieldQuestion(replacement);
-      }),
-      labs: [
-        GradedLabCatalog.byId(fieldLabId)!,
-        GradedLabCatalog.byId('labs-ospf-repair')!,
-      ],
-    ),
+    _retakeForm(fieldRetakeId, [
+      'labs-blind-booth-riverside',
+      'labs-lacp-repair',
+    ]),
   ]);
+
+  // Keep opening historical saved results with their exact original rubrics.
+  static final _legacyRetake = _retakeForm(fieldLegacyRetakeId, [
+    fieldLabId,
+    'labs-ospf-repair',
+  ]);
+
+  static PracticeExamForm _retakeForm(String id, List<String> labIds) =>
+      PracticeExamForm.field(
+        id: id,
+        title: 'NetBuilder Field Assessment: Form B',
+        titleAr: 'تقييم NetBuilder الميداني: النموذج ب',
+        duration: const Duration(minutes: 65),
+        questions: _fieldCases().map((question) {
+          final replacement = retakeAssessmentBank[question.id];
+          return replacement == null ? question : _fieldQuestion(replacement);
+        }),
+        labs: [for (final labId in labIds) GradedLabCatalog.byId(labId)!],
+      );
 
   static PracticeExamForm? alternateFieldForm(String id) => switch (id) {
     fieldId => byId(fieldRetakeId),
-    fieldRetakeId => byId(fieldId),
+    fieldRetakeId || fieldLegacyRetakeId => byId(fieldId),
     _ => null,
   };
 
-  static PracticeExamForm? byId(String id) =>
-      forms.where((form) => form.id == id).firstOrNull;
-
+  static PracticeExamForm? byId(String id) => id == fieldLegacyRetakeId
+      ? _legacyRetake
+      : forms.where((form) => form.id == id).firstOrNull;
   static const ccnaV2Starts = 'February 3, 2027';
 
   /// Review an observed wrong decision before an unanswered one. Only finished
@@ -596,6 +606,22 @@ class PracticeExamAttempt {
       startedAt,
       null,
       {...answers, question.id: choice},
+      grades,
+      compatibility,
+    );
+  }
+
+  PracticeExamAttempt clearAnswer(StudyQuestion question, DateTime now) {
+    if (!accepts(now) ||
+        !form.questions.contains(question) ||
+        !answers.containsKey(question.id)) {
+      return this;
+    }
+    return PracticeExamAttempt._(
+      form,
+      startedAt,
+      null,
+      {...answers}..remove(question.id),
       grades,
       compatibility,
     );

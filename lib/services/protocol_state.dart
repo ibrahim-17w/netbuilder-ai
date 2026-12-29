@@ -33,13 +33,15 @@ enum StpPortRole {
   alternate,
 }
 
-/// OSPF adjacency state of one end of a router-to-router link.
+/// OSPFv2 potential on a direct modeled link, not an IOS neighbor state.
 enum OspfAdjacency {
-  /// Both ends are addressed in the same subnet: the adjacency is up.
-  full,
+  /// Known modeled fields agree. FULL has not been observed.
+  candidate,
 
-  /// Either an end is unaddressed, the CIDRs do not parse, or the ends are
-  /// not in the same subnet: no adjacency can form.
+  /// Interface or instance evidence is missing.
+  unknown,
+
+  /// Known modeled settings prevent adjacency.
   down,
 }
 
@@ -129,7 +131,10 @@ bool _isOspfRouterNode(Map<String, NetNode> nodes, String name) {
 }
 
 bool _isOspf(NetworkIntent intent) =>
-    intent.routing.trim().toLowerCase() == 'ospf';
+    intent.routing.trim().toLowerCase() == 'ospf' ||
+    intent.routingInstances.any(
+      (r) => r.protocol.trim().toLowerCase() == 'ospf',
+    );
 
 /// One layer-2-to-layer-2 wired link, pre-digested for the BFS. Node
 /// identity is the lower-cased name; the spelled names/interfaces are kept
@@ -338,110 +343,106 @@ String? _cidrFor(NetworkIntent intent, String nodeName, String iface) {
   return null;
 }
 
-/// OSPF adjacency state for every end of every router-to-router wired link
-/// in [intent], keyed by `(node name, interface)` spelled exactly as the
-/// link spells them.
-///
-/// Empty unless the plan's routing is OSPF (`intent.routing` compared
-/// case-insensitively). Only links between two OSPF-router kinds (router,
-/// wireless-router) get entries; firewalls are excluded (see
-/// [_ospfRouterTypes]) and self-loops are ignored. Both ends of a link
-/// always carry the same state: [OspfAdjacency.full] when both ends are
-/// addressed (see [_cidrFor]) and in the same subnet (see [_sameSubnet]),
-/// [OspfAdjacency.down] otherwise. IPv6 addressing (`ip6Cidr`) plays no
-/// part: OSPFv3-style adjacencies cannot be judged from this plan's IPv4
-/// rows, so they are not claimed.
+/// Resolve an unambiguous configured OSPFv2 area. Interfaces explicitly
+/// mapped to an area take priority over IOS network statements.
+int? modeledOspfArea(NetworkIntent intent, String device, String iface) {
+  final configs = intent.routingInstances
+      .where((r) => r.device.toLowerCase() == device.toLowerCase())
+      .toList();
+  if (configs.length > 1) return null;
+  if (configs.isEmpty) {
+    return intent.routing.trim().toLowerCase() == 'ospf' ? 0 : null;
+  }
+  final r = configs.single;
+  if (r.protocol.trim().toLowerCase() != 'ospf') return null;
+  final mapped = r.ospfInterfaceAreas.entries
+      .where(
+        (e) => NetworkIntent.ifaceKey(e.key) == NetworkIntent.ifaceKey(iface),
+      )
+      .map((e) => e.value)
+      .toSet();
+  if (mapped.isNotEmpty) return mapped.length == 1 ? mapped.single : null;
+  if (r.networks.isNotEmpty) {
+    final cidr = _cidrFor(intent, device, iface);
+    final ip = cidr == null ? null : _parseCidr(cidr)?.$1;
+    if (ip == null) return null;
+    final areas = <int>{};
+    for (final network in r.networks) {
+      final m = _ospfNetwork.firstMatch(network.trim());
+      if (m == null) return null;
+      final base = _ipToInt(m[1]!), wildcard = _ipToInt(m[2]!);
+      final area = int.tryParse(m[3]!) ?? _ipToInt(m[3]!);
+      if (base == null ||
+          wildcard == null ||
+          area == null ||
+          area < 0 ||
+          area > 0xffffffff) {
+        return null;
+      }
+      final mask = (~wildcard) & 0xffffffff;
+      if ((ip & mask) == (base & mask)) areas.add(area);
+    }
+    return areas.length == 1 ? areas.single : null;
+  }
+  if (r.ospfInterfaceAreas.isNotEmpty) return null;
+  final areas = r.ospfAreas.toSet();
+  return areas.length > 1 ? null : areas.firstOrNull ?? 0;
+}
+
+final _ospfNetwork = RegExp(
+  r'^(?:network\s+)?([\d.]+)\s+([\d.]+)\s+area\s+([\d.]+)$',
+  caseSensitive: false,
+);
+
+/// Model direct OSPFv2 prerequisites. Broadcast election, authentication,
+/// timers and actual packet exchange are not established by this plan check.
 Map<(String, String), OspfAdjacency> computeOspfAdjacency(
   NetworkIntent intent,
 ) {
   if (!_isOspf(intent)) return const {};
   final nodes = _nodesByLower(intent);
-
+  final off = poweredOffByNote(intent).map((n) => n.toLowerCase()).toSet();
   final out = <(String, String), OspfAdjacency>{};
   for (final link in intent.wiredLinks) {
-    final aKey = link.a.trim().toLowerCase();
-    final bKey = link.b.trim().toLowerCase();
-    if (aKey.isEmpty || bKey.isEmpty || aKey == bKey) continue;
-    if (!_isOspfRouterNode(nodes, link.a) ||
+    final aKey = link.a.trim().toLowerCase(),
+        bKey = link.b.trim().toLowerCase();
+    if (aKey.isEmpty ||
+        bKey.isEmpty ||
+        aKey == bKey ||
+        !_isOspfRouterNode(nodes, link.a) ||
         !_isOspfRouterNode(nodes, link.b)) {
       continue;
     }
+    final aArea = modeledOspfArea(intent, link.a, link.aIf);
+    final bArea = modeledOspfArea(intent, link.b, link.bIf);
     final aCidr = _cidrFor(intent, link.a, link.aIf);
     final bCidr = _cidrFor(intent, link.b, link.bIf);
-    final state = (aCidr != null && bCidr != null && _sameSubnet(aCidr, bCidr))
-        ? OspfAdjacency.full
-        : OspfAdjacency.down;
+    var state = OspfAdjacency.unknown;
+    if (off.contains(aKey) ||
+        off.contains(bKey) ||
+        intent.ospfAdjacencyBlock(link.a, link.aIf) != null ||
+        intent.ospfAdjacencyBlock(link.b, link.bIf) != null ||
+        (aArea != null && bArea != null && aArea != bArea)) {
+      state = OspfAdjacency.down;
+    } else if (aCidr != null && bCidr != null) {
+      if (_parseCidr(aCidr)!.$1 == _parseCidr(bCidr)!.$1) {
+        state = OspfAdjacency.down;
+      } else if (!_sameSubnet(aCidr, bCidr)) {
+        // Point-to-point OSPF links need not satisfy the LAN mask check.
+        if (!link.isSerial) state = OspfAdjacency.down;
+      } else if (aArea != null && bArea != null) {
+        state = OspfAdjacency.candidate;
+      }
+    }
     out[(link.a, link.aIf)] = state;
     out[(link.b, link.bIf)] = state;
   }
   return out;
 }
 
-/// Highest addressed IPv4 of a node as a 32-bit int (octet-wise numeric
-/// comparison, so `10.0.0.10` beats `10.0.0.2`), or -1 when the node has
-/// no usable address. Unparseable and `0.0.0.0` rows do not count.
-int _highestIpInt(NetworkIntent intent, String nodeKey) {
-  var best = -1;
-  for (final row in intent.addressing) {
-    if (row.node.trim().toLowerCase() != nodeKey) continue;
-    final parsed = _parseCidr(row.ipCidr.trim());
-    if (parsed == null || parsed.$1 == 0) continue;
-    if (parsed.$1 > best) best = parsed.$1;
-  }
-  return best;
-}
-
-/// This router's OSPF role on its segments: `'DR'`, `'BDR'` or
-/// `'DROther'`, or `''` when the router has no role to report (routing is
-/// not OSPF, [routerName] is not an OSPF-router node of the plan, or it
-/// has no full adjacency - with no neighbour there is no segment to elect
-/// a designated router on).
-///
-/// Election is per the plan's derived adjacencies: the candidates are this
-/// router plus every router it shares a [OspfAdjacency.full] link with.
-/// Each candidate's router-id is its highest addressed IPv4 (numeric
-/// octet comparison); a candidate with no addressed IPv4 falls back to
-/// ranking below every addressed candidate (its name then decides among
-/// the unaddressed). Ties break on the device name, lexicographically
-/// lowest first. Highest router-id wins DR, second is BDR, the rest are
-/// DROther. Deterministic for a given plan.
-String ospfRouterRole(NetworkIntent intent, String routerName) {
-  if (!_isOspf(intent)) return '';
-  final nodes = _nodesByLower(intent);
-  final targetKey = routerName.trim().toLowerCase();
-  if (!_isOspfRouterNode(nodes, routerName)) return '';
-
-  final adjacency = computeOspfAdjacency(intent);
-  final neighbours = <String>{};
-  for (final link in intent.wiredLinks) {
-    final aKey = link.a.trim().toLowerCase();
-    final bKey = link.b.trim().toLowerCase();
-    if (aKey.isEmpty || bKey.isEmpty || aKey == bKey) continue;
-    if (aKey != targetKey && bKey != targetKey) continue;
-    final otherKey = aKey == targetKey ? bKey : aKey;
-    if (!_isOspfRouterNode(nodes, otherKey)) continue;
-    if (adjacency[(link.a, link.aIf)] != OspfAdjacency.full) continue;
-    if (adjacency[(link.b, link.bIf)] != OspfAdjacency.full) continue;
-    neighbours.add(otherKey);
-  }
-  if (neighbours.isEmpty) return '';
-
-  final candidates = <String>{targetKey, ...neighbours}.toList()
-    ..sort((x, y) {
-      final ipX = _highestIpInt(intent, x);
-      final ipY = _highestIpInt(intent, y);
-      if (ipX != ipY) return ipY.compareTo(ipX);
-      final nameX = nodes[x]?.name ?? x;
-      final nameY = nodes[y]?.name ?? y;
-      final c = nameX.toLowerCase().compareTo(nameY.toLowerCase());
-      return c != 0 ? c : nameX.compareTo(nameY);
-    });
-
-  final rank = candidates.indexOf(targetKey);
-  if (rank == 0) return 'DR';
-  if (rank == 1) return 'BDR';
-  return 'DROther';
-}
+/// A device-wide DR role cannot be inferred from direct links or router IDs.
+/// Obtain the role on the specific segment from an interface capture.
+String ospfRouterRole(NetworkIntent intent, String routerName) => '';
 
 /// Names of devices the preview has powered off, recovered from the plan's
 /// notes: every entry of the form `pt-power-off:<name>` contributes its

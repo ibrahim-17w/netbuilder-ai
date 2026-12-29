@@ -12,12 +12,14 @@ class AppRelease {
   final int code, bytes;
   final String sha256;
   final Uri url;
+  final bool immutablePath;
   const AppRelease._(
     this.version,
     this.code,
     this.bytes,
     this.sha256,
     this.url,
+    this.immutablePath,
   );
   static final _version = RegExp(r'^\d{1,8}\.\d{1,8}\.\d{1,8}$');
   static final _installed = RegExp(
@@ -87,12 +89,23 @@ class AppRelease {
         !newer('$v+$code', installed)) {
       return null;
     }
+    final immutableSuffix = '/installers/NetBuilder-AI-$v+$code-android.apk';
+    final assetPath = row['artifactPath'];
+    if (assetPath != null &&
+        assetPath != immutableSuffix &&
+        assetPath != 'https://netbuilder.vercel.app$immutableSuffix') {
+      throw const FormatException(
+        'Not an official build-specific Android artifact',
+      );
+    }
+    final selectedPath = assetPath == null ? suffix : immutableSuffix;
     return AppRelease._(
       v,
       code,
       size,
       hash,
-      Uri.parse('https://netbuilder.vercel.app$suffix'),
+      Uri.parse('https://netbuilder.vercel.app$selectedPath'),
+      assetPath != null,
     );
   }
 
@@ -105,7 +118,19 @@ class AppRelease {
     'code': code,
     'bytes': bytes,
     'sha256': sha256,
+    if (immutablePath) 'immutablePath': true,
   };
+}
+
+class UpdateProgress {
+  const UpdateProgress(this.phase, this.received, this.expected);
+  final String phase;
+  final int received;
+  final int expected;
+  bool get canPause => phase == 'download' || phase == 'verify';
+  double? get fraction => phase == 'download' && expected > 0
+      ? (received / expected).clamp(0.0, 1.0).toDouble()
+      : null;
 }
 
 class UpdateService {
@@ -114,6 +139,17 @@ class UpdateService {
   );
   static Future<bool> save(AppRelease release) async =>
       await _channel.invokeMethod<bool>('save', release.descriptor) == true;
+  static Future<bool> pause() async =>
+      await _channel.invokeMethod<bool>('cancel') == true;
+  static Future<UpdateProgress?> progress() async {
+    final raw = await _channel.invokeMapMethod<String, Object?>('progress');
+    final phase = raw?['phase'];
+    final received = raw?['received'];
+    final expected = raw?['expected'];
+    if (phase is! String || received is! int || expected is! int) return null;
+    return UpdateProgress(phase, received, expected);
+  }
+
   static String? get platform => kIsWeb
       ? null
       : switch (defaultTargetPlatform) {

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../models/network_intent.dart';
+import '../screens/plan_engineering_review.dart';
 import '../services/dhcp_pool_plan.dart';
 import '../services/ipv6_tools.dart';
 import '../services/network_tools.dart';
@@ -347,6 +348,29 @@ class PktBuildReview extends StatelessWidget {
                     fixedOrder: true,
                   ),
                   _section(context, 'DHCP', _dhcpRows(), fixedOrder: true),
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TextButton.icon(
+                      key: const ValueKey('pkt-review-service-evidence'),
+                      onPressed: () => Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) => PlanEngineeringReview(
+                            plan: plan,
+                            brief: '',
+                            style: 'campus',
+                          ),
+                        ),
+                      ),
+                      icon: const Icon(Icons.fact_check_outlined),
+                      label: Text(
+                        _t(
+                          'Check planned services and expected behavior',
+                          'تحقّق من الخدمات والسلوك المتوقع في الخطة',
+                        ),
+                      ),
+                    ),
+                  ),
+
                   _section(
                     context,
                     _t('Routing', 'التوجيه'),

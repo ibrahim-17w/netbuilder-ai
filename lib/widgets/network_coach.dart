@@ -214,6 +214,10 @@ String packetLesson(PduKind kind, bool ar) {
       'The reply needs its own return route. A forward path alone cannot prove a ping succeeds.',
       'يحتاج الرد إلى مسار عودة مستقل لنجاح ping.',
     ),
+    PduKind.modeledContext => (
+      'This is a fact or limitation of the lab model, not a packet observed on the network.',
+      'هذه معلومة أو قيد في نموذج المختبر، وليست حزمة رُصدت على الشبكة.',
+    ),
     PduKind.dnsQuery || PduKind.dnsReply => (
       'DNS resolves a name to an address before the host can target it.',
       'يحوّل DNS الاسم إلى عنوان يمكن للجهاز استخدامه.',

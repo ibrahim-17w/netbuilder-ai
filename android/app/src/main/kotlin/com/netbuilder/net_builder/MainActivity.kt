@@ -19,7 +19,8 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val CHANNEL = "com.netbuilder.net_builder/incoming_files"
         private const val MAX_BYTES = 80L * 1024L * 1024L
-        private const val MAX_CACHED_FILES = 10
+        private const val MAX_CACHED_FILES = 24
+        private const val MAX_PENDING_FILES = 8
         private const val MAX_CACHE_AGE_MS = 24L * 60L * 60L * 1000L
     }
 
@@ -28,9 +29,11 @@ class MainActivity : FlutterActivity() {
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var channel: MethodChannel? = null
-    private var pendingPayload: Map<String, String>? = null
+    private val pendingPayloads = ArrayDeque<Map<String, String>>()
     private var initialFileRequest: MethodChannel.Result? = null
-    private var copyInFlight = false
+    private var stagingCount = 0
+    private var overflowed = false
+    private var destroyed = false
     private var flutterReady = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,16 +67,9 @@ class MainActivity : FlutterActivity() {
                 )
                 "getInitialFile" -> {
                     flutterReady = true
-                    val queued = pendingPayload
-                    if (queued != null) {
-                        pendingPayload = null
-                        result.success(queued)
-                    } else if (copyInFlight) {
-                        initialFileRequest?.success(null)
-                        initialFileRequest = result
-                    } else {
-                        result.success(null)
-                    }
+                    initialFileRequest?.success(null)
+                    initialFileRequest = result
+                    drainIncoming()
                 }
                 else -> result.notImplemented()
             }
@@ -87,6 +83,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        destroyed = true
         updateChannel?.setMethodCallHandler(null)
         verifiedUpdates.close()
         initialFileRequest?.success(null)
@@ -98,24 +95,46 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        if (intent == null) return
+        if (intent == null || destroyed) return
         if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
         val uri = extractUri(intent) ?: return
-        copyInFlight = true
+        if (uri.scheme != "content" && uri.scheme != "file") return
+        if (stagingCount + pendingPayloads.size >= MAX_PENDING_FILES) {
+            overflowed = true
+            return
+        }
+        stagingCount++
         ioExecutor.execute {
             val payload = stageUriToCache(uri)
             mainHandler.post {
-                copyInFlight = false
-                val waiting = initialFileRequest
-                if (waiting != null) {
-                    initialFileRequest = null
-                    waiting.success(payload)
-                } else if (flutterReady && channel != null) {
-                    channel?.invokeMethod("onIncomingFile", payload)
-                } else {
-                    pendingPayload = payload
-                }
+                if (destroyed) return@post
+                stagingCount--
+                pendingPayloads.addLast(payload)
+                drainIncoming()
             }
+        }
+    }
+
+    // Copies use one executor. Keep completed items until Flutter has called
+    // getInitialFile and receives the first one; then deliver later arrivals
+    // in that same order without replacing an earlier launch payload.
+    private fun drainIncoming() {
+        if (destroyed || !flutterReady) return
+        val bridge = channel ?: return
+        val waiting = initialFileRequest
+        if (waiting != null) {
+            if (pendingPayloads.isEmpty() && stagingCount > 0) return
+            initialFileRequest = null
+            waiting.success(pendingPayloads.removeFirstOrNull())
+        }
+        while (pendingPayloads.isNotEmpty()) {
+            bridge.invokeMethod("onIncomingFile", pendingPayloads.removeFirst())
+        }
+        if (stagingCount == 0 && overflowed) {
+            overflowed = false
+            bridge.invokeMethod("onIncomingFile", mapOf(
+                "error" to "Several files are waiting. Open the remaining file again after reviewing them.",
+            ))
         }
     }
 
@@ -144,7 +163,7 @@ class MainActivity : FlutterActivity() {
             val cacheDirRoot = File(cacheDir, "incoming_pkt").apply { mkdirs() }
             pruneIncomingCache(cacheDirRoot)
             val safeName = sanitizeFileName(displayName)
-            destFile = File(cacheDirRoot, "${System.currentTimeMillis()}-$safeName")
+            destFile = File(cacheDirRoot, "${java.util.UUID.randomUUID()}-$safeName")
             val input = openStreamForUri(uri)
                 ?: return mapOf(
                     "error" to "Could not open '$displayName' because Android denied read access.",

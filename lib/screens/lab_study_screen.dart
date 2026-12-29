@@ -1,6 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../services/labs/practice_exam.dart';
 
 import '../services/labs/study_pack.dart';
 import '../services/labs/study_outcome_store.dart';
@@ -36,6 +40,178 @@ class _LabStudyScreenState extends State<LabStudyScreen> {
   bool _finished = false;
   final Map<String, int> _answers = {};
   final Set<String> _recordedFirstAnswers = {};
+  static const _drillKey = 'netbuilder:untimed-study-drill:v1';
+  SharedPreferences? _prefs;
+  Future<void> _drillWrites = Future<void>.value();
+  List<StudyQuestion>? _drill;
+  Map<String, dynamic>? _savedDrill;
+  bool _drillSaveFailed = false;
+
+  static final _timedIds = {
+    for (final form in PracticeExam.forms)
+      for (final question in form.questions) question.id,
+  };
+  static final _practiceById = {
+    for (final q in StudyPack.all)
+      if (!_timedIds.contains(q.id)) q.id: q,
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.assignedQuestions == null) unawaited(_loadDrill());
+  }
+
+  Future<void> _loadDrill() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_drillKey);
+      final decoded = raw == null || raw.length > 12000
+          ? null
+          : jsonDecode(raw);
+      if (!mounted) return;
+      setState(() {
+        _prefs = prefs;
+        if (decoded is Map<String, dynamic> &&
+            _drill == null &&
+            _validDrill(decoded) != null) {
+          _savedDrill = decoded;
+        }
+      });
+    } catch (_) {
+      // Free-form study still works without durable storage.
+    }
+  }
+
+  List<StudyQuestion>? _validDrill(Map<String, dynamic> snapshot) {
+    final ids = snapshot['ids'];
+    final index = snapshot['index'];
+    if (ids is! List ||
+        (ids.length != 5 && ids.length != 10) ||
+        ids.toSet().length != ids.length ||
+        index is! int ||
+        index < 0 ||
+        index >= ids.length) {
+      return null;
+    }
+    final items = <StudyQuestion>[];
+    for (final id in ids) {
+      final item = _practiceById[id];
+      if (item == null) return null;
+      items.add(item);
+    }
+    return items;
+  }
+
+  Future<void> _resumeDrill() async {
+    final snapshot = _savedDrill;
+    final items = snapshot == null ? null : _validDrill(snapshot);
+    if (snapshot == null ||
+        items == null ||
+        !await _confirmReset() ||
+        !mounted) {
+      return;
+    }
+    final answers = snapshot['answers'];
+    final recorded = snapshot['recorded'];
+    setState(() {
+      _exam = false;
+      _topic = null;
+      _level = null;
+      _drill = items;
+      _index = snapshot['index'] as int;
+      _finished = snapshot['finished'] == true;
+      _answers.clear();
+      _recordedFirstAnswers.clear();
+      for (final q in items) {
+        final choice = answers is Map ? answers[q.id] : null;
+        if (choice is int && choice >= 0 && choice < q.choices.length) {
+          _answers[q.id] = choice;
+        }
+        if (recorded is List && recorded.contains(q.id)) {
+          _recordedFirstAnswers.add(q.id);
+        }
+      }
+    });
+  }
+
+  void _saveDrill() {
+    final items = _drill;
+    final prefs = _prefs;
+    if (items == null || prefs == null) return;
+    final snapshot = <String, dynamic>{
+      'ids': items.map((q) => q.id).toList(),
+      'index': _index,
+      'finished': _finished,
+      'answers': Map<String, int>.of(_answers),
+      'recorded': _recordedFirstAnswers.toList(),
+    };
+    _savedDrill = snapshot;
+    _drillWrites = _drillWrites.then((_) async {
+      var saved = false;
+      try {
+        saved = await prefs.setString(_drillKey, jsonEncode(snapshot));
+      } catch (_) {
+        // Keep the active drill usable even if the disk write fails.
+      }
+      if (mounted && _drillSaveFailed == saved) {
+        setState(() => _drillSaveFailed = !saved);
+      }
+    });
+  }
+
+  Future<void> _startDrill(List<StudyQuestion> questions, int length) async {
+    if (questions.length < length || !await _confirmReset() || !mounted) return;
+    setState(() {
+      _exam = false;
+      _drill = (questions.toList()..shuffle()).take(length).toList();
+    });
+    _restart();
+  }
+
+  Widget _shortDrills() {
+    final questions = StudyPack.filtered(
+      topic: _topic,
+      level: _level,
+    ).where((q) => _practiceById.containsKey(q.id)).toList();
+    return AppPanel(
+      dense: true,
+      title: _t('Untimed quick drills', 'تمارين قصيرة دون مؤقّت'),
+      subtitle: _t(
+        'Choose a short set from these filters. One drill is saved on this device. Timed exam questions are excluded.',
+        'اختر مجموعة قصيرة بحسب التصفية. يُحفظ تمرين واحد على هذا الجهاز. لا يتضمن أسئلة الاختبار المؤقّت.',
+      ),
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            for (final count in [5, 10])
+              OutlinedButton(
+                key: ValueKey('study-start-drill-$count'),
+                onPressed: questions.length < count || _prefs == null
+                    ? null
+                    : () => _startDrill(questions, count),
+                child: Text(_t('$count questions', 'عدد الأسئلة: $count')),
+              ),
+            if (_savedDrill != null && _drill == null)
+              FilledButton.tonal(
+                key: const ValueKey('study-resume-drill'),
+                onPressed: _resumeDrill,
+                child: Text(_t('Resume saved drill', 'استأنف التمرين المحفوظ')),
+              ),
+          ],
+        ),
+        if (_drillSaveFailed)
+          Text(
+            _t(
+              'The latest changes could not be saved.',
+              'تعذّر حفظ أحدث التغييرات.',
+            ),
+          ),
+      ],
+    );
+  }
 
   bool get _ar => widget.arabic;
 
@@ -43,6 +219,7 @@ class _LabStudyScreenState extends State<LabStudyScreen> {
 
   List<StudyQuestion> get _questions =>
       widget.assignedQuestions ??
+      _drill ??
       StudyPack.filtered(topic: _topic, level: _level);
 
   StudyQuestion? get _current {
@@ -60,6 +237,7 @@ class _LabStudyScreenState extends State<LabStudyScreen> {
         StudyOutcomeStore.record(question, choice).catchError((Object _) {}),
       );
     }
+    _saveDrill();
   }
 
   void _next() {
@@ -69,6 +247,7 @@ class _LabStudyScreenState extends State<LabStudyScreen> {
     } else {
       setState(() => _index++);
     }
+    _saveDrill();
   }
 
   void _restart() {
@@ -78,6 +257,7 @@ class _LabStudyScreenState extends State<LabStudyScreen> {
       _answers.clear();
       _recordedFirstAnswers.clear();
     });
+    _saveDrill();
   }
 
   Future<bool> _confirmReset() async {
@@ -114,7 +294,10 @@ class _LabStudyScreenState extends State<LabStudyScreen> {
 
   Future<void> _setMode(bool exam) async {
     if (exam == _exam || !await _confirmReset() || !mounted) return;
-    setState(() => _exam = exam);
+    setState(() {
+      _exam = exam;
+      _drill = null;
+    });
     _restart();
   }
 
@@ -128,6 +311,7 @@ class _LabStudyScreenState extends State<LabStudyScreen> {
       return;
     }
     setState(() {
+      _drill = null;
       _topic = topic;
       _level = level;
     });
@@ -262,8 +446,12 @@ class _LabStudyScreenState extends State<LabStudyScreen> {
               ],
             ),
             const SizedBox(height: AppTheme.s10),
-            if (widget.assignedQuestions == null)
+            if (widget.assignedQuestions == null && _drill == null)
               _filters(_questions.length, theme),
+            if (widget.assignedQuestions == null && !_exam) ...[
+              const SizedBox(height: AppTheme.s8),
+              _shortDrills(),
+            ],
             const SizedBox(height: AppTheme.s12),
             if (_questions.isEmpty)
               AppPanel(
@@ -315,7 +503,7 @@ class _LabStudyScreenState extends State<LabStudyScreen> {
           _ar ? question.promptAr : question.prompt,
           style: theme.textTheme.titleMedium,
         ),
-        QuestionTopologyView(labels: question.topology),
+        QuestionTopologyView(labels: question.topology, arabic: _ar),
         const SizedBox(height: AppTheme.s10),
         for (final choice in question.displayedChoiceIndices)
           Padding(
@@ -345,7 +533,10 @@ class _LabStudyScreenState extends State<LabStudyScreen> {
           children: [
             if (_index > 0)
               OutlinedButton(
-                onPressed: () => setState(() => _index--),
+                onPressed: () {
+                  setState(() => _index--);
+                  _saveDrill();
+                },
                 child: Text(_t('Previous', 'السابق')),
               ),
             FilledButton(
@@ -358,7 +549,10 @@ class _LabStudyScreenState extends State<LabStudyScreen> {
             ),
             if (!_exam && chosen != null)
               TextButton(
-                onPressed: () => setState(() => _answers.remove(question.id)),
+                onPressed: () {
+                  setState(() => _answers.remove(question.id));
+                  _saveDrill();
+                },
                 child: Text(_t('Try again', 'أعد المحاولة')),
               ),
           ],

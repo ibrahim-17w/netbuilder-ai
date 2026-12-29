@@ -651,6 +651,21 @@ extension _ChatScreenUi on _ChatScreenState {
             'تم استلام البلاغ. الرقم المرجعي: $id',
           ),
         ),
+        duration: const Duration(seconds: 18),
+        action: SnackBarAction(
+          label: say('Copy reference', 'نسخ الرقم'),
+          onPressed: () async {
+            await Clipboard.setData(ClipboardData(text: id));
+            if (!messenger.mounted) return;
+            messenger.showSnackBar(
+              SnackBar(
+                content: Text(
+                  say('Reference copied.', 'تم نسخ الرقم المرجعي.'),
+                ),
+              ),
+            );
+          },
+        ),
       ),
     );
   }

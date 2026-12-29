@@ -69,6 +69,19 @@ void main() {
     expect(t.widget<TopologyCanvas>(find.byType(TopologyCanvas)).scopeNodes, {
       'R1',
     });
+    final scope = t.widget<Text>(
+      find.byKey(const ValueKey('canvas-project-scope')),
+    );
+    expect(scope.data, contains('VLAN 20'));
+    expect(scope.data, contains('1/${lab.nodes.length} highlighted'));
+    expect(scope.data, contains(lab.revision));
+    await t.tap(find.byKey(const ValueKey('canvas-clear-scope')));
+    await t.pumpAndSettle();
+    expect(
+      t.widget<TopologyCanvas>(find.byType(TopologyCanvas)).scopeNodes,
+      isNull,
+    );
+    expect(find.byKey(const ValueKey('canvas-clear-scope')), findsNothing);
     await menu(t, 'Topology outline');
     await t.tap(find.byTooltip('Filter outline by VLAN or site'));
     await t.pumpAndSettle();

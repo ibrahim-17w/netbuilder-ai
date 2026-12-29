@@ -8,6 +8,12 @@ enum DiagnosticTemplate {
   dnsAliases,
   ospfPair,
   plannedLink,
+  scopedReview,
+  bgpExport,
+  qosCounters,
+  natReturn,
+  ipv6RaDhcp,
+  wifiRoam,
   timeline;
 
   String label(bool ar) => switch (this) {
@@ -17,6 +23,14 @@ enum DiagnosticTemplate {
     dnsAliases => ar ? 'سلسلة أسماء DNS' : 'DNS alias chain',
     ospfPair => ar ? 'مقارنة طرفي OSPF' : 'Compare OSPF neighbors',
     plannedLink => ar ? 'مقارنة وصلة مخططة' : 'Compare a planned link',
+    scopedReview => ar ? 'راجع الأدلة المرتبطة' : 'Review related evidence',
+    bgpExport => ar ? 'راجع تصدير مسار BGP' : 'Review BGP route export',
+    qosCounters => ar ? 'قارن عدادات QoS' : 'Compare QoS counters',
+    natReturn => ar ? 'راجع رد NAT' : 'Review NAT return evidence',
+    ipv6RaDhcp =>
+      ar ? 'راجع إعلانات IPv6 وDHCPv6' : 'Review IPv6 RA and DHCPv6',
+    wifiRoam =>
+      ar ? 'راجع انتقال اتصال Wi-Fi' : 'Review Wi-Fi roaming evidence',
     timeline => ar ? 'الخط الزمني للحادثة' : 'Incident timeline',
   };
 
@@ -45,6 +59,30 @@ enum DiagnosticTemplate {
       ar
           ? 'افتح المخطط واحصل على نتيجة من كل طرف.'
           : 'Open the saved plan and paste one CDP/LLDP capture per endpoint.',
+    scopedReview =>
+      ar
+          ? 'استخدم نفس معاملة DHCP وVLAN وVRF. ألصق اللقطات المتزامنة واحذف مقاطع الأدلة التي لا تملكها.'
+          : 'Use one DHCP exchange, VLAN and VRF. Add captures from the same two-minute window; omit blocks you do not have.',
+    bgpExport =>
+      ar
+          ? 'ألصق ربط القائمة الصادرة بالجار وقواعدها المرقمة. لا يتحقق هذا الفحص من الإعلان الفعلي.'
+          : 'Paste the peer outbound prefix-list binding and all numbered rules. This does not verify actual advertisements.',
+    qosCounters =>
+      ar
+          ? 'ألصق قراءتين من المنفذ والفئة نفسيهما. لا تؤكد استمرارية العدادات إن لم تتحقق منها.'
+          : 'Paste two snapshots of the same port and class. Confirm counter continuity only when independently verified.',
+    natReturn =>
+      ar
+          ? 'استخدم تدفقًا واحدًا وجدول ترجمة كاملًا من الجهاز والسياق نفسيهما.'
+          : 'Use one flow and a complete NAT table from the same router and routing context.',
+    ipv6RaDhcp =>
+      ar
+          ? 'استخدم نافذة التقاط واحدة وواجهة مضيف واحدة. لا تؤكد صحة الإعلان إن لم تتحقق منها.'
+          : 'Use one host interface and one observation window. Confirm RA validation only if checked.',
+    wifiRoam =>
+      ar
+          ? 'استخدم أحداث اتصال العميل من الجلسة والواجهة نفسيهما. لا يثبت هذا الفحص مدة انقطاع البيانات.'
+          : 'Paste client connection events from the same interface and session. This does not measure traffic downtime.',
     timeline =>
       ar
           ? 'اذكر الانحراف وعدم اليقين، أو اكتب unknown.'
@@ -93,6 +131,49 @@ Window: <same capture only if verified>
 Compare planned link:
 <paste device-labeled show cdp or lldp neighbors output from first side>
 <paste device-labeled show cdp or lldp neighbors output from second side>''',
+    scopedReview =>
+      '''Evidence review: xid=<hex-xid> chaddr=<client-mac> relay=<relay-device> giaddr=<relay-ip> server=<DHCP-server-name> server-ip=<server-ip> return=<server-gateway> vlan=<vlan> vrf=<VRF> link=<switch-a>:<port-a>,<switch-b>:<port-b> at=<YYYY-MM-DDTHH:MM:SSZ>
+Evidence relay-a: relay device=<relay-device> vlan=<vlan> vrf=<VRF> at=<UTC> platform=other version=unknown
+<paste DHCPv4 client-link and server-link sections with DISCOVER/OFFER rows>
+Evidence pool-a: pool device=<DHCP-server-name> vlan=<vlan> vrf=<VRF> at=<UTC> platform=other version=unknown
+<paste DHCP capacity sections; include selection, relay address, and same-time inventory>
+Evidence trunk-a: trunk device=<switch-a> vlan=<vlan> vrf=<VRF> at=<UTC> platform=ios version=<version>
+<paste VLAN, Link, and named show interfaces trunk output from both switches>
+Evidence return-a: return device=<server-gateway> vlan=<vlan> vrf=<VRF> at=<UTC> platform=ios version=<version>
+<paste Flow VRF declaration then both address-specific show ip route vrf lookups>''',
+    bgpExport =>
+      '''
+BGP export review: peer=<IPv4-peer> prefix=<IPv4-route-prefix>
+neighbor <IPv4-peer> prefix-list <name> out
+<paste all numbered ip prefix-list rules from the same IPv4 unicast configuration>''',
+    qosCounters =>
+      '''
+QoS counter evidence:
+Class: <class-name>
+Continuity: unknown
+Capture A: <DEVICE> <YYYY-MM-DDTHH:MM:SSZ>
+<paste IOS XE show policy-map interface output>
+Capture B: <same-DEVICE> <YYYY-MM-DDTHH:MM:SSZ>
+<paste the same interface and policy again>''',
+    natReturn =>
+      '''
+NAT return review: <router> network=<scope> vrf=<VRF-or-global> at=<UTC>
+Inside flow: <tcp-or-udp> <inside-local-IP:port> -> <outside-local-IP:port> at=<UTC>
+NAT table: network=<same-scope> at=<UTC>
+<paste complete named router#show ip nat translations table and use vrf clause if needed>''',
+    ipv6RaDhcp =>
+      '''
+IPv6 RA DHCP evidence:
+Observer: <host> <interface>
+Window: <seconds>s
+RA t=<seconds>s source=<IPv6> hop=<limit> code=<code> validation=unknown lifetime=<seconds>s m=<0-or-1> o=<0-or-1>
+DHCPv6 Reply: unknown
+Default route: unknown''',
+    wifiRoam =>
+      '''
+Wi-Fi roam review: client=<name> interface=<wlan> session=<daemon-run-id> profile=<numeric-id> at=<UTC>
+<UTC> <name>/<wlan> session=<same-daemon-run-id> <original CTRL-EVENT-CONNECTED>
+<UTC> <name>/<wlan> session=<same-daemon-run-id> <original next CTRL-EVENT-CONNECTED>''',
     timeline =>
       '''
 Incident timeline:

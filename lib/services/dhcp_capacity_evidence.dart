@@ -88,6 +88,17 @@ abstract final class DhcpCapacityEvidence {
     String raw, {
     required bool arabic,
     void Function()? onValid,
+    void Function(
+      ({
+        String scope,
+        String? giaddr,
+        bool selected,
+        int eligible,
+        int? free,
+        int demand,
+      }),
+    )?
+    onObserved,
   }) {
     if (raw.length > 12000) return null;
     final lines = raw
@@ -224,6 +235,23 @@ abstract final class DhcpCapacityEvidence {
     final configuredCount = _count(configured);
     final eligibleCount = _count(eligible);
     final peerRangeUnknown = peer != null && peerPool == null;
+    final measuredFree =
+        onObserved != null &&
+            _sameTime.contains(inventory) &&
+            bindings != null &&
+            conflicts != null &&
+            !peerRangeUnknown
+        ? eligibleCount -
+              _count(_intersect(eligible, _merge([...bindings, ...conflicts])))
+        : null;
+    onObserved?.call((
+      scope: expected,
+      giaddr: relayText,
+      selected: mode == 'giaddr-only' && inExpected,
+      eligible: eligibleCount,
+      free: measuredFree,
+      demand: demand,
+    ));
 
     final out = [
       if (hasSelectionEvidence)

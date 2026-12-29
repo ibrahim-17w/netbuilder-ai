@@ -27,6 +27,7 @@ import 'network_tools.dart';
 import 'lab_static_routes.dart';
 import 'modeled_route_decision.dart';
 import 'protocol_state.dart';
+import 'rip_path_model.dart';
 
 /// One rung of the deterministic check ladder: what was checked and what the
 /// plan's own data showed.
@@ -1474,6 +1475,32 @@ class TopologyReasoner {
             _routingKinds.contains(inst.protocol.trim().toLowerCase()))
           inst,
     ];
+    final ripOnPath =
+        routersOnPath.length > 1 &&
+        routersOnPath.every(
+          (node) =>
+              (plan.routingInstanceFor(node)?.protocol ?? plan.routing)
+                  .trim()
+                  .toLowerCase() ==
+              'rip',
+        );
+    if (ripOnPath) {
+      final gap = ripPathGap(
+        plan: plan,
+        routers: routersOnPath,
+        path: pathLinks,
+        sourceCidr: srcCidr,
+        targetCidr: destCidr,
+      );
+      return ReasonStep(
+        check: gap == null ? 'Routing' : 'Routing not modeled',
+        cannotTell: gap != null,
+        detail:
+            gap ??
+            'Modeled RIPv2 forward and return advertisements over ${routersOnPath.length - 1} router hops. No live routing table or convergence timing was observed.',
+        command: 'show ip route rip',
+      );
+    }
     final mixed =
         LabStaticRoutes.hasMixedOspf(plan) &&
         routersOnPath.any(
@@ -1618,21 +1645,7 @@ class TopologyReasoner {
           command: 'show ip route',
         );
       }
-      int? areaFor(String node, String iface) {
-        final config = byNode[node.toLowerCase()];
-        if (config == null) return plan.routing == 'ospf' ? 0 : null;
-        final key = NetworkIntent.ifaceKey(iface);
-        for (final entry in config.ospfInterfaceAreas.entries) {
-          if (NetworkIntent.ifaceKey(entry.key) == key) return entry.value;
-        }
-        final areas = config.ospfAreas.toSet();
-        if (config.ospfInterfaceAreas.isNotEmpty ||
-            config.networks.isNotEmpty ||
-            areas.length > 1) {
-          return null;
-        }
-        return areas.firstOrNull ?? 0;
-      }
+      final transitAreas = <int>[];
 
       for (var i = 1; i < routersOnPath.length; i++) {
         final from = routersOnPath[i - 1].toLowerCase();
@@ -1657,8 +1670,8 @@ class TopologyReasoner {
             );
           }
         }
-        final a = link == null ? null : areaFor(link.a, link.aIf);
-        final b = link == null ? null : areaFor(link.b, link.bIf);
+        final a = link == null ? null : modeledOspfArea(plan, link.a, link.aIf);
+        final b = link == null ? null : modeledOspfArea(plan, link.b, link.bIf);
         if (a == null || b == null) {
           return const ReasonStep(
             check: 'Routing not modeled',
@@ -1677,6 +1690,16 @@ class TopologyReasoner {
             blocked: true,
           );
         }
+        transitAreas.add(a);
+      }
+      if (transitAreas.toSet().length > 1 && !transitAreas.contains(0)) {
+        return const ReasonStep(
+          check: 'Routing not modeled',
+          cannotTell: true,
+          detail:
+              'The observed transit crosses OSPF areas without a visible backbone segment. Inter-area advertisements and virtual links are not modeled here.',
+          command: 'show ip route ospf',
+        );
       }
       final names = <String>{
         for (final i in dynamicInst)

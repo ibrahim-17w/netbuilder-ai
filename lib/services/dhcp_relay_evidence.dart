@@ -56,7 +56,21 @@ abstract final class DhcpRelayEvidence {
     );
   }
 
-  static String? reply(String raw, {required bool arabic}) {
+  static String? reply(
+    String raw, {
+    required bool arabic,
+    void Function(
+      ({
+        int xid,
+        String mac,
+        Set<String> clientDiscovers,
+        Set<String> serverDiscovers,
+        Set<(String?, String?, String)> serverOffers,
+        Set<(String?, String?, String)> matchedOffers,
+      }),
+    )?
+    onObserved,
+  }) {
     if (raw.length > 8192) return null;
     final lines = raw
         .split('\n')
@@ -128,6 +142,15 @@ abstract final class DhcpRelayEvidence {
     };
     final matched = offersA.intersection(offersB);
     final missing = offersB.difference(offersA);
+    final identity = identities.single;
+    onObserved?.call((
+      xid: identity.$1,
+      mac: identity.$2,
+      clientDiscovers: Set.unmodifiable(discoversA),
+      serverDiscovers: Set.unmodifiable(discoversB),
+      serverOffers: Set.unmodifiable(offersB),
+      matchedOffers: Set.unmodifiable(matched),
+    ));
     final out = <String>[];
     if (discoversA.isNotEmpty && discoversB.isNotEmpty) {
       out.add(

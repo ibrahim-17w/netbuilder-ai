@@ -150,6 +150,24 @@ class LabInspectionViewSlot {
   }
 }
 
+enum PktSavedFeature {
+  ipv4,
+  vlans,
+  trunks,
+  dot1q,
+  dhcpPools,
+  ospf,
+  ipv4StaticRoute,
+}
+
+typedef PktSavedModelObservation = ({
+  String model,
+  String type,
+  int deviceCount,
+  int readableConfigs,
+  Set<PktSavedFeature> features,
+});
+
 class PktCompatibilityReport {
   final String fileName;
   final int byteSize;
@@ -169,6 +187,7 @@ class PktCompatibilityReport {
   final PktCompatibilityGrade? grade;
   final PktCompatibilityRepair repair;
   final bool examActive;
+  final List<PktSavedModelObservation> savedModels;
 
   const PktCompatibilityReport({
     required this.fileName,
@@ -189,6 +208,7 @@ class PktCompatibilityReport {
     this.problemKind,
     this.grade,
     this.examActive = false,
+    this.savedModels = const [],
   });
 
   /// Read the version, inventory and limitations out of the same audit a
@@ -299,6 +319,7 @@ class PktCompatibilityReport {
       grade: grade,
       repair: repair,
       examActive: examActive,
+      savedModels: examActive ? const [] : _observedModels(file),
     );
   }
 
@@ -414,6 +435,51 @@ class PktCompatibilityReport {
           : null,
       repair: const PktCompatibilityRepair.unavailable(),
       examActive: examActive,
+    );
+  }
+
+  static List<PktSavedModelObservation> _observedModels(
+    LabFileInspection file,
+  ) {
+    final rows = <(String, String), PktSavedModelObservation>{};
+    final staticRoute = RegExp(
+      r'^ip route\s+\d+(?:\.\d+){3}\s+\d+(?:\.\d+){3}\s+\S+',
+      caseSensitive: false,
+      multiLine: true,
+    );
+    for (final device in file.evidence.devices) {
+      final model = device.model.trim();
+      final key = (model, device.type);
+      final old = rows[key];
+      final parsed = device.parsed;
+      final readable = device.configurationUsable;
+      final features = <PktSavedFeature>{
+        ...?old?.features,
+        if (device.addresses.isNotEmpty) PktSavedFeature.ipv4,
+        if (device.vlanIds.isNotEmpty || parsed.declaredVlans.isNotEmpty)
+          PktSavedFeature.vlans,
+        if (readable && device.trunkInterfaces.isNotEmpty)
+          PktSavedFeature.trunks,
+        if (readable && parsed.routerVlanInterfaces.isNotEmpty)
+          PktSavedFeature.dot1q,
+        if (device.dhcpPools.isNotEmpty) PktSavedFeature.dhcpPools,
+        if (readable && parsed.ospfProcesses > 0) PktSavedFeature.ospf,
+        if (readable && staticRoute.hasMatch(device.config))
+          PktSavedFeature.ipv4StaticRoute,
+      };
+      rows[key] = (
+        model: model,
+        type: device.type,
+        deviceCount: 1 + (old?.deviceCount ?? 0),
+        readableConfigs: (readable ? 1 : 0) + (old?.readableConfigs ?? 0),
+        features: Set.unmodifiable(features),
+      );
+    }
+    return List.unmodifiable(
+      rows.values.toList()..sort((a, b) {
+        final model = a.model.compareTo(b.model);
+        return model == 0 ? a.type.compareTo(b.type) : model;
+      }),
     );
   }
 

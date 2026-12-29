@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import '../services/file_dialogs.dart';
 import 'package:flutter/material.dart';
@@ -40,6 +41,10 @@ class PracticeExamScreen extends StatefulWidget {
 
 class _PracticeExamScreenState extends State<PracticeExamScreen> {
   late final PracticeExamStore _store;
+  late final MemoryService _memory;
+  static const _navKey = 'netbuilder.exam-navigation.v1';
+  Future<void> _navWrites = Future<void>.value();
+  final _flagged = <String>{};
   PracticeExamAttempt? _attempt;
   PracticeExamAttempt? _historyReport;
   PracticeExamForm? _selectedForm;
@@ -60,7 +65,8 @@ class _PracticeExamScreenState extends State<PracticeExamScreen> {
   @override
   void initState() {
     super.initState();
-    _store = PracticeExamStore(context.read<MemoryService>());
+    _memory = context.read<MemoryService>();
+    _store = PracticeExamStore(_memory);
     unawaited(_load());
   }
 
@@ -93,6 +99,7 @@ class _PracticeExamScreenState extends State<PracticeExamScreen> {
         } else {
           _question = next;
         }
+        await _restoreNavigation(attempt);
       }
     } catch (_) {
       if (!mounted) return;
@@ -105,6 +112,108 @@ class _PracticeExamScreenState extends State<PracticeExamScreen> {
     if (!mounted) return;
     setState(() => _loading = false);
     _refreshTimer();
+  }
+
+  Future<void> _restoreNavigation(PracticeExamAttempt attempt) async {
+    try {
+      final raw = await _memory.readPref(_navKey);
+      if (raw == null || raw.length > 10000 || !mounted) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map ||
+          decoded['attempt'] != attempt.id ||
+          decoded['form'] != attempt.form.id) {
+        return;
+      }
+      final question = decoded['question'];
+      final section = decoded['section'];
+      if (question is int &&
+          question >= 0 &&
+          question < attempt.form.questions.length) {
+        _question = question;
+      }
+      if (section is int &&
+          section >= 0 &&
+          section <= attempt.form.labs.length) {
+        _section = section;
+      }
+      final ids = decoded['flagged'];
+      if (ids is List) {
+        _flagged.addAll(
+          attempt.form.questions.map((q) => q.id).where(ids.contains),
+        );
+      }
+    } catch (_) {
+      // Navigation metadata is optional; answer and grade history is separate.
+    }
+  }
+
+  void _navigate(VoidCallback change) {
+    final attempt = _attempt;
+    if (_busy || attempt == null || !attempt.accepts(DateTime.now())) return;
+    setState(change);
+    final snapshot = jsonEncode({
+      'attempt': attempt.id,
+      'form': attempt.form.id,
+      'question': _question,
+      'section': _section,
+      'flagged': _flagged.toList(),
+    });
+    _navWrites = _navWrites.then((_) async {
+      try {
+        await _memory.setPref(_navKey, snapshot);
+      } catch (_) {
+        // Current position still applies to the open exam.
+      }
+    });
+  }
+
+  Widget _questionNavigator(PracticeExamAttempt attempt, bool enabled) {
+    return ExpansionTile(
+      key: const PageStorageKey('exam-question-navigator'),
+      tilePadding: EdgeInsets.zero,
+      title: Text(_t('Question navigator', 'التنقّل بين الأسئلة')),
+      subtitle: Text(
+        _t(
+          '${_flagged.length} flagged · ${attempt.form.questions.length - attempt.answers.length} unanswered',
+          'للمراجعة: ${_flagged.length} • بلا إجابة: ${attempt.form.questions.length - attempt.answers.length}',
+        ),
+      ),
+      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final (i, item) in attempt.form.questions.indexed)
+              Tooltip(
+                message: _t(
+                  'Question ${i + 1}: ${attempt.answers.containsKey(item.id) ? 'answered' : 'unanswered'}${_flagged.contains(item.id) ? ', flagged' : ''}',
+                  'سؤال ${i + 1}: ${attempt.answers.containsKey(item.id) ? 'تمت الإجابة' : 'بلا إجابة'}${_flagged.contains(item.id) ? '، للمراجعة' : ''}',
+                ),
+                child: ChoiceChip(
+                  key: ValueKey('exam-jump-$i'),
+                  avatar: Icon(
+                    _flagged.contains(item.id)
+                        ? Icons.flag_outlined
+                        : attempt.answers.containsKey(item.id)
+                        ? Icons.check
+                        : Icons.circle_outlined,
+                    size: 16,
+                  ),
+                  label: Text('${i + 1}'),
+                  selected: _section == 0 && _question == i,
+                  onSelected: enabled
+                      ? (_) => _navigate(() {
+                          _section = 0;
+                          _question = i;
+                        })
+                      : null,
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
   }
 
   void _refreshTimer() {
@@ -185,6 +294,7 @@ class _PracticeExamScreenState extends State<PracticeExamScreen> {
       _question = 0;
       _section = 0;
       _historyReport = null;
+      _flagged.clear();
       return PracticeExamAttempt.start(DateTime.now(), form: form);
     });
     if (mounted) _refreshTimer();
@@ -549,11 +659,12 @@ class _PracticeExamScreenState extends State<PracticeExamScreen> {
               selected: _section == index,
               onSelected: _busy
                   ? null
-                  : (_) => setState(() => _section = index),
+                  : (_) => _navigate(() => _section = index),
             ),
         ],
       ),
       const SizedBox(height: 12),
+      _questionNavigator(attempt, enabled),
       if (_section == 0)
         _questionPanel(attempt, enabled)
       else
@@ -578,39 +689,82 @@ class _PracticeExamScreenState extends State<PracticeExamScreen> {
             ),
           ),
         Text(_ar ? question.promptAr : question.prompt),
-        QuestionTopologyView(labels: question.topology),
-        for (final index in attempt.displayedChoices(question))
-          ListTile(
-            title: Text(choices[index]),
-            selected: attempt.answers[question.id] == index,
-            leading: Icon(
-              attempt.answers[question.id] == index
-                  ? Icons.radio_button_checked
-                  : Icons.radio_button_off,
-            ),
-            onTap: enabled
-                ? () => _perform(
-                    () async => attempt.answer(question, index, DateTime.now()),
-                  )
-                : null,
+        QuestionTopologyView(labels: question.topology, arabic: _ar),
+        RadioGroup<int>(
+          groupValue: attempt.answers[question.id],
+          onChanged: (index) {
+            if (enabled && index != null) {
+              unawaited(
+                _perform(
+                  () async => attempt.answer(question, index, DateTime.now()),
+                ),
+              );
+            }
+          },
+          child: Column(
+            children: [
+              for (final index in attempt.displayedChoices(question))
+                RadioListTile<int>(
+                  title: Text(choices[index]),
+                  enabled: enabled,
+                  value: index,
+                ),
+            ],
           ),
+        ),
+        Wrap(
+          spacing: 8,
+          children: [
+            TextButton.icon(
+              key: const ValueKey('exam-flag-question'),
+              onPressed: enabled
+                  ? () => _navigate(() {
+                      if (!_flagged.remove(question.id)) {
+                        _flagged.add(question.id);
+                      }
+                    })
+                  : null,
+              icon: Icon(
+                _flagged.contains(question.id)
+                    ? Icons.flag
+                    : Icons.outlined_flag,
+              ),
+              label: Text(
+                _flagged.contains(question.id)
+                    ? _t('Remove flag', 'أزل علامة المراجعة')
+                    : _t('Flag for review', 'علّم للمراجعة'),
+              ),
+            ),
+            if (attempt.answers.containsKey(question.id))
+              TextButton(
+                key: const ValueKey('exam-clear-choice'),
+                onPressed: enabled
+                    ? () => _perform(
+                        () async =>
+                            attempt.clearAnswer(question, DateTime.now()),
+                      )
+                    : null,
+                child: Text(_t('Clear answer', 'امسح الإجابة')),
+              ),
+          ],
+        ),
         Wrap(
           spacing: 8,
           children: [
             TextButton(
               onPressed: _busy || _question == 0
                   ? null
-                  : () => setState(() => _question--),
+                  : () => _navigate(() => _question--),
               child: Text(_t('Previous', 'السابق')),
             ),
             OutlinedButton(
               onPressed: _busy
                   ? null
-                  : () => setState(() {
+                  : () => _navigate(() {
                       if (_question + 1 < attempt.form.questions.length) {
                         _question++;
                       } else {
-                        _section = 1;
+                        if (attempt.form.labs.isNotEmpty) _section = 1;
                       }
                     }),
               child: Text(_t('Next', 'التالي')),

@@ -286,6 +286,45 @@ class PktCompatibilityPanel extends StatelessWidget {
             ],
           ),
         ],
+        if (showMatrix &&
+            !rejected &&
+            !report.examActive &&
+            report.savedModels.isNotEmpty)
+          ExpansionTile(
+            key: const ValueKey('pkt-saved-model-matrix'),
+            tilePadding: EdgeInsets.zero,
+            title: Text(
+              _t('Device and feature evidence', 'أدلة الأجهزة والميزات'),
+            ),
+            subtitle: Text(
+              _t(
+                'Observed in this saved revision. Not a model or runtime support promise.',
+                'ما ظهر في هذه النسخة المحفوظة فقط، وليس ضماناً لدعم الطراز أو عمل الشبكة.',
+              ),
+            ),
+            children: [
+              for (final row in report.savedModels.take(40))
+                ListTile(
+                  dense: true,
+                  title: Text(
+                    '${row.model.isEmpty ? _t('Unknown model', 'الطراز غير معروف') : row.model} '
+                    '· ${row.type} · ×${row.deviceCount}',
+                  ),
+                  subtitle: Text(
+                    '${row.readableConfigs}/${row.deviceCount} '
+                    '${_t('saved configurations read', 'تهيئات محفوظة مقروءة')}\n'
+                    '${row.features.isEmpty ? _t('No listed feature observed', 'لم تظهر أي من الميزات المدرجة') : row.features.map(_featureText).join(' · ')}',
+                  ),
+                ),
+              if (report.savedModels.length > 40)
+                Text(
+                  _t(
+                    'Only the first 40 model groups are shown.',
+                    'تُعرض أول 40 مجموعة من الطرازات فقط.',
+                  ),
+                ),
+            ],
+          ),
         if (showMatrix && !rejected) ...[
           const SizedBox(height: AppTheme.s4),
           ExpansionTile(
@@ -333,6 +372,22 @@ class PktCompatibilityPanel extends StatelessWidget {
       ],
     );
   }
+
+  String _featureText(PktSavedFeature feature) => switch (feature) {
+    PktSavedFeature.ipv4 => _t('IPv4 addressing', 'عناوين IPv4'),
+    PktSavedFeature.vlans => _t('VLAN declarations', 'تعريفات VLAN'),
+    PktSavedFeature.trunks => _t('Trunk port settings', 'إعدادات منافذ Trunk'),
+    PktSavedFeature.dot1q => _t(
+      '802.1Q subinterfaces',
+      'واجهات 802.1Q الفرعية',
+    ),
+    PktSavedFeature.dhcpPools => _t('DHCP pools', 'نطاقات DHCP'),
+    PktSavedFeature.ospf => _t('OSPF configuration', 'إعدادات OSPF'),
+    PktSavedFeature.ipv4StaticRoute => _t(
+      'Static IPv4 routes',
+      'مسارات IPv4 ثابتة',
+    ),
+  };
 
   Widget _matrixTag(String label, String value) {
     final verified = value.startsWith('Verified') || value.startsWith('Read');

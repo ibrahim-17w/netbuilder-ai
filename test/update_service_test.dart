@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -46,6 +47,27 @@ void main() {
       expect(parse(original, installed: '1.3.9+5016'), isNull);
     },
   );
+  test('build-specific artifact paths are additive and exact', () {
+    final exact = parse({
+      ...row('1.4.0'),
+      'artifactPath': '/installers/NetBuilder-AI-1.4.0+5016-android.apk',
+    })!;
+    expect(exact.immutablePath, isTrue);
+    expect(exact.descriptor['immutablePath'], isTrue);
+    expect(exact.url.path, '/installers/NetBuilder-AI-1.4.0+5016-android.apk');
+    expect(parse(row('1.4.0'))!.immutablePath, isFalse);
+    for (final path in [
+      '/installers/NetBuilder-AI-1.4.0+5017-android.apk',
+      '//another.example/installers/NetBuilder-AI-1.4.0+5016-android.apk',
+      '/installers/NetBuilder-AI-1.4.0+5016-android.apk?next=/a',
+    ]) {
+      expect(
+        () => parse({...row('1.4.0'), 'artifactPath': path}),
+        throwsFormatException,
+      );
+    }
+  });
+
   test('actual Android versionCode and public version must not downgrade', () {
     expect(parse(row('1.3.9', code: 5000), installed: '1.3.8+5015'), isNull);
     expect(parse(row('1.3.7'), installed: '1.3.8+5015'), isNull);
@@ -180,8 +202,11 @@ void main() {
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       var calls = 0;
       messenger.setMockMethodCallHandler(channel, (call) async {
-        calls++;
+        if (call.method == 'progress') {
+          return {'phase': 'idle', 'received': 0, 'expected': 0};
+        }
         expect(call.method, 'save');
+        calls++;
         expect(call.arguments['code'], 5016);
         expect(call.arguments.containsKey('url'), isFalse);
         if (calls == 1) throw PlatformException(code: 'update_failed');
@@ -212,6 +237,69 @@ void main() {
         await tester.tap(find.byTooltip('Dismiss this version'));
         await tester.pumpAndSettle();
         expect(find.text('Save update'), findsNothing);
+      } finally {
+        messenger.setMockMethodCallHandler(channel, null);
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+  );
+  testWidgets(
+    'an active download can pause and resume the same verified build',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      const channel = MethodChannel(
+        'com.netbuilder.net_builder/verified_updates',
+      );
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final downloads = <Map<Object?, Object?>>[];
+      Completer<bool>? active;
+      var pauses = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'save') {
+          downloads.add(Map<Object?, Object?>.from(call.arguments as Map));
+          active = Completer<bool>();
+          return active!.future;
+        }
+        if (call.method == 'progress') {
+          return {'phase': 'download', 'received': 256, 'expected': 1024};
+        }
+        if (call.method == 'cancel') {
+          pauses++;
+          active!.complete(false);
+          return true;
+        }
+        throw MissingPluginException();
+      });
+      try {
+        SharedPreferences.setMockInitialValues({
+          'updates.firstparty.v2': feed(row('2.0.0')),
+          'updates.firstparty.v2.time': DateTime.now().millisecondsSinceEpoch,
+        });
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(body: SizedBox(width: 320, child: UpdateNotice())),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Save update'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump();
+        expect(find.textContaining('25%'), findsOneWidget);
+        await tester.tap(find.text('Pause'));
+        await tester.pumpAndSettle();
+        expect(find.text('Resume download'), findsOneWidget);
+        expect(pauses, 1);
+
+        await tester.tap(find.text('Resume download'));
+        await tester.pump();
+        expect(downloads, hasLength(2));
+        expect(downloads.last, downloads.first);
+        active!.complete(false); // Cancelling the Android document picker.
+        await tester.pumpAndSettle();
+        expect(find.text('Save update'), findsOneWidget);
+        expect(find.textContaining('Update saved'), findsNothing);
       } finally {
         messenger.setMockMethodCallHandler(channel, null);
         debugDefaultTargetPlatformOverride = null;

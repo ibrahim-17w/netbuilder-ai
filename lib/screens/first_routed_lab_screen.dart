@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../services/labs/first_routed_lab.dart';
+import '../services/labs/first_lab_artifact_proof.dart';
+import 'topology_preview_screen.dart';
 import '../services/memory_service.dart';
 
 class FirstRoutedLabScreen extends StatefulWidget {
@@ -25,6 +27,41 @@ class _FirstRoutedLabScreenState extends State<FirstRoutedLabScreen> {
   bool _loading = true;
   bool _saveFailed = false;
   int _resetGeneration = 0;
+  bool _verifyingPractice = false;
+  bool _verificationFailed = false;
+  FirstLabArtifactProof? _practiceProof;
+
+  Future<void> _verifyPracticeCopy() async {
+    if (_verifyingPractice || _stage != FirstRoutedLab.stageCount) return;
+    final generation = _resetGeneration;
+    setState(() {
+      _verifyingPractice = true;
+      _verificationFailed = false;
+      _practiceProof = null;
+    });
+    FirstLabArtifactProof? proof;
+    try {
+      proof = await verifyFirstLabPracticeCopy(_lab);
+    } catch (_) {
+      // An incomplete file or unavailable local template is not verification.
+    }
+    if (!mounted || generation != _resetGeneration) return;
+    setState(() {
+      _verifyingPractice = false;
+      _verificationFailed = proof == null;
+      _practiceProof = proof;
+    });
+  }
+
+  void _openPracticeTopology() {
+    final stage = _stage.clamp(0, FirstRoutedLab.stageCount - 1);
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => TopologyPreviewScreen(intent: _lab.plan(stage)),
+      ),
+    );
+  }
+
   Future<void> _pendingSave = Future.value();
 
   @override
@@ -101,6 +138,8 @@ class _FirstRoutedLabScreenState extends State<FirstRoutedLabScreen> {
     setState(() {
       _lab = FirstRoutedLab();
       _stage = _hints = 0;
+      _verificationFailed = false;
+      _practiceProof = null;
       _passed = null;
       _resetGeneration++;
     });
@@ -251,6 +290,17 @@ class _FirstRoutedLabScreenState extends State<FirstRoutedLabScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('routed-open-practice-topology'),
+                      onPressed: _openPracticeTopology,
+                      icon: const Icon(Icons.account_tree_outlined),
+                      label: Text(
+                        _t('View practice topology', 'عرض مخطط التدريب'),
+                      ),
+                    ),
+                  ),
                   if (_saveFailed)
                     Text(
                       _t(
@@ -276,9 +326,51 @@ class _FirstRoutedLabScreenState extends State<FirstRoutedLabScreen> {
                       ),
                       key: const ValueKey('routed-complete'),
                     ),
+                    const SizedBox(height: 8),
+                    Text(
+                      _t(
+                        'NetBuilder modeled a reply in both directions. Open the practice topology, then verify a temporary .pkt copy. No saved projects change.',
+                        'تحققت المحاكاة داخل NetBuilder من الرد في الاتجاهين. افتح مخطط التدريب ثم افحص نسخة .pkt مؤقتة. لن تتغير مشاريعك المحفوظة.',
+                      ),
+                    ),
+                    FilledButton.icon(
+                      key: const ValueKey('routed-verify-practice-copy'),
+                      onPressed: _verifyingPractice
+                          ? null
+                          : _verifyPracticeCopy,
+                      icon: const Icon(Icons.fact_check_outlined),
+                      label: Text(
+                        _verifyingPractice
+                            ? _t('Checking the copy…', 'يجري فحص النسخة…')
+                            : _t(
+                                'Verify a temporary .pkt copy',
+                                'فحص نسخة .pkt مؤقتة',
+                              ),
+                      ),
+                    ),
+                    if (_practiceProof case final proof?)
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          _t(
+                            'Reopened on this device: ${proof.devices} named devices and ${proof.cables} cable connections match. Native Packet Tracer and live traffic were not tested.',
+                            'أعيد فتح الملف على هذا الجهاز: تطابقت أسماء ${proof.devices} أجهزة ووصلات ${proof.cables} كابلات. لم يُختبر داخل Packet Tracer ولم تُختبر حركة مرور فعلية.',
+                          ),
+                        ),
+                      ),
+                    if (_verificationFailed)
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          _t(
+                            'The local copy could not be verified. This does not change your completed practice.',
+                            'تعذر التحقق من النسخة المحلية. لا يغيّر ذلك حالة اكتمال التدريب.',
+                          ),
+                        ),
+                      ),
                     const SizedBox(height: 12),
                     OutlinedButton(
-                      onPressed: _confirmReset,
+                      onPressed: _verifyingPractice ? null : _confirmReset,
                       child: Text(_t('Start again', 'أعد التجربة')),
                     ),
                   ] else ...[

@@ -1,3 +1,4 @@
+import '../rip_path_model.dart';
 import '../../models/network_intent.dart';
 import '../../models/typed_plan_config.dart';
 import '../network_tools.dart';
@@ -119,16 +120,12 @@ class CiscoAdapter {
         sb.writeln('router rip');
         sb.writeln(' version 2');
         sb.writeln(' no auto-summary');
-        final nets = <String>{};
-        for (final a in addrs) {
-          // RIP speaks classful-ish network statements with a wildcard;
-          // dedupe so two interfaces on one subnet never repeat a line.
-          nets.add(
-            ' network ${_netBase(a.ipCidr)} ${_wildcard(_prefix(a.ipCidr))}',
-          );
-        }
+        final nets = addrs
+            .map((a) => ripMajorNetwork(a.ipCidr))
+            .nonNulls
+            .toSet();
         for (final net in nets) {
-          sb.writeln(net);
+          sb.writeln(' network $net');
         }
         sb.writeln('exit');
       }
@@ -321,9 +318,14 @@ class CiscoAdapter {
         sb.writeln('router rip');
         sb.writeln(' version 2');
         sb.writeln(' no auto-summary');
-        for (final net
-            in cfg.networks.isNotEmpty ? cfg.networks : derivedNetworks()) {
+        final arguments = cfg.networks.isNotEmpty
+            ? cfg.networks
+            : addrs.map((a) => a.ipCidr);
+        for (final net in arguments.map(ripMajorNetwork).nonNulls.toSet()) {
           sb.writeln(' network $net');
+        }
+        if (arguments.any((s) => ripMajorNetwork(s) == null)) {
+          sb.writeln('! NetBuilder: review unsupported RIP network statement.');
         }
         sb.writeln('exit');
       case 'bgp':

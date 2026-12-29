@@ -1,4 +1,10 @@
 import 'raw_optic_lane_reader.dart';
+import 'qos_policy_counter_evidence.dart';
+import 'ipv6_ra_dhcp_evidence.dart';
+import 'nat_return_evidence.dart';
+import 'wifi_roam_evidence.dart';
+import 'scoped_evidence_reasoning.dart';
+import 'bgp_prefix_evidence.dart';
 import 'network_incident_timeline.dart';
 import '../models/network_intent.dart';
 import 'raw_interface_counter_evidence.dart';
@@ -42,6 +48,16 @@ abstract final class CrossDeviceEvidence {
     List<ChatMessage> history = const [],
     NetworkIntent? plan,
   }) {
+    final bgp = BgpPrefixEvidence.reply(raw, arabic: arabic);
+    if (bgp != null) return bgp;
+    final nat = NatReturnEvidence.reply(raw, arabic: arabic);
+    if (nat != null) return (command: 'NAT return evidence', text: nat);
+    final wifi = WifiRoamEvidence.reply(raw, arabic: arabic);
+    if (wifi != null) return (command: 'Wi-Fi roam evidence', text: wifi);
+    final scoped = ScopedEvidenceReasoning.reply(raw, arabic: arabic);
+    if (scoped != null) {
+      return (command: 'Scoped evidence review', text: scoped);
+    }
     final incident = IncidentDhcpEvidence.reply(
       raw,
       arabic: arabic,
@@ -60,7 +76,9 @@ abstract final class CrossDeviceEvidence {
         OspfNeighborPairEvidence.reply(raw, arabic: arabic) ??
         DiscoveryPlanEvidence.reply(raw, arabic: arabic, plan: plan) ??
         PlatformCommandEvidence.reply(raw, arabic: arabic) ??
-        NetworkIncidentTimeline.reply(raw, arabic: arabic);
+        NetworkIncidentTimeline.reply(raw, arabic: arabic) ??
+        QosPolicyCounterEvidence.reply(raw, arabic: arabic) ??
+        Ipv6RaDhcpEvidence.reply(raw, arabic: arabic);
     if (staged != null) {
       return (command: 'Scoped network evidence', text: staged);
     }

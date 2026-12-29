@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/screens/labs_screen.dart';
 import 'package:net_builder/services/labs/first_routed_lab.dart';
+import 'package:net_builder/services/labs/first_lab_artifact_proof.dart';
 import 'package:net_builder/services/memory_service.dart';
 import 'package:provider/provider.dart';
 
@@ -19,6 +20,28 @@ class _Preferences extends MemoryService {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'first lab verifies an actual temporary file without changing the exercise',
+    () async {
+      final lab = FirstRoutedLab();
+      expect(await verifyFirstLabPracticeCopy(lab), isNull);
+      lab.cables.fillRange(0, 4, true);
+      lab.addresses.setAll(0, [
+        '192.168.10.10/24',
+        '192.168.20.20/24',
+        '192.168.10.1/24',
+        '192.168.20.1/24',
+        '192.168.10.1',
+        '192.168.20.1',
+      ]);
+      final before = lab.saveDraft(3, 0);
+      expect(await verifyFirstLabPracticeCopy(lab), (devices: 5, cables: 4));
+      expect(lab.saveDraft(3, 0), before);
+    },
+  );
+
   test(
     'restoration rejects invalid completion and corrupt draft, keeps partial inputs',
     () {

@@ -26,6 +26,9 @@ class EncryptedBackupService {
   static const _iterations = 120000;
   static const _saltBytes = 16;
   static const _nonceBytes = 12;
+  static const _macBytes = 16;
+  static const maxEnvelopeBytes = 50 * 1024 * 1024;
+  static const _maxCipherBytes = 36 * 1024 * 1024;
 
   /// The shortest password the export dialog accepts. Enforced here too so
   /// no caller can quietly encrypt with something weaker.
@@ -51,6 +54,12 @@ class EncryptedBackupService {
   /// Encrypt [plaintext] (normally a memory backup JSON document).
   static Future<String> encrypt(String plaintext, String password) async {
     _checkPassword(password);
+    final clearBytes = utf8.encode(plaintext);
+    if (clearBytes.length > _maxCipherBytes) {
+      throw const FormatException(
+        'This backup is too large for encrypted export.',
+      );
+    }
     final random = Random.secure();
     final salt = Uint8List.fromList(
       List.generate(_saltBytes, (_) => random.nextInt(256)),
@@ -60,7 +69,7 @@ class EncryptedBackupService {
     );
     final key = await _deriveKey(password, salt, _iterations);
     final box = await AesGcm.with256bits().encrypt(
-      utf8.encode(plaintext),
+      clearBytes,
       secretKey: key,
       nonce: nonce,
     );
@@ -83,6 +92,11 @@ class EncryptedBackupService {
   /// authentication fails, which is how the two are told apart from data).
   static Future<String> decrypt(String envelope, String password) async {
     _checkPassword(password);
+    if (envelope.length > maxEnvelopeBytes) {
+      throw const FormatException(
+        'This encrypted backup is larger than 50 MB.',
+      );
+    }
     final decoded = _tryEnvelope(envelope);
     if (decoded == null) {
       throw const FormatException('This file is not an encrypted backup.');
@@ -98,13 +112,15 @@ class EncryptedBackupService {
     final List<int> mac;
     final iterations = decoded['iterations'];
     try {
-      if (iterations is! int || iterations <= 0) {
-        throw const FormatException('bad iteration count');
+      if (iterations is! int || iterations != _iterations) {
+        throw const FormatException(
+          'Unsupported parameters for this backup version.',
+        );
       }
-      salt = base64Decode(decoded['salt'] as String);
-      nonce = base64Decode(decoded['nonce'] as String);
-      cipherText = base64Decode(decoded['ciphertext'] as String);
-      mac = base64Decode(decoded['mac'] as String);
+      salt = _decodeBounded(decoded['salt'], _saltBytes, exact: true);
+      nonce = _decodeBounded(decoded['nonce'], _nonceBytes, exact: true);
+      cipherText = _decodeBounded(decoded['ciphertext'], _maxCipherBytes);
+      mac = _decodeBounded(decoded['mac'], _macBytes, exact: true);
     } on FormatException {
       rethrow;
     } on Object {
@@ -123,6 +139,26 @@ class EncryptedBackupService {
         'Nothing was restored.',
       );
     }
+  }
+
+  static List<int> _decodeBounded(
+    Object? value,
+    int max, {
+    bool exact = false,
+  }) {
+    final encodedMax = ((max + 2) ~/ 3) * 4;
+    if (value is! String ||
+        value.length > encodedMax ||
+        (exact && value.length != encodedMax)) {
+      throw const FormatException(
+        'Invalid or oversized backup envelope field.',
+      );
+    }
+    final bytes = base64Decode(value);
+    if (bytes.length > max || (exact && bytes.length != max)) {
+      throw const FormatException('Invalid backup envelope field length.');
+    }
+    return bytes;
   }
 
   static Future<SecretKey> _deriveKey(

@@ -74,7 +74,7 @@ void main() {
   );
 
   test(
-    'retake changes ten cases while preserving domain counts, labs and timing',
+    'retake changes ten cases and both labs, preserving domain counts and timing',
     () {
       final a = PracticeExam.byId(PracticeExam.fieldId)!;
       final b = PracticeExam.alternateFieldForm(a.id)!;
@@ -95,7 +95,20 @@ void main() {
       expect(newCases, hasLength(10));
       expect(b.duration, a.duration);
       expect(b.minimumCorrect, 16);
-      expect(b.labs.map((lab) => lab.id), a.labs.map((lab) => lab.id));
+      final aIds = a.labs.map((lab) => lab.id).toSet();
+      expect(b.labs.map((lab) => lab.id), [
+        'labs-blind-booth-riverside',
+        'labs-lacp-repair',
+      ]);
+      expect(b.labs.any((lab) => aIds.contains(lab.id)), isFalse);
+      final legacy = PracticeExam.byId(PracticeExam.fieldLegacyRetakeId)!;
+      expect(legacy.labs.map((lab) => lab.id), a.labs.map((lab) => lab.id));
+      expect(
+        PracticeExamAttempt.fromJson(
+          PracticeExamAttempt.start(_start, form: legacy).toJson(),
+        ).form,
+        same(legacy),
+      );
       for (final q in newCases) {
         expect(q.choices.toSet(), hasLength(4), reason: q.id);
         expect(q.choicesAr.toSet(), hasLength(4), reason: q.id);

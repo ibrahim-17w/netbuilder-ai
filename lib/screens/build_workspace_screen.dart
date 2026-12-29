@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import '../widgets/export_confidence_dialog.dart';
 import '../widgets/save_expected_checks_button.dart';
 import '../services/pkt/pkt_native_export_parity.dart';
+import '../services/pkt_handoff_receipt.dart';
 import '../models/build_record.dart';
 import '../models/pkt_verification.dart';
 import '../models/network_intent.dart';
@@ -628,16 +629,39 @@ class _PhoneBuildPanelState extends State<_PhoneBuildPanel> {
       if (mounted) setState(() => _busy = false);
       return;
     }
-    final exported = await PktExportService.saveToChosenFolder(
+    final reviewedBytes = await pktReadReviewedSnapshot(
       built.file,
-      suggestedName: built.file.uri.pathSegments.last,
+      evidence.artifactHash,
     );
     if (!current()) {
       if (mounted) setState(() => _busy = false);
       return;
     }
-    if (!exported.cancelled && exported.path.isNotEmpty) {
-      jobs.markSaved(exported.path);
+    if (reviewedBytes == null) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            arabic
+                ? 'تغيّر ملف .pkt المُراجع أو لم يعد متاحاً. راجع الملف مجدداً قبل الحفظ.'
+                : 'The reviewed .pkt changed or disappeared. Review the file again before saving.',
+          ),
+        ),
+      );
+      return;
+    }
+    final exported = await PktExportService.saveToChosenFolder(
+      built.file,
+      suggestedName: built.file.uri.pathSegments.last,
+      exactSnapshot: reviewedBytes,
+    );
+    if (!current()) {
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
+    if (!exported.failed && !exported.cancelled && exported.path.isNotEmpty) {
+      if (jobId != null) jobs.markHistoryItemSaved(jobId, exported.path);
     }
     setState(() => _busy = false);
 
@@ -645,7 +669,8 @@ class _PhoneBuildPanelState extends State<_PhoneBuildPanel> {
     final warnings = (report['warnings'] as List? ?? const [])
         .map((warning) => warning.toString())
         .toList();
-    final saved = !exported.cancelled && exported.path.isNotEmpty;
+    final saved =
+        !exported.failed && !exported.cancelled && exported.path.isNotEmpty;
     final reportLayout = report['layout'];
     final layoutName = reportLayout is Map ? reportLayout['style'] : null;
     if (!mounted) return;

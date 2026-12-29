@@ -129,10 +129,17 @@ live provider request; a real keyed run is the normal
 
 What leaves the device, and when:
 
-- **Typed messages** never leave it unless you enter your own API key in
-  Settings. Without a key every answer is computed on this device. With a key,
-  the messages you send (and the plan context attached to them) go to the
-  provider you configured, under that provider's terms.
+- Typed messages and plans stay on-device by default. If you configure a
+  remote AI provider, it receives the messages and plan context used for
+  its answers under that provider's terms.
+- **Web lookup** can send an approved search query to the lookup service.
+  Automatic lookup requires a separate opt-in. Local AI and Offline modes
+  block it.
+- **Report chat** only sends the editable preview you explicitly confirm.
+  Start with only an issue category if you do not want to send chat text.
+  NetBuilder administrators can view a report for up to 30 days. To ask
+  for earlier deletion, contact Support with its reference. The app
+  does not send files, device logs, or unrelated conversations.
 - **Voice input (the microphone button)** hands your audio to the operating
   system's speech recognizer. Depending on the device and its language
   settings that recognizer may be an online service run by the OS vendor

@@ -130,6 +130,7 @@ import '../services/pkt/saved_gateway_edit.dart';
 import '../services/pkt/pkt_followup_resolver.dart';
 import '../services/pkt_build_job_service.dart';
 import '../services/pkt/pkt_export_service.dart';
+import '../services/pkt_handoff_receipt.dart';
 import '../services/pkt_analysis_chat.dart';
 import '../services/pkt_capture_continuation.dart';
 import '../services/pkt_import_request.dart';

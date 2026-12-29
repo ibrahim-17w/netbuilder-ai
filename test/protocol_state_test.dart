@@ -1,3 +1,4 @@
+import 'package:net_builder/models/typed_plan_config.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/models/network_intent.dart';
 import 'package:net_builder/services/protocol_state.dart';
@@ -174,24 +175,27 @@ void main() {
   });
 
   group('computeOspfAdjacency', () {
-    test('same subnet both addressed is full, unaddressed end is down', () {
-      final states = computeOspfAdjacency(_threeRouterIntent('ospf'));
+    test(
+      'compatible plan creates only a candidate; missing address is unknown',
+      () {
+        final states = computeOspfAdjacency(_threeRouterIntent('ospf'));
 
-      expect(states[('R1', 'g0/0')], OspfAdjacency.full);
-      expect(states[('R2', 'g0/0')], OspfAdjacency.full);
-      expect(states[('R2', 'g0/1')], OspfAdjacency.down);
-      expect(states[('R3', 'g0/0')], OspfAdjacency.down);
-      // The firewall link is excluded even though both ends are addressed
-      // in one subnet.
-      expect(states.containsKey(('R1', 'g0/2')), isFalse);
-      expect(states.containsKey(('FW1', 'g0/0')), isFalse);
-      expect(states.length, 4);
-    });
+        expect(states[('R1', 'g0/0')], OspfAdjacency.candidate);
+        expect(states[('R2', 'g0/0')], OspfAdjacency.candidate);
+        expect(states[('R2', 'g0/1')], OspfAdjacency.unknown);
+        expect(states[('R3', 'g0/0')], OspfAdjacency.unknown);
+        // The firewall link is excluded even though both ends are addressed
+        // in one subnet.
+        expect(states.containsKey(('R1', 'g0/2')), isFalse);
+        expect(states.containsKey(('FW1', 'g0/0')), isFalse);
+        expect(states.length, 4);
+      },
+    );
 
     test('routing is matched case-insensitively, static yields empty', () {
       expect(
         computeOspfAdjacency(_threeRouterIntent('OSPF'))[('R1', 'g0/0')],
-        OspfAdjacency.full,
+        OspfAdjacency.candidate,
       );
       expect(computeOspfAdjacency(_threeRouterIntent('static')), isEmpty);
       expect(computeOspfAdjacency(_threeRouterIntent('none')), isEmpty);
@@ -224,8 +228,61 @@ void main() {
       // The canon helper is internal: it is exercised here through its
       // matching behaviour (long form on the link, short form in the
       // addressing rows), not imported.
-      expect(states[('R1', 'GigabitEthernet0/0')], OspfAdjacency.full);
-      expect(states[('R2', 'FastEthernet0/1')], OspfAdjacency.full);
+      expect(states[('R1', 'GigabitEthernet0/0')], OspfAdjacency.candidate);
+      expect(states[('R2', 'FastEthernet0/1')], OspfAdjacency.candidate);
+    });
+
+    test('typed area, passive override and power are honored', () {
+      final base = _threeRouterIntent('ospf');
+      final plan = base.copyWith(
+        routingInstances: const [
+          RoutingInstanceConfig(
+            device: 'R1',
+            protocol: 'ospf',
+            processId: 1,
+            networks: ['network 10.0.0.0 0.0.0.255 area 0'],
+          ),
+          RoutingInstanceConfig(
+            device: 'R2',
+            protocol: 'ospf',
+            processId: 40,
+            ospfInterfaceAreas: {'g0/0': 2},
+          ),
+        ],
+      );
+      expect(modeledOspfArea(plan, 'R1', 'g0/0'), 0);
+      expect(computeOspfAdjacency(plan)[('R1', 'g0/0')], OspfAdjacency.down);
+      final compatible = plan.copyWith(
+        routingInstances: [
+          plan.routingInstances.first,
+          const RoutingInstanceConfig(
+            device: 'R2',
+            protocol: 'ospf',
+            processId: 40,
+            ospfInterfaceAreas: {'g0/0': 0},
+          ),
+        ],
+      );
+      expect(
+        computeOspfAdjacency(compatible)[('R1', 'g0/0')],
+        OspfAdjacency.candidate,
+      );
+      final passive = compatible.copyWith(
+        routingInstances: [
+          compatible.routingInstances.first,
+          compatible.routingInstances.last.copyWith(
+            ospfPassive: {'default': true},
+          ),
+        ],
+      );
+      expect(computeOspfAdjacency(passive)[('R1', 'g0/0')], OspfAdjacency.down);
+      expect(
+        computeOspfAdjacency(compatible.copyWith(notes: ['pt-power-off:R2']))[(
+          'R1',
+          'g0/0',
+        )],
+        OspfAdjacency.down,
+      );
     });
 
     test('different subnets, and mismatched masks, stay down', () {
@@ -260,14 +317,10 @@ void main() {
   });
 
   group('ospfRouterRole', () {
-    test('highest router-id is DR, second is BDR, rest are DROther', () {
-      final intent = _drIntent();
-
-      // Router-ids are the loopbacks: R3 (20.0.0.3) > R2 > R1, so the
-      // higher-IP router wins DR.
-      expect(ospfRouterRole(intent, 'R3'), 'DR');
-      expect(ospfRouterRole(intent, 'R2'), 'BDR');
-      expect(ospfRouterRole(intent, 'R1'), 'DROther');
+    test('no elected role is inferred from router IDs or direct links', () {
+      for (final router in ['R1', 'R2', 'R3']) {
+        expect(ospfRouterRole(_drIntent(), router), isEmpty);
+      }
     });
 
     test('no role without OSPF, a real router, or a full adjacency', () {

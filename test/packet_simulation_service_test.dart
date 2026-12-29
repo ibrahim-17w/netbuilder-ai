@@ -1,6 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:net_builder/models/network_intent.dart';
+import 'package:net_builder/models/typed_plan_config.dart';
+import 'package:net_builder/services/adapters/cisco_adapter.dart';
+import 'package:net_builder/services/offline_service_checks.dart';
+import 'package:net_builder/services/topology_reasoner.dart';
 import 'package:net_builder/services/packet_simulation_service.dart';
 
 /// Tests for the packet-level simulation service. Fixtures are built by
@@ -148,6 +152,7 @@ void main() {
       expect(trace.blockedReason, isNull);
       expect(trace.hopNodes, ['PC1', 'SW1', 'PC2']);
       expect(kinds(trace), [
+        PduKind.modeledContext,
         PduKind.arpRequest,
         PduKind.arpReply,
         PduKind.icmpEchoRequest,
@@ -207,7 +212,7 @@ void main() {
   });
 
   group('routed ping', () {
-    test('PC1 -> remote PC2 crosses R1 with DNS, gateway ARP, TTL drop', () {
+    test('PC1 -> remote PC2 uses plan name lookup, gateway ARP and TTL drop', () {
       final trace = PacketSimulationService.simulatePing(
         routedPlan(),
         'PC1',
@@ -218,16 +223,17 @@ void main() {
       expect(trace.blockedReason, isNull);
       expect(trace.hopNodes, ['PC1', 'SW1', 'R1', 'SW2', 'PC2']);
 
-      // Off-LAN hostname: DNS pair first, then ARP for the gateway.
-      expect(kinds(trace).take(4), [
-        PduKind.dnsQuery,
-        PduKind.dnsReply,
+      // Plan inventory lookup first, then ARP for the gateway. This is not DNS.
+      expect(kinds(trace).take(3), [
+        PduKind.modeledContext,
         PduKind.arpRequest,
         PduKind.arpReply,
       ]);
-      expect(ofKind(trace, PduKind.dnsQuery).single.atDevice, 'PC1');
+      expect(ofKind(trace, PduKind.dnsQuery), isEmpty);
+      expect(ofKind(trace, PduKind.dnsReply), isEmpty);
+      expect(ofKind(trace, PduKind.modeledContext).single.atDevice, 'PC1');
       expect(
-        ofKind(trace, PduKind.dnsReply).single.detail,
+        ofKind(trace, PduKind.modeledContext).single.detail,
         contains('192.168.2.10'),
       );
 
@@ -291,6 +297,73 @@ void main() {
     });
   });
 
+  group('bounded RIPv2 route model', () {
+    final plan = twoRouterPlan().copyWith(
+      routing: 'rip',
+      routingInstances: const [
+        RoutingInstanceConfig(
+          device: 'R1',
+          protocol: 'rip',
+          networks: ['192.168.1.0', '10.0.0.0'],
+        ),
+        RoutingInstanceConfig(
+          device: 'R2',
+          protocol: 'rip',
+          networks: ['192.168.2.0', '10.0.0.0'],
+        ),
+      ],
+    );
+    ReachabilityVerdict check(NetworkIntent p) => TopologyReasoner.explain(
+      plan: p,
+      from: 'PC1',
+      to: 'PC2',
+      target: 'offline',
+    );
+
+    test('packet trace accepts only the modeled two-way RIP path', () {
+      expect(
+        PacketSimulationService.simulatePing(plan, 'PC1', 'PC2').delivered,
+        isTrue,
+      );
+      expect(check(plan).toText(), contains('RIPv2 forward and return'));
+      final noReturn = plan.copyWith(
+        routingInstances: [
+          plan.routingInstances.first.copyWith(networks: const ['10.0.0.0']),
+          plan.routingInstances.last,
+        ],
+      );
+      expect(check(noReturn).reachable, isNull);
+      expect(check(noReturn).toText(), contains('return LAN'));
+      final lost = replayOfflineLinkLoss(
+        plan: plan,
+        from: 'PC1',
+        to: 'PC2',
+        linkIndex: 2,
+      );
+      expect(lost.baseline.reachable, isTrue);
+      expect(lost.replay.reachable, isFalse);
+    });
+
+    test(
+      'RIP IOS config has bare classful network statements and no wildcard',
+      () {
+        final r1 = CiscoAdapter.render(plan)['R1']!;
+        expect(r1, contains('router rip'));
+        expect(r1, contains('version 2'));
+        expect(r1, contains('no auto-summary'));
+        expect(
+          r1,
+          contains(RegExp(r'^ network 10\.0\.0\.0$', multiLine: true)),
+        );
+        expect(
+          r1,
+          contains(RegExp(r'^ network 192\.168\.1\.0$', multiLine: true)),
+        );
+        expect(r1, isNot(contains('network 10.0.0.0 0.0.0.3')));
+      },
+    );
+  });
+
   group('blocked pings', () {
     test("routing 'none' cross-subnet blocks at the router, honestly", () {
       // The reasoner blocks this fixture at its Routing step ("the plan
@@ -312,12 +385,11 @@ void main() {
       expect(ofKind(trace, PduKind.delivered), isEmpty);
       expect(ofKind(trace, PduKind.icmpEchoReply), isEmpty);
 
-      // Events up to the failure point: DNS, gateway ARP, echo out of
+      // Events up to the failure point: plan lookup, gateway ARP, echo out of
       // the source - then the final blocked event at R1 carrying the
       // reasoner's own reason text.
       expect(kinds(trace), [
-        PduKind.dnsQuery,
-        PduKind.dnsReply,
+        PduKind.modeledContext,
         PduKind.arpRequest,
         PduKind.arpReply,
         PduKind.icmpEchoRequest,

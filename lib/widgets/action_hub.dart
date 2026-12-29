@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../app/destinations.dart';
+import '../screens/first_routed_lab_screen.dart';
+import '../services/memory_service.dart';
 import '../services/action_ar.dart';
 import '../services/capability_registry.dart';
 import '../services/human_language.dart';
@@ -284,7 +286,37 @@ class _ActionHubPanelState extends State<ActionHubPanel> {
                           horizontal: AppTheme.s8,
                         ),
                         children: [
-                          if (!searching) _quickStart(context, runnable),
+                          if (!searching) ...[
+                            _quickStart(context, runnable),
+                            ListTile(
+                              key: const ValueKey('hub-first-routed-lab'),
+                              leading: const Icon(Icons.school_outlined),
+                              title: Text(
+                                ar
+                                    ? 'جرّب أول شبكة موجّهة'
+                                    : 'Try your first routed lab',
+                              ),
+                              subtitle: Text(
+                                ar
+                                    ? 'تدريب محلي لا يغيّر المشروع المفتوح.'
+                                    : 'Local practice that leaves your open plan alone.',
+                              ),
+                              onTap: () {
+                                final host = widget.host;
+                                final memory = Provider.of<MemoryService?>(
+                                  context,
+                                  listen: false,
+                                );
+                                widget.onClose();
+                                host.push(
+                                  FirstRoutedLabScreen(
+                                    arabic: ar,
+                                    memory: memory,
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
                           if (changelogSettings != null)
                             if (compact)
                               ListenableBuilder(

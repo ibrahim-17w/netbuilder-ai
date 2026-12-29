@@ -86,6 +86,11 @@ T? _firstOrNull<T>(Iterable<T> values, bool Function(T value) matches) {
 }
 
 /// Plan diagram with direct device, cable, address, and layout editing.
+/// The shell switched projects or revisions while this editor was open.
+class TopologySaveConflict implements Exception {
+  const TopologySaveConflict();
+}
+
 class TopologyPreviewScreen extends StatefulWidget {
   final NetworkIntent intent;
   final ValueChanged<Map<String, Offset?>>? onLayoutChanged;
@@ -1421,13 +1426,16 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       } else {
         throw StateError('Local project storage is unavailable.');
       }
-    } catch (_) {
+    } catch (error) {
       if (!mounted) return;
       _flushDraft();
       await _draftWrites;
       if (!mounted) return;
       setState(() => _saving = false);
-      await _showSaveRecovery(next);
+      await _showSaveRecovery(
+        next,
+        projectChanged: error is TopologySaveConflict,
+      );
       return;
     }
     // A drawing callback is secondary; if the plan is already durable, never
@@ -1448,14 +1456,22 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     if (mounted) _closeEditor();
   }
 
-  Future<void> _showSaveRecovery(NetworkIntent failedDraft) async {
+  Future<void> _showSaveRecovery(
+    NetworkIntent failedDraft, {
+    bool projectChanged = false,
+  }) async {
     final canRecover = _currentDraftRecoverable;
     final choice = await showDialog<String>(
       context: context,
       builder: (c) => AlertDialog(
         title: Text(_draftText('Plan not saved', 'لم يُحفظ المخطط')),
         content: Text(
-          canRecover
+          projectChanged
+              ? _draftText(
+                  'The active project or revision changed, so no project was overwritten. Keep editing this draft or save it separately.',
+                  'تغيّر المشروع أو الإصدار النشط، فلم يُستبدل أي مشروع. تابع تعديل المسودة أو احفظها بشكل منفصل.',
+                )
+              : canRecover
               ? _draftText(
                   'The original plan was not replaced. Your exact edits are still open and available in Lab Recovery.',
                   'لم يُستبدل المخطط الأصلي. تعديلاتك ما زالت مفتوحة ومتاحة في قسم الاسترداد.',
@@ -1474,10 +1490,11 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
             onPressed: () => Navigator.pop(c, 'copy'),
             child: Text(_draftText('Save a copy', 'حفظ نسخة')),
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(c, 'retry'),
-            child: Text(_draftText('Retry', 'إعادة المحاولة')),
-          ),
+          if (!projectChanged)
+            FilledButton(
+              onPressed: () => Navigator.pop(c, 'retry'),
+              child: Text(_draftText('Retry', 'إعادة المحاولة')),
+            ),
         ],
       ),
     );
@@ -2488,6 +2505,77 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   String? _foundOnCanvas;
 
   TopologyScope _topologyScope = (site: null, vlan: null);
+  NetworkIntent? _scopeIndexedPlan;
+  TopologyScopeIndex? _scopeIndex;
+  String _shownRevision = '';
+
+  TopologyScopeIndex _ensureScopeIndex() {
+    if (!identical(_scopeIndexedPlan, _intent)) {
+      _scopeIndexedPlan = _intent;
+      _scopeIndex = TopologyScopeIndex(_intent);
+      _shownRevision = _intent.revision;
+    }
+    return _scopeIndex!;
+  }
+
+  Widget _workspaceContext(Set<String>? matching) {
+    final site = _topologyScope.site;
+    final vlan = _topologyScope.vlan;
+    final revision = _draftText('Revision', 'الإصدار');
+    final labels = [
+      '$revision $_shownRevision',
+      if (site != null) '${_draftText('Site', 'الموقع')} $site',
+      if (vlan != null) 'VLAN $vlan',
+      if (matching != null)
+        _draftText(
+          '${matching.length}/${_intent.nodes.length} highlighted',
+          'تم تمييز ${matching.length} من ${_intent.nodes.length}',
+        ),
+    ];
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                labels.join(' · '),
+                key: const ValueKey('canvas-project-scope'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: _draftText('List devices', 'قائمة الأجهزة'),
+            icon: const Icon(Icons.list_alt_outlined),
+            onPressed: _saving ? null : _openDeviceList,
+          ),
+          IconButton(
+            tooltip: _draftText(
+              'Filter by site or VLAN',
+              'تصفية حسب الموقع أو VLAN',
+            ),
+            icon: const Icon(Icons.filter_alt_outlined),
+            onPressed: _saving ? null : _chooseCanvasScope,
+          ),
+          if (matching != null)
+            IconButton(
+              key: const ValueKey('canvas-clear-scope'),
+              tooltip: _draftText('Clear canvas filter', 'مسح تصفية اللوحة'),
+              icon: const Icon(Icons.filter_alt_off_outlined),
+              onPressed: _saving
+                  ? null
+                  : () => setState(
+                      () => _topologyScope = (site: null, vlan: null),
+                    ),
+            ),
+        ],
+      ),
+    );
+  }
 
   Future<void> _chooseCanvasScope() async {
     final chosen = await chooseTopologyScope(context, _intent, _topologyScope);
@@ -4050,6 +4138,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   Widget build(BuildContext context) {
     _ensureDerivedPlanCaches();
     final traceHops = _traversableHops(_activeTrace);
+    final scoped = _ensureScopeIndex().matching(_topologyScope);
     final viewportWidth = MediaQuery.sizeOf(context).width;
     final compactToolbar = viewportWidth < 460;
     final iconOnlySave =
@@ -4232,6 +4321,17 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       _configureDesignInvariants();
                     } else if (value == 'topology-scope') {
                       _chooseCanvasScope();
+                    } else if (value == 'typed-stp-evidence') {
+                      await showDialog<void>(
+                        context: context,
+                        builder: (_) => OfflineLabDialog(
+                          plan: _intent,
+                          from: '',
+                          to: '',
+                          linkReplay: false,
+                          stpOnly: true,
+                        ),
+                      );
                     } else if (value == 'bulk-port-descriptions') {
                       _bulkPortDescriptions();
                     } else if (value == 'subnet-worksheet') {
@@ -4495,6 +4595,15 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       value: 'design-invariants',
                       child: Text(
                         _draftText('Design invariants', 'ثوابت التصميم'),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'typed-stp-evidence',
+                      child: Text(
+                        _draftText(
+                          'Review spanning tree by VLAN',
+                          'مراجعة الشجرة الممتدة بحسب VLAN',
+                        ),
                       ),
                     ),
                     const PopupMenuItem(
@@ -4834,6 +4943,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       ),
                     ),
                   ),
+                if (!_immersive) _workspaceContext(scoped),
                 if (!_immersive &&
                     ValidatorService.isPacketTracerTarget(
                       widget.artifactTarget ?? '',
@@ -4918,13 +5028,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       selectedNode:
                           _connectFrom ?? (_editing ? null : _foundOnCanvas),
                       focusRequest: _deviceFocus,
-                      scopeNodes:
-                          (_topologyScope.site == null &&
-                              _topologyScope.vlan == null)
-                          ? null
-                          : TopologyScopeIndex(
-                              _intent,
-                            ).matching(_topologyScope),
+                      scopeNodes: scoped,
                       workspaceMargin: _placing ? 280 : 0,
                       allowNodeDrag:
                           _editing && !_connecting && !_removing && !_placing,

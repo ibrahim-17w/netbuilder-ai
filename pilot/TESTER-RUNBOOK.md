@@ -132,3 +132,19 @@ Write down, in your own words:
 Attach the diagnostics export. Send those four things together - they are what
 we can actually act on. Do not reinstall or retry repeatedly to make it work:
 the first failure is the valuable one.
+
+## First-lab usability pilot
+
+Recruit first-time learners separately from the networking benchmark. Start
+the clock at first launch, not after setup. Ask the learner to open the
+suggested sample, identify the project revision, finish or reopen a file,
+and explain what verification proves, without coaching. At five minutes,
+mark completion, task stopped, or facilitator helped. Record seconds to
+first success, where they backtracked, and whether they confused file
+readback with a simulated or real ping.
+
+On a separate optional task, ask for a category-only report and confirm
+that a learner can identify what would be sent and where to find its
+receipt. In the local run, stop before actual transmission; use synthetic
+text for an explicitly separate staging test. Capture counts and timings
+only in the pilot scorecard, not names, chats, or network files.

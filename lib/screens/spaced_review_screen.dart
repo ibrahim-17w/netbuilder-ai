@@ -19,6 +19,7 @@ class _SpacedReviewScreenState extends State<SpacedReviewScreen> {
   late final PinnedCriterionStore _pinned;
   late Future<({List<ReviewCard> regular, List<PinnedCriterion> pinned})?>
   _cards;
+  int? _selected;
   bool _reveal = false, _busy = false;
   String _t(String en, String ar) => widget.arabic ? ar : en;
 
@@ -38,6 +39,7 @@ class _SpacedReviewScreenState extends State<SpacedReviewScreen> {
 
   void _refresh() => setState(() {
     _reveal = false;
+    _selected = null;
     _cards = _load();
   });
 
@@ -66,7 +68,12 @@ class _SpacedReviewScreenState extends State<SpacedReviewScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => Directionality(
+    textDirection: widget.arabic ? TextDirection.rtl : TextDirection.ltr,
+    child: _page(),
+  );
+
+  Widget _page() => Scaffold(
     appBar: AppBar(title: Text(_t('Spaced review', 'المراجعة المتباعدة'))),
     body: FutureBuilder<({List<ReviewCard> regular, List<PinnedCriterion> pinned})?>(
       future: _cards,
@@ -218,48 +225,58 @@ class _SpacedReviewScreenState extends State<SpacedReviewScreen> {
                 Text(widget.arabic ? question.promptAr : question.prompt),
                 for (final line in question.topology)
                   Text(line, textDirection: TextDirection.ltr),
-                for (final option in choices.skip(
-                  question.firstDisplayedChoice,
-                ))
-                  Text(option),
+                RadioGroup<int>(
+                  groupValue: _selected,
+                  onChanged: (value) {
+                    if (!_busy && !_reveal) setState(() => _selected = value);
+                  },
+                  child: Column(
+                    children: [
+                      for (final index in question.displayedChoiceIndices)
+                        RadioListTile<int>(
+                          value: index,
+                          title: Text(choices[index]),
+                          enabled: !_reveal && !_busy,
+                        ),
+                    ],
+                  ),
+                ),
                 if (!_reveal)
                   FilledButton(
-                    onPressed: () => setState(() => _reveal = true),
-                    child: Text(_t('Reveal answer', 'اعرض الإجابة')),
+                    key: const ValueKey('spaced-review-check-choice'),
+                    onPressed: _selected == null || _busy
+                        ? null
+                        : () => setState(() => _reveal = true),
+                    child: Text(_t('Check answer', 'تحقّق من الإجابة')),
                   )
                 else ...[
                   Text(
-                    (widget.arabic
-                        ? question.choicesAr
-                        : question.choices)[question.answer],
+                    _selected == question.answer
+                        ? _t('Correct', 'إجابة صحيحة')
+                        : _t(
+                            'Correct answer: ${choices[question.answer]}',
+                            'الإجابة الصحيحة: ${choices[question.answer]}',
+                          ),
                   ),
                   Text(
                     widget.arabic
                         ? question.explanationAr
                         : question.explanation,
                   ),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      OutlinedButton(
-                        onPressed: _busy
-                            ? null
-                            : () => _do(
-                                () => _store.answer(card, remembered: false),
-                              ),
-                        child: Text(
-                          _t('Again in 10 minutes', 'أعدها بعد ١٠ دقائق'),
-                        ),
-                      ),
-                      FilledButton(
-                        onPressed: _busy
-                            ? null
-                            : () => _do(
-                                () => _store.answer(card, remembered: true),
-                              ),
-                        child: Text(_t('I remembered', 'تذكّرت الإجابة')),
-                      ),
-                    ],
+                  FilledButton(
+                    onPressed: _busy
+                        ? null
+                        : () => _do(
+                            () => _store.answer(
+                              card,
+                              remembered: _selected == question.answer,
+                            ),
+                          ),
+                    child: Text(
+                      _selected == question.answer
+                          ? _t('Schedule next review', 'جدول المراجعة التالية')
+                          : _t('Again in 10 minutes', 'كرّر بعد 10 دقائق'),
+                    ),
                   ),
                 ],
               ],

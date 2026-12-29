@@ -51,6 +51,34 @@ void main() {
     expect(lab.links, hasLength(1));
   });
 
+  test('timeout or absent link is not evidence of an isolation policy', () {
+    OfflineServiceResult check(NetworkIntent plan) => checkOfflineService(
+      plan: plan,
+      source: 'pc1',
+      target: 'Server',
+      service: OfflineService.isolation,
+    );
+    expect(check(lab).evidence, OfflineEvidence.absent);
+    final disconnected = check(lab.copyWith(links: const []));
+    expect(disconnected.evidence, OfflineEvidence.unknown);
+    expect(disconnected.detail, contains('not proof of isolation'));
+  });
+
+  test('named DNS evidence answers the exact IPv4 expectation, not HTTP', () {
+    OfflineServiceResult check(String address) => checkOfflineService(
+      plan: lab,
+      source: 'pc1',
+      target: 'server',
+      service: OfflineService.dns,
+      record: 'Lab.Example.',
+      expectedAddress: address,
+    );
+    expect(check('192.0.2.3').evidence, OfflineEvidence.modeled);
+    expect(check('192.0.2.4').evidence, OfflineEvidence.absent);
+    expect(check('300.0.0.1').evidence, OfflineEvidence.unknown);
+    expect(check('192.0.2.3').detail, contains('HTTP service were not tested'));
+  });
+
   testWidgets(
     'offline link replay displays both outcomes without mutating plan',
     (tester) async {

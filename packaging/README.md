@@ -113,3 +113,28 @@ Before a pilot release, require all of the following:
 - `verify_release.ps1 -RequireSigned`
 - `test_install.ps1` and `test_upgrade.ps1` on the final package
 - the clean-VM checklist in `CLEAN-VM-TEST.md`
+
+
+## Platform release evidence
+
+- Android: set repository variable **ANDROID_LAST_PUBLISHED_VERSION_CODE** to
+  the highest code in any APK already offered to users, including split APKs.
+  It must be at least 5015. The tagged public version and real new version code
+  come from pubspec.yaml. The workflow emits one signed universal APK and
+  builds.json from that exact binary; it checks package, version, supported
+  Flutter ABIs, pinned signer, non-debuggable state, bytes and SHA-256.
+- The Android bundle has a build-specific artifactPath (code is part of the
+  filename) and a legacy downloadUrl for older clients. The website must
+  serve both paths for the same verified bytes before changing the public feed.
+  Keep the approved manifest and APK input durable across website rebuilds.
+- Windows: set **PREVIOUS_WINDOWS_RELEASE_TAG** and
+  **PREVIOUS_WINDOWS_PORTABLE_SHA256** to the last approved Windows portable
+  release. The upgrade gate requires a different verified previous payload.
+  For the first public Windows release only, explicitly set
+  **FIRST_WINDOWS_RELEASE_APPROVED=true** and clear it immediately after
+  publication. No previous artifact means no previous-to-current test.
+- Windows setup verifies a private staged candidate before replacing files. A
+  recoverable move journal restores previous managed files on activation
+  failure, or before rerunning an interrupted install. Close the app and its
+  engine before retrying. State folders stay in place. Clean-VM and signed
+  device smoke checks are still separate from the source checks.

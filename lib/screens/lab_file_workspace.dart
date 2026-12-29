@@ -34,6 +34,9 @@ import '../theme/app_palette.dart';
 import '../theme/app_theme.dart';
 import '../widgets/chat_markdown.dart';
 import '../widgets/pkt_compatibility_panel.dart';
+import '../widgets/pkt_static_route_repair_dialog.dart';
+import '../services/pkt/pkt_static_route_repair.dart';
+import '../services/pkt/pkt_workspace_editor.dart';
 import '../services/stored_privacy.dart';
 import '../services/labs/lab_troubleshooting.dart';
 import 'chat_screen.dart';
@@ -417,10 +420,62 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
     _publishComparison(file);
   }
 
+  bool _canReviewStaticRoute(
+    LabFileInspection source,
+    PktCompatibilityReport? report,
+  ) =>
+      PktWorkspaceEditor.supportsTopologyEdits(source.evidence) &&
+      (report?.savedModels.any(
+            (row) =>
+                row.type.toLowerCase().contains('router') &&
+                row.features.contains(PktSavedFeature.ipv4StaticRoute),
+          ) ??
+          false);
+
+  Future<void> _reviewStaticRoute(LabFileInspection source) => _run(() async {
+    final path = _activePath;
+    if (!await _requireHandoffRevision(source, path) || !mounted) return;
+    final review = await showPktStaticRouteReview(
+      context,
+      source,
+      arabic: widget.arabic,
+    );
+    if (!mounted || review == null) return;
+    final folder = await FileDialogs.instance.pickDirectoryPath(
+      dialogTitle: _t(
+        'Choose a folder for the route repair copy',
+        'اختر مجلداً لنسخة إصلاح المسار',
+      ),
+    );
+    if (!mounted ||
+        folder == null ||
+        folder.trim().isEmpty ||
+        !await _requireHandoffRevision(source, path)) {
+      return;
+    }
+    final copy = await PktStaticRouteRepair.createCopy(
+      source,
+      review,
+      Directory(folder),
+    );
+    if (!mounted) return;
+    _setRepaired(
+      copy.inspected,
+      path: copy.file.path,
+      changes: ['${review.router}: ${review.before} → ${review.after}'],
+    );
+    _notice = _t(
+      'Reopened the separate copy and verified the saved route diff. Packet Tracer traffic is not checked.',
+      'أُعيد فتح النسخة المستقلة والتحقق من تعديل المسار المحفوظ. لم تُختبر حركة الشبكة في Packet Tracer.',
+    );
+  });
+
   /// Create the separate, regraded copy the compatibility report advertised.
   Future<void> _repair(LabFileInspection source) => _run(() async {
     final lab = _lab;
-    if (lab == null) return;
+    if (lab == null || !await _requireHandoffRevision(source, _activePath)) {
+      return;
+    }
     final repair = await LabFileTools.repair(lab, source);
     _setRepaired(repair.file, changes: repair.changes);
     _notice = _t(
@@ -765,13 +820,18 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
   }
 
   Future<void> _saveRegular(LabFileInspection source) => _run(() async {
+    final sourcePath = _activePath;
+    if (!await _requireHandoffRevision(source, sourcePath)) return;
+    final reviewedBytes = Uint8List.fromList(source.bytes);
     final dir = await Directory.systemTemp.createTemp('nb-lab-export-');
     final local = File('${dir.path}/export.pkt');
     try {
-      await local.writeAsBytes(source.bytes);
+      await local.writeAsBytes(reviewedBytes);
       final result = await PktExportService.saveToChosenFolder(
         local,
-        suggestedName: source.name,
+        exactSnapshot: reviewedBytes,
+        suggestedName:
+            '${source.name.replaceFirst(RegExp(r'\.pkt$', caseSensitive: false), '')}-copy.pkt',
       );
       if (result.failed) throw LabSubmitError(result.message);
       if (result.cancelled) return;
@@ -1707,6 +1767,22 @@ class _LabFileWorkspaceState extends State<LabFileWorkspace> {
                     spacing: 8,
                     runSpacing: 6,
                     children: [
+                      if (!widget.starterOnly &&
+                          !widget.retest &&
+                          _canReviewStaticRoute(active, activeReport))
+                        OutlinedButton.icon(
+                          key: const ValueKey('pkt-review-static-route'),
+                          onPressed: _busy
+                              ? null
+                              : () => _reviewStaticRoute(active),
+                          icon: const Icon(Icons.alt_route),
+                          label: Text(
+                            _t(
+                              'Review static route change',
+                              'راجع تعديل مسار ثابت',
+                            ),
+                          ),
+                        ),
                       if (_activePath != null &&
                           !widget.starterOnly &&
                           !widget.retest)

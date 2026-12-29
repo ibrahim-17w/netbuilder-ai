@@ -35,6 +35,7 @@ import 'lab_custom_screen.dart';
 import 'lab_file_workspace.dart';
 import '../services/labs/lab_troubleshooting.dart';
 import 'lab_study_screen.dart';
+import 'offline_learning_library_screen.dart';
 import 'practice_exam_screen.dart';
 import 'practice_skill_map_screen.dart';
 import 'lab_recovery_center_screen.dart';
@@ -485,7 +486,23 @@ class _LabsScreenState extends State<LabsScreen> {
                   OutlinedButton.icon(
                     onPressed: _openStudy,
                     icon: const Icon(Icons.quiz_outlined, size: 18),
-                    label: Text(_t('Study questions', 'أسئلة الدراسة')),
+                    label: Text(_t('Study questions', 'أسئلة دراسية')),
+                  ),
+                  OutlinedButton.icon(
+                    key: const ValueKey('open-offline-learning-library'),
+                    onPressed: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            OfflineLearningLibraryScreen(arabic: _arabic),
+                      ),
+                    ),
+                    icon: const Icon(Icons.menu_book_outlined),
+                    label: Text(
+                      _t(
+                        'Offline reference library',
+                        'المكتبة المرجعية دون اتصال',
+                      ),
+                    ),
                   ),
                   OutlinedButton.icon(
                     onPressed: () => Navigator.of(context).push(

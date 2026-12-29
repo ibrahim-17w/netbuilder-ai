@@ -2,32 +2,29 @@ import 'package:flutter/material.dart';
 
 class QuestionTopologyView extends StatelessWidget {
   final List<String> labels;
+  final bool arabic;
 
-  const QuestionTopologyView({super.key, required this.labels});
+  const QuestionTopologyView({
+    super.key,
+    required this.labels,
+    this.arabic = false,
+  });
 
   @override
   Widget build(BuildContext context) {
-    if (labels.length != 3) return const SizedBox.shrink();
-    return Directionality(
-      textDirection: TextDirection.ltr,
+    if (labels.isEmpty) return const SizedBox.shrink();
+    final text = labels.join(' → ');
+    final title = arabic ? 'مسار الشبكة' : 'Network path';
+    return Semantics(
+      container: true,
+      excludeSemantics: true,
+      label: '$title: $text',
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Chip(label: Text(labels.first)),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.remove, size: 14),
-                Text(labels[1]),
-                const Icon(Icons.remove, size: 14),
-              ],
-            ),
-            Chip(label: Text(labels.last)),
-          ],
+        child: Text(
+          text,
+          textDirection: TextDirection.ltr,
+          style: Theme.of(context).textTheme.bodyMedium,
         ),
       ),
     );

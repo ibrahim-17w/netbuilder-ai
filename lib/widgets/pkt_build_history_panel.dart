@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
 import '../services/pkt_build_job_service.dart';
+import '../services/pkt_handoff_receipt.dart';
+import '../screens/lab_file_workspace.dart';
 import '../services/pkt/pkt_export_service.dart';
 import '../models/build_record.dart';
 import '../theme/app_kit.dart';
@@ -50,12 +52,25 @@ class _PktBuildHistoryPanelState extends State<PktBuildHistoryPanel> {
     }
     setState(() => _saving.add(entry.id));
     try {
+      final snapshot = await pktReadReviewedSnapshot(file, entry.artifactHash);
+      if (!mounted) return;
+      if (snapshot == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'The reviewed revision is not available. Open the file as a new inspection instead.',
+            ),
+          ),
+        );
+        return;
+      }
       final result = await PktExportService.saveToChosenFolder(
         file,
         suggestedName: p.basename(entry.filePath),
+        exactSnapshot: snapshot,
       );
       if (!mounted) return;
-      if (!result.cancelled && result.path.isNotEmpty) {
+      if (!result.failed && !result.cancelled && result.path.isNotEmpty) {
         PktBuildJobService.instance.markHistoryItemSaved(entry.id, result.path);
       }
       ScaffoldMessenger.of(
@@ -168,6 +183,14 @@ class _PktBuildHistoryPanelState extends State<PktBuildHistoryPanel> {
             ],
           ),
           const SizedBox(height: 6),
+          if (ArtifactEvidenceService.validHash(entry.artifactHash))
+            Text(
+              'Recorded proof for file revision ${entry.artifactHash.substring(0, 12)}. '
+              'It does not apply to a replaced file.',
+              style: theme.textTheme.bodySmall,
+            )
+          else
+            const Text('No file revision was recorded for this build.'),
           PktVerificationStatus(
             verification: entry.verification,
             exportStatus: entry.exportStatus,
@@ -244,7 +267,25 @@ class _PktBuildHistoryPanelState extends State<PktBuildHistoryPanel> {
                         checkRuntimePing(context, entry, addresses);
                       },
                     ),
-                  if (exists)
+                  if (exists &&
+                      ArtifactEvidenceService.validHash(entry.artifactHash))
+                    TextButton.icon(
+                      onPressed: () => Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) => LabFileWorkspace(
+                            initialPath: entry.filePath,
+                            initialHash: entry.artifactHash,
+                            arabic:
+                                Localizations.localeOf(context).languageCode ==
+                                'ar',
+                          ),
+                        ),
+                      ),
+                      icon: const Icon(Icons.description_outlined, size: 17),
+                      label: const Text('Inspect reviewed file'),
+                    ),
+                  if (exists &&
+                      ArtifactEvidenceService.validHash(entry.artifactHash))
                     TextButton.icon(
                       onPressed: _saving.contains(entry.id)
                           ? null

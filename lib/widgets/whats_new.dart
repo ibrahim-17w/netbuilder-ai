@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
 
+import 'package:provider/provider.dart';
+
+import '../screens/first_routed_lab_screen.dart';
+import '../services/memory_service.dart';
 import '../services/settings_service.dart';
 
 /// What changed in each release. Newest first. Shown in the changelog card
@@ -317,6 +321,7 @@ class FirstRunTour extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
     final pages = <({String title, String body, IconData icon})>[
       (
         title: 'Describe it. It builds it.',
@@ -418,9 +423,38 @@ class FirstRunTour extends StatelessWidget {
                     // it actually does instead of a permanent 'Next'.
                     return AnimatedBuilder(
                       animation: controller,
-                      builder: (context, _) => Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
+                      builder: (context, _) => Wrap(
+                        alignment: WrapAlignment.end,
                         children: [
+                          if (controller.index == 0)
+                            TextButton(
+                              key: const ValueKey('tour-first-routed-lab'),
+                              onPressed: () async {
+                                final memory = Provider.of<MemoryService?>(
+                                  context,
+                                  listen: false,
+                                );
+                                final navigator = Navigator.of(context);
+                                await settings.markTourDone();
+                                if (!context.mounted) return;
+                                navigator.pop();
+                                onDone?.call();
+                                if (!navigator.mounted) return;
+                                await navigator.push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => FirstRoutedLabScreen(
+                                      arabic: ar,
+                                      memory: memory,
+                                    ),
+                                  ),
+                                );
+                              },
+                              child: Text(
+                                ar
+                                    ? 'جرّب تدريباً محلياً'
+                                    : 'Try an offline lab',
+                              ),
+                            ),
                           TextButton(
                             onPressed: () async {
                               await settings.markTourDone();

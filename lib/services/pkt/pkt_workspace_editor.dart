@@ -440,6 +440,34 @@ class PktWorkspaceEditor {
     ], runningConfigOnly: true);
   }
 
+  /// Internal workspace route trial. Callers must verify the reviewed
+  /// change against read-back evidence before publishing any copy.
+  static Future<LabFileInspection> replaceReviewedStaticRoute(
+    LabFileInspection source,
+    String router,
+    String before,
+    String after,
+  ) {
+    final route = RegExp(
+      r'^ip route (?:\d{1,3}\.){3}\d{1,3} (?:\d{1,3}\.){3}\d{1,3} (?:\d{1,3}\.){3}\d{1,3}$',
+    );
+    if (!route.hasMatch(before) ||
+        !route.hasMatch(after) ||
+        before == after ||
+        before.substring(0, before.lastIndexOf(' ')) !=
+            after.substring(0, after.lastIndexOf(' '))) {
+      throw const LabSubmitError(
+        'Only an exact IPv4 next-hop replacement is supported.',
+      );
+    }
+    return _apply(source, [
+      {
+        'device': router,
+        'fix_cli': ['no $before', after],
+      },
+    ], runningConfigOnly: true);
+  }
+
   static String _trunkVlans(List<int> sorted) {
     if (sorted.isEmpty) return 'all';
     final ranges = <String>[];

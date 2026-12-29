@@ -333,8 +333,32 @@ jobs:
       - name: Clean-install test
         run: powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File packaging/test_install.ps1
 
-      - name: Upgrade-preserves-data test
-        run: powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File packaging/test_upgrade.ps1
+      - name: Upgrade from last approved Windows release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS_WINDOWS_TAG: ${{ vars.PREVIOUS_WINDOWS_RELEASE_TAG }}
+          PREVIOUS_WINDOWS_SHA256: ${{ vars.PREVIOUS_WINDOWS_PORTABLE_SHA256 }}
+          FIRST_WINDOWS_RELEASE: ${{ vars.FIRST_WINDOWS_RELEASE_APPROVED }}
+        run: |
+          if (!$env:PREVIOUS_WINDOWS_TAG -and $env:FIRST_WINDOWS_RELEASE -eq 'true') {
+            Write-Host 'Approved first Windows release: no published predecessor to test.'
+            exit 0
+          }
+          if ($env:PREVIOUS_WINDOWS_TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' -or
+              $env:PREVIOUS_WINDOWS_TAG -eq $env:GITHUB_REF_NAME -or
+              $env:PREVIOUS_WINDOWS_SHA256 -notmatch '^[0-9a-fA-F]{64}$') {
+            throw 'Set the previous approved Windows release tag and portable SHA-256.'
+          }
+          $dir = Join-Path $env:RUNNER_TEMP 'netbuilder-previous'
+          gh release download $env:PREVIOUS_WINDOWS_TAG --pattern NetBuilderAI-Tester-Portable.zip --dir $dir
+          if ($LASTEXITCODE -ne 0) { throw 'Previous Windows release is unavailable.' }
+          $old = Join-Path $dir 'NetBuilderAI-Tester-Portable.zip'
+          if ((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash -ne $env:PREVIOUS_WINDOWS_SHA256) {
+            throw 'Previous Windows release does not match the approved digest.'
+          }
+          powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File packaging/test_upgrade.ps1 -OldPayload $old -RequireDistinctPayloads
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload Windows package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -504,6 +528,14 @@ jobs:
       - name: Resolve dependencies
         run: flutter pub get
 
+      - name: Validate against the last published Android build before signing
+        env:
+          ANDROID_LAST_PUBLISHED_VERSION_CODE: ${{ vars.ANDROID_LAST_PUBLISHED_VERSION_CODE }}
+        run: |
+          test -n "$ANDROID_LAST_PUBLISHED_VERSION_CODE"
+          python3 packaging/verify_android_release.py --tag "$GITHUB_REF_NAME" \
+            --published-code "$ANDROID_LAST_PUBLISHED_VERSION_CODE"
+
       - name: Write signing material
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -532,30 +564,31 @@ jobs:
             echo "storeFile=upload-keystore.jks"
           } > android/key.properties
 
-      - name: Build signed release APKs (per ABI)
-        run: |
-          flutter build apk --release --split-per-abi \
-            --build-name="${GITHUB_REF_NAME#v}" \
-            --build-number="${GITHUB_RUN_NUMBER}"
+      - name: Build the signed universal Android APK
+        run: flutter build apk --release
 
-      - name: Verify APKs are not debug-signed
+      - name: Verify APK identity and generate the website manifest
+        env:
+          ANDROID_LAST_PUBLISHED_VERSION_CODE: ${{ vars.ANDROID_LAST_PUBLISHED_VERSION_CODE }}
         run: |
-          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
-          APKSIGNER=$(ls "$SDK"/build-tools/*/apksigner | sort -V | tail -1)
-          for APK in build/app/outputs/flutter-apk/app-*-release.apk; do
-            echo "Verifying $APK"
-            DN=$("$APKSIGNER" verify --print-certs "$APK")
-            echo "$DN"
-            if echo "$DN" | grep -q "Android Debug"; then
-              echo "::error::Release APK $APK is debug-signed; check the keystore secrets."
-              exit 1
-            fi
-          done
+          set -eu
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          TOOLS="$(find "$SDK/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          test -x "$TOOLS/apksigner" && test -x "$TOOLS/aapt"
+          mkdir -p dist
+          python3 packaging/verify_android_release.py --tag "$GITHUB_REF_NAME" \
+            --published-code "$ANDROID_LAST_PUBLISHED_VERSION_CODE" \
+            --apk build/app/outputs/flutter-apk/app-release.apk \
+            --build-tools "$TOOLS" --output dist/builds.json
+          NAME="$(python3 -c 'import json; print(json.load(open("dist/builds.json"))["builds"]["android"]["artifactPath"].split("/")[-1])')"
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/$NAME"
 
-      - name: Upload release APKs
+      - name: Upload verified Android website artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: netbuilder-release-apk
-          path: build/app/outputs/flutter-apk/app-*-release.apk
+          path: |
+            dist/NetBuilder-AI-*-android.apk
+            dist/builds.json
           if-no-files-found: error
           retention-days: 30

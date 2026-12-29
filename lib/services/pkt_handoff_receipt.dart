@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:share_plus/share_plus.dart';
@@ -49,6 +50,28 @@ Future<bool> pktPathMatches(String path, String hash, {int? byteCount}) async {
     return (await sha256.bind(file.openRead()).single).toString() == hash;
   } on FileSystemException {
     return false;
+  }
+}
+
+/// Capture the reviewed bytes once for a file picker or handoff. A late path
+/// change cannot silently alter what the label says was reviewed.
+Future<Uint8List?> pktReadReviewedSnapshot(File file, String hash) async {
+  if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(hash)) return null;
+  try {
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in file.openRead()) {
+      if (bytes.length + chunk.length > PktCaptureAnalysis.maxBytes) {
+        return null;
+      }
+      bytes.add(chunk);
+    }
+    final snapshot = bytes.takeBytes();
+    if (snapshot.isEmpty || sha256.convert(snapshot).toString() != hash) {
+      return null;
+    }
+    return snapshot;
+  } on FileSystemException {
+    return null;
   }
 }
 

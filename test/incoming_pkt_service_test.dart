@@ -104,7 +104,7 @@ void main() {
 
   group('NetBuilderApp incoming .pkt routing', () {
     testWidgets(
-      'opens cold-start and replaces warm-start .pkt in PktViewerScreen',
+      'opens queued .pkt files in order without replacing the active viewer',
       (tester) async {
         const channel = MethodChannel('test.incoming_pkt.cold_warm');
         final messenger =
@@ -133,37 +133,30 @@ void main() {
         expect(find.text('5 cables'), findsOneWidget);
         expect(find.byType(TopologyCanvas), findsOneWidget);
 
-        // Warm-start arrival replaces the viewer route cleanly instead of
-        // stacking multiple viewers.
         await _dispatchPlatformCall(channel.name, 'onIncomingFile', {
           'path': 'assets/labs/starter-ospf-area.pkt',
           'name': 'OSPF Exam.pkt',
         });
-        await _finishViewerLoading(tester);
-
-        expect(find.byType(PktViewerScreen), findsOneWidget);
-        expect(find.text('OSPF Exam.pkt'), findsOneWidget);
-        expect(find.text('Campus Lab.pkt'), findsNothing);
-        expect(find.byType(TopologyCanvas), findsOneWidget);
-
-        await tester.tap(find.text('Edit layout'));
-        await tester.pumpAndSettle();
-        await tester.drag(
-          find.bySemanticsLabel(RegExp(r'^[^ ]+ R1\.')),
-          const Offset(35, 27),
-        );
-        await tester.pumpAndSettle();
-        expect(find.text('Edited lab'), findsOneWidget);
         await _dispatchPlatformCall(channel.name, 'onIncomingFile', {
           'path': 'assets/labs/starter-trunk-repair.pkt',
-          'name': 'Campus Lab.pkt',
+          'name': 'After OSPF.pkt',
         });
         await _finishViewerLoading(tester);
+        expect(find.byType(PktViewerScreen), findsOneWidget);
         expect(find.text('Campus Lab.pkt'), findsOneWidget);
+        expect(find.text('OSPF Exam.pkt'), findsNothing);
+        expect(find.text('After OSPF.pkt'), findsNothing);
+
         await tester.pageBack();
-        await tester.pumpAndSettle();
+        await _finishViewerLoading(tester);
+        expect(find.text('Campus Lab.pkt'), findsNothing);
         expect(find.text('OSPF Exam.pkt'), findsOneWidget);
-        expect(find.text('Edited lab'), findsOneWidget);
+        expect(find.text('After OSPF.pkt'), findsNothing);
+
+        await tester.pageBack();
+        await _finishViewerLoading(tester);
+        expect(find.text('After OSPF.pkt'), findsOneWidget);
+        expect(find.byType(TopologyCanvas), findsOneWidget);
       },
     );
 

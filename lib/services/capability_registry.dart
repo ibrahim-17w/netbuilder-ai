@@ -37,6 +37,7 @@ import 'network_tools.dart';
 import 'pkt/on_device_pkt_builder.dart';
 import 'pkt_build_job_service.dart';
 import 'pkt/pkt_export_service.dart';
+import 'pkt_handoff_receipt.dart';
 import 'planner_suggestions_service.dart';
 import 'privacy_search_service.dart';
 import 'settings_service.dart';
@@ -459,7 +460,7 @@ class CapabilityRegistry {
     final layout = PacketTracerAdapter.intentLayoutFromNotes(intent);
     final plan = PacketTracerAdapter.autopilotPlan(intent, layout: layout);
     final jobs = PktBuildJobService.instance;
-    final built = await jobs.start(
+    final build = jobs.start(
       project: intent.projectName,
       sourceRecordId: context.record?.id,
       planRevision: intent.revision,
@@ -489,16 +490,35 @@ class CapabilityRegistry {
         );
       },
     );
+    final jobId = jobs.currentJobId;
+    final built = await build;
     if (built == null || !context.context.mounted) return;
 
+    final reviewed = jobs.history.where((e) => e.id == jobId).firstOrNull;
+    final snapshot = await pktReadReviewedSnapshot(
+      built.file,
+      reviewed?.artifactHash ?? '',
+    );
+    if (!context.context.mounted) return;
+    if (snapshot == null || jobs.currentJobId != jobId) {
+      await showLinesDialog(
+        context.context,
+        title: 'Review the .pkt again',
+        subtitle: 'The reviewed build snapshot is no longer available.',
+        icon: Icons.warning_amber,
+        warn: true,
+        lines: const ['Nothing was saved.'],
+      );
+      return;
+    }
     final saved = await PktExportService.saveToChosenFolder(
       built.file,
       suggestedName: built.file.uri.pathSegments.last,
+      exactSnapshot: snapshot,
     );
     if (!context.context.mounted) return;
-    if (!saved.cancelled && saved.path.isNotEmpty) {
-      jobs.markSaved(saved.path);
-    }
+    final savedOk = !saved.failed && !saved.cancelled && saved.path.isNotEmpty;
+    if (savedOk && jobId != null) jobs.markHistoryItemSaved(jobId, saved.path);
 
     final report = built.report ?? const <String, dynamic>{};
     final reportLayout = report['layout'];
@@ -508,15 +528,17 @@ class CapabilityRegistry {
         .toList();
     await showArtifactDialog(
       context.context,
-      title: saved.cancelled ? 'The .pkt is ready' : 'The .pkt is saved',
+      title: savedOk ? 'The .pkt is saved' : 'The .pkt was not copied',
       subtitle: saved.message,
       text: [
         'Built on this phone using the bundled Packet Tracer device library.',
         'Devices: ${report['deviceCount'] ?? intent.nodes.length}',
         'Cables: ${report['linkCount'] ?? intent.links.length}',
         'Layout: ${layoutName ?? layout['style'] ?? 'saved design'}',
-        if (!saved.cancelled) 'Saved file: ${saved.path}',
-        if (saved.cancelled)
+        if (savedOk) 'Saved file: ${saved.path}',
+        if (savedOk && !saved.readBackVerified)
+          'The destination could not be independently read back.',
+        if (!savedOk)
           'The build is still in app storage at ${built.file.path}. '
               'Choose a save location next time to make it visible in Files.',
         if (warnings.isNotEmpty) '',

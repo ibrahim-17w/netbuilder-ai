@@ -301,4 +301,32 @@ void main() {
       expect(refs.first, refs.last);
     },
   );
+  testWidgets(
+    'category-only reporting discards chat and requires consent again',
+    (tester) async {
+      final submitted = <String>[];
+      await open(
+        tester,
+        send: (text, id) async {
+          submitted.add(text);
+          return id;
+        },
+      );
+      await tester.tap(find.byType(Checkbox));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('support-report-category-only')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Incorrect answer'));
+      await tester.pumpAndSettle();
+      final button = find.byKey(const ValueKey('support-report-send'));
+      expect(tester.widget<FilledButton>(button).onPressed, isNull);
+      await tester.tap(find.byType(Checkbox));
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(submitted, ['Issue category: Incorrect answer']);
+    },
+  );
 }
