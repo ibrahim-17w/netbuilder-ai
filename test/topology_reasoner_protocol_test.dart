@@ -351,6 +351,28 @@ void main() {
       reverse.ladder.firstWhere((step) => step.blocked).detail,
       contains('Return static routing loop'),
     );
+
+    final missing = plan.copyWith(
+      routingInstances: [
+        for (final instance in plan.routingInstances)
+          if (instance.device == 'R2')
+            instance.copyWith(
+              staticRoutes: [
+                for (final route in instance.staticRoutes)
+                  if (route.prefix == '192.168.1.0') route,
+              ],
+            )
+          else
+            instance,
+      ],
+    );
+    final missingStep = walk(missing).ladder.firstWhere((step) => step.blocked);
+    expect(missingStep.atDevice, 'R2');
+    expect(
+      missingStep.fixes.join(' '),
+      contains('192.168.2.0 255.255.255.0 10.0.0.6'),
+    );
+    expect(missingStep.fixes.join(' '), isNot(contains('10.0.0.1')));
   });
 
   group('paired discard cases with identical opening symptoms', () {
@@ -448,6 +470,27 @@ void main() {
         isFalse,
       );
     });
+  });
+
+  test('connected route beats an equal-prefix static discard', () {
+    final plan = lab().copyWith(
+      routingInstances: const [
+        RoutingInstanceConfig(
+          device: 'R1',
+          protocol: 'static',
+          staticRoutes: [
+            StaticRouteConfig(prefix: '192.168.1.0', nextHop: 'Null0'),
+          ],
+        ),
+      ],
+    );
+    final lookup = ModeledRouteDecision.explain(plan, 'R1', '192.168.1.10');
+    expect(lookup.discard, isFalse);
+    expect(
+      NetworkIntent.ifaceKey(lookup.egress!),
+      NetworkIntent.ifaceKey('Gi0/0'),
+    );
+    expect(lookup.explanation, contains('connected route takes precedence'));
   });
 
   test('a typed dynamic routing instance is accepted over legacy routing', () {

@@ -97,13 +97,29 @@ class LabInterface {
 
   const LabInterface(this.name, this.lines);
 
-  bool get isTrunk =>
-      lines.any((line) => line.toLowerCase() == 'switchport mode trunk');
+  String? get _switchportMode {
+    for (final line in lines.reversed) {
+      final command = line.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+      if (command == 'no switchport mode') return null;
+      if (command.startsWith('switchport mode ')) {
+        return command.substring('switchport mode '.length);
+      }
+    }
+    return null;
+  }
 
-  bool get isAccessMode =>
-      lines.any((line) => line.toLowerCase() == 'switchport mode access');
+  bool get isTrunk => _switchportMode == 'trunk';
 
-  bool get isShutdown => lines.any((line) => line.toLowerCase() == 'shutdown');
+  bool get isAccessMode => _switchportMode == 'access';
+
+  bool get isShutdown {
+    for (final line in lines.reversed) {
+      final command = line.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+      if (command == 'shutdown') return true;
+      if (command == 'no shutdown') return false;
+    }
+    return false;
+  }
 
   /// IEEE 802.1Q native VLAN for this modeled IOS/Packet Tracer trunk.
   /// A malformed explicit setting is not evidence that VLAN 1 was selected.

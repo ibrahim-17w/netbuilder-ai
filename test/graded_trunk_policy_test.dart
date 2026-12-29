@@ -7,6 +7,27 @@ LabInterface trunk(List<String> lines) => LabInterface('Gi0/1', [
 ]);
 
 void main() {
+  test('last saved interface mode and shutdown command determine state', () {
+    const active = LabInterface('Gi0/1', [
+      'switchport mode access',
+      'shutdown',
+      'switchport mode trunk',
+      'no shutdown',
+    ]);
+    expect(active.isTrunk, isTrue);
+    expect(active.isAccessMode, isFalse);
+    expect(active.carries(10).carries, isTrue);
+    const disabled = LabInterface('Gi0/1', [
+      'switchport mode trunk',
+      'no shutdown',
+      'switchport mode access',
+      'shutdown',
+    ]);
+    expect(disabled.isTrunk, isFalse);
+    expect(disabled.isAccessMode, isTrue);
+    expect(disabled.isShutdown, isTrue);
+  });
+
   test('remove operates on the implicit default set', () {
     final p = trunk(['remove 10,30-31']);
     expect(p.carries(10).carries, isFalse);

@@ -141,8 +141,12 @@ abstract final class ModeledRouteDecision {
     if (shorter.isNotEmpty) {
       why += ' outranks ${shorter.length} shorter matching entries';
     }
+    final connectedMatches = tied.where((c) => c.port != null).toList();
     if (tied.length == 1) {
       winner = tied.single;
+    } else if (connectedMatches.length == 1) {
+      winner = connectedMatches.single;
+      why += '; the connected route takes precedence at this prefix length';
     } else if (tied.every((c) => c.port == null && c.distance != null)) {
       tied.sort((a, b) => a.distance!.compareTo(b.distance!));
       if (tied[0].distance != tied[1].distance) {

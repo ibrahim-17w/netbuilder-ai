@@ -363,6 +363,43 @@ edge-y# ip route get 198.51.100.8 from 203.0.113.22
       expect(scoped, contains('eno2, but the route is flagged linkdown'));
       expect(scoped, isNot(contains('return lookup failed')));
       expect(await planJson(), before);
+
+      final initial = await send(
+        'Both PCs can ping their own gateways, but PC49 cannot ping PC92.',
+      );
+      expect(initial, contains('route back to the source host'));
+      expect(initial, contains('which direction failed'));
+      expect(await planJson(), before);
+
+      String routePair(String next) =>
+          '''
+Flow: R-A 192.0.2.49 -> R-B 198.51.100.92
+R-A#show ip route 198.51.100.92
+Routing entry for 198.51.100.0/24
+  Known via "static", distance 1, metric 0
+  Routing Descriptor Blocks:
+    * 203.0.113.2
+      Route metric is 0, traffic share count is 1
+R-B#show ip route 192.0.2.49
+Routing entry for 192.0.2.49/32
+  Known via "static", distance 1, metric 0
+  Routing Descriptor Blocks:
+    * $next
+      Route metric is 0, traffic share count is 1
+''';
+      final brokenReturn = await send(
+        routePair('directly connected, via Null0'),
+      );
+      expect(brokenReturn, contains('return lookup selects a discard'));
+      expect(brokenReturn, isNot(contains('forward lookup selects a discard')));
+      expect(await planJson(), before);
+
+      // New fictional route evidence contradicts the preceding drop; it
+      // should not inherit the old finding or edit the lab.
+      final fresh = await send(routePair('203.0.113.1'));
+      expect(fresh, contains('forwarding is not proved'));
+      expect(fresh, isNot(contains('return lookup selects a discard')));
+      expect(await planJson(), before);
     },
   );
 }

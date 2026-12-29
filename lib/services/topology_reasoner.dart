@@ -1681,7 +1681,18 @@ class TopologyReasoner {
         final mask = info == null
             ? '255.255.255.0'
             : NetworkTools.prefixToMask(info.prefix);
-        final nextHop = _suggestNextHop(plan, inst.device);
+        final direction = target == destCidr
+            ? routersOnPath
+            : routersOnPath.reversed.toList();
+        final index = direction.indexWhere(
+          (node) => node.toLowerCase() == inst.device.toLowerCase(),
+        );
+        final next = index >= 0 && index + 1 < direction.length
+            ? direction[index + 1]
+            : null;
+        final nextHop = next == null || !connectedTo(next, target)
+            ? null
+            : _directTargetNextHop(plan, pathLinks, inst.device, next, target);
         return ReasonStep(
           check: 'Routing',
           blocked: true,
@@ -1861,34 +1872,58 @@ class TopologyReasoner {
     );
   }
 
-  /// A neighbour address to suggest as a static route next hop: the first
-  /// addressed link neighbour of [device] that can route, if the plan has
-  /// one.
-  static String? _suggestNextHop(NetworkIntent plan, String device) {
-    for (final l in plan.links) {
-      final deviceIsA = l.a.toLowerCase() == device.toLowerCase();
-      final other = deviceIsA
-          ? l.b
-          : (l.b.toLowerCase() == device.toLowerCase() ? l.a : null);
-      if (other == null) continue;
-      final node = _nodeOf(plan, other);
-      if (node == null || !_routingCapable.contains(node.type)) continue;
-      final otherIface = deviceIsA ? l.bIf : l.aIf;
-      // Prefer the address on the interface that faces this device.
-      for (final pass in [true, false]) {
-        for (final row in plan.addressing) {
-          if (row.node.toLowerCase() != other.toLowerCase()) continue;
-          if (pass &&
-              NetworkIntent.ifaceKey(row.iface) !=
-                  NetworkIntent.ifaceKey(otherIface)) {
-            continue;
-          }
-          final ip = row.ipCidr.split('/').first.trim();
-          if (ip.isNotEmpty && ip != '0.0.0.0') return ip;
+  /// No address fallback: the only suggested hop is the actual facing
+  /// address of the next checked router, and only if it connects the target.
+  static String? _directTargetNextHop(
+    NetworkIntent plan,
+    List<NetLink> pathLinks,
+    String device,
+    String peer,
+    String target,
+  ) {
+    final from = device.toLowerCase(), to = peer.toLowerCase();
+    final candidates = <String>{};
+    for (final link in pathLinks) {
+      final left = link.a.toLowerCase() == from && link.b.toLowerCase() == to;
+      final right = link.b.toLowerCase() == from && link.a.toLowerCase() == to;
+      if (!left && !right) continue;
+      final near = left ? link.aIf : link.bIf;
+      final far = left ? link.bIf : link.aIf;
+      final peerRoute = ModeledRouteDecision.explain(
+        plan,
+        peer,
+        target.split('/').first,
+      );
+      final peerEgress = peerRoute.egress;
+      if (peerEgress == null ||
+          peerRoute.discard ||
+          NetworkIntent.ifaceKey(peerEgress) == NetworkIntent.ifaceKey(far)) {
+        continue;
+      }
+      if (!plan.addressing.any(
+        (a) =>
+            a.node.toLowerCase() == to &&
+            NetworkIntent.ifaceKey(a.iface) ==
+                NetworkIntent.ifaceKey(peerEgress) &&
+            NetworkTools.sameSubnet(a.ipCidr, target),
+      )) {
+        continue;
+      }
+      for (final row in plan.addressing) {
+        if (row.node.toLowerCase() != to ||
+            NetworkIntent.ifaceKey(row.iface) != NetworkIntent.ifaceKey(far)) {
+          continue;
+        }
+        final ip = row.ipCidr.split('/').first.trim();
+        final verifiedPort = LabStaticRoutes.egress(plan, device, ip);
+        if (verifiedPort != null &&
+            NetworkIntent.ifaceKey(verifiedPort) ==
+                NetworkIntent.ifaceKey(near)) {
+          candidates.add(ip);
         }
       }
     }
-    return null;
+    return candidates.singleOrNull;
   }
 
   /// VLAN path check: an access port in VLAN X on a switch whose path trunk

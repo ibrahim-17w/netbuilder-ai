@@ -190,6 +190,21 @@ void main() {
     }
   });
 
+  test('failed and hypothetical gateway pings never become confirmed evidence', () {
+    for (final prompt in [
+      'Both PCs cannot ping their own gateways, but they cannot ping each other either.',
+      'If both PCs ping their own gateways, but cannot ping each other, what should I check?',
+      'Can both PCs ping their own gateways, but not ping each other?',
+    ]) {
+      final reply = ask(prompt, lab: plan);
+      expect(
+        reply.text,
+        isNot(contains('Reaching each gateway confirms')),
+        reason: prompt,
+      );
+    }
+  });
+
   test('a vague ping names the missing endpoint instead of choosing a PC', () {
     final reply = ask('why cant it ping', lab: plan);
     expect(reply.text, contains('Which two devices'));

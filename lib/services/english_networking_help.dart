@@ -215,14 +215,21 @@ class EnglishNetworkingHelp {
   static String? gatewayOnlyEvidence(String raw) {
     if (raw.length > 500 || raw.contains('\n') || !applies(raw)) return null;
     final input = _clean(raw);
-    if (_requestChange.hasMatch(input) ||
-        !RegExp(r'\b(?:both|each)\b').hasMatch(input) ||
+    final contrast = RegExp(r'\b(?:but|yet)\b').firstMatch(input);
+    if (_requestChange.hasMatch(input) || contrast == null) return null;
+    final local = input.substring(0, contrast.start).trim();
+    final remote = input.substring(contrast.end).trim();
+    if (_fault.hasMatch(local) ||
+        local.contains('?') ||
         !RegExp(
-          r"\b(?:can\s+)?(?:reach|ping)\s+(?:their\s+|its\s+|the\s+)?(?:own\s+|local\s+)?(?:default\s+)?gateways?\b",
-        ).hasMatch(input) ||
+          r'^(?:both|each)\s+(?:pcs?|hosts?|clients?|endpoints?|devices?|computers?)\s+(?:can\s+)?(?:successfully\s+)?(?:reach|ping)\s+(?:their\s+|its\s+|the\s+)?(?:own\s+|local\s+)?(?:default\s+)?gateways?\b',
+        ).hasMatch(local) ||
+        RegExp(
+          r'\b(?:if|maybe|might|could|possibly|assuming|think|unsure|unverified|supposed)\b',
+        ).hasMatch(local) ||
         !RegExp(
-          r"\b(?:but|yet)\b.{0,45}\b(?:can't|cant|cannot|can not|won't|wont|fails?|no|not)\b.{0,40}\b(?:ping|reach|respond|connect)\b|\b(?:but|yet)\b.{0,45}\bping\b.{0,45}\b(?:fails?|times? out)\b",
-        ).hasMatch(input)) {
+          r"\b(?:can't|cant|cannot|can not|won't|wont|fails?|no|not)\b.{0,40}\b(?:ping|reach|respond|connect)\b|\bping\b.{0,45}\b(?:fails?|times? out)\b",
+        ).hasMatch(remote)) {
       return null;
     }
     return 'Reaching each gateway confirms a local path, not the path between '
@@ -244,6 +251,13 @@ class EnglishNetworkingHelp {
     if (split == null) return null;
     final local = raw.substring(0, split.start);
     final remote = raw.substring(split.end);
+    if (local.contains('?') ||
+        local.contains('\u061f') ||
+        RegExp(
+          '(?:^|\\s)(?:\u0647\u0644|\u0644\u0648|\u0625\u0630\u0627|\u0627\u0630\u0627|\u0631\u0628\u0645\u0627|\u0623\u0638\u0646|\u0627\u0638\u0646|\u0645\u0645\u0643\u0646)(?:\\s|\$)',
+        ).hasMatch(local)) {
+      return null;
+    }
     final failure = RegExp(
       "(?:\u0645\u0627 \u0628\u064a\u0642\u062f\u0631|\u0645\u0627 \u0628\u0642\u062f\u0631|\u0645\u0627 \u0641\u064a|\u0645\u0627 \u0639\u0645|\u0645\u0627 \u0628\u064a\u0631\u062f|\u0644\u0627 \u064a\u0645\u0643\u0646|\u0644\u0627 \u064a\u0633\u062a\u0637\u064a\u0639|\u0645\u0627 \u0628\u064a\u0646\u062c\u062d|\u0644\u0627 \u064a\u0646\u062c\u062d|\u0641\u0634\u0644|\u064a\u0641\u0634\u0644|\u0628\u064a\u0641\u0634\u0644|\u0645\u0634 \u0634\u063a\u0627\u0644|\u0645\u0648 \u0634\u063a\u0627\u0644|\u0644\u0627 \u064a\u0639\u0645\u0644|\u0644\u0627 \u064a\u0635\u0644)",
     );
