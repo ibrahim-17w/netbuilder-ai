@@ -6,8 +6,8 @@ import 'package:net_builder/services/offline_assistant_service.dart';
 
 void main() {
   const entries = networkStudyPairedEvidence;
-  test('four separately indexed, sourced worked comparisons', () {
-    expect(entries, hasLength(4));
+  test('six separately indexed, sourced worked comparisons', () {
+    expect(entries, hasLength(6));
     for (final e in entries) {
       expect(NetworkStudy.byId(e.id), same(e));
       expect(Uri.parse(e.sourceLabel!).scheme, 'https');
@@ -18,7 +18,10 @@ void main() {
       test(
         '${entry.id} answers its real ${arabic ? "Arabic" : "English"} question without a repair',
         () {
-          final question = entry.aliases[arabic ? 1 : 0];
+          final topic = entry.aliases[arabic ? 1 : 0];
+          final question = arabic
+              ? '\u0627\u0634\u0631\u062d $topic'
+              : 'Explain $topic';
           expect(NetworkStudy.exactEntry(question)?.id, entry.id);
           final reply = OfflineAssistantService.reply(
             rawText: question,

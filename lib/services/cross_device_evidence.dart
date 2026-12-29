@@ -1,3 +1,4 @@
+import 'dhcp_relay_evidence.dart';
 import 'linked_trunk_evidence.dart';
 import 'paired_route_evidence.dart';
 
@@ -8,8 +9,16 @@ abstract final class CrossDeviceEvidence {
     required bool arabic,
   }) {
     if (!raw.contains('\n')) return null;
+    final dhcp = DhcpRelayEvidence.reply(raw, arabic: arabic);
+    if (dhcp != null) return (command: 'DHCPv4 relay evidence', text: dhcp);
     final trunk = LinkedTrunkEvidence.reply(raw, arabic: arabic);
-    final route = PairedRouteEvidence.reply(raw, arabic: arabic);
+    final route =
+        PairedRouteEvidence.reply(raw, arabic: arabic) ??
+        (PairedRouteEvidence.containsMultipleLookups(raw)
+            ? (arabic
+                  ? '\u062a\u0639\u0630\u0651\u0631\u062a \u0645\u0642\u0627\u0631\u0646\u0629 \u0627\u0644\u0645\u0633\u0627\u0631\u0627\u062a. \u0623\u0631\u0633\u0644 \u0645\u062e\u0631\u062c\u064a\u0646 \u0643\u0627\u0645\u0644\u064a\u0646 \u0645\u0646 \u062c\u0647\u0627\u0632\u064a\u0646 \u0645\u0633\u0645\u0651\u064a\u064a\u0646 \u0645\u0639 \u0639\u0643\u0633 \u0639\u0646\u0648\u0627\u0646\u064a \u0627\u0644\u0645\u0635\u062f\u0631 \u0648\u0627\u0644\u0648\u062c\u0647\u0629.'
+                  : 'These lookups cannot be compared safely as pasted. Supply two complete outputs from named endpoints with exact reversed source/destination addresses. If VRF, marks or other selectors matter, give the context for each endpoint rather than mixing the outputs.')
+            : null);
     if (trunk == null && route == null) return null;
     return (
       command: [

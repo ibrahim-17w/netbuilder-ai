@@ -14,8 +14,20 @@ abstract final class PairedRouteEvidence {
   );
   static final _row = RegExp(
     r'^(\S+)(?:\s+from\s+(\S+))?(?:\s+via\s+(\S+))?\s+dev\s+([a-zA-Z0-9_.:@-]+)'
-    r'((?:\s+(?:src|uid|table|proto|metric|pref|mtu|advmss|expires|hoplimit)\s+[\w.:%-]+)*)$',
+    r'((?:\s+(?:(?:src|uid|table|proto|metric|pref|mtu|advmss|expires|hoplimit)'
+    r'\s+[\w.:%-]+|linkdown|onlink))*)$',
   );
+
+  /// A rejected multi-lookup paste must not fall back to a single-device
+  /// diagnostic that can merge different hosts' lines.
+  static bool containsMultipleLookups(String raw) =>
+      raw.length <= 65536 &&
+      raw
+              .split('\n')
+              .where((line) => _anyLookup.hasMatch(line.trim()))
+              .take(2)
+              .length ==
+          2;
 
   static String? reply(String raw, {required bool arabic}) {
     if (raw.length > 65536 || !raw.contains('\n') || !raw.contains('route')) {
@@ -67,6 +79,10 @@ abstract final class PairedRouteEvidence {
           arabic
               ? 'أعاد النظام «Network is unreachable» لهذا الاستعلام تحديداً.'
               : 'the kernel reported network unreachable for this lookup.',
+        _RouteState.linkDown =>
+          arabic
+              ? '\u0627\u0644\u0645\u0633\u0627\u0631 \u064a\u062d\u0645\u0644 \u0639\u0644\u0627\u0645\u0629 linkdown \u0639\u0644\u0649 \u0627\u0644\u0648\u0627\u062c\u0647\u0629 ${result.$2}.'
+              : 'selected interface ${result.$2}, but the route is flagged linkdown. Check link and carrier on this interface before treating the selection as usable.',
         _RouteState.unverified =>
           arabic
               ? 'النتيجة ناقصة أو متعارضة أو غير مدعومة؛ لا يمكن تأكيد قرار التوجيه. أرسل ناتج الأمر كاملاً.'
@@ -118,6 +134,34 @@ abstract final class PairedRouteEvidence {
       return unknown;
     }
     if (row[4] == 'lo') return unknown;
+    final metadata = row[5]!.trim();
+    var linkDown = false;
+    String? preferred;
+    if (metadata.isNotEmpty) {
+      final tokens = metadata.split(RegExp(r'\s+'));
+      for (var i = 0; i < tokens.length;) {
+        final key = tokens[i++];
+        if (key == 'linkdown') {
+          linkDown = true;
+        } else if (key != 'onlink') {
+          if (i >= tokens.length) return unknown;
+          final value = tokens[i++];
+          if (key == 'src') {
+            if (preferred != null) return unknown;
+            preferred = _address(value, endpoint: false);
+            if (preferred == null ||
+                preferred.contains(':') != c.from.contains(':')) {
+              return unknown;
+            }
+          }
+        }
+      }
+    }
+    // A preferred source does not override an explicit, echoed "from".
+    if (row[2] == null && preferred != null && preferred != c.from) {
+      return unknown;
+    }
+    if (linkDown) return (_RouteState.linkDown, row[4], via);
     return (_RouteState.selected, row[4], via);
   }
 
@@ -147,7 +191,7 @@ abstract final class PairedRouteEvidence {
   }
 }
 
-enum _RouteState { selected, unreachable, unverified }
+enum _RouteState { selected, unreachable, linkDown, unverified }
 
 class _Capture {
   _Capture(this.host, this.from, this.to);

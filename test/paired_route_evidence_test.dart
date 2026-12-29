@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:net_builder/services/paired_route_evidence.dart';
+import 'package:net_builder/services/offline_assistant_service.dart';
 
 const first = r'''alice@edge-a:~$ ip route get 198.51.100.8 from 192.0.2.4
 198.51.100.8 from 192.0.2.4 via 192.0.2.1 dev eth0 uid 1000
@@ -127,4 +128,71 @@ fe80::1 dev eth0'''),
       }
     },
   );
+  test(
+    'differing preferred source without a from field is not confirmation',
+    () {
+      final other = second.replaceAll(
+        'RTNETLINK answers: Network is unreachable',
+        '192.0.2.4 dev eth1 src 203.0.113.6',
+      );
+      final msg = read('$first\n$other')!;
+      expect('selected interface'.allMatches(msg), hasLength(1));
+      expect(msg, contains('no route decision confirmed'));
+      expect(msg, isNot(contains('return lookup failed')));
+    },
+  );
+
+  test('a preferred source does not negate a verified explicit from field', () {
+    final other = second.replaceAll(
+      'RTNETLINK answers: Network is unreachable',
+      '192.0.2.4 from 198.51.100.8 dev eth1 src 203.0.113.6',
+    );
+    expect(read('$first\n$other'), contains('selected interface eth1'));
+  });
+
+  test(
+    'linkdown is reported on the interface without inventing a missing route',
+    () {
+      final other = second.replaceAll(
+        'RTNETLINK answers: Network is unreachable',
+        '192.0.2.4 from 198.51.100.8 via 198.51.100.1 dev eth1 linkdown uid 1000',
+      );
+      final msg = read('$first\n$other')!;
+      expect(msg, contains('eth1, but the route is flagged linkdown'));
+      expect(msg, isNot(contains('return lookup failed')));
+    },
+  );
+
+  test(
+    'offline reply does not merge three lookups or unsupported selectors',
+    () {
+      final marked = second.replaceFirst(
+        'from 198.51.100.8',
+        'from 198.51.100.8 mark 3',
+      );
+      for (final text in ['$first\n$second\n$first', '$first\n$marked']) {
+        final reply = OfflineAssistantService.reply(
+          rawText: text,
+          normalized: text,
+          target: 'packet-tracer',
+        );
+        expect(
+          reply.text,
+          contains('cannot be compared safely'),
+          reason: reply.text,
+        );
+        expect(reply.text, isNot(contains('return lookup failed')));
+        expect(reply.repairedPlan, isNull);
+        expect(reply.repairedFixes, isEmpty);
+      }
+    },
+  );
+  test('a routing table named linkdown is not a link state flag', () {
+    final other = second.replaceAll(
+      'RTNETLINK answers: Network is unreachable',
+      '192.0.2.4 from 198.51.100.8 dev eth1 table linkdown',
+    );
+    expect(read('$first\n$other'), contains('eth1 for this lookup'));
+    expect(read('$first\n$other'), isNot(contains('flagged linkdown')));
+  });
 }
