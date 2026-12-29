@@ -390,58 +390,104 @@ class UnifiedCliAnalyzer {
       );
     }
 
-    // show ip dhcp binding / pool
-    if ((lower.contains('bindings from all pools') ||
-            (lower.contains('ip address') && lower.contains('client-id'))) ||
-        (lower.contains('pool ') &&
-            lower.contains('leased addresses') &&
-            lower.contains('utilization mark'))) {
-      final findings = <String>[];
-      final facts = <String>{};
-      final leasedMatch = RegExp(
-        r'leased\s+addresses\s*[:\s]+(\d+)',
+    return _analyzeDhcp(text, lower);
+  }
+
+  static UnifiedCliReport? _analyzeDhcp(String text, String lower) {
+    final pools = RegExp(
+      r'^[ \t]*Pool[ \t]+([^:\r\n]+)[ \t]*:[ \t]*\r?$',
+      multiLine: true,
+      caseSensitive: false,
+    ).allMatches(text).toList(growable: false);
+    final hasPool =
+        pools.isNotEmpty &&
+        RegExp(
+          r'^[ \t]*(?:Total addresses|Leased addresses|Excluded addresses|Utilization mark\b[^:\r\n]*)[ \t]*:',
+          multiLine: true,
+          caseSensitive: false,
+        ).hasMatch(text);
+    final hasBindings =
+        lower.contains('bindings from all pools') ||
+        (lower.contains('ip address') && lower.contains('client-id'));
+    if (!hasPool && !hasBindings) return null;
+
+    final findings = <String>[];
+    if (hasPool) {
+      final prompt = RegExp(
+        r'^[ \t]*[a-z0-9][\w.()/-]*[>#][^\r\n]*$',
         caseSensitive: false,
-      ).firstMatch(text);
-      final totalMatch = RegExp(
-        r'total\s+addresses\s*[:\s]+(\d+)',
+        multiLine: true,
+      );
+      List<String> values(String block, String label) => RegExp(
+        '^[ \\t]*$label[ \\t]*:[ \\t]*([^\\r\\n]*)',
         caseSensitive: false,
-      ).firstMatch(text);
-      final leasedCount = leasedMatch != null
-          ? int.tryParse(leasedMatch.group(1)!)
+        multiLine: true,
+      ).allMatches(block).map((m) => m[1]!.trim()).toList();
+      int? count(List<String> rows) =>
+          rows.length == 1 && RegExp(r'^\d+$').hasMatch(rows.single)
+          ? int.tryParse(rows.single)
           : null;
-      final totalCount = totalMatch != null
-          ? int.tryParse(totalMatch.group(1)!)
-          : null;
-      if (leasedCount == 0) {
-        findings.add(
-          'DHCP pool shows 0 leased addresses — verify router/VLAN interface '
-          'IP matches pool subnet and `ip helper-address` on remote VLANs.',
+
+      for (var i = 0; i < pools.length; i++) {
+        final pool = pools[i];
+        final name = pool[1]!.trim();
+        final tail = text.substring(
+          pool.end,
+          i + 1 < pools.length ? pools[i + 1].start : text.length,
         );
-      } else if (leasedCount != null &&
-          totalCount != null &&
-          totalCount > 0 &&
-          leasedCount >= totalCount) {
-        findings.add(
-          'DHCP pool is exhausted ($leasedCount / $totalCount addresses leased) — expand mask or shorten lease time.',
-        );
-      } else {
-        findings.add('DHCP pool/binding output read.');
+        final block = tail.substring(0, prompt.firstMatch(tail)?.start);
+        final total = count(values(block, 'Total addresses'));
+        final leased = count(values(block, 'Leased addresses'));
+        final exclusionRows = values(block, 'Excluded addresses');
+        final excluded = count(exclusionRows);
+        if (total == null ||
+            leased == null ||
+            total <= 0 ||
+            leased > total ||
+            (exclusionRows.isNotEmpty && excluded == null) ||
+            (excluded != null && excluded > total - leased)) {
+          findings.add(
+            'DHCP pool $name: counters are incomplete or inconsistent; '
+            'no capacity conclusion.',
+          );
+        } else if (leased == total ||
+            (excluded != null && excluded == total - leased)) {
+          final extra = excluded == null ? '' : ', $excluded excluded';
+          findings.add(
+            'DHCP pool $name is exhausted by the listed counters: '
+            '$leased leased$extra out of $total total. '
+            'Confirm this is the client subnet.',
+          );
+        } else if (excluded == null) {
+          findings.add(
+            'DHCP pool $name shows $leased of $total leased; this capture '
+            'does not list exclusions, so usable headroom is not established.',
+          );
+        } else {
+          final remaining = total - leased - excluded;
+          findings.add(
+            'DHCP pool $name: $remaining addresses are neither leased nor '
+            'excluded in these counters. Check conflicts and policy before '
+            'assuming they are all allocatable.',
+          );
+        }
       }
-      return UnifiedCliReport(
-        command: lower.contains('pool ')
-            ? 'show ip dhcp pool'
-            : 'show ip dhcp binding',
-        vendor: 'Cisco IOS',
-        findings: findings,
-        nextCommands: const [
-          'show ip dhcp conflict',
-          'show running-config | section ip dhcp',
-        ],
-        factTags: facts,
+    } else {
+      findings.add(
+        'DHCP bindings show recorded leases, not pool capacity. '
+        'Read the counters for the client subnet to check capacity.',
       );
     }
-
-    return null;
+    return UnifiedCliReport(
+      command: hasPool ? 'show ip dhcp pool' : 'show ip dhcp binding',
+      vendor: 'Cisco IOS',
+      findings: findings,
+      nextCommands: [
+        if (!hasPool) 'show ip dhcp pool',
+        'show ip dhcp conflict',
+        if (hasPool) 'show ip dhcp binding',
+      ],
+    );
   }
 
   static String _inferCliCommand(String text) {
