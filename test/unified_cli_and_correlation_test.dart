@@ -7,6 +7,68 @@ import 'package:net_builder/services/unified_cli_analyzer.dart';
 
 void main() {
   test(
+    'Windows IPv6 ping separates the requested host from an ICMP error sender',
+    () {
+      final report = UnifiedCliAnalyzer.analyze('''
+Pinging example.test [2001:db8::3] with 32 bytes of data:
+Reply from fe80::1%12: Destination host unreachable.
+Packets: Sent = 1, Received = 1, Lost = 0 (0% loss)
+''')!;
+      expect(report.findings.join(' '), contains('reported by fe80::1%12'));
+      expect(
+        report.findings.join(' '),
+        contains('not proof the target answered'),
+      );
+      expect(
+        report.findings.join(' '),
+        isNot(contains('The target returned an echo reply')),
+      );
+      expect(report.fixes, isEmpty);
+    },
+  );
+
+  test('Linux IPv6 ping reads real replies, address equivalence and loss', () {
+    final report = UnifiedCliAnalyzer.analyze('''
+PING example.test(2001:0db8:0:0::9) 56 data bytes
+64 bytes from example.test (2001:db8::9): icmp_seq=1 ttl=55 time=6.01 ms
+--- example.test ping statistics ---
+4 packets transmitted, 1 received, 75% packet loss, time 3012ms
+''')!;
+    expect(report.vendor, 'Linux');
+    expect(
+      report.findings.join(' '),
+      contains('The target returned an echo reply'),
+    );
+    expect(report.findings.join(' '), contains('1 of 4'));
+    expect(report.findings.join(' '), contains('return route'));
+    expect(report.arabicFindings!.join(' '), contains('ردّ الصدى'));
+  });
+
+  test(
+    'Ping summary contradictions and mixed captures are not success evidence',
+    () {
+      final bad = UnifiedCliAnalyzer.analyze('''
+Pinging 192.0.2.4 with 32 bytes of data:
+Reply from 192.0.2.4: bytes=32 time<1ms TTL=60
+Packets: Sent = 4, Received = 0, Lost = 4 (100% loss)
+''')!;
+      expect(bad.findings.join(' '), contains('do not agree'));
+      expect(
+        bad.findings.join(' '),
+        isNot(contains('The target returned an echo reply')),
+      );
+      expect(bad.factTags, isNot(contains('ping_timeout')));
+      final mixed = UnifiedCliAnalyzer.analyze('''
+Pinging 192.0.2.4 with 32 bytes of data:
+Pinging 192.0.2.5 with 32 bytes of data:
+Reply from 192.0.2.5: bytes=32 time=1ms TTL=60
+''')!;
+      expect(mixed.findings.single, contains('multiple ping tests'));
+      expect(mixed.fixes, isEmpty);
+    },
+  );
+
+  test(
     'IPv6 traces match equivalent addresses and explain silent intermediate hops',
     () {
       const text = '''

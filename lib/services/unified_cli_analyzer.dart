@@ -1,3 +1,4 @@
+import 'ping_output_reader.dart';
 import 'trace_output_reader.dart';
 import 'ipv6_neighbor_cache_reader.dart';
 import 'multi_vendor_reader.dart';
@@ -155,6 +156,18 @@ class UnifiedCliAnalyzer {
         findings: trace.findings,
         arabicFindings: trace.arabicFindings,
         nextCommands: trace.nextCommands,
+      );
+    }
+
+    final ping = PingOutputReader.analyze(text);
+    if (ping != null) {
+      return UnifiedCliReport(
+        command: 'ping',
+        vendor: ping.vendor,
+        findings: ping.findings,
+        arabicFindings: ping.arabicFindings,
+        nextCommands: ping.nextCommands,
+        factTags: ping.factTags,
       );
     }
 

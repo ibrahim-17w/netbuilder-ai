@@ -1,3 +1,4 @@
+import '../ping_output_reader.dart';
 import '../trace_output_reader.dart';
 import '../show_output_reader.dart';
 import 'pkt_engine_builder.dart';
@@ -654,19 +655,6 @@ class CliOutputDiagnostics {
     String summary,
   })?
   _analyzePingOrTracert(String text) {
-    final isPing =
-        RegExp(
-          r'Pinging\s+\S+\s+with\s+\d+\s+bytes',
-          caseSensitive: false,
-        ).hasMatch(text) ||
-        RegExp(
-          r'Packets:\s*Sent\s*=\s*\d+,\s*Received\s*=\s*\d+',
-          caseSensitive: false,
-        ).hasMatch(text) ||
-        RegExp(
-          r'Success\s+rate\s+is\s+\d+\s+percent',
-          caseSensitive: false,
-        ).hasMatch(text);
     final trace = TraceOutputReader.analyze(text);
     if (trace != null) {
       return (
@@ -678,69 +666,12 @@ class CliOutputDiagnostics {
         summary: '',
       );
     }
-    if (!isPing) return null;
-    final b = StringBuffer()
-      ..writeln('**`ping` Diagnosis**')
-      ..writeln();
-    final unreachable = RegExp(
-      r'^(?:Reply from\s+([^\s:]+)[:\s]+)?[^\r\n]*Destination\s+(?:host|net|network)\s+unreachable',
-      caseSensitive: false,
-      multiLine: true,
-    ).firstMatch(text);
-    final echo = RegExp(
-      r'^Reply from\s+([^\s:]+)[:\s]+[^\r\n]*(?:bytes=\d+|TTL=\d+)',
-      caseSensitive: false,
-      multiLine: true,
-    ).allMatches(text).map((m) => m[1]!).toSet();
-    final counts = RegExp(
-      r'Packets:\s*Sent\s*=\s*(\d+),\s*Received\s*=\s*(\d+)',
-      caseSensitive: false,
-    ).firstMatch(text);
-    // Counters with nothing received, or a shown timeout, are loss. The
-    // counters line alone would leave the user with no next step.
-    final showsLoss =
-        (counts != null && int.parse(counts[2]!) == 0) ||
-        RegExp(
-          r'Request\s+timed\s+out|100%\s+loss|Success\s+rate\s+is\s+0\s+percent',
-          caseSensitive: false,
-        ).hasMatch(text);
-    const lossGuidance =
-        '- The output shows a timeout or loss. Verify the gateway first, '
-        'then the return route (routing in both directions); this output '
-        'alone does not identify the fault.';
-    if (unreachable != null) {
-      final from = unreachable[1];
-      b.writeln(
-        '- Destination unreachable${from == null ? '' : ' reported by `$from`'}: this is an error reply, not proof the target answered. Check the gateway and routing in both directions.',
-      );
-    }
-    if (echo.isNotEmpty) {
-      b.writeln(
-        '- Echo reply shown from ${echo.map((ip) => '`$ip`').join(', ')}.',
-      );
-    }
-    if (counts != null) {
-      final sent = int.parse(counts[1]!);
-      final received = int.parse(counts[2]!);
-      if (received <= sent) {
-        b.writeln(
-          '- The pasted counters report $received of $sent received. Counters alone do not identify the responding device.',
-        );
-        if (showsLoss) b.writeln(lossGuidance);
-      } else {
-        b.writeln(
-          '- The pasted counters do not agree. Paste the complete output before interpreting it.',
-        );
-      }
-    } else if (showsLoss) {
-      b.writeln(lossGuidance);
-    } else if (echo.isEmpty && unreachable == null) {
-      b.writeln(
-        '- No reply lines and no packet counts were included. Paste the replies or sent/received summary to tell what happened.',
-      );
-    }
+    final ping = PingOutputReader.analyze(text);
+    if (ping == null) return null;
     return (
-      text: b.toString().trimRight(),
+      text:
+          '**ping Diagnosis**\n\n'
+          '${ping.findings.map((line) => '- $line').join('\n')}',
       fixes: const [],
       preview: '',
       summary: '',

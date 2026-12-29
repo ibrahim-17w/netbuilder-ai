@@ -217,6 +217,16 @@ traceroute to example.test (2001:0db8::3), 30 hops max
       expect(trace, contains('استجابت الوجهة'));
       expect(trace, contains('لم تستجب القفزات الوسيطة 2'));
       expect(await planJson(), before);
+
+      final ping = await send('''
+هالرد جاي من الوجهة نفسها؟
+Pinging example.test [2001:db8::3] with 32 bytes of data:
+Reply from fe80::1%12: Destination host unreachable.
+Packets: Sent = 1, Received = 1, Lost = 0 (0% loss)
+''', stateWrites: 2);
+      expect(ping, contains('fe80::1%12'));
+      expect(ping, contains('لا يثبت أن الوجهة استجابت'));
+      expect(await planJson(), before);
     },
   );
 }

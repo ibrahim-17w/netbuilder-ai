@@ -13,6 +13,20 @@ typedef Trial = (
 
 const trials = <Trial>[
   (
+    'ping-error-counted-as-received',
+    'Ping received one but destination host unreachable. Did it work?',
+    'يعرض ping حزمة مستلمة لكن الوجهة غير قابلة للوصول',
+    'ICMP',
+    '2001:db8::3',
+  ),
+  (
+    'dual-stack-only-one-family-fails',
+    'IPv4 ping works but IPv6 ping fails to the same hostname. What next?',
+    'اسم المضيف نفسه يعمل على ipv4 ويفشل على ipv6',
+    'ping -6 <host>',
+    'AAAA',
+  ),
+  (
     'trace-reaches-app-fails',
     'Traceroute reaches the destination but HTTPS fails. What can I check?',
     'التتبع يصل الى الوجهة لكن التطبيق يفشل',
@@ -390,7 +404,7 @@ void main() {
         WiredFailureKnowledge.find("Only VLAN 204 doesn't cross the trunk")?.id,
         'wired-case-trunk-one-vlan',
       );
-      expect(WiredFailureKnowledge.cases, hasLength(28));
+      expect(WiredFailureKnowledge.cases, hasLength(30));
     },
   );
 

@@ -2,6 +2,82 @@ part of 'wired_failure_knowledge.dart';
 
 final _operationsFailureCases = <WiredFailureCase>[
   WiredFailureCase(
+    id: 'wired-case-ping-error-counted-as-received',
+    title: _l(
+      'Ping counts a received packet but the source is an ICMP error',
+      'يعرض ping حزمة مستلمة لكنها رسالة خطأ ICMP',
+    ),
+    signals: [
+      'ping received one but destination host unreachable',
+      'ping 0 percent loss but destination unreachable',
+      'ping shows received but replies are destination unreachable',
+      'يعرض ping حزمة مستلمة لكن الوجهة غير قابلة للوصول',
+    ],
+    symptom: _l(
+      'Read the reply text and address, not only the received count. A router or the local host can send an ICMP error without the target answering an echo.',
+      'اقرأ نص الرد وعنوانه لا عدد الحزم المستلمة وحده. قد يرسل الموجّه أو الجهاز المحلي خطأ ICMP دون أي رد صدى من الوجهة.',
+    ),
+    lookalikes: _l(
+      'An echo reply from the target, a destination-unreachable message, and a timeout are different observations. None alone verifies an application port.',
+      'ردّ الصدى من الوجهة، ورسالة تعذّر الوصول، وانتهاء المهلة ملاحظات مختلفة. ولا تثبت أي منها بمفردها عمل منفذ تطبيق.',
+    ),
+    observe: _l(
+      'Compare the intended destination with the source and type of each reply in the pasted `ping` output. Use the exact address family and interface, then inspect the failing route or neighbor from the device that sent the error when you have access.',
+      'قارن عنوان الوجهة المطلوبة بمصدر ونوع كل رد في مخرجات `ping`. استخدم عائلة العناوين والواجهة نفسيهما، ثم افحص المسار أو الجار المتعذر لدى الجهاز الذي أرسل الخطأ إذا أمكن الوصول إليه.',
+    ),
+    example: _l(
+      'When a ping to 2001:db8::3 receives a Destination Unreachable from fe80::1, it records an error from the router, not an echo reply from 2001:db8::3.',
+      'إذا وردت رسالة تعذّر الوصول من fe80::1 عند اختبار 2001:db8::3 فهي خطأ من الموجّه وليست رد صدى من 2001:db8::3.',
+    ),
+    fix: _l(
+      'Verify the source, address family, and routing or link condition before changing configuration.',
+      'تحقق من المصدر وعائلة العناوين وحالة التوجيه أو الوصلة قبل تعديل الإعدادات.',
+    ),
+    verify: _l(
+      'Repeat the same test and verify actual echo replies from the requested address; test the application separately.',
+      'أعد الاختبار نفسه وتحقق من ردود الصدى الفعلية من العنوان المطلوب، ثم اختبر التطبيق بشكل منفصل.',
+    ),
+    source: 'https://www.rfc-editor.org/rfc/rfc4443.html#section-3.1',
+  ),
+
+  WiredFailureCase(
+    id: 'wired-case-dual-stack-only-one-family-fails',
+    title: _l(
+      'A dual-stack destination works over only one address family',
+      'تعمل وجهة ثنائية المكدس عبر عائلة عناوين واحدة فقط',
+    ),
+    signals: [
+      'ipv4 ping works but ipv6 ping fails to the same hostname',
+      'same hostname works on ipv4 but fails on ipv6',
+      'اسم المضيف نفسه يعمل على ipv4 ويفشل على ipv6',
+    ],
+    symptom: _l(
+      'A name can resolve to different IPv4 and IPv6 destinations. Successful probes over one family do not verify the other family’s path.',
+      'قد يحل الاسم إلى وجهات مختلفة لعائلتي IPv4 وIPv6. نجاح المسابر عبر عائلة واحدة لا يثبت سلامة مسار العائلة الأخرى.',
+    ),
+    lookalikes: _l(
+      'The client may use a cached result or fall back to the other family. IPv6 echo loss is also different from an IPv6 application connection failure.',
+      'قد يستخدم العميل نتيجة مخزّنة أو ينتقل تلقائياً إلى العائلة الأخرى. كما أن فقد ردود صدى IPv6 يختلف عن فشل اتصال التطبيق عبر IPv6.',
+    ),
+    observe: _l(
+      'Compare A and AAAA answers for the same name. Test `ping -4 <host>` and `ping -6 <host>` separately and record the actual addresses. Then check the route, source address, and application port in the failing family.',
+      'قارن نتيجتي A وAAAA للاسم نفسه. شغّل `ping -4 <host>` و`ping -6 <host>` منفصلين وسجل العناوين الفعلية. ثم افحص المسار وعنوان المصدر ومنفذ التطبيق في العائلة التي تفشل.',
+    ),
+    example: _l(
+      'The A result may serve HTTPS correctly while the AAAA result points to a different listener or network.',
+      'قد تعمل خدمة HTTPS على نتيجة A بينما تشير نتيجة AAAA إلى مستمع أو شبكة مختلفة.',
+    ),
+    fix: _l(
+      'Correct the verified error in the failing address family. Do not remove a working address record based on one ping.',
+      'صحح الخلل المؤكد في العائلة التي تفشل. لا تحذف سجل عنوان يعمل بناءً على اختبار ping واحد.',
+    ),
+    verify: _l(
+      'Verify the service over IPv4 and IPv6 independently from the failing client.',
+      'تحقق من الخدمة عبر IPv4 وIPv6 بشكل مستقل من العميل المتأثر.',
+    ),
+    source: 'https://www.rfc-editor.org/rfc/rfc8305.html',
+  ),
+  WiredFailureCase(
     id: 'wired-case-trace-reaches-app-fails',
     title: _l(
       'Traceroute reaches the destination but the application fails',
