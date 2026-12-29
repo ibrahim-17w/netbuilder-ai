@@ -143,6 +143,16 @@ SW1#
       expect(etherChannel, contains('Gi0/3: معلّق'));
       expect(etherChannel, contains('show lacp 1 neighbor'));
       expect(await planJson(), before);
+
+      final bgp = await send('''
+ليش جلسة BGP هون متوقفة؟
+R1#show bgp ipv6 unicast summary
+Neighbor V AS MsgRcvd MsgSent TblVer InQ OutQ Up/Down State/PfxRcd
+2001:db8::7 4 65007 0 0 1 0 0 never Idle (Admin)
+''', stateWrites: 2);
+      expect(bgp, contains('متوقفة إدارياً'));
+      expect(bgp, contains('show bgp ipv6 unicast neighbors 2001:db8::7'));
+      expect(await planJson(), before);
     },
   );
 }

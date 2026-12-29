@@ -2,6 +2,83 @@ part of 'wired_failure_knowledge.dart';
 
 final _operationsFailureCases = <WiredFailureCase>[
   WiredFailureCase(
+    id: 'wired-case-bgp-established-zero-prefixes',
+    title: _l(
+      'BGP is established but shows zero prefixes',
+      'جلسة BGP قائمة لكن لا تستقبل أي بادئات',
+    ),
+    signals: [
+      'BGP is established but receives zero prefixes',
+      'BGP established with 0 prefixes',
+      'جلسة bgp قائمة لكن لا تستقبل أي بادئات',
+    ],
+    symptom: _l(
+      'A numeric 0 in State/PfxRcd means the BGP session is Established for the displayed summary, not that it failed to connect.',
+      'الرقم 0 في State/PfxRcd يعني أن الجلسة قائمة في الملخص المعروض، وليس أنها فشلت في الاتصال.',
+    ),
+    lookalikes: _l(
+      'Zero may be expected, or the peer may not advertise the route in this address family, or inbound policy may reject it. A received prefix can also be absent from the forwarding table for a separate reason.',
+      'قد يكون الصفر متوقعاً، أو قد لا يعلن الطرف الآخر المسار في هذه العائلة، أو قد ترفضه سياسة الاستيراد. وقد لا يظهر مسار مستلم في جدول التمرير لسبب آخر.',
+    ),
+    observe: _l(
+      'Check `show bgp ipv6 unicast summary` for IPv6 unicast, or the matching summary for the actual family and VRF. Check the sender’s advertised-routes and the receiver’s import policy for the same peer and prefix.',
+      'افحص `show bgp ipv6 unicast summary` لمسارات IPv6 أحادية الإرسال، أو الملخص المناسب للعائلة وVRF الفعليين. قارن إعلانات المرسل بسياسة الاستيراد عند المستقبِل لنفس الجار والبادئة.',
+    ),
+    example: _l(
+      'An established IPv6 peer with zero prefixes does not prove its IPv4 session is down.',
+      'وجود جار IPv6 بجلسة قائمة وصفر بادئات لا يثبت تعطل جلسة IPv4.',
+    ),
+    fix: _l(
+      'If the prefix should be present, correct only the confirmed family, advertisement, or import-policy issue. Do not restart a working session as a first test.',
+      'إذا كان يجب أن تظهر البادئة، صحح فقط الخلل المؤكد في العائلة أو الإعلان أو سياسة الاستيراد. لا تعد تشغيل الجلسة القائمة كاختبار أول.',
+    ),
+    verify: _l(
+      'Verify that the exact prefix is received and separately check that the intended route is usable in the correct routing table.',
+      'تحقق من استلام البادئة المحددة، ثم افحص بشكل منفصل إمكانية استخدام المسار في جدول التوجيه الصحيح.',
+    ),
+    source:
+        'https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/ipv6/command/ipv6-cr-book/ipv6-s1.html',
+  ),
+  WiredFailureCase(
+    id: 'wired-case-bgp-maximum-prefix-shutdown',
+    title: _l(
+      'BGP stopped after hitting a prefix limit',
+      'جار BGP توقف بسبب حد البادئات',
+    ),
+    signals: [
+      'bgp idle pfxct',
+      'bgp idle pfxrcd',
+      'bgp neighbor hit maximum-prefix',
+      'جار bgp توقف بسبب حد البادئات',
+    ],
+    symptom: _l(
+      'A prefix-limit state points to the configured maximum-prefix check, not by itself a broken TCP path.',
+      'تشير حالة حد البادئات إلى فحص الحد الأقصى المهيأ، ولا تثبت بحد ذاتها فشل مسار TCP.',
+    ),
+    lookalikes: _l(
+      'Idle (Admin) means administrative shutdown. Ordinary Idle without a qualifier does not prove either an administrative shutdown or a prefix-limit event.',
+      'تعني Idle (Admin) إيقافاً إدارياً. أما Idle وحدها فلا تثبت إيقافاً إدارياً أو بلوغ حد البادئات.',
+    ),
+    observe: _l(
+      'Use `show ip bgp neighbors <peer>` for IPv4 unicast, or the matching address-family and VRF command. Compare the peer’s expected routes, the configured maximum-prefix, and any matching log entry.',
+      'استخدم `show ip bgp neighbors <peer>` لمسارات IPv4 أحادية الإرسال، أو الأمر المطابق لعائلة العناوين وVRF. قارن المسارات المتوقعة للجار بحد maximum-prefix ورسالة السجل المطابقة.',
+    ),
+    example: _l(
+      'When a peer is expected to send one default route but sends many more, verify what it is advertising before assuming the limit is too low.',
+      'إذا كان من المتوقع أن يعلن الجار مساراً افتراضياً واحداً وأعلن أكثر، تحقق من إعلاناته قبل افتراض أن الحد منخفض.',
+    ),
+    fix: _l(
+      'Correct an unintended advertisement first. Change the limit only if the approved route count warrants it, and coordinate recovery according to the platform’s documented behavior.',
+      'صحح الإعلان غير المقصود أولاً. لا تعدل الحد إلا إذا كان عدد المسارات المعتمد يتطلب ذلك، ونسق الاستعادة حسب سلوك المنصة الموثق.',
+    ),
+    verify: _l(
+      'Confirm the session is Established in the intended address family, receives the approved prefixes, and no longer reports a prefix-limit event.',
+      'تأكد أن الجلسة قائمة في العائلة المقصودة وتستلم البادئات المعتمدة ولا تعيد تسجيل تجاوز الحد.',
+    ),
+    source:
+        'https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/ipv6/command/ipv6-cr-book/ipv6-s1.html',
+  ),
+  WiredFailureCase(
     id: 'wired-case-route-global-not-client-vrf',
     title: _l(
       'A route exists globally but the client uses a different routing table',

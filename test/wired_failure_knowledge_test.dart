@@ -13,6 +13,20 @@ typedef Trial = (
 
 const trials = <Trial>[
   (
+    'bgp-established-zero-prefixes',
+    'BGP is established but receives zero prefixes. What do I check?',
+    'جلسة bgp قائمة لكن لا تستقبل أي بادئات',
+    'show bgp ipv6 unicast summary',
+    'State/PfxRcd',
+  ),
+  (
+    'bgp-maximum-prefix-shutdown',
+    'BGP neighbor hit maximum-prefix. What should I verify before resetting?',
+    'جار bgp توقف بسبب حد البادئات',
+    'show ip bgp neighbors <peer>',
+    'Idle (Admin)',
+  ),
+  (
     'route-global-not-client-vrf',
     'The route is in the global table but missing in the VRF. What should I inspect?',
     'المسار موجود في الجدول العام لكنه غير موجود في VRF. ماذا أفحص؟',
@@ -320,7 +334,7 @@ void main() {
         WiredFailureKnowledge.find("Only VLAN 204 doesn't cross the trunk")?.id,
         'wired-case-trunk-one-vlan',
       );
-      expect(WiredFailureKnowledge.cases, hasLength(18));
+      expect(WiredFailureKnowledge.cases, hasLength(20));
     },
   );
 

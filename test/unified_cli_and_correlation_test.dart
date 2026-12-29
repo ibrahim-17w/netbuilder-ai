@@ -5,6 +5,55 @@ import 'package:net_builder/services/offline_assistant_service.dart';
 import 'package:net_builder/services/unified_cli_analyzer.dart';
 
 void main() {
+  test(
+    'BGP summary separates administrative shutdown, limit, and zero prefixes',
+    () {
+      final report = UnifiedCliAnalyzer.analyze('''
+R1#show bgp ipv6 unicast summary
+BGP router identifier 192.0.2.1, local AS number 65536
+Neighbor V AS MsgRcvd MsgSent TblVer InQ OutQ Up/Down State/PfxRcd
+2001:db8::1 4 1.10 10 10 1 0 0 00:03:42 0
+2001:db8::2
+             4 65002 0 0 1 0 0 never Idle (Admin)
+2001:db8::3 4 65003 2 2 1 0 0 00:02:03 Idle (PfxCt)
+''')!;
+      expect(report.command, 'show bgp ipv6 unicast summary');
+      final findings = report.findings.join(' ');
+      expect(findings, contains('Established (0 prefixes)'));
+      expect(findings, contains('administratively shut down'));
+      expect(findings, contains('maximum-prefix limit'));
+      expect(report.factTags, isNot(contains('bgp_stuck_active')));
+      expect(
+        report.nextCommands,
+        contains('show bgp ipv6 unicast neighbors 2001:db8::1'),
+      );
+      expect(report.arabicFindings!.join(' '), contains('متوقفة إدارياً'));
+      expect(report.fixes, isEmpty);
+    },
+  );
+
+  test(
+    'BGP summary does not infer reachability failure from one state or header',
+    () {
+      const head =
+          'Neighbor V AS MsgRcvd MsgSent TblVer InQ OutQ Up/Down State/PfxRcd';
+      for (final state in ['Idle', 'OpenSent', 'Connect', 'Unknown']) {
+        final result = UnifiedCliAnalyzer.analyze(
+          '$head\n192.0.2.2 4 65002 0 0 1 0 0 never $state',
+        )!;
+        expect(result.factTags, isNot(contains('bgp_stuck_active')));
+      }
+      final clipped = UnifiedCliAnalyzer.analyze(head)!;
+      expect(clipped.findings.join(' '), contains('no peer rows parsed'));
+      expect(clipped.nextCommands, ['show ip bgp summary']);
+      final vrf = UnifiedCliAnalyzer.analyze(
+        'R1#show bgp ipv4 unicast vrf BLUE summary\n$head\n192.0.2.2 4 65002 0 0 1 0 0 never Active',
+      )!;
+      expect(vrf.command, contains('vrf BLUE'));
+      expect(vrf.nextCommands, isNot(contains('show ip route <peer>')));
+    },
+  );
+
   test('EtherChannel separates bundle state from individual member state', () {
     final report = UnifiedCliAnalyzer.analyze('''
 SW#show etherchannel summary

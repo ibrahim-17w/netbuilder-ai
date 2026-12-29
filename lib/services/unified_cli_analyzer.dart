@@ -376,6 +376,167 @@ class UnifiedCliAnalyzer {
     );
   }
 
+  static UnifiedCliReport? _bgpSummary(String text) {
+    final commandMatch = RegExp(
+      r'^(?:[^\s#>]+[#>][ \t]*)?(show[ \t]+(?:ip[ \t]+)?bgp'
+      r'(?:[ \t]+(?:ipv[46]|unicast|multicast|vpnv[46]|vrf[ \t]+\S+))*'
+      r'[ \t]+summary)[ \t]*$',
+      caseSensitive: false,
+      multiLine: true,
+    ).firstMatch(text);
+    final header = RegExp(
+      r'^[ \t]*Neighbor[ \t]+V[ \t]+AS[ \t]+MsgRcvd\b[^\r\n]*State/PfxRcd\b',
+      caseSensitive: false,
+      multiLine: true,
+    ).firstMatch(text);
+    if (commandMatch == null && header == null) return null;
+    final explicitCommand = commandMatch
+        ?.group(1)
+        ?.replaceAll(RegExp(r'[ \t]+'), ' ');
+    final explicitLower = explicitCommand?.toLowerCase();
+    final tableScoped =
+        RegExp(
+          r'\b(?:vrf|vpnv[46]|multicast)\b',
+        ).hasMatch(explicitLower ?? '') ||
+        RegExp(
+          r'^[ \t]*(?:for address family|vrf)[ \t]*:',
+          caseSensitive: false,
+          multiLine: true,
+        ).hasMatch(text);
+    final ip6Family = explicitLower?.contains(' ipv6') ?? false;
+    final findings = <String>[];
+    final ar = <String>[];
+    final facts = <String>{};
+    final next = <String>{};
+    final address = RegExp(
+      r'^(?:\d{1,3}(?:\.\d{1,3}){3}|[a-fA-F0-9:.]*:[a-fA-F0-9:.]+)$',
+    );
+    final counters = RegExp(
+      r'^4[ \t]+(\d+(?:\.\d+)?)(?:[ \t]+\d+){5}[ \t]+\S+[ \t]+(.+)$',
+    );
+    final numeric = RegExp(r'^\d+$');
+    var sawIpv6Peer = false;
+    String? pendingPeer;
+    void add(String en, String arabic) {
+      findings.add(en);
+      ar.add(arabic);
+    }
+
+    for (final raw
+        in text.substring(header?.end ?? commandMatch!.end).split('\n')) {
+      final line = raw.trim();
+      final columns = RegExp(r'^(\S+)(?:[ \t]+(.+))?$').firstMatch(line);
+      final first = columns?.group(1);
+      if (first == null) {
+        pendingPeer = null;
+        continue;
+      }
+      final String peer;
+      final String fields;
+      if (address.hasMatch(first)) {
+        final rest = columns?.group(2);
+        if (rest == null) {
+          pendingPeer = first;
+          continue;
+        }
+        peer = first;
+        fields = rest;
+      } else if (pendingPeer != null && raw.startsWith(RegExp(r'[ \t]'))) {
+        peer = pendingPeer;
+        fields = line;
+      } else {
+        pendingPeer = null;
+        continue;
+      }
+      pendingPeer = null;
+      final match = counters.firstMatch(fields);
+      if (match == null) continue;
+      final asn = match.group(1)!;
+      final state = match.group(2)!;
+      final key = state.toLowerCase().replaceAll(RegExp(r'\s+'), '');
+      sawIpv6Peer |= peer.contains(':');
+      if (numeric.hasMatch(state)) {
+        add(
+          'BGP peer $peer (AS $asn) is Established ($state prefixes).',
+          'جلسة BGP مع $peer ‏(AS $asn) قائمة (عدد البادئات: $state).',
+        );
+        if (int.tryParse(state) == 0) {
+          add(
+            '$peer: zero prefixes is not a session failure. Confirm this address family expects routes, then check peer advertisements and import policy.',
+            '$peer: عدم استلام بادئات لا يعني فشل الجلسة. تأكد من أن هذه العائلة تتوقع مسارات، ثم افحص إعلانات الطرف الآخر وسياسة الاستيراد.',
+          );
+        }
+      } else if (key == 'idle(admin)') {
+        add(
+          'BGP peer $peer (AS $asn) is administratively shut down. Check whether the shutdown is intended before changing anything.',
+          'جلسة BGP مع $peer ‏(AS $asn) متوقفة إدارياً. تحقق هل الإيقاف مقصود قبل إجراء أي تعديل.',
+        );
+      } else if (key == 'pfxrcd' ||
+          key == 'pfxct' ||
+          key == 'idle(pfxct)' ||
+          key == 'idle(pfxrcd)') {
+        add(
+          'BGP peer $peer (AS $asn) shows a maximum-prefix limit condition. Verify the expected route count and policy on both sides before considering a reset or limit change.',
+          'تشير حالة $peer ‏(AS $asn) إلى بلوغ حد البادئات. تحقق من عدد المسارات المتوقع والسياسة على الطرفين قبل التفكير في إعادة تشغيل الجلسة أو تغيير الحد.',
+        );
+      } else if (const {
+        'idle',
+        'connect',
+        'active',
+        'opensent',
+        'openconfirm',
+      }.contains(key)) {
+        if (key == 'active' &&
+            !tableScoped &&
+            !ip6Family &&
+            !peer.contains(':')) {
+          facts.add('bgp_stuck_active');
+        }
+        add(
+          'BGP peer $peer (AS $asn) is NOT Established (state: $state). One capture does not identify the cause; check this peer in the same routing context.',
+          'جلسة BGP مع $peer ‏(AS $asn) غير قائمة (الحالة: $state). لا تكفي لقطة واحدة لتحديد السبب؛ افحص الجار ضمن سياق التوجيه نفسه.',
+        );
+      } else {
+        add(
+          'BGP peer $peer (AS $asn) has unrecognized state: $state. Check the full neighbor detail.',
+          'حالة جار BGP ‏$peer ‏(AS $asn) غير معروفة: $state. افحص تفاصيل الجار كاملة.',
+        );
+      }
+      if (!tableScoped &&
+          explicitCommand != null &&
+          next.isEmpty &&
+          (ip6Family || !peer.contains(':'))) {
+        final base = explicitCommand.substring(
+          0,
+          explicitCommand.lastIndexOf(' '),
+        );
+        next.add('$base neighbors $peer');
+      }
+    }
+    final command =
+        explicitCommand ??
+        (sawIpv6Peer || tableScoped
+            ? 'BGP summary (address family or routing context not shown)'
+            : 'show ip bgp summary');
+    if (findings.isEmpty) {
+      add(
+        'BGP summary detected; no peer rows parsed. Paste the full table.',
+        'تم التعرف على ملخص BGP، لكن لم تظهر صفوف جيران قابلة للقراءة. أرسل الجدول كاملاً.',
+      );
+      next.add(explicitCommand ?? 'show ip bgp summary');
+    } else if (next.isEmpty && !tableScoped && !sawIpv6Peer) {
+      next.addAll(['show ip bgp neighbors <peer>', 'show ip route <peer>']);
+    }
+    return UnifiedCliReport(
+      command: command,
+      vendor: 'Cisco IOS',
+      findings: findings,
+      arabicFindings: ar,
+      nextCommands: next.toList(),
+      factTags: facts,
+    );
+  }
+
   static UnifiedCliReport? _analyzeExtendedCisco(String text) {
     final lower = text.toLowerCase();
 
@@ -433,50 +594,8 @@ class UnifiedCliAnalyzer {
       );
     }
 
-    // show ip bgp summary
-    if (lower.contains('bgp router identifier') ||
-        (lower.contains('neighbor') &&
-            lower.contains('msgrecvd') &&
-            lower.contains('state/pfxrcd'))) {
-      final findings = <String>[];
-      final facts = <String>{};
-      final lines = text.split('\n');
-      var peers = 0;
-      for (final line in lines) {
-        final m = RegExp(
-          r'^\s*(\d{1,3}(?:\.\d{1,3}){3})\s+4\s+(\d+)\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+\S+\s+(\S+)\s*$',
-        ).firstMatch(line);
-        if (m == null) continue;
-        peers++;
-        final peer = m.group(1)!;
-        final asn = m.group(2)!;
-        final state = m.group(3)!;
-        if (RegExp(r'^\d+$').hasMatch(state)) {
-          findings.add(
-            'BGP peer $peer (AS $asn) is Established ($state prefixes).',
-          );
-        } else {
-          facts.add('bgp_stuck_active');
-          findings.add(
-            'BGP peer $peer (AS $asn) is NOT Established (state: $state) — '
-            'check TCP 179 reachability, ASN, update-source, or ebgp-multihop.',
-          );
-        }
-      }
-      if (peers == 0) {
-        findings.add('BGP summary header detected; no peer rows parsed.');
-      }
-      return UnifiedCliReport(
-        command: 'show ip bgp summary',
-        vendor: 'Cisco IOS',
-        findings: findings,
-        nextCommands: const [
-          'show ip bgp neighbors <peer>',
-          'show ip route <peer>',
-        ],
-        factTags: facts,
-      );
-    }
+    final bgp = _bgpSummary(text);
+    if (bgp != null) return bgp;
 
     final etherChannel = _etherChannelSummary(text);
     if (etherChannel != null) return etherChannel;

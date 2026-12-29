@@ -176,10 +176,10 @@ class DiagnosisCase {
             facts.contains('ping_timeout'))) {
       out.add(
         const DiagnosisCorrelation(
-          title: 'BGP Active state tied to TCP 179 reachability',
+          title: 'BGP Active state and a possible reachability issue',
           explanation:
-              'BGP neighbor stays in Active while IP/route reachability to the '
-              'peer fails.',
+              'Confirm the failed check used the same BGP peer, source, and '
+              'routing table before linking it to the Active state.',
           nextCommands: [
             'show ip route <peer-ip>',
             'show ip bgp neighbors <peer-ip>',
