@@ -1869,15 +1869,9 @@ class DeviceCliSession {
         return CliReply(_ipv6Brief());
       case 'ipv6-route-show':
         if (original.length == 3) return CliReply(_ipv6Table());
-        if (original.length != 4) {
-          return const CliReply(['% Supply one unicast IPv6 destination.']);
-        }
-        final ip = Ipv6Lab.address(original[3]);
-        if (ip == null || RegExp(r'^fe[89ab]').hasMatch(ip)) {
-          return const CliReply([
-            '% Supply an unscoped global or unique-local IPv6 destination.',
-          ]);
-        }
+        final problem = _ipv6LookupProblem(original.skip(3).toList());
+        if (problem != null) return CliReply(['% $problem']);
+        final ip = Ipv6Lab.address(original[3])!;
         final choices = Ipv6Lab.lookup(intent, _canonicalDevice, ip);
         return CliReply([
           'IPv6 lookup for $ip (saved model only; live forwarding is not verified)',
@@ -2009,20 +2003,11 @@ class DeviceCliSession {
             : 2;
         final args = lower.skip(prefixLength).toList();
         if (args.isEmpty) return CliReply(_showIpRoute());
-        if (args.length != 1) {
-          return const CliReply([
-            '% Supply one IPv4 destination or one route protocol.',
-          ]);
-        }
+        final problem = _ipv4LookupProblem(args);
+        if (problem != null) return CliReply(['% $problem']);
         final argument = args.single;
         final filter = _routeFilterOf(argument);
         if (filter != null) return CliReply(_showIpRoute(filter: filter));
-        if (!RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}$').hasMatch(argument) ||
-            NetworkTools.ipToInt(argument) == null) {
-          return const CliReply([
-            '% Expected an IPv4 destination or ospf, static, connected.',
-          ]);
-        }
         return CliReply(_showIpRoute(destination: argument));
       case 'ip-protocols':
         return CliReply(_showIpProtocols());
@@ -7271,6 +7256,8 @@ class DeviceCliSession {
       );
     }
     final next = <String>{
+      if (args.isEmpty && p.extra && p.id == 'route') '<IPv4-address>',
+      if (args.isEmpty && p.id == 'ipv6-route-show') '<IPv6-address>',
       for (final other in _offered())
         if (ids.contains(other.id) &&
             _standing(lower, other) == false &&
@@ -7285,8 +7272,33 @@ class DeviceCliSession {
     );
   }
 
+  String? _ipv4LookupProblem(List<String> args) {
+    if (args.isEmpty) return null;
+    if (args.length != 1) {
+      return 'Supply one IPv4 destination or one route protocol.';
+    }
+    final word = args.single;
+    if (_routeFilterOf(word) != null ||
+        (RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}$').hasMatch(word) &&
+            NetworkTools.ipToInt(word) != null)) {
+      return null;
+    }
+    return 'Expected an IPv4 destination or ospf, static, connected.';
+  }
+
+  static String? _ipv6LookupProblem(List<String> args) {
+    if (args.isEmpty) return null;
+    if (args.length != 1) return 'Supply one unicast IPv6 destination.';
+    final ip = Ipv6Lab.address(args.single);
+    return ip == null || RegExp(r'^fe[89ab]').hasMatch(ip)
+        ? 'Supply an unscoped global or unique-local IPv6 destination.'
+        : null;
+  }
+
   /// Why the arguments of a whole command are wrong, if they are.
   String? _argumentProblem(_CmdPattern p, List<String> args) {
+    if (p.id == 'route') return _ipv4LookupProblem(args);
+    if (p.id == 'ipv6-route-show') return _ipv6LookupProblem(args);
     if (p.id == 'interface' && args.isNotEmpty) {
       final name = args.join('');
       return _selectableInterface(name)
@@ -7668,6 +7680,23 @@ class DeviceCliSession {
         if (names.isEmpty)
           '  No matching ports recorded in the plan or selected hardware template.',
       ];
+    }
+    if (!attached && head.length >= 3) {
+      final patterns = _offered();
+      for (final p in patterns) {
+        if (p.id != 'ipv6-route-show' || !_fits(head.take(3).toList(), p)) {
+          continue;
+        }
+        final args = head.skip(3).toList();
+        if (args.isEmpty) {
+          return const [
+            '  <IPv6-address>  Look up one modeled destination (no prefix or scope)',
+            '  <cr>           List modeled IPv6 routes',
+          ];
+        }
+        final problem = _ipv6LookupProblem(args);
+        return [if (problem == null) '  <cr>' else '% $problem'];
+      }
     }
     final captured = ptCapturedHelp(
       isSwitch: _isSwitchLike,

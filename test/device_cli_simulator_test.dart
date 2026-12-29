@@ -946,6 +946,7 @@ void main() {
         'connected',
         'ospf',
         'static',
+        '<IPv4-address>',
       ]);
       expect(s.assess('show cdp neighbors').nextWords, ['detail']);
     });

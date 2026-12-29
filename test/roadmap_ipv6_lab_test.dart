@@ -49,6 +49,35 @@ NetworkIntent lab() {
 }
 
 void main() {
+  test('route help and typing feedback match modeled lookup syntax', () {
+    final r = session(lab(), 'R1');
+    expect(
+      r.handle('sh ipv route ?').lines.join(' '),
+      contains('<IPv6-address>'),
+    );
+    expect(r.handle('sh ipv route 2001:db8:a::1 ?').lines, ['  <cr>']);
+    expect(r.handle('sh ipv route fe80::1 ?').lines.single, startsWith('%'));
+    expect(r.assess('show ipv6 route').nextWords, contains('<IPv6-address>'));
+    expect(r.assess('show ip route').nextWords, contains('<IPv4-address>'));
+    for (final valid in [
+      'show ipv6 route 2001:db8:a::1',
+      'show ip route 10.0.0.1',
+      'show ip route connected',
+    ]) {
+      expect(r.assess(valid).state, CliTyping.valid, reason: valid);
+    }
+    for (final invalid in [
+      'show ipv6 route 2001:db8:a::1/64',
+      'show ipv6 route fe80::1',
+      'show ipv6 route 2001:db8:a::1 2001:db8:a::2',
+      'show ip route 300.0.0.1',
+      'show ip route ospf static',
+    ]) {
+      expect(r.assess(invalid).state, CliTyping.invalid, reason: invalid);
+      expect(r.handle(invalid).lines.single, startsWith('%'));
+    }
+  });
+
   test('command families stay separate in execution, help and typo hints', () {
     final r = session(lab(), 'R1');
     expect(r.handle('sh ip int br').lines.join(' '), contains('10.0.0.1'));

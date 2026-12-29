@@ -210,14 +210,14 @@ void main() {
     await tester.enterText(field, 'show ip route');
     await tester.pump();
     expect(_inputColor(tester), const Color(0xFF69DB7C));
-    expect(find.text('connected · ospf · static'), findsOneWidget);
+    expect(find.text('connected · ospf · static · <IPv4-address>'), findsOneWidget);
 
     // A wrong line types red with no hint, and the correction popup is
     // already there while typing - before Enter is ever pressed.
     await tester.enterText(field, 'show ip rouet');
     await tester.pump();
     expect(_inputColor(tester), const Color(0xFFFF6B6B));
-    expect(find.text('connected · ospf · static'), findsNothing);
+    expect(find.text('connected · ospf · static · <IPv4-address>'), findsNothing);
     expect(
       find.textContaining("'rouet' does not follow 'show ip'"),
       findsOneWidget,
