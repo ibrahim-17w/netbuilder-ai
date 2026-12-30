@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -52,9 +53,14 @@ class _ConfigAuditDialog extends StatelessWidget {
       ClipboardData(text: report.remediationScript.trim()),
     );
     if (!context.mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Remediation CLI copied')));
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: LocalizedLabel(
+          'Remediation CLI copied',
+          'نُسخت أوامر الإصلاح',
+        ),
+      ),
+    );
   }
 
   Widget _findingCard(BuildContext context, ConfigAuditFinding f) {
@@ -140,8 +146,9 @@ class _ConfigAuditDialog extends StatelessWidget {
                         style: Theme.of(context).textTheme.headlineSmall
                             ?.copyWith(fontWeight: FontWeight.w700),
                       ),
-                      Text(
+                      LocalizedLabel(
                         'Score',
+                        'النتيجة',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
@@ -180,9 +187,9 @@ class _ConfigAuditDialog extends StatelessWidget {
             Expanded(
               child: report.findings.isEmpty
                   ? Center(
-                      child: Text(
-                        'No security weaknesses or cross-device mismatches '
-                        'were detected in the inspected configuration.',
+                      child: LocalizedLabel(
+                        'No security weaknesses or cross-device mismatches were detected in the inspected configuration.',
+                        'لم يكشف الفحص نقاط ضعف أمنية أو اختلافات بين إعدادات الأجهزة.',
                         textAlign: TextAlign.center,
                         style: TextStyle(color: AppPalette.mutedText(scheme)),
                       ),
@@ -209,11 +216,14 @@ class _ConfigAuditDialog extends StatelessWidget {
           OutlinedButton.icon(
             onPressed: () => _copyRemediation(context),
             icon: const Icon(Icons.copy_all_outlined, size: 18),
-            label: const Text('Copy remediation CLI'),
+            label: const LocalizedLabel(
+              'Copy remediation CLI',
+              'نسخ أوامر الإصلاح',
+            ),
           ),
         FilledButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Close'),
+          child: const LocalizedLabel('Close', 'إغلاق'),
         ),
       ],
     );

@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -114,7 +115,7 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
                     child: FilledButton.tonalIcon(
                       onPressed: widget.busy ? null : widget.onNewChat,
                       icon: const Icon(Icons.add_comment_outlined, size: 18),
-                      label: const Text('New chat'),
+                      label: const LocalizedLabel('New chat', 'محادثة جديدة'),
                       style: FilledButton.styleFrom(
                         alignment: Alignment.centerLeft,
                         padding: const EdgeInsets.symmetric(
@@ -124,7 +125,11 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Hide the conversation list',
+                    tooltip: localizedCopy(
+                      context,
+                      'Hide the conversation list',
+                      'إخفاء قائمة المحادثات',
+                    ),
                     visualDensity: VisualDensity.compact,
                     icon: const Icon(Icons.chevron_left, size: 18),
                     onPressed: widget.onCollapse,
@@ -146,10 +151,17 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
                       onChanged: _onSearchChanged,
                       decoration: InputDecoration(
                         isDense: true,
-                        hintText: 'Search conversations',
+                        hint: LocalizedLabel(
+                          'Search conversations',
+                          'البحث في المحادثات',
+                        ),
                         prefixIcon: const Icon(Icons.search, size: 18),
                         suffixIcon: IconButton(
-                          tooltip: 'Close search',
+                          tooltip: localizedCopy(
+                            context,
+                            'Close search',
+                            'إغلاق البحث',
+                          ),
                           icon: const Icon(Icons.close, size: 16),
                           onPressed: () {
                             // Clearing is immediate (and drops any pending
@@ -167,7 +179,7 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
                   : OutlinedButton.icon(
                       onPressed: () => setState(() => _searching = true),
                       icon: const Icon(Icons.search, size: 18),
-                      label: const Text('Search'),
+                      label: const LocalizedLabel('Search', 'بحث'),
                       style: OutlinedButton.styleFrom(
                         alignment: Alignment.centerLeft,
                         minimumSize: const Size.fromHeight(38),
@@ -261,24 +273,30 @@ class _ConversationSidebarState extends State<ConversationSidebar> {
     final result = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Rename conversation'),
+        title: const LocalizedLabel(
+          'Rename conversation',
+          'إعادة تسمية المحادثة',
+        ),
         content: TextField(
           controller: controller,
           autofocus: true,
           decoration: const InputDecoration(
-            labelText: 'Title',
-            helperText: 'Leave empty to go back to the automatic title',
+            label: LocalizedLabel('Title', 'العنوان'),
+            helper: LocalizedLabel(
+              'Leave empty to go back to the automatic title',
+              'اتركه فارغًا للعودة إلى العنوان التلقائي',
+            ),
           ),
           onSubmitted: (value) => Navigator.of(context).pop(value),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(controller.text),
-            child: const Text('Rename'),
+            child: const LocalizedLabel('Rename', 'إعادة تسمية'),
           ),
         ],
       ),
@@ -412,15 +430,25 @@ class _ConversationTile extends StatelessWidget {
                 // reachable without a right-click.
                 if (selected)
                   PopupMenuButton<String>(
-                    tooltip: 'Conversation options',
+                    tooltip: localizedCopy(
+                      context,
+                      'Conversation options',
+                      'خيارات المحادثة',
+                    ),
                     iconSize: 16,
                     padding: EdgeInsets.zero,
                     enabled: !busy,
                     onSelected: (value) =>
                         value == 'rename' ? onRename() : onDelete(),
                     itemBuilder: (context) => const [
-                      PopupMenuItem(value: 'rename', child: Text('Rename')),
-                      PopupMenuItem(value: 'delete', child: Text('Delete')),
+                      PopupMenuItem(
+                        value: 'rename',
+                        child: LocalizedLabel('Rename', 'إعادة تسمية'),
+                      ),
+                      PopupMenuItem(
+                        value: 'delete',
+                        child: LocalizedLabel('Delete', 'حذف'),
+                      ),
                     ],
                   ),
               ],
@@ -461,12 +489,16 @@ class CollapsedConversationRail extends StatelessWidget {
         children: [
           const SizedBox(height: AppTheme.s8),
           IconButton(
-            tooltip: 'Show the conversation list',
+            tooltip: localizedCopy(
+              context,
+              'Show the conversation list',
+              'إظهار قائمة المحادثات',
+            ),
             icon: const Icon(Icons.chevron_right, size: 18),
             onPressed: onExpand,
           ),
           IconButton(
-            tooltip: 'New chat',
+            tooltip: localizedCopy(context, 'New chat', 'محادثة جديدة'),
             icon: const Icon(Icons.add_comment_outlined, size: 18),
             onPressed: onNewChat,
           ),

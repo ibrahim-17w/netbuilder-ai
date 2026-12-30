@@ -486,6 +486,63 @@ class PktWorkspaceEditor {
     return ranges.join(',');
   }
 
+  static List<String> expansionPorts(LabFileInspection file, String sw) {
+    final device = file.evidence.device(sw);
+    if (device == null || !device.isSwitch || !device.configObserved) return [];
+    return freePorts(file.evidence, sw).where((p) {
+      final iface = device.portFor(p);
+      return iface == null ||
+          iface.lines.every(
+            (line) => ['', '!', 'no shutdown'].contains(line.trim()),
+          );
+    }).toList();
+  }
+
+  // Keep intermediates private so a failed batch never becomes the current revision.
+  static Future<LabFileInspection> addWorkstations(
+    LabFileInspection source,
+    String sw,
+    List<String> ports,
+    int vlan,
+    Offset origin,
+  ) async {
+    if (ports.isEmpty ||
+        ports.toSet().length != ports.length ||
+        !expansionPorts(source, sw).toSet().containsAll(ports) ||
+        vlan < 1 ||
+        vlan > 4094) {
+      throw const LabSubmitError('Review the free ports and VLAN again.');
+    }
+    var file = source;
+    for (final (i, port) in ports.indexed) {
+      final prior = file.evidence.devices.map((d) => d.name).toSet();
+      file = await placeDevice(
+        file,
+        'pc',
+        origin + Offset((i % 5) * 150.0, (i ~/ 5) * 120.0),
+      );
+      final pc = file.evidence.devices.singleWhere(
+        (d) => !prior.contains(d.name),
+      );
+      final hostPort = freePorts(file.evidence, pc.name).single;
+      file = await editHost(file, pc.name, dhcp: true);
+      file = await editSwitchPort(
+        file,
+        sw,
+        port,
+        enabled: true,
+        mode: 'access',
+        vlans: {vlan},
+      );
+      file = await editCable(
+        file,
+        from: (device: sw, port: port),
+        to: (device: pc.name, port: hostPort),
+      );
+    }
+    return file;
+  }
+
   static Future<LabFileInspection> placeDevice(
     LabFileInspection source,
     String role,

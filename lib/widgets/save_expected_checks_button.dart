@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -87,7 +88,10 @@ class SaveExpectedChecksButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => TextButton.icon(
     icon: const Icon(Icons.fact_check_outlined),
-    label: const Text('Save expected checks JSON'),
+    label: const LocalizedLabel(
+      'Save expected checks JSON',
+      'حفظ الفحوص المتوقعة بصيغة JSON',
+    ),
     onPressed: () async {
       try {
         final saved = await FileDialogs.instance.saveFile(
@@ -100,13 +104,23 @@ class SaveExpectedChecksButton extends StatelessWidget {
         );
         if (context.mounted && saved != null) {
           ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-            const SnackBar(content: Text('Expected checks saved')),
+            const SnackBar(
+              content: LocalizedLabel(
+                'Expected checks saved',
+                'حُفظت الفحوص المتوقعة',
+              ),
+            ),
           );
         }
       } catch (_) {
         if (context.mounted) {
           ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-            const SnackBar(content: Text('Could not save expected checks')),
+            const SnackBar(
+              content: LocalizedLabel(
+                'Could not save expected checks',
+                'تعذر حفظ الفحوص المتوقعة',
+              ),
+            ),
           );
         }
       }

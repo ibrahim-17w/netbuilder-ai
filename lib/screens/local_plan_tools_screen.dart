@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -60,9 +61,17 @@ class _State extends State<LocalPlanToolsScreen> {
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, set) => AlertDialog(
-          title: const Text('Create isolated LAN repro'),
+          title: const LocalizedLabel(
+            'Create isolated LAN repro',
+            'إنشاء شبكة محلية معزولة لإعادة إنتاج المشكلة',
+          ),
           content: DropdownButtonFormField<String>(
-            decoration: const InputDecoration(labelText: 'Device to retain'),
+            decoration: const InputDecoration(
+              label: LocalizedLabel(
+                'Device to retain',
+                'الجهاز المراد الاحتفاظ به',
+              ),
+            ),
             items: [
               for (final name in widget.plan.nodes.map((n) => n.name).toSet())
                 DropdownMenuItem(value: name, child: Text(name)),
@@ -72,11 +81,11 @@ class _State extends State<LocalPlanToolsScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(c),
-              child: const Text('Cancel'),
+              child: const LocalizedLabel('Cancel', 'إلغاء'),
             ),
             FilledButton(
               onPressed: chosen == null ? null : () => Navigator.pop(c, chosen),
-              child: const Text('Preview copy'),
+              child: const LocalizedLabel('Preview copy', 'معاينة النسخة'),
             ),
           ],
         ),
@@ -94,18 +103,26 @@ class _State extends State<LocalPlanToolsScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Isolated LAN copy preview'),
-        content: Text(
-          'Retains ${repro.nodes.length} of ${widget.plan.nodes.length} devices, their saved addresses, links and positions. The open plan stays unchanged. No simulator result is implied.',
+        title: const LocalizedLabel(
+          'Isolated LAN copy preview',
+          'معاينة نسخة الشبكة المحلية المعزولة',
+        ),
+        content: LocalizedLabel.message(
+          'Retains {0} of {1} devices, their saved addresses, links and positions. The open plan stays unchanged. No simulator result is implied.',
+          'تحتفظ النسخة بـ{0} من أصل {1} جهازًا وعناوينها وتوصيلاتها ومواضعها المحفوظة. لا يتغير المخطط المفتوح ولا تُستنتج نتيجة للمحاكي.',
+          ['${repro.nodes.length}', '${widget.plan.nodes.length}'],
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(c, false),
-            child: const Text('Keep original'),
+            child: const LocalizedLabel('Keep original', 'الاحتفاظ بالأصل'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(c, true),
-            child: const Text('Copy isolated recipe'),
+            child: const LocalizedLabel(
+              'Copy isolated recipe',
+              'نسخ وصفة البناء المعزولة',
+            ),
           ),
         ],
       ),
@@ -141,18 +158,26 @@ class _State extends State<LocalPlanToolsScreen> {
       final approved = await showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
-          title: const Text('Recipe migration preview'),
-          content: Text(
-            'Original recipe and open plan stay unchanged. Copying creates migration output only.\nChanged fields: ${differences.isEmpty ? "none" : differences.join(", ")}.',
+          title: const LocalizedLabel(
+            'Recipe migration preview',
+            'معاينة ترحيل وصفة البناء',
+          ),
+          content: LocalizedLabel.message(
+            'Original recipe and open plan stay unchanged. Copying creates migration output only.\nChanged fields: {0}.',
+            'تبقى الوصفة الأصلية والمخطط المفتوح كما هما. ينشئ النسخ مخرجات الترحيل فقط.\nالحقول المتغيرة — {0}.',
+            ['${differences.isEmpty ? "none" : differences.join(", ")}'],
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(c, false),
-              child: const Text('Keep original'),
+              child: const LocalizedLabel('Keep original', 'الاحتفاظ بالأصل'),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(c, true),
-              child: const Text('Copy migrated recipe'),
+              child: const LocalizedLabel(
+                'Copy migrated recipe',
+                'نسخ الوصفة المرحّلة',
+              ),
             ),
           ],
         ),
@@ -181,23 +206,34 @@ class _State extends State<LocalPlanToolsScreen> {
     final hits = index.find(search.text, category: category);
     final shown = hits.toSet().take(100).toList();
     return Scaffold(
-      appBar: AppBar(title: const Text('Find and inspect plan')),
+      appBar: AppBar(
+        title: const LocalizedLabel(
+          'Find and inspect plan',
+          'البحث عن مخطط وفحصه',
+        ),
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text(
+          const LocalizedLabel(
             'Select a match to focus its device. Sources describe fields in the saved plan, not whether a user, template, or rule originally entered them. That earlier origin is not recorded here.',
+            'اختر نتيجة للتركيز على جهازها. تشير المصادر إلى حقول المخطط المحفوظ. لا تتوفر معلومات عمن أدخلها أو القالب أو القاعدة التي أنشأتها.',
           ),
           TextField(
             controller: search,
             decoration: const InputDecoration(
-              labelText: 'Device, port, VLAN, or prefix',
+              label: LocalizedLabel(
+                'Device, port, VLAN, or prefix',
+                'جهاز أو منفذ أو VLAN أو بادئة',
+              ),
             ),
             onChanged: (_) => setState(() {}),
           ),
           DropdownButtonFormField<String>(
             initialValue: 'All',
-            decoration: const InputDecoration(labelText: 'Category'),
+            decoration: const InputDecoration(
+              label: LocalizedLabel('Category', 'الفئة'),
+            ),
             items: [
               for (final s in [
                 'All',
@@ -218,19 +254,26 @@ class _State extends State<LocalPlanToolsScreen> {
               onTap: () => Navigator.pop(context, h.device),
             ),
           if (search.text.trim().isNotEmpty && shown.isEmpty)
-            const Text('No saved fields match.'),
+            const LocalizedLabel(
+              'No saved fields match.',
+              'لا توجد حقول محفوظة مطابقة.',
+            ),
           if (shown.length == 100)
-            const Text(
+            const LocalizedLabel(
               'Showing up to 100 distinct matches. Narrow the search to see others.',
+              'يظهر حتى 100 تطابق مختلف. ضيّق البحث لرؤية المزيد.',
             ),
           const Divider(),
-          Text(
-            'Build recipe · ${recipe.generation}',
+          LocalizedLabel.message(
+            'Build recipe · {0}',
+            'وصفة البناء · {0}',
+            ['${recipe.generation}'],
             style: Theme.of(context).textTheme.titleMedium,
           ),
           SelectableText(recipe.id),
-          const Text(
+          const LocalizedLabel(
             'Copies the redacted normalized input, not exported .pkt bytes. The simulator may produce different bytes or behavior.',
+            'ينسخ المدخلات الموحدة بعد إخفاء البيانات الحساسة. قد تختلف بيانات ملف ‎.pkt وسلوك المحاكي.',
           ),
           OutlinedButton(
             onPressed: () async {
@@ -243,30 +286,44 @@ class _State extends State<LocalPlanToolsScreen> {
               );
               if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Redacted recipe copied')),
+                  const SnackBar(
+                    content: LocalizedLabel(
+                      'Redacted recipe copied',
+                      'نُسخت الوصفة بعد إخفاء البيانات الحساسة',
+                    ),
+                  ),
                 );
               }
             },
-            child: const Text('Copy build recipe'),
+            child: const LocalizedLabel('Copy build recipe', 'نسخ وصفة البناء'),
           ),
           TextField(
             controller: baseline,
             maxLines: 3,
             decoration: const InputDecoration(
-              labelText: 'Paste earlier recipe for comparison',
+              label: LocalizedLabel(
+                'Paste earlier recipe for comparison',
+                'الصق وصفة سابقة للمقارنة',
+              ),
             ),
           ),
           OutlinedButton(
             onPressed: compare,
-            child: const Text('Compare recipes'),
+            child: const LocalizedLabel('Compare recipes', 'مقارنة الوصفات'),
           ),
           OutlinedButton(
             onPressed: previewRecipeMigration,
-            child: const Text('Preview recipe migration'),
+            child: const LocalizedLabel(
+              'Preview recipe migration',
+              'معاينة ترحيل الوصفة',
+            ),
           ),
           OutlinedButton(
             onPressed: previewRepro,
-            child: const Text('Create isolated LAN repro'),
+            child: const LocalizedLabel(
+              'Create isolated LAN repro',
+              'إنشاء شبكة محلية معزولة لإعادة إنتاج المشكلة',
+            ),
           ),
           if (comparison != null) Text(comparison!),
         ],

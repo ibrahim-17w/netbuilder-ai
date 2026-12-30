@@ -113,7 +113,7 @@ class _DiagnoseState extends State<DiagnosePage> {
                         for (final section in ConfigExplainer.explain(
                           f.fix,
                           device: name,
-                        ).sections)
+                        ).localized(ar).sections)
                           Text(section.explanation),
                         SelectableText(
                           f.fix,

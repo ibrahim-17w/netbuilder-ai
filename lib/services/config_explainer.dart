@@ -41,7 +41,88 @@ class ConfigReport {
     required this.findings,
   });
 
-  String toMarkdown({bool readOnly = false}) {
+  ConfigReport localized(bool arabic) {
+    if (!arabic) return this;
+    final descriptions = {
+      'Hostname': ('اسم الجهاز', 'اسم هذا الجهاز هو $device.'),
+      'Interfaces': (
+        'الواجهات',
+        'يحدد ip address عنوان الواجهة. يربط وضع access المنفذ بشبكة VLAN واحدة ويسمح trunk بتمرير عدة شبكات.',
+      ),
+      'VLANs': ('شبكات VLAN', 'يفصل كل تعريف نطاق بث على الطبقة الثانية.'),
+      'Static routes': (
+        'المسارات الثابتة',
+        'تُحدد القفزة التالية لكل شبكة يدويًا. راجع مسار العودة أيضًا.',
+      ),
+      'Routing protocols': (
+        'بروتوكولات التوجيه',
+        'تتبادل الموجّهات معلومات الشبكات مع الجيران لتعلّم المسارات.',
+      ),
+      'Lines (vty/console)': (
+        'خطوط الدخول',
+        'تحدد طريقة الدخول إلى الجهاز عبر المنفذ المحلي أو SSH أو Telnet.',
+      ),
+      'AAA': (
+        'المصادقة والتفويض والمحاسبة',
+        'تحدد قواعد AAA طريقة التحقق من المستخدم وصلاحياته وتسجيل نشاطه.',
+      ),
+      'Crypto / VPN': (
+        'التشفير والشبكات الخاصة',
+        'إعدادات الأنفاق والمفاتيح. يعتمد قبول الأوامر على إمكانات الجهاز وترخيصه.',
+      ),
+      'Access lists': (
+        'قوائم التحكم بالوصول',
+        'تحدد القواعد حركة البيانات المسموحة والممنوعة.',
+      ),
+      'Banners': ('رسائل الدخول', 'رسائل تظهر عند الاتصال بالجهاز.'),
+    };
+    ConfigSection translate(ConfigSection row) {
+      final value = descriptions[row.section];
+      if (value == null) return row;
+      return ConfigSection(value.$1, row.lines, value.$2);
+    }
+
+    String finding(String message) {
+      if (message.startsWith('The vty lines set'))
+        return 'تستخدم خطوط VTY كلمة مرور مشتركة. استخدم حسابات منفصلة عبر login local أو AAA.';
+      if (message.startsWith('`transport input telnet`'))
+        return 'ينقل Telnet بيانات الدخول دون تشفير. استخدم transport input ssh.';
+      if (message.startsWith('The vty lines say'))
+        return 'لا تحدد خطوط VTY طريقة الاتصال أو تسجيل الدخول. راجع transport input وlogin.';
+      if (message.startsWith('Plaintext'))
+        return 'توجد كلمات مرور مكشوفة. يخفي service password-encryption النص الظاهر لكنه لا يوفر حماية قوية.';
+      if (message.startsWith('An access port'))
+        return 'منفذ وصول يستخدم VLAN 1 الافتراضية. راجع فصل حركة المستخدمين عن الإدارة.';
+      if (message.startsWith('`ip http server`'))
+        return 'خدمة إدارة HTTP مفعّلة. عطّلها باستخدام no ip http server عند عدم الحاجة إليها.';
+      return message;
+    }
+
+    return ConfigReport(
+      device: device,
+      lines: lines,
+      sections: sections.map(translate).toList(),
+      findings: [
+        for (final f in findings) ConfigFinding(f.severity, finding(f.message)),
+      ],
+    );
+  }
+
+  String toMarkdown({bool readOnly = false, bool arabic = false}) {
+    if (arabic) {
+      final report = localized(true);
+      return [
+        '**مراجعة إعدادات $device** (عدد الأسطر $lines)',
+        for (final row in report.sections)
+          '- **${row.section}** (${row.lines}) — ${row.explanation}',
+        if (findings.isEmpty)
+          'لم تظهر مشكلات في الإعدادات المقدمة. تحقّق من حالة الواجهات وإمكانية الوصول.'
+        else
+          '**النتائج**',
+        for (final row in report.findings)
+          '- ${row.severity == "warning" ? "تحذير" : "معلومة"} — ${row.message}',
+      ].join('\n');
+    }
     final b = StringBuffer()
       ..writeln(
         '**Config review - $device** '

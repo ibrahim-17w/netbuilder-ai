@@ -674,7 +674,11 @@ class NetworkIntent {
   /// drawing style and explicit positions change the artifact.
   String get buildRevision {
     final layoutNotes = notes
-        .where((note) => note.trim().toLowerCase().startsWith('layout:'))
+        .where(
+          (note) =>
+              note.trim().toLowerCase().startsWith('layout:') ||
+              note.startsWith('rf-plan:'),
+        )
         .map((note) => note.trim())
         .toList();
     final positions = <String, dynamic>{};

@@ -14,7 +14,7 @@ extension _ChatScreenSend on _ChatScreenState {
     final edited = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Modify this fix'),
+        title: const LocalizedLabel('Modify this fix', 'تعديل هذا الإصلاح'),
         content: SizedBox(
           width: 520,
           child: Column(
@@ -31,7 +31,10 @@ extension _ChatScreenSend on _ChatScreenState {
                 minLines: 3,
                 maxLines: 10,
                 decoration: const InputDecoration(
-                  labelText: 'Commands, one per line',
+                  label: LocalizedLabel(
+                    'Commands, one per line',
+                    'أدخل كل أمر في سطر مستقل',
+                  ),
                   border: OutlineInputBorder(),
                   isDense: true,
                 ),
@@ -42,11 +45,11 @@ extension _ChatScreenSend on _ChatScreenState {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(controller.text),
-            child: const Text('Approve edited'),
+            child: const LocalizedLabel('Approve edited', 'اعتماد التعديل'),
           ),
         ],
       ),
@@ -131,13 +134,22 @@ extension _ChatScreenSend on _ChatScreenState {
       await Clipboard.setData(ClipboardData(text: text));
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Copied'), duration: Duration(seconds: 1)),
+        const SnackBar(
+          content: LocalizedLabel('Copied', 'تم النسخ'),
+          duration: Duration(seconds: 1),
+        ),
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Could not copy: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: LocalizedLabel.message(
+            'Could not copy: {0}',
+            'تعذّر النسخ — {0}',
+            ['$e'],
+          ),
+        ),
+      );
     }
   }
 
@@ -311,23 +323,24 @@ extension _ChatScreenSend on _ChatScreenState {
     final approved = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Look this up?'),
+        title: const LocalizedLabel('Look this up?', 'هل تريد البحث عن هذا؟'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Only this query leaves the device:'),
+            const LocalizedLabel(
+              'Only this query leaves the device:',
+              'سيُرسل هذا الاستعلام فقط من الجهاز',
+            ),
             const SizedBox(height: 8),
             SelectableText(
               '"$query"',
               style: const TextStyle(fontStyle: FontStyle.italic),
             ),
             const SizedBox(height: 8),
-            const Text(
-              'Tried in smart order: Network Engineering SE, IETF RFC '
-              'Datatracker, DuckDuckGo instant answers, and Wikipedia. '
-              'The result is saved with its source for review, '
-              'not reused as a verified answer.',
+            const LocalizedLabel(
+              'Tried in smart order: Network Engineering SE, IETF RFC Datatracker, DuckDuckGo instant answers, and Wikipedia. The result is saved with its source for review, not reused as a verified answer.',
+              'شمل البحث بالترتيب Network Engineering SE وIETF RFC Datatracker وإجابات DuckDuckGo الفورية وويكيبيديا. تُحفظ النتيجة مع مصدرها للمراجعة دون اعتمادها كإجابة موثقة.',
               style: TextStyle(fontSize: 12),
             ),
           ],
@@ -335,11 +348,11 @@ extension _ChatScreenSend on _ChatScreenState {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Look up'),
+            child: const LocalizedLabel('Look up', 'بحث'),
           ),
         ],
       ),
@@ -370,8 +383,9 @@ extension _ChatScreenSend on _ChatScreenState {
         await mem.logChat(ask, conversation: conversationId);
       } catch (_) {}
     }
-    if (!mounted || _conversation != conversationId || _loadEpoch != epoch)
+    if (!mounted || _conversation != conversationId || _loadEpoch != epoch) {
       return;
+    }
     if (_settings?.allowsCloud != true) {
       await _appendOfflineAnswer(
         'Cloud lookup is disabled. No query was sent.',
@@ -384,8 +398,9 @@ extension _ChatScreenSend on _ChatScreenState {
     } catch (_) {
       result = null;
     }
-    if (!mounted || _conversation != conversationId || _loadEpoch != epoch)
+    if (!mounted || _conversation != conversationId || _loadEpoch != epoch) {
       return;
+    }
     if (result == null) {
       await _appendOfflineAnswer(
         'I could not reach a usable source just now. Tell me the device, '
@@ -1941,6 +1956,55 @@ extension _ChatScreenSend on _ChatScreenState {
           return;
         }
       }
+      final extensionInput = hasPlan ? expansion.readExpansion(text) : null;
+      if (hasPlan && extensionInput != null) {
+        final priorState = _state;
+        final result = await expansion.expandDepartment(
+          context,
+          plan,
+          name: extensionInput.site,
+          count: extensionInput.count,
+          printers: extensionInput.printers,
+          ssid: extensionInput.ssid,
+          vlan: extensionInput.vlan,
+          network: extensionInput.network,
+          dhcp: extensionInput.dhcp,
+          requestText: text,
+        );
+        if (!mounted ||
+            _conversation != conversationId ||
+            !identical(priorState, _state) ||
+            !identical(plan, _lastIntent)) {
+          return;
+        }
+        if (result != null) {
+          _previousIntent = plan;
+          _lastIntent = result;
+          _state
+              .withLastBrief(_lastBrief)
+              .withIntentJson(jsonEncode(result.toJson(includeSecrets: false)));
+          _setPendingQuestionIds(const [], plan: result);
+        }
+        final ar = CountedAddition.usesArabic(text);
+        await _appendAdditionReviewTurn(
+          text,
+          result == null
+              ? (ar
+                    ? 'ألغيت التوسعة وبقي المخطط كما هو.'
+                    : 'Expansion cancelled. The plan is unchanged.')
+              : (ar
+                    ? 'أضفت ${result.nodes.length - plan.nodes.length} أجهزة إلى المخطط. لم يتم تصدير ملف.'
+                    : 'Expanded the plan by ${result.nodes.length - plan.nodes.length} devices and ${result.links.length - plan.links.length} links. No file exported.'),
+          conversationId,
+          replies: result == null
+              ? const []
+              : [
+                  ar ? 'اعرض المخطط' : 'Show topology',
+                  ar ? 'أنشئ ملف pkt' : 'Build the .pkt',
+                ],
+        );
+        return;
+      }
       final pendingAddition = hasPlan
           ? CountedAddition.pendingDraft(previousQuestion, prior)
           : null;
@@ -2477,16 +2541,18 @@ extension _ChatScreenSend on _ChatScreenState {
     final interpretedOutput =
         pairedEvidence?.text ?? trunkEvidence?.text ?? dnsEvidence;
     if (interpretedOutput != null) {
-      if (_conversation != conversationId || _loadEpoch != conversationEpoch)
+      if (_conversation != conversationId || _loadEpoch != conversationEpoch) {
         return;
+      }
       // Pasted output is useful to the diagnosis, never authorization for a
       // file edit or a replacement for evidence tied to a particular .pkt.
       final turn = _makeUserTurn(text, const []);
       final recorded = await _commitUserTurn(turn);
       if (!mounted ||
           _conversation != conversationId ||
-          _loadEpoch != conversationEpoch)
+          _loadEpoch != conversationEpoch) {
         return;
+      }
       final storage = _memory;
       if (storage != null && storage.ready && recorded.id == null) {
         _setState(() {
@@ -4896,7 +4962,10 @@ extension _ChatScreenSend on _ChatScreenState {
     final choice = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: const Text('Dictation language / لغة الإملاء'),
+        title: const LocalizedLabel(
+          'Dictation language / لغة الإملاء',
+          'لغة الإملاء',
+        ),
         children: [
           for (final option in const {
             'auto': 'App language / لغة التطبيق',

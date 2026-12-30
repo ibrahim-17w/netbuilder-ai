@@ -177,6 +177,11 @@ class DhcpPoolPlan {
     };
     final seen = <String>{};
     final pools = <RouterDhcpPool>[];
+    final rules = intent.nodes
+        .where((n) => n.name == router)
+        .firstOrNull
+        ?.serviceRules['dhcp'];
+    final scopes = rules is Map ? rules['scopeNetworks'] : null;
     for (final a in intent.addressing) {
       if (a.node != router) continue;
       if (_onRouterTransit(intent, router, a.iface)) continue;
@@ -190,6 +195,7 @@ class DhcpPoolPlan {
           ? 0
           : (0xFFFFFFFF << (32 - prefix)) & 0xFFFFFFFF;
       final network = NetworkTools.intToIp(ip & maskInt);
+      if (scopes is List && !scopes.contains(network)) continue;
       if (!seen.add('$network/$prefix')) continue;
       final taken = <int>[];
       for (final other in intent.addressing) {
@@ -260,9 +266,15 @@ class DhcpPoolPlan {
               'poolName': p.name,
               'gateway': p.gateway,
               'dnsServer': ?p.dnsServer,
-              'startIp': poolStart(p.gateway),
+              'startIp': explicit['scopeNetworks'] is List
+                  ? NetworkTools.intToIp(
+                      NetworkTools.ipToInt(p.excludedLast)! + 1,
+                    )
+                  : poolStart(p.gateway),
               'mask': p.mask,
-              'maxUsers': '100',
+              'maxUsers': explicit['scopeNetworks'] is List
+                  ? '${NetworkTools.ipToInt(p.network)! + (1 << (32 - p.prefixLength)) - 2 - NetworkTools.ipToInt(p.excludedLast)!}'
+                  : '100',
             },
         ],
       };

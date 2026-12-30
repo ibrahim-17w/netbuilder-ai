@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show File;
@@ -49,11 +50,128 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
   BuildRecord? _repairVersion;
   BuildRecord get _activeRecord => _repairVersion ?? widget.record;
 
+  bool get arabic => Localizations.localeOf(context).languageCode == 'ar';
+  String display(String text) => arabic
+      ? (const {
+              'Could not save the repair revision.': 'تعذّر حفظ نسخة الإصلاح.',
+              'Saved checks could not be loaded.':
+                  'تعذّر تحميل الفحوص المحفوظة.',
+              'The check could not be saved.': 'تعذّر حفظ الفحص.',
+              'The named check could not be saved.': 'تعذّر حفظ الفحص المسمّى.',
+              'Could not save the offline check results.':
+                  'تعذّر حفظ نتائج الفحوص المحلية.',
+              'Offline check history could not be opened.':
+                  'تعذّر فتح سجل الفحوص المحلية.',
+              'The check could not be removed.': 'تعذّرت إزالة الفحص.',
+              'unverified': 'غير متحقق منه',
+              'stale': 'قديم',
+              'passed': 'ناجح',
+              'failed': 'فاشل',
+              'pass': 'نجاح',
+              'fail': 'إخفاق',
+              'unknown': 'غير معروف',
+              'blocked': 'محظور',
+              'Matches expectation': 'مطابق للتوقع',
+              'Differs from expectation': 'مختلف عن التوقع',
+              'Not evaluated': 'لم يُقيّم',
+            }[text] ??
+            text)
+      : text;
+  String labelOf(ProjectCheck c) => arabic && !c.isNamed
+      ? '${c.source} → ${c.destination} · ${c.allow ? "يجب أن يستجيب" : "يجب حظر الاتصال"}'
+      : c.label;
+  String proof(String line) {
+    if (!arabic) return line;
+    for (final c in checks) {
+      if (line.startsWith(c.label)) {
+        line = line.replaceFirst(c.label, labelOf(c));
+      }
+    }
+    return line
+        .replaceAll('notEvaluated', 'لم يُقيّم')
+        .replaceAll('matches', 'مطابق')
+        .replaceAll('differs', 'مختلف');
+  }
+
+  Future<void> _batchRepair() async {
+    final original = plan;
+    final rows = List<ProjectCheck>.of(checks);
+    final oldVersion = _activeRecord;
+    LocalCheckRepair? result;
+    setState(() => _offlineBusy = true);
+    try {
+      result = await OfflineCheckRepair.batch(original, rows);
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => error = arabic
+              ? 'تعذر حساب الإصلاحات.'
+              : 'Could not calculate repairs.',
+        );
+      }
+      return;
+    } finally {
+      if (mounted) setState(() => _offlineBusy = false);
+    }
+    if (!mounted || !identical(plan, original)) return;
+    final fix = result;
+    final approved = await showDialog<LocalCheckRepair>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const LocalizedLabel(
+          'Review automatic repairs',
+          'مراجعة الإصلاحات التلقائية',
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (fix == null)
+                const LocalizedLabel(
+                  'No supported repair preserves the saved expectations.',
+                  'لا يوجد إصلاح مدعوم يحافظ على التوقعات المحفوظة.',
+                )
+              else ...[
+                const LocalizedLabel('Before', 'قبل'),
+                SelectableText(fix.before, textDirection: TextDirection.ltr),
+                const LocalizedLabel('After', 'بعد'),
+                SelectableText(fix.after, textDirection: TextDirection.ltr),
+                const Divider(),
+                for (final line in fix.evidence) Text(proof(line)),
+                PktPlanSaveMismatchNotice(
+                  reasons: pktPlanSaveMismatches(fix.plan, oldVersion.target),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
+          ),
+          if (fix != null)
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, fix),
+              child: const LocalizedLabel(
+                'Save new local revision',
+                'حفظ نسخة محلية جديدة',
+              ),
+            ),
+        ],
+      ),
+    );
+    await _saveRepair(approved, original, oldVersion);
+  }
+
   Future<void> _reviewRepair(ProjectCheck row) async {
     final original = plan;
     final rows = List<ProjectCheck>.of(checks);
     final oldVersion = _activeRecord;
     String cidr = '';
+    int? intendedVlan;
+    List<LocalCheckRepair>? options;
     LocalCheckRepair? proposal;
     final accepted = <LocalCheckRepair>[];
     var currentCheck = row;
@@ -61,7 +179,10 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, refresh) => AlertDialog(
-          title: const Text('Fix with AI: review local plan'),
+          title: const LocalizedLabel(
+            'Fix with AI: review local plan',
+            'الإصلاح بالذكاء الاصطناعي ومراجعة المخطط المحلي',
+          ),
           content: SizedBox(
             width: 420,
             child: SingleChildScrollView(
@@ -69,18 +190,81 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(currentCheck.label),
+                  Text(labelOf(currentCheck)),
                   for (var i = 0; i < accepted.length; i++)
-                    Text(
-                      'Step ${i + 1}: ${accepted[i].device} ${accepted[i].port}: ${accepted[i].before} → ${accepted[i].after}',
+                    LocalizedLabel.message(
+                      'Step {0}: {1} {2}: {3} → {4}',
+                      'الخطوة {0} — {1} {2} · {3} → {4}',
+                      [
+                        '${i + 1}',
+                        '${accepted[i].device}',
+                        '${accepted[i].port}',
+                        '${accepted[i].before}',
+                        '${accepted[i].after}',
+                      ],
                     ),
-                  const Text(
-                    'Offline rule-based review. Enter the intended IPv4 subnet from your design. The app can propose a supported source-mask correction only; it never guesses your subnet or changes your network.',
+                  if (original.interfaces.isNotEmpty ||
+                      original.routingInstances.isNotEmpty) ...[
+                    if (original.vlans.isNotEmpty)
+                      DropdownButtonFormField<int>(
+                        key: ValueKey(currentCheck.id),
+                        decoration: const InputDecoration(
+                          label: LocalizedLabel(
+                            'Intended VLAN (optional)',
+                            'شبكة VLAN المطلوبة (اختياري)',
+                          ),
+                        ),
+                        items: [
+                          for (final v in original.vlans.toSet())
+                            DropdownMenuItem(value: v, child: Text('VLAN $v')),
+                        ],
+                        onChanged: (v) => refresh(() {
+                          intendedVlan = v;
+                          options = null;
+                          proposal = null;
+                        }),
+                      ),
+                    TextButton(
+                      onPressed: () => refresh(() {
+                        proposal = null;
+                        options = OfflineCheckRepair.alternatives(
+                          accepted.isEmpty ? original : accepted.last.plan,
+                          rows,
+                          currentCheck,
+                          vlan: intendedVlan,
+                        );
+                      }),
+                      child: Text(
+                        Localizations.localeOf(context).languageCode == 'ar'
+                            ? 'اقتراح إصلاحات المنافذ والمسارات وVLAN'
+                            : 'Find interface, route and VLAN repairs',
+                      ),
+                    ),
+                    if (options?.isEmpty == true)
+                      const LocalizedLabel(
+                        'No supported repair restored this modeled path. Inspect both ends and the return route.',
+                        'لم يُعثر على إصلاح مدعوم لهذا المسار. افحص الطرفين ومسار العودة.',
+                      ),
+                    for (final o in options ?? <LocalCheckRepair>[])
+                      ListTile(
+                        title: Text('${o.device} ${o.port}'),
+                        subtitle: Text('${o.before} → ${o.after}'),
+                        onTap: () => refresh(() {
+                          proposal = o;
+                        }),
+                      ),
+                  ],
+                  const LocalizedLabel(
+                    'Offline rule-based review. For a source-mask correction, enter the intended IPv4 subnet from your design.',
+                    'مراجعة محلية بالقواعد. لتصحيح قناع المصدر أدخل شبكة IPv4 الفرعية المطلوبة.',
                   ),
                   TextField(
                     key: ValueKey(currentCheck),
                     decoration: const InputDecoration(
-                      labelText: 'Intended IPv4 subnet (CIDR)',
+                      label: LocalizedLabel(
+                        'Intended IPv4 subnet (CIDR)',
+                        'نطاق IPv4 المطلوب بصيغة CIDR',
+                      ),
                     ),
                     maxLength: 19,
                     onChanged: (value) => refresh(() {
@@ -97,16 +281,22 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
                         cidr,
                       );
                     }),
-                    child: const Text('Preview proposal'),
+                    child: const LocalizedLabel(
+                      'Preview proposal',
+                      'معاينة المقترح',
+                    ),
                   ),
                   if (proposal case final change?) ...[
                     Text(
-                      '${change.device} ${change.port}: ${change.before} → ${change.after}. Reviewed against saved expectations.',
+                      arabic
+                          ? '${change.device} ${change.port} · ${change.before} → ${change.after} · تمت المقارنة بالتوقعات المحفوظة.'
+                          : '${change.device} ${change.port}: ${change.before} → ${change.after}. Reviewed against saved expectations.',
                     ),
-                    const Text(
+                    const LocalizedLabel(
                       'Saved checks: modeled before → after (no packets sent)',
+                      'نتائج الفحوص المحفوظة قبل التعديل وبعده في النموذج دون إرسال حزم',
                     ),
-                    for (final item in change.evidence) Text(item),
+                    for (final item in change.evidence) Text(proof(item)),
                     if (rows.any(
                       (candidate) =>
                           candidate.isPing &&
@@ -118,8 +308,11 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
                               ModeledCheckOutcome.differs,
                     ))
                       PopupMenuButton<ProjectCheck>(
-                        tooltip:
-                            'Queue this step and review another failed allowed path',
+                        tooltip: localizedCopy(
+                          context,
+                          'Queue this step and review another failed allowed path',
+                          'أضف هذه الخطوة وراجع مسارًا آخر مسموحًا تعذر الاتصال عبره',
+                        ),
                         itemBuilder: (_) => [
                           for (final candidate in rows)
                             if (candidate.isPing &&
@@ -131,16 +324,21 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
                                     ModeledCheckOutcome.differs)
                               PopupMenuItem(
                                 value: candidate,
-                                child: Text(candidate.label),
+                                child: Text(labelOf(candidate)),
                               ),
                         ],
                         onSelected: (candidate) => refresh(() {
                           accepted.add(change);
                           currentCheck = candidate;
+                          options = null;
+                          intendedVlan = null;
                           proposal = null;
                           cidr = '';
                         }),
-                        child: const Text('Queue step and choose next check'),
+                        child: const LocalizedLabel(
+                          'Queue step and choose next check',
+                          'إضافة الخطوة واختيار الفحص التالي',
+                        ),
                       ),
                     PktPlanSaveMismatchNotice(
                       reasons: pktPlanSaveMismatches(
@@ -150,8 +348,9 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
                     ),
                   ],
                   if (proposal == null)
-                    const Text(
+                    const LocalizedLabel(
                       'Without a supported proposal, review cabling, addressing or policy manually. A failed modeled ping does not prove a policy or a live failure.',
+                      'إذا لم يتوفر مقترح مدعوم فراجع الكابلات والعناوين والسياسات يدويًا. فشل اختبار الاتصال المحاكى لا يثبت وجود سياسة منع أو عطل فعلي.',
                     ),
                 ],
               ),
@@ -160,18 +359,29 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
+              child: const LocalizedLabel('Cancel', 'إلغاء'),
             ),
             FilledButton(
               onPressed: proposal == null && accepted.isEmpty
                   ? null
                   : () => Navigator.pop(ctx, proposal ?? accepted.last),
-              child: const Text('Save new local revision'),
+              child: const LocalizedLabel(
+                'Save new local revision',
+                'حفظ نسخة محلية جديدة',
+              ),
             ),
           ],
         ),
       ),
     );
+    await _saveRepair(approved, original, oldVersion);
+  }
+
+  Future<void> _saveRepair(
+    LocalCheckRepair? approved,
+    NetworkIntent original,
+    BuildRecord oldVersion,
+  ) async {
     if (approved == null ||
         !mounted ||
         busy ||
@@ -315,14 +525,19 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, update) => AlertDialog(
-          title: const Text('Add a network check'),
+          title: const LocalizedLabel(
+            'Add a network check',
+            'إضافة فحص للشبكة',
+          ),
           content: SizedBox(
             width: 400,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 DropdownButtonFormField<String>(
-                  decoration: const InputDecoration(labelText: 'Source'),
+                  decoration: const InputDecoration(
+                    label: LocalizedLabel('Source', 'المصدر'),
+                  ),
                   items: [
                     for (final n in plan.nodes)
                       DropdownMenuItem(value: n.name, child: Text(n.name)),
@@ -330,7 +545,9 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
                   onChanged: (v) => update(() => source = v),
                 ),
                 DropdownButtonFormField<String>(
-                  decoration: const InputDecoration(labelText: 'Destination'),
+                  decoration: const InputDecoration(
+                    label: LocalizedLabel('Destination', 'الوجهة'),
+                  ),
                   items: [
                     for (final n in plan.nodes)
                       DropdownMenuItem(value: n.name, child: Text(n.name)),
@@ -338,11 +555,18 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
                   onChanged: (v) => update(() => destination = v),
                 ),
                 SwitchListTile(
-                  title: const Text('Must respond to ping'),
+                  title: const LocalizedLabel(
+                    'Must respond to ping',
+                    'يجب أن يستجيب لاختبار الاتصال',
+                  ),
                   subtitle: Text(
                     allow
-                        ? 'Live check where supported'
-                        : 'Blocking policy requires manual evidence',
+                        ? (arabic
+                              ? 'فحص مباشر عند توفر الدعم'
+                              : 'Live check where supported')
+                        : (arabic
+                              ? 'تحتاج سياسة الحظر إلى دليل يدوي'
+                              : 'Blocking policy requires manual evidence'),
                   ),
                   value: allow,
                   onChanged: (v) => update(() => allow = v),
@@ -353,7 +577,7 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
+              child: const LocalizedLabel('Cancel', 'إلغاء'),
             ),
             FilledButton(
               onPressed:
@@ -368,7 +592,7 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
                         allow: allow,
                       ),
                     ),
-              child: const Text('Save check'),
+              child: const LocalizedLabel('Save check', 'حفظ الفحص'),
             ),
           ],
         ),
@@ -438,22 +662,26 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
       return;
     }
     if (!mounted || !identical(store, selected)) return;
-    final names = {for (final row in checks) row.id: row.label};
+    final names = {for (final row in checks) row.id: labelOf(row)};
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (context) {
           final locale = MaterialLocalizations.of(context);
           String timeLabel(OfflineCheckRun run) {
             final time = run.recordedAt?.toLocal();
-            if (time == null) return 'Earlier result (time unavailable)';
+            if (time == null)
+              return arabic
+                  ? 'نتيجة سابقة (الوقت غير متاح)'
+                  : 'Earlier result (time unavailable)';
             return '${locale.formatCompactDate(time)} • ${locale.formatTimeOfDay(TimeOfDay.fromDateTime(time))}';
           }
 
-          String outcomeLabel(ModeledCheckOutcome outcome) => switch (outcome) {
-            ModeledCheckOutcome.matches => 'Matches expectation',
-            ModeledCheckOutcome.differs => 'Differs from expectation',
-            ModeledCheckOutcome.notEvaluated => 'Not evaluated',
-          };
+          String outcomeLabel(ModeledCheckOutcome outcome) =>
+              display(switch (outcome) {
+                ModeledCheckOutcome.matches => 'Matches expectation',
+                ModeledCheckOutcome.differs => 'Differs from expectation',
+                ModeledCheckOutcome.notEvaluated => 'Not evaluated',
+              });
           final series = <String, List<OfflineCheckRun>>{};
           for (final run in runs) {
             for (final id in run.outcomes.keys) {
@@ -462,7 +690,12 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
           }
           final ids = [...series.keys];
           return Scaffold(
-            appBar: AppBar(title: const Text('Offline check history')),
+            appBar: AppBar(
+              title: const LocalizedLabel(
+                'Offline check history',
+                'سجل الفحوص المحلية',
+              ),
+            ),
             body: ListView.builder(
               itemCount: ids.length + 1,
               itemBuilder: (context, index) {
@@ -470,7 +703,11 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
                   return Padding(
                     padding: const EdgeInsets.all(16),
                     child: Text(
-                      runs.isEmpty
+                      arabic
+                          ? (runs.isEmpty
+                                ? 'لم تُشغّل فحوص محلية بعد.'
+                                : 'نتائج النموذج فقط. عدد الجولات المحفوظة ${runs.length}، الأحدث أولًا.')
+                          : runs.isEmpty
                           ? 'No offline checks have been run.'
                           : 'Modeled results only. ${runs.length} saved runs, newest first.',
                     ),
@@ -479,7 +716,10 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
                 final id = ids[index - 1];
                 final observations = series[id]!;
                 return ExpansionTile(
-                  title: Text(names[id] ?? 'Removed check • $id'),
+                  title: Text(
+                    names[id] ??
+                        (arabic ? 'فحص محذوف • $id' : 'Removed check • $id'),
+                  ),
                   subtitle: Text(
                     outcomeLabel(observations.first.outcomes[id]!),
                   ),
@@ -504,6 +744,8 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
     final result = run?.outcomes[row.id];
     if (run == null || result == null) return null;
     if (run.revision != plan.revision) {
+      if (arabic)
+        return 'تغيّر المخطط منذ آخر تقييم. أعد تشغيل الفحوص المحلية.';
       final reasons = run.staleReasons(plan);
       if (reasons.isEmpty) {
         return 'Modeled evidence is stale. The saved fields do not identify a specific edit. Run offline checks again.';
@@ -513,6 +755,15 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
           ? ' (+${reasons.length - 3} more)'
           : '';
       return 'Modeled evidence is stale: $summary$remaining. Run offline checks again.';
+    }
+    if (arabic) {
+      final text = switch (result) {
+        ModeledCheckOutcome.matches => 'تطابق النتيجة التوقع في النموذج',
+        ModeledCheckOutcome.differs => 'تختلف النتيجة عن التوقع في النموذج',
+        ModeledCheckOutcome.notEvaluated =>
+          'لم يتمكن النموذج المحلي من تقييم الفحص',
+      };
+      return run.changed.contains(row.id) ? '$text (تغيّرت النتيجة)' : text;
     }
     final status = switch (result) {
       ModeledCheckOutcome.matches => 'Modeled: matches expectation',
@@ -708,7 +959,7 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: const Text('Project checks'),
+      title: const LocalizedLabel('Project checks', 'فحوص المشروع'),
       actions: [
         IconButton(
           onPressed: busy || _offlineBusy
@@ -733,10 +984,9 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
           widget.record.projectName,
           style: Theme.of(context).textTheme.headlineSmall,
         ),
-        const Text(
-          'Saved design assessments and live evidence are shown separately. '
-          'Live tests require the current .pkt file and build-action binding; '
-          'an arbitrary open canvas is not verification of this plan.',
+        const LocalizedLabel(
+          'Saved design assessments and live evidence are shown separately. Live tests require the current .pkt file and build-action binding; an arbitrary open canvas is not verification of this plan.',
+          'تُعرض تقييمات التصميم والأدلة الفعلية بشكل مستقل. تتطلب الفحوص المباشرة ملف ‎.pkt الحالي وربطه بعملية البناء. فتح أي لوحة لا يثبت صحة المخطط.',
         ),
         ListenableBuilder(
           listenable: PktBuildJobService.instance,
@@ -748,10 +998,11 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
           ),
         ),
         if (!SettingsService.canHostEngine)
-          const Text(
+          const LocalizedLabel(
             'Live checks require Packet Tracer on a desktop. Saved checks and offline assessments work on this device.',
+            'تتطلب الفحوص المباشرة Packet Tracer على حاسوب. تعمل الفحوص المحفوظة والتقييمات المحلية على هذا الجهاز.',
           ),
-        if (error.isNotEmpty) Text(error),
+        if (error.isNotEmpty) Text(display(error)),
         Wrap(
           spacing: 12,
           children: [
@@ -760,22 +1011,28 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
                   ? null
                   : _runOffline,
               icon: const Icon(Icons.fact_check_outlined),
-              label: const Text('Run offline checks'),
+              label: const LocalizedLabel(
+                'Run offline checks',
+                'تشغيل الفحوص المحلية',
+              ),
             ),
             OutlinedButton.icon(
               onPressed: busy || _offlineBusy ? null : _openOfflineHistory,
               icon: const Icon(Icons.history),
-              label: const Text('Check history'),
+              label: const LocalizedLabel('Check history', 'سجل الفحوص'),
             ),
             FilledButton.icon(
               onPressed: busy || _offlineBusy ? null : _add,
               icon: const Icon(Icons.add),
-              label: const Text('Add check'),
+              label: const LocalizedLabel('Add check', 'إضافة فحص'),
             ),
             OutlinedButton.icon(
               onPressed: busy || _offlineBusy ? null : _addNamed,
               icon: const Icon(Icons.add_task),
-              label: const Text('Add named offline check'),
+              label: const LocalizedLabel(
+                'Add named offline check',
+                'إضافة فحص محلي باسم',
+              ),
             ),
             OutlinedButton(
               onPressed: busy || _offlineBusy
@@ -787,7 +1044,10 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
                             DepartmentServiceMatrixScreen(plan: plan),
                       ),
                     ),
-              child: const Text('Department service matrix'),
+              child: const LocalizedLabel(
+                'Department service matrix',
+                'مصفوفة خدمات الأقسام',
+              ),
             ),
             OutlinedButton(
               onPressed: busy || _offlineBusy
@@ -801,7 +1061,10 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
                         ),
                       ),
                     ),
-              child: const Text('Teacher rubric'),
+              child: const LocalizedLabel(
+                'Teacher rubric',
+                'معايير تقييم المدرّس',
+              ),
             ),
             for (final expansion in [true, false])
               OutlinedButton(
@@ -818,7 +1081,11 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
                         ),
                       ),
                 child: Text(
-                  expansion ? 'Expansion branch' : 'Room-move checklist',
+                  arabic
+                      ? (expansion ? 'فرع التوسعة' : 'قائمة نقل الأجهزة')
+                      : expansion
+                      ? 'Expansion branch'
+                      : 'Room-move checklist',
                 ),
               ),
 
@@ -830,36 +1097,65 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
                       !SettingsService.canHostEngine
                   ? null
                   : _run,
-              child: const Text('Run in Packet Tracer'),
+              child: const LocalizedLabel(
+                'Run in Packet Tracer',
+                'تشغيل في Packet Tracer',
+              ),
             ),
             if (_running)
               OutlinedButton.icon(
                 onPressed: _stopRequested ? null : _stop,
                 icon: const Icon(Icons.stop_circle_outlined),
                 label: Text(
-                  _stopRequested ? 'Stopping...' : 'Stop live checks',
+                  arabic
+                      ? (_stopRequested
+                            ? 'جارٍ الإيقاف…'
+                            : 'إيقاف الفحوص المباشرة')
+                      : _stopRequested
+                      ? 'Stopping...'
+                      : 'Stop live checks',
                 ),
               ),
           ],
         ),
+        if (_offline?.revision == plan.revision &&
+            _offline!.outcomes.values.contains(ModeledCheckOutcome.differs))
+          OutlinedButton.icon(
+            icon: const Icon(Icons.auto_fix_high),
+            onPressed: busy || _offlineBusy ? null : _batchRepair,
+            label: const LocalizedLabel(
+              'Review automatic repairs',
+              'مراجعة الإصلاحات التلقائية',
+            ),
+          ),
         if (busy || _offlineBusy) const LinearProgressIndicator(),
-        if (!busy && checks.isEmpty) const Text('No checks saved yet.'),
+        if (!busy && checks.isEmpty)
+          const LocalizedLabel(
+            'No checks saved yet.',
+            'لا توجد فحوص محفوظة بعد.',
+          ),
         for (final c in checks)
           Card(
             child: ListTile(
-              title: Text(c.label),
+              title: Text(labelOf(c)),
               subtitle: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (c.isNamed)
                     Text(
-                      c.expectedPort.isNotEmpty
+                      arabic
+                          ? '${c.source} → ${c.destination} · المتوقع ${c.expectedPort.isNotEmpty
+                                ? c.expectedPort
+                                : c.allow
+                                ? "مفعّل"
+                                : "متوقف"} · محلي فقط'
+                          : c.expectedPort.isNotEmpty
                           ? '${c.source} → ${c.destination}; expect ${c.expectedPort}. Offline only.'
                           : '${c.source} ${c.destination}; expect ${c.allow ? 'enabled' : 'shut down'}. Offline only.',
                     )
                   else
                     Text(
-                      '${c.statusFor(plan)}${c.evidence.isEmpty ? '' : '\n${c.evidence}'}',
+                      '${display(c.statusFor(plan))}${c.evidence.isEmpty ? '' : '\n${c.evidence}'}',
                     ),
                   if (_modelStatus(c) case final status?) Text(status),
                   if (!busy &&
@@ -870,27 +1166,33 @@ class _ProjectChecksScreenState extends State<ProjectChecksScreen> {
                       _offline?.outcomes[c.id] == ModeledCheckOutcome.differs)
                     TextButton(
                       onPressed: () => _reviewRepair(c),
-                      child: const Text('Fix with AI'),
+                      child: const LocalizedLabel(
+                        'Fix with AI',
+                        'إصلاح بالذكاء الاصطناعي',
+                      ),
                     ),
                 ],
               ),
               onTap: () => showDialog<void>(
                 context: context,
                 builder: (ctx) => AlertDialog(
-                  title: const Text('Offline design assessment'),
+                  title: const LocalizedLabel(
+                    'Offline design assessment',
+                    'تقييم التصميم محليًا',
+                  ),
                   content: SingleChildScrollView(
                     child: Text(ProjectChecks.preview(c, plan)),
                   ),
                   actions: [
                     TextButton(
                       onPressed: () => Navigator.pop(ctx),
-                      child: const Text('Close'),
+                      child: const LocalizedLabel('Close', 'إغلاق'),
                     ),
                   ],
                 ),
               ),
               trailing: IconButton(
-                tooltip: 'Delete check',
+                tooltip: localizedCopy(context, 'Delete check', 'حذف الفحص'),
                 icon: const Icon(Icons.delete_outline),
                 onPressed: busy || _offlineBusy
                     ? null

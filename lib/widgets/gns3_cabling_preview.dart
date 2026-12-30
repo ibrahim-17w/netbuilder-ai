@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 import '../models/network_intent.dart';
 import '../services/adapters/gns3_adapter.dart';
@@ -26,12 +27,22 @@ Future<bool> confirmGns3Cabling(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Project: ${plan.projectName}\nServer: $server\n${plan.nodes.length} nodes · ${plan.links.length} links',
+                LocalizedLabel.message(
+                  'Project: {0}\nServer: {1}\n{2} nodes · {3} links',
+                  'المشروع — {0}\nالخادم — {1}\n{2} عقد · {3} وصلات',
+                  [
+                    '${plan.projectName}',
+                    '$server',
+                    '${plan.nodes.length}',
+                    '${plan.links.length}',
+                  ],
                 ),
                 const Divider(),
                 if (!valid) ...[
-                  const Text('Nothing will be sent. Correct these endpoints:'),
+                  const LocalizedLabel(
+                    'Nothing will be sent. Correct these endpoints:',
+                    'لن يُرسل شيء. صحّح هذه الأطراف',
+                  ),
                   for (final issue in issues) Text('• $issue'),
                 ],
                 for (final wire in wires)
@@ -50,7 +61,7 @@ Future<bool> confirmGns3Cabling(
             if (valid)
               FilledButton(
                 onPressed: () => Navigator.of(c).pop(true),
-                child: const Text('Push to GNS3'),
+                child: const LocalizedLabel('Push to GNS3', 'إرسال إلى GNS3'),
               ),
           ],
         ),

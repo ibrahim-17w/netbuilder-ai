@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/build_record.dart';
@@ -28,7 +29,7 @@ class BlueprintsScreen extends StatefulWidget {
     final accepted = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Save blueprint'),
+        title: const LocalizedLabel('Save blueprint', 'حفظ المخطط'),
         content: SizedBox(
           width: 460,
           child: Column(
@@ -36,18 +37,25 @@ class BlueprintsScreen extends StatefulWidget {
             children: [
               TextField(
                 controller: name,
-                decoration: const InputDecoration(labelText: 'Name'),
+                decoration: const InputDecoration(
+                  label: LocalizedLabel('Name', 'الاسم'),
+                ),
               ),
               TextField(
                 controller: description,
-                decoration: const InputDecoration(labelText: 'Description'),
+                decoration: const InputDecoration(
+                  label: LocalizedLabel('Description', 'الوصف'),
+                ),
               ),
               TextField(
                 controller: tags,
-                decoration: const InputDecoration(labelText: 'Tags'),
+                decoration: const InputDecoration(
+                  label: LocalizedLabel('Tags', 'الوسوم'),
+                ),
               ),
-              const Text(
+              const LocalizedLabel(
                 'Credentials and build results are omitted. Each use creates a new project.',
+                'تُستبعد بيانات الاعتماد ونتائج البناء. ينشئ كل استخدام مشروعًا جديدًا.',
               ),
             ],
           ),
@@ -55,13 +63,13 @@ class BlueprintsScreen extends StatefulWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(c, false),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           FilledButton(
             onPressed: () {
               if (name.text.trim().isNotEmpty) Navigator.pop(c, true);
             },
-            child: const Text('Save'),
+            child: const LocalizedLabel('Save', 'حفظ'),
           ),
         ],
       ),
@@ -137,21 +145,26 @@ class _BlueprintsScreenState extends State<BlueprintsScreen> {
         final accepted = await showDialog<bool>(
           context: context,
           builder: (c) => AlertDialog(
-            title: const Text('New project from blueprint'),
+            title: const LocalizedLabel(
+              'New project from blueprint',
+              'مشروع جديد من مخطط',
+            ),
             content: TextField(
               controller: name,
-              decoration: const InputDecoration(labelText: 'Project name'),
+              decoration: const InputDecoration(
+                label: LocalizedLabel('Project name', 'اسم المشروع'),
+              ),
             ),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(c, false),
-                child: const Text('Cancel'),
+                child: const LocalizedLabel('Cancel', 'إلغاء'),
               ),
               FilledButton(
                 onPressed: () {
                   if (name.text.trim().isNotEmpty) Navigator.pop(c, true);
                 },
-                child: const Text('Create project'),
+                child: const LocalizedLabel('Create project', 'إنشاء مشروع'),
               ),
             ],
           ),
@@ -175,19 +188,29 @@ class _BlueprintsScreenState extends State<BlueprintsScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Your blueprints')),
+    appBar: AppBar(title: const LocalizedLabel('Your blueprints', 'مخططاتك')),
     body: ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        const Text('Save any project as a blueprint from its history menu.'),
+        const LocalizedLabel(
+          'Save any project as a blueprint from its history menu.',
+          'احفظ أي مشروع كمخطط من قائمة السجل.',
+        ),
         TextField(
           decoration: const InputDecoration(
-            labelText: 'Search name, description or tags',
+            label: LocalizedLabel(
+              'Search name, description or tags',
+              'ابحث بالاسم أو الوصف أو الوسوم',
+            ),
           ),
           onChanged: (v) => setState(() => query = v.toLowerCase()),
         ),
         if (error != null) Text(error!),
-        if (rows.isEmpty) const Text('No saved blueprints yet.'),
+        if (rows.isEmpty)
+          const LocalizedLabel(
+            'No saved blueprints yet.',
+            'لا توجد مخططات محفوظة بعد.',
+          ),
         for (final row in rows.where(
           (r) => '${r['name']} ${r['description']} ${r['tags']}'
               .toLowerCase()
@@ -203,19 +226,31 @@ class _BlueprintsScreenState extends State<BlueprintsScreen> {
                 enabled: !busy,
                 onSelected: (v) => _action(row, v),
                 itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'use', child: Text('Create project')),
+                  PopupMenuItem(
+                    value: 'use',
+                    child: LocalizedLabel('Create project', 'إنشاء مشروع'),
+                  ),
                   PopupMenuItem(
                     value: 'swap',
-                    child: Text('Replace device in new project'),
+                    child: LocalizedLabel(
+                      'Replace device in new project',
+                      'استبدال جهاز في مشروع جديد',
+                    ),
                   ),
                   PopupMenuItem(
                     value: 'department',
-                    child: Text('Reuse department in new project'),
+                    child: LocalizedLabel(
+                      'Reuse department in new project',
+                      'إعادة استخدام قسم في مشروع جديد',
+                    ),
                   ),
-                  PopupMenuItem(value: 'edit', child: Text('Edit blueprint')),
+                  PopupMenuItem(
+                    value: 'edit',
+                    child: LocalizedLabel('Edit blueprint', 'تعديل المخطط'),
+                  ),
                   PopupMenuItem(
                     value: 'delete',
-                    child: Text('Delete blueprint'),
+                    child: LocalizedLabel('Delete blueprint', 'حذف المخطط'),
                   ),
                 ],
               ),

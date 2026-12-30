@@ -1,5 +1,7 @@
+import '../l10n/localized_label.dart';
 import 'dart:async';
 import 'dart:io';
+import '../services/pkt/on_device_pkt_fixer.dart';
 
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
@@ -22,6 +24,7 @@ import '../services/pkt_handoff_receipt.dart';
 import '../services/pkt/pkt_export_service.dart';
 import '../services/pkt/pkt_layout_editor.dart';
 import '../services/pkt/pkt_workspace_editor.dart';
+import 'expand_department.dart' show digits;
 import '../services/pkt_analysis_chat.dart';
 import '../services/pkt_plan_import_service.dart';
 import '../services/pkt_semantic_verifier.dart';
@@ -325,6 +328,122 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
     });
   }
 
+  Future<void> _iosEditor(
+    LabFileInspection file,
+    String name,
+    bool startup,
+  ) async {
+    final revision = _read;
+    final bytes = file.bytes;
+    try {
+      final original = await OnDevicePktFixer.readIosText(bytes, name, startup);
+      if (!mounted || _read != revision) return;
+      final ar = Localizations.localeOf(context).languageCode == 'ar';
+      var draft = original;
+      var preview = false;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, update) {
+            final old = original.split('\n'), lines = draft.split('\n');
+            return AlertDialog(
+              title: Text(
+                '$name · ${startup ? "startup-config" : "running-config"}',
+              ),
+              content: SizedBox(
+                width: 720,
+                height: 480,
+                child: Column(
+                  children: [
+                    Text(
+                      ar
+                          ? 'تعديل نص IOS فقط. لا تتغير إعدادات المنافذ المنفصلة. احتفظ بعلامات الأسطر الخاصة.'
+                          : 'IOS text only. Separate hardware fields stay unchanged. Keep private markers.',
+                    ),
+                    Expanded(
+                      child: preview
+                          ? ListView(
+                              children: [
+                                for (
+                                  var i = 0;
+                                  i < lines.length || i < old.length;
+                                  i++
+                                )
+                                  if (old.elementAtOrNull(i) !=
+                                      lines.elementAtOrNull(i))
+                                    SelectableText(
+                                      '${i + 1}  − ${old.elementAtOrNull(i) ?? ""}\n    + ${lines.elementAtOrNull(i) ?? ""}',
+                                      textDirection: TextDirection.ltr,
+                                    ),
+                              ],
+                            )
+                          : TextFormField(
+                              initialValue: draft,
+                              onChanged: (v) => draft = v,
+                              expands: true,
+                              minLines: null,
+                              maxLines: null,
+                              textDirection: TextDirection.ltr,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              style: const TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 13,
+                              ),
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: Text(MaterialLocalizations.of(ctx).cancelButtonLabel),
+                ),
+                if (preview)
+                  TextButton(
+                    onPressed: () => update(() => preview = false),
+                    child: Text(ar ? 'تعديل' : 'Edit'),
+                  ),
+                FilledButton(
+                  onPressed: () {
+                    if (preview) {
+                      Navigator.pop(ctx, true);
+                    } else if (draft != original) {
+                      update(() => preview = true);
+                    }
+                  },
+                  child: Text(
+                    preview
+                        ? (ar ? 'تطبيق' : 'Apply')
+                        : (ar ? 'معاينة' : 'Preview'),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+      if (confirmed != true || !mounted || revision != _read) return;
+      await _editFile(() async {
+        final edited = await OnDevicePktFixer.writeIosText(
+          bytes,
+          name,
+          draft,
+          startup,
+        );
+        final next = await LabSubmissionService.inspectBytes(edited, file.name);
+        if (next.evidence.device(name) == null ||
+            next.evidence.devices.length != file.evidence.devices.length) {
+          throw const FormatException('Device inventory mismatch.');
+        }
+        return next;
+      });
+    } catch (e) {
+      if (mounted && revision == _read) _notice(e.toString());
+    }
+  }
+
   Future<void> _editFile(Future<LabFileInspection> Function() edit) async {
     if (_busy) return;
     final revision = _read;
@@ -431,15 +550,18 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
     final discard = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
-        title: const Text('Discard unsaved lab changes?'),
+        title: const LocalizedLabel(
+          'Discard unsaved lab changes?',
+          'تجاهل تغييرات المختبر غير المحفوظة؟',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialog).pop(false),
-            child: const Text('Keep editing'),
+            child: const LocalizedLabel('Keep editing', 'متابعة التعديل'),
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialog).pop(true),
-            child: const Text('Discard'),
+            child: const LocalizedLabel('Discard', 'تجاهل'),
           ),
         ],
       ),
@@ -495,23 +617,23 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
     final choice = await showDialog<String>(
       context: context,
       builder: (dialog) => AlertDialog(
-        title: const Text('Cable details'),
+        title: const LocalizedLabel('Cable details', 'تفاصيل الكابل'),
         content: Text(
           '${link.a} · ${link.aIf}\n${link.b} · ${link.bIf}\n${link.cable}',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialog),
-            child: const Text('Close'),
+            child: const LocalizedLabel('Close', 'إغلاق'),
           ),
           if (canEdit) ...[
             TextButton(
               onPressed: () => Navigator.pop(dialog, 'disconnect'),
-              child: const Text('Disconnect'),
+              child: const LocalizedLabel('Disconnect', 'قطع الاتصال'),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(dialog, 'reconnect'),
-              child: const Text('Reconnect'),
+              child: const LocalizedLabel('Reconnect', 'إعادة التوصيل'),
             ),
           ],
         ],
@@ -615,8 +737,9 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
               ),
             const Padding(
               padding: EdgeInsets.all(12),
-              child: Text(
+              child: LocalizedLabel(
                 'Available devices use hardware already present in this file.',
+                'تستخدم الأجهزة المتاحة عتادًا موجودًا في هذا الملف.',
               ),
             ),
           ],
@@ -725,7 +848,12 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                     if (matches.isEmpty)
                       const SliverFillRemaining(
                         hasScrollBody: false,
-                        child: Center(child: Text('No matching devices')),
+                        child: Center(
+                          child: LocalizedLabel(
+                            'No matching devices',
+                            'لا توجد أجهزة مطابقة',
+                          ),
+                        ),
                       )
                     else
                       SliverList.builder(
@@ -822,12 +950,17 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
           children: [
             Text(_pingLabel(reply)),
             if (reply.pingPath.isNotEmpty)
-              Text('Saved cable path: ${reply.pingPath.join(' → ')}'),
+              LocalizedLabel.message(
+                'Saved cable path: {0}',
+                'مسار الكابلات المحفوظ — {0}',
+                ['${reply.pingPath.join(' → ')}'],
+              ),
             const SizedBox(height: 12),
             SelectableText(reply.text.replaceAll('**', '').replaceAll('`', '')),
             const SizedBox(height: 12),
-            const Text(
+            const LocalizedLabel(
               'Estimated from the lab configuration. No ICMP packets were sent.',
+              'تقدير من إعدادات المختبر دون إرسال حزم ICMP.',
             ),
             if (reply.pingPath.length > 1)
               FilledButton.icon(
@@ -836,7 +969,10 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                   setState(() => _traceStep = 0);
                 },
                 icon: const Icon(Icons.skip_next),
-                label: const Text('Step through trace'),
+                label: const LocalizedLabel(
+                  'Step through trace',
+                  'تتبّع المسار خطوة بخطوة',
+                ),
               ),
             if (!_hasChanges &&
                 file != null &&
@@ -931,7 +1067,7 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
         Row(
           children: [
             IconButton(
-              tooltip: 'Previous hop',
+              tooltip: localizedCopy(context, 'Previous hop', 'القفزة السابقة'),
               onPressed: _traceStep == 0
                   ? null
                   : () {
@@ -951,13 +1087,15 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
               ),
             ),
             Expanded(
-              child: Text(
-                'Hop ${_traceStep + 1} of ${path.length - 1} · $label',
+              child: LocalizedLabel.message(
+                'Hop {0} of {1} · {2}',
+                'القفزة {0} من {1} · {2}',
+                ['${_traceStep + 1}', '${path.length - 1}', '$label'],
                 style: TextStyle(fontWeight: FontWeight.normal),
               ),
             ),
             IconButton(
-              tooltip: 'Next hop',
+              tooltip: localizedCopy(context, 'Next hop', 'القفزة التالية'),
               onPressed: _traceStep + 2 == path.length
                   ? null
                   : () {
@@ -988,8 +1126,9 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
               spacing: 8,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Text(
+                LocalizedLabel(
                   'Offline check: blocked. The cable step is not a confirmed drop point.',
+                  'يشير الفحص المحلي إلى حظر. لم يتأكد أن فقدان الحزم حدث عند الكابل.',
                   style: TextStyle(
                     fontSize: 12,
                     color: Theme.of(context).colorScheme.error,
@@ -1002,7 +1141,10 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                         'Explain this saved-file result without changing the lab: ${_ping!.text}',
                   ),
                   icon: const Icon(Icons.auto_fix_high, size: 16),
-                  label: const Text('Explain saved evidence'),
+                  label: const LocalizedLabel(
+                    'Explain saved evidence',
+                    'شرح الأدلة المحفوظة',
+                  ),
                 ),
               ],
             ),
@@ -1058,7 +1200,10 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
             Text('Device settings changed: ${config.join(', ')}'),
           if (_moves.isNotEmpty) Text('Moved: ${_moves.keys.join(', ')}'),
           if (diff.isEmpty && config.isEmpty && _moves.isEmpty)
-            const Text('The current lab matches the original.'),
+            const LocalizedLabel(
+              'The current lab matches the original.',
+              'المختبر الحالي يطابق الأصل.',
+            ),
         ],
       ),
     );
@@ -1599,7 +1744,10 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                   ),
                 ActionChip(
                   avatar: const Icon(Icons.alt_route, size: 16),
-                  label: const Text('Check ping from here'),
+                  label: const LocalizedLabel(
+                    'Check ping from here',
+                    'اختبار الاتصال من هنا',
+                  ),
                   onPressed: () {
                     Navigator.of(sheet).pop();
                     _selectPingEndpoint(file, source: true, device: name);
@@ -1608,7 +1756,10 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                 if (canEdit && device.kind == 'pc' && ethernet.length == 1)
                   ActionChip(
                     avatar: const Icon(Icons.edit_outlined, size: 16),
-                    label: const Text('Edit IPv4 settings'),
+                    label: const LocalizedLabel(
+                      'Edit IPv4 settings',
+                      'تعديل إعدادات IPv4',
+                    ),
                     onPressed: () {
                       Navigator.of(sheet).pop();
                       _editHost(file, device);
@@ -1624,8 +1775,10 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                 ],
                 if (links.isNotEmpty) ...[
                   const SizedBox(height: AppTheme.s12),
-                  Text(
-                    'Cables (${links.length})',
+                  LocalizedLabel.message(
+                    'Cables ({0})',
+                    'الكابلات ({0})',
+                    ['${links.length}'],
                     style: Theme.of(sheet).textTheme.titleSmall,
                   ),
                   const SizedBox(height: 4),
@@ -1638,8 +1791,9 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                 ],
                 if (configIfaces.isNotEmpty || extraPorts.isNotEmpty) ...[
                   const SizedBox(height: AppTheme.s12),
-                  Text(
+                  LocalizedLabel(
                     'Interfaces',
+                    'الواجهات',
                     style: Theme.of(sheet).textTheme.titleSmall,
                   ),
                   const SizedBox(height: 4),
@@ -1676,8 +1830,9 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                   Text('Services: ${enabledServices.join(', ')}'),
                 ],
                 const SizedBox(height: AppTheme.s12),
-                Text(
+                LocalizedLabel(
                   'Quick actions in chat',
+                  'إجراءات سريعة في المحادثة',
                   style: Theme.of(sheet).textTheme.titleSmall,
                 ),
                 const SizedBox(height: 6),
@@ -1687,7 +1842,10 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                   children: [
                     ActionChip(
                       avatar: const Icon(Icons.route_outlined, size: 16),
-                      label: const Text('Trace path from here'),
+                      label: const LocalizedLabel(
+                        'Trace path from here',
+                        'تتبّع المسار من هنا',
+                      ),
                       onPressed: () {
                         Navigator.of(sheet).pop();
                         _startTraceFrom(file, name);
@@ -1709,10 +1867,29 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                 ),
                 if (device.configObserved &&
                     device.config.trim().isNotEmpty) ...[
+                  if (canEdit)
+                    Wrap(
+                      children: [
+                        for (final startup in [false, true])
+                          TextButton.icon(
+                            icon: const Icon(Icons.edit_note),
+                            onPressed: () {
+                              Navigator.pop(sheet);
+                              _iosEditor(file, device.name, startup);
+                            },
+                            label: Text(
+                              '${Localizations.localeOf(context).languageCode == "ar" ? "تعديل" : "Edit"} ${startup ? "startup-config" : "running-config"}',
+                            ),
+                          ),
+                      ],
+                    ),
                   const SizedBox(height: AppTheme.s8),
                   ExpansionTile(
                     tilePadding: EdgeInsets.zero,
-                    title: const Text('Explain this configuration'),
+                    title: const LocalizedLabel(
+                      'Explain this configuration',
+                      'شرح هذا الإعداد',
+                    ),
                     children: [
                       Align(
                         alignment: Alignment.centerLeft,
@@ -1720,7 +1897,12 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                           ConfigExplainer.explain(
                             device.config,
                             device: device.name,
-                          ).toMarkdown(readOnly: true),
+                          ).toMarkdown(
+                            readOnly: true,
+                            arabic:
+                                Localizations.localeOf(context).languageCode ==
+                                'ar',
+                          ),
                           style: const TextStyle(fontSize: 12.5, height: 1.45),
                         ),
                       ),
@@ -1729,16 +1911,23 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                   const SizedBox(height: AppTheme.s8),
                   ExpansionTile(
                     tilePadding: EdgeInsets.zero,
-                    title: const Text('CLI (saved evidence)'),
-                    subtitle: const Text(
+                    title: const LocalizedLabel(
+                      'CLI (saved evidence)',
+                      'سطر الأوامر من الأدلة المحفوظة',
+                    ),
+                    subtitle: const LocalizedLabel(
                       'Answers come from the decoded file, not a live device.',
+                      'تعتمد الإجابات على محتوى الملف المقروء دون الاتصال بجهاز فعلي.',
                     ),
                     children: [_EvidenceCliPanel(device: device, file: file)],
                   ),
                   const SizedBox(height: AppTheme.s8),
                   ExpansionTile(
                     tilePadding: EdgeInsets.zero,
-                    title: const Text('Saved configuration'),
+                    title: const LocalizedLabel(
+                      'Saved configuration',
+                      'الإعدادات المحفوظة',
+                    ),
                     children: [
                       Align(
                         alignment: Alignment.centerLeft,
@@ -1771,6 +1960,108 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
     }
   }
 
+  Future<void> _addPcs(LabFileInspection file, NetworkIntent plan) async {
+    final rev = _read;
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    String t(String e, String a) => ar ? a : e;
+    final choices = {
+      for (final d in file.evidence.devices.where((d) => d.isSwitch))
+        d.name: PktWorkspaceEditor.expansionPorts(file, d.name),
+    }..removeWhere((k, v) => v.isEmpty);
+    if (choices.isEmpty || !file.evidence.devices.any((d) => d.kind == 'pc')) {
+      _notice(
+        t(
+          'Requires a PC template and an unconfigured port on a decoded switch.',
+          'يلزم حاسوب ومنفذ فارغ على مبدّل معلوم الإعدادات.',
+        ),
+      );
+      return;
+    }
+    var sw = choices.keys.first, count = 1, vlan = 1;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, refresh) {
+          final ports = choices[sw]!;
+          return AlertDialog(
+            title: Text(t('Add PCs to a copy', 'إضافة حواسيب إلى نسخة')),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DropdownButtonFormField<String>(
+                    initialValue: sw,
+                    isExpanded: true,
+                    items: [
+                      for (final k in choices.keys)
+                        DropdownMenuItem(value: k, child: Text(k)),
+                    ],
+                    onChanged: (s) => refresh(() => sw = s!),
+                  ),
+                  TextFormField(
+                    initialValue: '1',
+                    decoration: InputDecoration(
+                      labelText: t('PC count', 'عدد الحواسيب'),
+                    ),
+                    keyboardType: TextInputType.number,
+                    onChanged: (s) =>
+                        refresh(() => count = int.tryParse(digits(s)) ?? 0),
+                  ),
+                  TextFormField(
+                    initialValue: '1',
+                    decoration: const InputDecoration(labelText: 'VLAN'),
+                    keyboardType: TextInputType.number,
+                    onChanged: (s) =>
+                        refresh(() => vlan = int.tryParse(digits(s)) ?? 0),
+                  ),
+                  Text(
+                    '$sw · ${ports.take(count.clamp(0, ports.length)).join(", ")}',
+                  ),
+                  Text(
+                    t(
+                      'New PCs request DHCP. The server and upstream VLAN must already be available. Save a copy to export.',
+                      'تطلب الأجهزة عناوين عبر DHCP. تأكد من توفر الخادم والشبكة ثم احفظ نسخة.',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(t('Cancel', 'إلغاء')),
+              ),
+              FilledButton(
+                onPressed:
+                    count > 0 &&
+                        count <= ports.length &&
+                        vlan > 0 &&
+                        vlan <= 4094
+                    ? () => Navigator.pop(ctx, true)
+                    : null,
+                child: Text(t('Apply to copy', 'تطبيق على النسخة')),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (!mounted || ok != true || rev != _read) return;
+    final right = [
+      ...plan.layout.values.whereType<Offset>(),
+      ..._moves.values,
+    ].fold<double>(100, (x, p) => p.dx > x ? p.dx : x);
+    await _editFile(
+      () => PktWorkspaceEditor.addWorkstations(
+        file,
+        sw,
+        choices[sw]!.take(count).toList(),
+        vlan,
+        Offset(right + 180, 160),
+      ),
+    );
+  }
+
   Widget _workspaceTools(
     LabFileInspection file,
     NetworkIntent intent,
@@ -1787,8 +2078,17 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
           spacing: 8,
           children: [
             ActionChip(
+              avatar: const Icon(Icons.computer, size: 17),
+              label: Text(
+                Localizations.localeOf(context).languageCode == 'ar'
+                    ? 'إضافة حواسيب'
+                    : 'Add PCs',
+              ),
+              onPressed: _busy ? null : () => _addPcs(file, intent),
+            ),
+            ActionChip(
               avatar: const Icon(Icons.search, size: 17),
-              label: const Text('Devices'),
+              label: const LocalizedLabel('Devices', 'الأجهزة'),
               onPressed: () async {
                 final revision = _read;
                 final selected = await _findDevice(
@@ -1804,8 +2104,12 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
               },
             ),
             FilterChip(
-              label: const Text('Edit layout'),
-              tooltip: 'Drag a device or tap several to move them together',
+              label: const LocalizedLabel('Edit layout', 'تعديل التخطيط'),
+              tooltip: localizedCopy(
+                context,
+                'Drag a device or tap several to move them together',
+                'اسحب جهازًا أو حدّد عدة أجهزة لتحريكها معًا',
+              ),
               avatar: const Icon(Icons.open_with, size: 17),
               selected: _tool == _ViewerTool.layout,
               onSelected: intent.layout.isEmpty
@@ -1815,14 +2119,14 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                     ),
             ),
             FilterChip(
-              label: const Text('Check ping'),
+              label: const LocalizedLabel('Check ping', 'اختبار الاتصال'),
               avatar: const Icon(Icons.alt_route, size: 17),
               selected: _tool == _ViewerTool.ping,
               onSelected: (on) =>
                   _switchTool(on ? _ViewerTool.ping : _ViewerTool.inspect),
             ),
             FilterChip(
-              label: const Text('Connect'),
+              label: const LocalizedLabel('Connect', 'توصيل'),
               avatar: const Icon(Icons.cable, size: 17),
               selected: _tool == _ViewerTool.connect,
               onSelected:
@@ -1876,7 +2180,11 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
               ),
               if (_tool == _ViewerTool.layout)
                 IconButton(
-                  tooltip: 'Reset to saved layout',
+                  tooltip: localizedCopy(
+                    context,
+                    'Reset to saved layout',
+                    'استعادة التخطيط المحفوظ',
+                  ),
                   onPressed: _moves.isEmpty || _busy
                       ? null
                       : () =>
@@ -1885,7 +2193,11 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                 ),
               if (_layoutSelection.isNotEmpty)
                 IconButton(
-                  tooltip: 'Clear device selection',
+                  tooltip: localizedCopy(
+                    context,
+                    'Clear device selection',
+                    'إلغاء تحديد الأجهزة',
+                  ),
                   onPressed: () => setState(_layoutSelection.clear),
                   icon: const Icon(Icons.deselect),
                 ),
@@ -1894,7 +2206,7 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                     ? null
                     : () => _saveLayout(file),
                 icon: const Icon(Icons.save_alt),
-                label: const Text('Save a copy'),
+                label: const LocalizedLabel('Save a copy', 'حفظ نسخة'),
               ),
             ],
           ),
@@ -2074,7 +2386,10 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
           ),
           TextButton(
             onPressed: () => _showDecodedDevice(device.name, file, issues),
-            child: const Text('Device details and settings'),
+            child: const LocalizedLabel(
+              'Device details and settings',
+              'تفاصيل الجهاز وإعداداته',
+            ),
           ),
         ],
       ),
@@ -2087,7 +2402,11 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
   ) => [
     if (result != null)
       IconButton(
-        tooltip: 'Inspect & fix in chat',
+        tooltip: localizedCopy(
+          context,
+          'Inspect & fix in chat',
+          'فحص وإصلاح في المحادثة',
+        ),
         onPressed: () => _openInChat(result.file),
         icon: const Icon(Icons.chat_outlined),
       ),
@@ -2102,13 +2421,13 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
       )
     else if (report != null)
       IconButton(
-        tooltip: 'File compatibility',
+        tooltip: localizedCopy(context, 'File compatibility', 'توافق الملف'),
         onPressed: () => _showReport(report),
         icon: const Icon(Icons.fact_check_outlined),
       ),
     if (result?.drawing != null)
       PopupMenuButton<String>(
-        tooltip: 'Lab actions',
+        tooltip: localizedCopy(context, 'Lab actions', 'إجراءات المختبر'),
         onSelected: (action) {
           final file = result!.file;
           switch (action) {
@@ -2137,32 +2456,41 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
           PopupMenuItem(
             value: 'cables',
             enabled: result!.file.evidence.links.isNotEmpty,
-            child: const Text('Cables'),
+            child: const LocalizedLabel('Cables', 'الكابلات'),
           ),
           PopupMenuItem(
             value: 'device',
             enabled:
                 !_busy &&
                 PktWorkspaceEditor.supportsTopologyEdits(result.file.evidence),
-            child: const Text('Add a device'),
+            child: const LocalizedLabel('Add a device', 'إضافة جهاز'),
           ),
           const PopupMenuItem(
             value: 'auditSecurity',
-            child: Text('Security & mismatch audit'),
+            child: LocalizedLabel(
+              'Security & mismatch audit',
+              'تدقيق الأمان وحالات عدم التطابق',
+            ),
           ),
           const PopupMenuItem(
             value: 'compare',
-            child: Text('Compare with original'),
+            child: LocalizedLabel('Compare with original', 'مقارنة بالأصل'),
           ),
           const PopupMenuItem(
             value: 'exportDocs',
-            child: Text('Export engineering docs'),
+            child: LocalizedLabel(
+              'Export engineering docs',
+              'تصدير المستندات الهندسية',
+            ),
           ),
           if (Platform.isWindows)
             PopupMenuItem(
               value: 'packetTracer',
               enabled: !_busy,
-              child: const Text('Open copy in Packet Tracer'),
+              child: const LocalizedLabel(
+                'Open copy in Packet Tracer',
+                'فتح نسخة في Packet Tracer',
+              ),
             ),
         ],
       ),
@@ -2280,7 +2608,10 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
               children: [
                 CircularProgressIndicator(),
                 SizedBox(height: 12),
-                Text('Reading lab on this device…'),
+                LocalizedLabel(
+                  'Reading lab on this device…',
+                  'جارٍ قراءة المختبر على هذا الجهاز…',
+                ),
               ],
             ),
           ),
@@ -2415,8 +2746,10 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                                   leading: const Icon(
                                     Icons.fact_check_outlined,
                                   ),
-                                  title: Text(
-                                    'File and build findings (${warnings.length})',
+                                  title: LocalizedLabel.message(
+                                    'File and build findings ({0})',
+                                    'نتائج الملف والبناء ({0})',
+                                    ['${warnings.length}'],
                                   ),
                                   trailing: const Icon(Icons.chevron_right),
                                   onTap: () => _showFilePanel(
@@ -2434,8 +2767,10 @@ class _PktViewerScreenState extends State<PktViewerScreen> {
                                 ListTile(
                                   dense: true,
                                   leading: const Icon(Icons.rule_outlined),
-                                  title: Text(
-                                    'Design checks (${designChecks.length})',
+                                  title: LocalizedLabel.message(
+                                    'Design checks ({0})',
+                                    'فحوص التصميم ({0})',
+                                    ['${designChecks.length}'],
                                   ),
                                   subtitle: Text(
                                     designChecks.first,

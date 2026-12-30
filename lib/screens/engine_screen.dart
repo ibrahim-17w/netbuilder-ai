@@ -1,3 +1,5 @@
+import '../l10n/ui_copy.dart';
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -88,7 +90,7 @@ class _EngineScreenState extends State<EngineScreen> {
         actions: [
           if (!phone)
             IconButton(
-              tooltip: 'Check now',
+              tooltip: localizedCopy(context, 'Check now', 'افحص الآن'),
               icon: const Icon(Icons.refresh),
               onPressed: _busy
                   ? null
@@ -257,9 +259,9 @@ class _EngineScreenState extends State<EngineScreen> {
         ),
         if (_engine.isUp) ...[
           const SizedBox(height: AppTheme.s10),
-          Text(
-            'The engine is a helper, not a dependency: every other screen '
-            'keeps working when it is down.',
+          LocalizedLabel(
+            'The engine is a helper, not a dependency: every other screen keeps working when it is down.',
+            'المحرك أداة مساعدة. تظل بقية الشاشات متاحة عند توقفه.',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -297,7 +299,7 @@ class _EngineScreenState extends State<EngineScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                label,
+                uiCopy(context, label),
                 style: theme.textTheme.labelSmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -352,17 +354,20 @@ class _EngineScreenState extends State<EngineScreen> {
                       ? null
                       : () => _run(() => _engine.ensure(force: true)),
                   icon: const Icon(Icons.play_arrow, size: 18),
-                  label: const Text('Start the engine'),
+                  label: const LocalizedLabel(
+                    'Start the engine',
+                    'تشغيل المحرك',
+                  ),
                 ),
                 OutlinedButton.icon(
                   onPressed: _busy ? null : () => _run(() => _engine.restart()),
                   icon: const Icon(Icons.restart_alt, size: 18),
-                  label: const Text('Restart'),
+                  label: const LocalizedLabel('Restart', 'إعادة التشغيل'),
                 ),
                 OutlinedButton.icon(
                   onPressed: _busy ? null : () => _run(() => _engine.stop()),
                   icon: const Icon(Icons.stop, size: 18),
-                  label: const Text('Stop'),
+                  label: const LocalizedLabel('Stop', 'إيقاف'),
                 ),
               ],
             ),
@@ -370,10 +375,13 @@ class _EngineScreenState extends State<EngineScreen> {
         if (!local && widget.settings != null)
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('Build .pkt files on this device'),
-            subtitle: const Text(
-              'Use the bundled template library when the engine is down - '
-              'no PC needed. Turn off to always build with the engine.',
+            title: const LocalizedLabel(
+              'Build .pkt files on this device',
+              'إنشاء ملفات ‎.pkt على هذا الجهاز',
+            ),
+            subtitle: const LocalizedLabel(
+              'Use the bundled template library when the engine is down - no PC needed. Turn off to always build with the engine.',
+              'استخدم القوالب المدمجة عند توقف المحرك دون الحاجة إلى حاسوب. عطّل هذا الخيار للبناء بالمحرك دائمًا.',
             ),
             value: widget.settings!.preferOnDevicePkt,
             onChanged: (value) {
@@ -389,11 +397,16 @@ class _EngineScreenState extends State<EngineScreen> {
                 final report = await _engine.diagnose();
                 await Clipboard.setData(ClipboardData(text: report));
                 messenger?.showSnackBar(
-                  const SnackBar(content: Text('Engine report copied')),
+                  const SnackBar(
+                    content: LocalizedLabel(
+                      'Engine report copied',
+                      'تم نسخ تقرير المحرك',
+                    ),
+                  ),
                 );
               },
               icon: const Icon(Icons.copy_all_outlined, size: 18),
-              label: const Text('Copy a report'),
+              label: const LocalizedLabel('Copy a report', 'نسخ تقرير'),
             ),
           ],
         ),
@@ -431,7 +444,7 @@ class _EngineScreenState extends State<EngineScreen> {
               );
               final button = FilledButton(
                 onPressed: _busy ? null : _applyAddress,
-                child: const Text('Use this'),
+                child: const LocalizedLabel('Use this', 'استخدام هذا'),
               );
               if (constraints.maxWidth < 420) {
                 return Column(
@@ -454,8 +467,10 @@ class _EngineScreenState extends State<EngineScreen> {
           ),
         ),
         if (_engine.isUp)
-          Text(
-            'Currently answering at ${_engine.base}.',
+          LocalizedLabel.message(
+            'Currently answering at {0}.',
+            'يستجيب حاليًا على {0}.',
+            ['${_engine.base}'],
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -516,7 +531,11 @@ class _EngineScreenState extends State<EngineScreen> {
           _engine.logPath ?? 'Nothing has been started from this app yet.',
       actions: [
         IconButton(
-          tooltip: 'Reload the log',
+          tooltip: localizedCopy(
+            context,
+            'Reload the log',
+            'إعادة تحميل السجل',
+          ),
           visualDensity: VisualDensity.compact,
           icon: const Icon(Icons.refresh, size: 18),
           onPressed: _loadLog,
@@ -532,9 +551,9 @@ class _EngineScreenState extends State<EngineScreen> {
         ),
         Padding(
           padding: const EdgeInsets.only(top: AppTheme.s10),
-          child: Text(
-            'A failed start writes its reason here - read the last few lines '
-            'first.',
+          child: LocalizedLabel(
+            'A failed start writes its reason here - read the last few lines first.',
+            'يظهر سبب تعذر التشغيل هنا. اقرأ الأسطر الأخيرة أولًا.',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -586,7 +605,7 @@ class _Tier extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: theme.textTheme.titleSmall),
+                Text(uiCopy(context, title), style: theme.textTheme.titleSmall),
                 const SizedBox(height: 2),
                 Text(
                   body,

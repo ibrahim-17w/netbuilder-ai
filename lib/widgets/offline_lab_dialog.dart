@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -59,8 +60,9 @@ class _OfflineLabDialogState extends State<OfflineLabDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (!widget.stpOnly) Text('${widget.from} → ${widget.to}'),
-          const Text(
+          const LocalizedLabel(
             'Offline only. No traffic is sent and the saved plan stays unchanged.',
+            'فحص محلي دون إرسال بيانات أو تغيير المخطط المحفوظ.',
           ),
           if (widget.linkReplay)
             DropdownButton<int>(
@@ -82,14 +84,19 @@ class _OfflineLabDialogState extends State<OfflineLabDialog> {
             if (!widget.stpOnly)
               const ExpansionTile(
                 tilePadding: EdgeInsets.zero,
-                title: Text('What these checks can prove'),
+                title: LocalizedLabel(
+                  'What these checks can prove',
+                  'ما يمكن إثباته بهذه الفحوص',
+                ),
                 children: [
-                  Text(
+                  LocalizedLabel(
                     'DHCP checks a current simulated IPv4 lease. DNS compares declared records, not replies. HTTP configuration is not an HTTP response. Isolation requires a demonstrated policy deny, not just a timeout.',
+                    'يفحص DHCP تأجير IPv4 المحاكى الحالي. يقارن DNS السجلات المعلنة دون الردود. لا تثبت إعدادات HTTP الاستجابة. يتطلب العزل إثبات قاعدة منع صريحة ولا يكفي انتهاء المهلة.',
                   ),
                   SizedBox(height: 8),
-                  Text(
+                  LocalizedLabel(
                     'This panel does not execute DHCPv6/RA, NAT return traffic, Wi-Fi roaming, QoS or cloud/overlay forwarding. Check those in the target simulator or through actual captures.',
+                    'لا تشغّل اللوحة DHCPv6 أو RA أو حركة عودة NAT أو تجوال Wi-Fi أو QoS أو التوجيه السحابي والافتراضي. تحقّق منها في المحاكي أو عبر التقاط الحزم.',
                   ),
                 ],
               ),
@@ -105,7 +112,10 @@ class _OfflineLabDialogState extends State<OfflineLabDialog> {
                     ),
                   const DropdownMenuItem(
                     value: 'stp',
-                    child: Text('Spanning tree (exact VLAN)'),
+                    child: LocalizedLabel(
+                      'Spanning tree (exact VLAN)',
+                      'الشجرة الممتدة لشبكة VLAN المحددة',
+                    ),
                   ),
                 ],
                 onChanged: (kind) => setState(() {
@@ -121,8 +131,9 @@ class _OfflineLabDialogState extends State<OfflineLabDialog> {
                 }),
               ),
             if (_stp) ...[
-              const Text(
+              const LocalizedLabel(
                 'Use one VLAN and the current plan port names. Enter the base bridge priority without the VLAN ID. The port ID is priority × 256 + port number. Use the port costs from the same VLAN capture.',
+                'استخدم VLAN واحدة وأسماء منافذ المخطط الحالي. أدخل أولوية الجسر الأساسية دون معرّف VLAN. معرّف المنفذ يساوي الأولوية × 256 + رقم المنفذ. استخدم تكاليف المنافذ من التقاط الشبكة نفسها.',
               ),
               TextField(
                 key: const ValueKey('offline-stp-vlan'),
@@ -131,7 +142,9 @@ class _OfflineLabDialogState extends State<OfflineLabDialog> {
                   FilteringTextInputFormatter.digitsOnly,
                   LengthLimitingTextInputFormatter(4),
                 ],
-                decoration: const InputDecoration(labelText: 'Exact VLAN ID'),
+                decoration: const InputDecoration(
+                  label: LocalizedLabel('Exact VLAN ID', 'معرّف VLAN المحدد'),
+                ),
                 onChanged: (v) => setState(() {
                   _stpVlan = v;
                   _output = null;
@@ -143,11 +156,16 @@ class _OfflineLabDialogState extends State<OfflineLabDialog> {
                 maxLines: 7,
                 inputFormatters: [LengthLimitingTextInputFormatter(32768)],
                 decoration: const InputDecoration(
-                  labelText: 'Bridge and port evidence',
+                  label: LocalizedLabel(
+                    'Bridge and port evidence',
+                    'بيانات الجسر والمنفذ',
+                  ),
                   hintText:
                       'SW1 priority=32768 mac=00:00:00:00:00:01\nSW1 Fa0/1 id=32769 cost=19',
-                  helperText:
-                      'One bridge row per switch and one port row for each connected VLAN member.',
+                  helper: LocalizedLabel(
+                    'One bridge row per switch and one port row for each connected VLAN member.',
+                    'صف جسر لكل مبدّل وصف منفذ لكل عضو متصل بشبكة VLAN.',
+                  ),
                   helperMaxLines: 3,
                 ),
                 onChanged: (v) => setState(() {
@@ -158,7 +176,9 @@ class _OfflineLabDialogState extends State<OfflineLabDialog> {
             ] else ...[
               if (_kind == OfflineService.dns)
                 TextField(
-                  decoration: const InputDecoration(labelText: 'DNS hostname'),
+                  decoration: const InputDecoration(
+                    label: LocalizedLabel('DNS hostname', 'اسم مضيف DNS'),
+                  ),
                   onChanged: (v) => setState(() {
                     _record = v;
                     _output = null;
@@ -169,7 +189,10 @@ class _OfflineLabDialogState extends State<OfflineLabDialog> {
                   key: const ValueKey('offline-expected-ipv4'),
                   keyboardType: TextInputType.numberWithOptions(decimal: true),
                   decoration: const InputDecoration(
-                    labelText: 'Expected IPv4 address (optional)',
+                    label: LocalizedLabel(
+                      'Expected IPv4 address (optional)',
+                      'عنوان IPv4 المتوقع (اختياري)',
+                    ),
                   ),
                   onChanged: (v) => setState(() {
                     _expectedAddress = v;
@@ -185,7 +208,7 @@ class _OfflineLabDialogState extends State<OfflineLabDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('Close'),
+        child: const LocalizedLabel('Close', 'إغلاق'),
       ),
       FilledButton(
         onPressed: () {

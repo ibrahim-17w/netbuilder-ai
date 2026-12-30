@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 /// The prompt behind a tap-to-fix chip: one field carrying the value that is
@@ -35,7 +36,9 @@ class _SlotFixDialogState extends State<SlotFixDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: Text('Fix the ${widget.label}'),
+      title: LocalizedLabel.message('Fix the {0}', 'إصلاح {0}', [
+        '${widget.label}',
+      ]),
       content: TextField(
         controller: _controller,
         autofocus: true,
@@ -48,11 +51,11 @@ class _SlotFixDialogState extends State<SlotFixDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: const LocalizedLabel('Cancel', 'إلغاء'),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(_controller.text),
-          child: const Text('Fix it'),
+          child: const LocalizedLabel('Fix it', 'إصلاح'),
         ),
       ],
     );

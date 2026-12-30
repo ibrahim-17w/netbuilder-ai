@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
@@ -64,8 +65,9 @@ class AdviceCardWidget extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
+                child: LocalizedLabel(
                   'Design advice',
+                  'نصائح التصميم',
                   style: const TextStyle(
                     fontSize: 13,
                     height: 1.35,
@@ -109,7 +111,7 @@ class AdviceCardWidget extends StatelessWidget {
               key: const ValueKey('advice-plan-this'),
               onPressed: onPlanThis,
               icon: const Icon(Icons.add_chart_outlined, size: 18),
-              label: const Text('Plan this'),
+              label: const LocalizedLabel('Plan this', 'إعداد مخطط لهذا'),
             ),
           ],
         ],

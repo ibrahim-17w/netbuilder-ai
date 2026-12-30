@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -306,8 +307,14 @@ class _BreakFixLabScreenState extends State<BreakFixLabScreen> {
                             child: Text(_t('Next hop', 'القفزة التالية')),
                           ),
                           if (hops.isNotEmpty)
-                            Text(
-                              'Hop ${(activeIdx ?? 0) + 1}/${hops.length}: ${hops[activeIdx ?? 0]}',
+                            LocalizedLabel.message(
+                              'Hop {0}/{1}: {2}',
+                              'القفزة {0} من {1} — {2}',
+                              [
+                                '${(activeIdx ?? 0) + 1}',
+                                '${hops.length}',
+                                '${hops[activeIdx ?? 0]}',
+                              ],
                               style: TextStyle(
                                 fontFamily: 'monospace',
                                 fontWeight: FontWeight.w600,

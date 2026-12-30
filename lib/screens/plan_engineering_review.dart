@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'plan_resource_screen.dart';
 import 'package:flutter/material.dart';
 import '../services/adapters/packet_tracer_adapter.dart';
@@ -64,8 +65,15 @@ class _Review extends State<PlanEngineeringReview> {
                 showLabels: true,
               ),
             ),
-            Text(
-              '${d.sampled ? "Sampled lower bounds: " : ""}${d.cramped} close pairs · ${d.labels} possible label overlaps · ${d.crossings} cable crossings',
+            LocalizedLabel.message(
+              '{0}{1} close pairs · {2} possible label overlaps · {3} cable crossings',
+              '{0}{1} أزواج متقاربة · {2} تداخلات محتملة للتسميات · {3} تقاطعات للكابلات',
+              [
+                '${d.sampled ? "Sampled lower bounds: " : ""}',
+                '${d.cramped}',
+                '${d.labels}',
+                '${d.crossings}',
+              ],
             ),
           ],
         ),
@@ -118,12 +126,17 @@ class _Review extends State<PlanEngineeringReview> {
             return null;
           })();
     return Scaffold(
-      appBar: AppBar(title: const Text('Engineering review')),
+      appBar: AppBar(
+        title: const LocalizedLabel('Engineering review', 'مراجعة هندسية'),
+      ),
       body: ListView(
         padding: const EdgeInsets.all(12),
         children: [
           ListTile(
-            title: const Text('Plan resource worksheet'),
+            title: const LocalizedLabel(
+              'Plan resource worksheet',
+              'ورقة موارد المخطط',
+            ),
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(
@@ -132,8 +145,14 @@ class _Review extends State<PlanEngineeringReview> {
             ),
           ),
           ListTile(
-            title: const Text('Preview device configurations'),
-            subtitle: const Text('Read-only · copy one device at a time'),
+            title: const LocalizedLabel(
+              'Preview device configurations',
+              'معاينة إعدادات الأجهزة',
+            ),
+            subtitle: const LocalizedLabel(
+              'Read-only · copy one device at a time',
+              'للقراءة فقط · انسخ جهازًا واحدًا في كل مرة',
+            ),
             onTap: () {
               final target = TargetCapabilityService.canonicalTarget(
                 widget.target,
@@ -153,7 +172,10 @@ class _Review extends State<PlanEngineeringReview> {
               showDialog<void>(
                 context: context,
                 builder: (c) => AlertDialog(
-                  title: const Text('Staged device configurations'),
+                  title: const LocalizedLabel(
+                    'Staged device configurations',
+                    'إعدادات الأجهزة المرحلية',
+                  ),
                   scrollable: true,
                   content: SizedBox(
                     width: 540,
@@ -161,16 +183,20 @@ class _Review extends State<PlanEngineeringReview> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          'Target: $target. Commands are modeled in adapter order, not verified on a device. Copy does not apply them. Review sensitive local configuration before sharing.',
+                        LocalizedLabel.message(
+                          'Target: {0}. Commands are modeled in adapter order, not verified on a device. Copy does not apply them. Review sensitive local configuration before sharing.',
+                          'الهدف {0}. تظهر الأوامر وفق ترتيب المحوّل دون التحقق منها على جهاز. لا يطبق النسخ الأوامر. راجع الإعدادات الحساسة قبل المشاركة.',
+                          ['$target'],
                         ),
                         if (target != 'packet-tracer')
-                          const Text(
+                          const LocalizedLabel(
                             'No verified configuration preview for this target.',
+                            'لا توجد معاينة إعدادات متحقق منها لهذا الهدف.',
                           ),
                         if (limitations.isNotEmpty)
-                          const Text(
+                          const LocalizedLabel(
                             'Unsupported or uncertain items (copy withheld to avoid presenting a complete configuration):',
+                            'عناصر غير مدعومة أو غير مؤكدة. عُطّل النسخ لتجنّب عرض الإعدادات كأنها مكتملة.',
                           ),
                         for (final gap in limitations)
                           ListTile(
@@ -186,8 +212,9 @@ class _Review extends State<PlanEngineeringReview> {
                         if (configs.isEmpty &&
                             limitations.isEmpty &&
                             target == 'packet-tracer')
-                          const Text(
+                          const LocalizedLabel(
                             'No per-device IOS configuration was generated.',
+                            'لم تُولّد إعدادات IOS لكل جهاز.',
                           ),
                         for (final row in configs.entries)
                           ExpansionTile(
@@ -203,7 +230,10 @@ class _Review extends State<PlanEngineeringReview> {
                                   row.value,
                                   message: 'Device configuration copied',
                                 ),
-                                child: const Text('Copy device configuration'),
+                                child: const LocalizedLabel(
+                                  'Copy device configuration',
+                                  'نسخ إعدادات الجهاز',
+                                ),
                               ),
                             ],
                           ),
@@ -213,7 +243,7 @@ class _Review extends State<PlanEngineeringReview> {
                   actions: [
                     TextButton(
                       onPressed: () => Navigator.pop(c),
-                      child: const Text('Close'),
+                      child: const LocalizedLabel('Close', 'إغلاق'),
                     ),
                   ],
                 ),
@@ -221,10 +251,12 @@ class _Review extends State<PlanEngineeringReview> {
             },
           ),
           ExpansionTile(
-            title: const Text('Compare placements'),
+            title: const LocalizedLabel('Compare placements', 'مقارنة المواضع'),
             children: [
-              Text(
-                'Read-only comparison. All ${widget.plan.links.length} links keep their endpoints and ports; the alternatives ignore saved pins for preview only.',
+              LocalizedLabel.message(
+                'Read-only comparison. All {0} links keep their endpoints and ports; the alternatives ignore saved pins for preview only.',
+                'مقارنة للقراءة فقط. تحتفظ الوصلات البالغ عددها {0} بأطرافها ومنافذها. تتجاهل البدائل المواضع المثبتة لأغراض المعاينة فقط.',
+                ['${widget.plan.links.length}'],
               ),
               drawing(
                 'Current style + saved positions · ${original.pins} saved positions',
@@ -235,16 +267,20 @@ class _Review extends State<PlanEngineeringReview> {
             ],
           ),
           ExpansionTile(
-            title: const Text('Troubleshoot DHCP → DNS → web'),
+            title: const LocalizedLabel(
+              'Troubleshoot DHCP → DNS → web',
+              'تشخيص DHCP ثم DNS ثم الويب',
+            ),
             children: [
-              const Text(
+              const LocalizedLabel(
                 'Pick each role separately; they can use different servers. Ping does not prove a lease, DNS reply, or web response. No packets are sent.',
+                'اختر كل دور بشكل مستقل. يمكن توزيع الأدوار على خوادم مختلفة. لا يثبت اختبار الاتصال تأجير عنوان أو رد DNS أو استجابة الويب. لن تُرسل حزم.',
               ),
               for (final role in roles) picker(role),
               TextField(
                 controller: hostname,
                 decoration: const InputDecoration(
-                  labelText: 'Website hostname',
+                  label: LocalizedLabel('Website hostname', 'اسم مضيف الموقع'),
                 ),
                 onChanged: (_) {
                   if (checked) setState(() => checked = false);
@@ -254,11 +290,17 @@ class _Review extends State<PlanEngineeringReview> {
                 onPressed: roles.every(selection.containsKey)
                     ? () => setState(() => checked = true)
                     : null,
-                child: const Text('Check service chain'),
+                child: const LocalizedLabel(
+                  'Check service chain',
+                  'فحص سلسلة الخدمات',
+                ),
               ),
               if (nextObservation != null)
                 ListTile(
-                  title: const Text('Check this first (read-only)'),
+                  title: const LocalizedLabel(
+                    'Check this first (read-only)',
+                    'افحص هذا أولًا للقراءة فقط',
+                  ),
                   subtitle: Text(nextObservation),
                 ),
               if (checked)
@@ -299,13 +341,17 @@ class _Review extends State<PlanEngineeringReview> {
             ],
           ),
           ExpansionTile(
-            title: const Text('Requirement receipt'),
+            title: const LocalizedLabel('Requirement receipt', 'سجل المتطلبات'),
             children: [
-              const Text(
+              const LocalizedLabel(
                 'From this build’s original brief; modeled facts are not native runtime evidence.',
+                'من الوصف الأصلي لهذا البناء. لا تثبت بيانات النموذج نتائج التشغيل الفعلي.',
               ),
               if (rows.isEmpty)
-                const Text('No attributable requirements were recovered.'),
+                const LocalizedLabel(
+                  'No attributable requirements were recovered.',
+                  'لم يُعثر على متطلبات يمكن تحديد مصدرها.',
+                ),
               for (final r in rows)
                 ListTile(
                   title: Text(r.requirement),

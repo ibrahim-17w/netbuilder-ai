@@ -262,8 +262,24 @@ foreach ($Name in @('pkt_templates', 'pkt_seed')) {
         Copy-Item -Path $Source -Destination $BuiltInternal -Recurse -Force
         Write-Host "Bundled sidecar\$Name"
     } else {
-        Write-Warning "sidecar\$Name is missing; the installed app may not be able to build a .pkt."
+        throw "Missing required sidecar assets: $Name"
     }
+}
+
+# Use the redistributable x64 CRT, never DLLs from System32 or the debug CRT.
+$roots = @($env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ }
+$crt = @(
+    foreach ($root in $roots) {
+        Get-ChildItem -Path "$root\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory -ErrorAction SilentlyContinue
+    }
+) | Sort-Object { [version]$_.Parent.Parent.Name } -Descending | Select-Object -First 1
+if (-not $crt) { throw 'Missing x64 Visual C++ redistributable on the build host.' }
+foreach ($name in @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $crt.FullName $name))) { throw "Missing $name" }
+}
+Copy-Item -Path (Join-Path $crt.FullName '*.dll') -Destination $ReleaseRoot -Force
+if (-not (Get-ChildItem -LiteralPath $BuiltInternal -Filter 'python3*.dll' -File)) {
+    throw 'Frozen sidecar is missing the Python runtime.'
 }
 
 # Keep the unpacked Windows release self-contained too.  Previously only the
@@ -302,7 +318,7 @@ if (Test-Path -LiteralPath (Join-Path $TesseractSource 'tesseract.exe')) {
     Copy-Item -Path (Join-Path $TesseractSource '*') -Destination $TesseractTarget `
         -Recurse -Force
 } else {
-    Write-Warning 'Tesseract was not found; OCR will require a tester-installed copy.'
+    throw 'Tesseract was not found on the build host.'
 }
 
 # The bundle manifest is the handshake a support engineer can check without
@@ -316,6 +332,9 @@ foreach ($Relative in @(
         'data\app.so',
         'data\icudtl.dat',
         'flutter_windows.dll',
+        'msvcp140.dll',
+        'vcruntime140.dll',
+        'vcruntime140_1.dll',
         'sqlite3.dll',
         'dartjni.dll',
         'flutter_secure_storage_windows_plugin.dll',
@@ -360,10 +379,8 @@ Compress-Archive -Path (Join-Path $StageRoot '*') -DestinationPath $PayloadZip -
 if (Test-Path -LiteralPath $PortablePath) {
     Remove-Item -LiteralPath $PortablePath -Force
 }
-Compress-Archive -Path (Join-Path $StageRoot '*') -DestinationPath $PortablePath -Force
+Copy-Item -LiteralPath $PayloadZip -Destination $PortablePath -Force
 Write-Host "Portable ZIP: $PortablePath"
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'installer_install.vbs') `
-    -Destination (Join-Path $ExpressRoot 'installer_install.vbs') -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'installer_install.ps1') `
     -Destination (Join-Path $ExpressRoot 'installer_install.ps1') -Force
 
@@ -389,7 +406,7 @@ DisplayLicense=%DisplayLicense%
 FinishMessage=%FinishMessage%
 TargetName=$InstallerPath
 FriendlyName=NetBuilder AI Tester
-AppLaunched=wscript.exe //B //NoLogo installer_install.vbs
+AppLaunched=powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File .\installer_install.ps1 -Payload .\payload.zip
 PostInstallCmd=<None>
 AdminQuietInstCmd=
 UserQuietInstCmd=
@@ -399,14 +416,12 @@ InstallPrompt=
 DisplayLicense=
 FinishMessage=
 FILE0=payload.zip
-FILE1=installer_install.vbs
-FILE2=installer_install.ps1
+FILE1=installer_install.ps1
 [SourceFiles]
 SourceFiles0=$ExpressRoot
 [SourceFiles0]
 %FILE0%=
 %FILE1%=
-%FILE2%=
 "@
 Set-Content -LiteralPath $SedPath -Value $Sed -Encoding ASCII
 
@@ -415,7 +430,7 @@ if (Test-Path -LiteralPath $InstallerPath) {
     Remove-Item -LiteralPath $InstallerPath -Force
 }
 
-$iexpress = Start-Process -FilePath 'iexpress.exe' `
+$iexpress = Start-Process -FilePath 'iexpress.exe' -WindowStyle Hidden `
     -ArgumentList @('/N', $SedPath) -Wait -PassThru
 if ($iexpress.ExitCode -ne 0) { throw 'IExpress installer build failed.' }
 

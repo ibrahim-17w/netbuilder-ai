@@ -843,7 +843,11 @@ extension _ChatScreenPkt on _ChatScreenState {
     if (!mounted) return false;
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
-        content: Text('Design selected: $picked.'),
+        content: LocalizedLabel.message(
+          'Design selected: {0}.',
+          'اختير التصميم {0}.',
+          ['$picked'],
+        ),
         duration: const Duration(seconds: 2),
       ),
     );
@@ -927,7 +931,11 @@ extension _ChatScreenPkt on _ChatScreenState {
     if (!mounted) return true;
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
-        content: Text('Layout set to "$picked" - the next build uses it.'),
+        content: LocalizedLabel.message(
+          'Layout set to "{0}" - the next build uses it.',
+          'سيستخدم البناء التالي التخطيط «{0}».',
+          ['$picked'],
+        ),
         duration: const Duration(seconds: 2),
       ),
     );
@@ -1024,6 +1032,7 @@ extension _ChatScreenPkt on _ChatScreenState {
   /// plan is never touched by interface lines the parser would have counted
   /// as devices.
   Future<void> _reviewConfigPaste(String text) async {
+    final arabicReview = Localizations.localeOf(context).languageCode == 'ar';
     final ask = _makeUserTurn(text, const []);
     _state.observe(ask).withIntent(_lastIntent);
     await _commitUserTurn(ask);
@@ -1067,7 +1076,7 @@ extension _ChatScreenPkt on _ChatScreenState {
     final answer = ChatMessage(
       role: 'model',
       text: [
-        review.toMarkdown(),
+        review.toMarkdown(arabic: arabicReview),
         if (drift != null) drift.toMarkdown(),
         closing,
       ].join('\n\n'),
@@ -1238,8 +1247,12 @@ extension _ChatScreenPkt on _ChatScreenState {
           final rendered = BuildGuide.applyChecks(guide, checks);
           final items = BuildGuide.checklistItems(guide);
           return AlertDialog(
-            title: Text(
-              'Build guide - ${plan.projectName.trim().isEmpty ? 'network' : plan.projectName}',
+            title: LocalizedLabel.message(
+              'Build guide - {0}',
+              'دليل البناء — {0}',
+              [
+                '${plan.projectName.trim().isEmpty ? 'network' : plan.projectName}',
+              ],
             ),
             content: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 720),
@@ -1257,8 +1270,9 @@ extension _ChatScreenPkt on _ChatScreenState {
                     ),
                     if (items.isNotEmpty) ...[
                       const SizedBox(height: AppTheme.s8),
-                      Text(
+                      LocalizedLabel(
                         'Progress (saved with this conversation):',
+                        'التقدم المحفوظ مع المحادثة',
                         style: Theme.of(context).textTheme.titleSmall,
                       ),
                       for (final item in items)
@@ -1293,7 +1307,7 @@ extension _ChatScreenPkt on _ChatScreenState {
               TextButton.icon(
                 onPressed: () => _copyMessage(rendered),
                 icon: const Icon(Icons.copy_all_outlined, size: 18),
-                label: const Text('Copy guide'),
+                label: const LocalizedLabel('Copy guide', 'نسخ الدليل'),
               ),
               TextButton.icon(
                 onPressed: () async {
@@ -1310,11 +1324,11 @@ extension _ChatScreenPkt on _ChatScreenState {
                   );
                 },
                 icon: const Icon(Icons.save_outlined, size: 18),
-                label: const Text('Save to file'),
+                label: const LocalizedLabel('Save to file', 'حفظ في ملف'),
               ),
               TextButton(
                 onPressed: () => Navigator.of(dialogContext).pop(),
-                child: const Text('Done'),
+                child: const LocalizedLabel('Done', 'تم'),
               ),
             ],
           );

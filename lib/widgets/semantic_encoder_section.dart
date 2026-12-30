@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -154,7 +155,10 @@ class _SemanticEncoderSectionState extends State<SemanticEncoderSection> {
       children: [
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('Enable semantic paraphrase retrieval'),
+          title: const LocalizedLabel(
+            'Enable semantic paraphrase retrieval',
+            'تفعيل البحث عن الصياغات المتقاربة في المعنى',
+          ),
           subtitle: Text(
             _indexNote.isNotEmpty ? _indexNote : status.detail,
             style: TextStyle(
@@ -180,24 +184,30 @@ class _SemanticEncoderSectionState extends State<SemanticEncoderSection> {
               FilledButton.tonalIcon(
                 onPressed: _downloadAndBuild,
                 icon: const Icon(Icons.download_outlined, size: 18),
-                label: const Text('Download (~118 MB)'),
+                label: const LocalizedLabel(
+                  'Download (~118 MB)',
+                  'تنزيل نحو 118 ميغابايت',
+                ),
               ),
             if (downloading)
               OutlinedButton.icon(
                 onPressed: _encoder.cancelDownload,
                 icon: const Icon(Icons.stop_circle_outlined, size: 18),
-                label: const Text('Cancel download'),
+                label: const LocalizedLabel('Cancel download', 'إلغاء التنزيل'),
               ),
             if (!downloading && _encoder.isInstalled) ...[
               OutlinedButton.icon(
                 onPressed: _index.isBuilding ? null : _rebuildIndex,
                 icon: const Icon(Icons.sync, size: 18),
-                label: const Text('Rebuild index'),
+                label: const LocalizedLabel(
+                  'Rebuild index',
+                  'إعادة بناء الفهرس',
+                ),
               ),
               TextButton.icon(
                 onPressed: _deleteModel,
                 icon: const Icon(Icons.delete_outline, size: 18),
-                label: const Text('Remove model'),
+                label: const LocalizedLabel('Remove model', 'إزالة النموذج'),
               ),
             ],
           ],

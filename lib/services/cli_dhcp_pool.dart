@@ -61,6 +61,36 @@ class CliDhcpPool {
   }
 
   String? validate() {
+    if (!RegExp(r'^[A-Za-z0-9_.-]{1,64}$').hasMatch(name))
+      return '% Invalid DHCP pool name.';
+    for (final entry in settings.entries) {
+      if (const {
+        'network',
+        'default-router',
+        'dns-server',
+        'domain-name',
+        'lease',
+      }.contains(entry.key))
+        continue;
+      final code = int.tryParse(
+        RegExp(r'^option ([1-9]\d{0,2})$').firstMatch(entry.key)?.group(1) ??
+            '',
+      );
+      final fields = entry.value.split(' ');
+      if (code == null ||
+          code > 254 ||
+          fields.first != 'ip' ||
+          fields.length < 2 ||
+          fields.length > 9 ||
+          fields.skip(1).any((field) {
+            final ip = NetworkTools.ipToInt(field);
+            return !RegExp(r'^\d{1,3}(?:\.\d{1,3}){3}$').hasMatch(field) ||
+                ip == null ||
+                ip == 0 ||
+                ip >= 0xe0000000;
+          }))
+        return '% Use option <1-254> ip followed by one to eight unicast IPv4 addresses.';
+    }
     if (settings.containsKey('network')) {
       final subnet = network;
       if (subnet == null ||

@@ -219,7 +219,7 @@ extension _ChatScreenActions on _ChatScreenState {
               actions: [
                 TextButton(
                   onPressed: () => Navigator.of(dialogContext).pop(),
-                  child: const Text('Done'),
+                  child: const LocalizedLabel('Done', 'تم'),
                 ),
               ],
             ),

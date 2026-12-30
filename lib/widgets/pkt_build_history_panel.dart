@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
@@ -45,7 +46,10 @@ class _PktBuildHistoryPanelState extends State<PktBuildHistoryPanel> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('This generated file is no longer on this device.'),
+          content: LocalizedLabel(
+            'This generated file is no longer on this device.',
+            'لم يعد الملف المولّد موجودًا على الجهاز.',
+          ),
         ),
       );
       return;
@@ -57,8 +61,9 @@ class _PktBuildHistoryPanelState extends State<PktBuildHistoryPanel> {
       if (snapshot == null) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text(
+            content: LocalizedLabel(
               'The reviewed revision is not available. Open the file as a new inspection instead.',
+              'النسخة المراجعة غير متاحة. افتح الملف لفحص جديد.',
             ),
           ),
         );
@@ -79,7 +84,13 @@ class _PktBuildHistoryPanelState extends State<PktBuildHistoryPanel> {
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not save this file: $error')),
+        SnackBar(
+          content: LocalizedLabel.message(
+            'Could not save this file: {0}',
+            'تعذّر حفظ الملف — {0}',
+            ['$error'],
+          ),
+        ),
       );
     } finally {
       if (mounted) setState(() => _saving.remove(entry.id));
@@ -190,7 +201,10 @@ class _PktBuildHistoryPanelState extends State<PktBuildHistoryPanel> {
               style: theme.textTheme.bodySmall,
             )
           else
-            const Text('No file revision was recorded for this build.'),
+            const LocalizedLabel(
+              'No file revision was recorded for this build.',
+              'لم تُسجّل نسخة ملف لهذا البناء.',
+            ),
           PktVerificationStatus(
             verification: entry.verification,
             exportStatus: entry.exportStatus,
@@ -257,8 +271,9 @@ class _PktBuildHistoryPanelState extends State<PktBuildHistoryPanel> {
                         if (addresses.isEmpty) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
-                              content: Text(
+                              content: LocalizedLabel(
                                 'No planned IPv4 addresses available.',
+                                'لا توجد عناوين IPv4 مخططة.',
                               ),
                             ),
                           );
@@ -282,7 +297,10 @@ class _PktBuildHistoryPanelState extends State<PktBuildHistoryPanel> {
                         ),
                       ),
                       icon: const Icon(Icons.description_outlined, size: 17),
-                      label: const Text('Inspect reviewed file'),
+                      label: const LocalizedLabel(
+                        'Inspect reviewed file',
+                        'فحص الملف المُراجع',
+                      ),
                     ),
                   if (exists &&
                       ArtifactEvidenceService.validHash(entry.artifactHash))
@@ -297,7 +315,7 @@ class _PktBuildHistoryPanelState extends State<PktBuildHistoryPanel> {
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : const Icon(Icons.save_alt, size: 17),
-                      label: const Text('Save copy'),
+                      label: const LocalizedLabel('Save copy', 'حفظ نسخة'),
                     ),
                 ],
               ),

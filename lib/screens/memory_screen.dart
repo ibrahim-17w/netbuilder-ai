@@ -1,3 +1,5 @@
+import '../l10n/ui_copy.dart';
+import '../l10n/localized_label.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -265,7 +267,10 @@ class _MemoryScreenState extends State<MemoryScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Un-teach this correction?'),
+        title: const LocalizedLabel(
+          'Un-teach this correction?',
+          'هل تريد نسيان هذا التصحيح؟',
+        ),
         content: Text(
           'Removes the entry it promoted on the sidecar '
           '(${row.summaryLine}) and marks it reverted.',
@@ -273,11 +278,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(c, false),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           TextButton(
             onPressed: () => Navigator.pop(c, true),
-            child: const Text('Un-teach'),
+            child: const LocalizedLabel('Un-teach', 'نسيان التصحيح'),
           ),
         ],
       ),
@@ -286,15 +291,21 @@ class _MemoryScreenState extends State<MemoryScreen> {
     try {
       await engine.revertCorrection(row.id);
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Un-taught ${row.summaryLine}')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: LocalizedLabel.message('Un-taught {0}', 'تم نسيان {0}', [
+            '${row.summaryLine}',
+          ]),
+        ),
+      );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            'Could not un-teach: ${e.toString().replaceFirst("Exception: ", "")}',
+          content: LocalizedLabel.message(
+            'Could not un-teach: {0}',
+            'تعذّر إلغاء التعليم — {0}',
+            ['${e.toString().replaceFirst("Exception: ", "")}'],
           ),
         ),
       );
@@ -382,9 +393,15 @@ class _MemoryScreenState extends State<MemoryScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Could not save: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: LocalizedLabel.message(
+            'Could not save: {0}',
+            'تعذّر الحفظ — {0}',
+            ['$e'],
+          ),
+        ),
+      );
     }
     await _refresh();
   }
@@ -395,9 +412,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
     final mem = context.read<MemoryService>();
     await mem.forgetEnvironmentProfile();
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Environment forgotten')));
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: LocalizedLabel('Environment forgotten', 'تم نسيان البيئة'),
+      ),
+    );
     await _refresh();
   }
 
@@ -408,9 +427,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
     await mem.forgetLearnedAnswer(id);
     if (!mounted) return;
     setState(() => _learnedAnswers.removeWhere((a) => a['id'] == id));
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Learned answer forgotten')));
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: LocalizedLabel('Learned answer forgotten', 'تم نسيان الإجابة'),
+      ),
+    );
   }
 
   /// Drop one concept entry. Retrieval reads the store live, so the entry
@@ -421,9 +442,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
     await mem.deleteConcept(id);
     if (!mounted) return;
     setState(() => _concepts.removeWhere((c) => c.id == id));
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Concept forgotten')));
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: LocalizedLabel('Concept forgotten', 'تم نسيان المفهوم'),
+      ),
+    );
   }
 
   /// Add one USER-WRITTEN concept entry. User-authored explanations are
@@ -439,7 +462,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Teach a concept'),
+        title: const LocalizedLabel('Teach a concept', 'تعليم مفهوم'),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -448,8 +471,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
               TextField(
                 controller: nameCtl,
                 decoration: const InputDecoration(
-                  labelText: 'Topic',
-                  hintText: 'e.g. "Subnet mask" or "Our office Wi-Fi"',
+                  label: LocalizedLabel('Topic', 'الموضوع'),
+                  hint: LocalizedLabel(
+                    'e.g. "Subnet mask" or "Our office Wi-Fi"',
+                    'مثل «قناع الشبكة الفرعية» أو «شبكة المكتب اللاسلكية»',
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -457,8 +483,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
                 controller: answerCtl,
                 maxLines: 6,
                 decoration: const InputDecoration(
-                  labelText: 'Explanation',
-                  hintText: 'What the app will answer with, offline',
+                  label: LocalizedLabel('Explanation', 'الشرح'),
+                  hint: LocalizedLabel(
+                    'What the app will answer with, offline',
+                    'الإجابة التي يقدمها التطبيق دون اتصال',
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -466,7 +495,10 @@ class _MemoryScreenState extends State<MemoryScreen> {
                 controller: summaryCtl,
                 maxLines: 2,
                 decoration: const InputDecoration(
-                  labelText: 'Short version (optional)',
+                  label: LocalizedLabel(
+                    'Short version (optional)',
+                    'نسخة مختصرة (اختياري)',
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -474,7 +506,10 @@ class _MemoryScreenState extends State<MemoryScreen> {
                 controller: beginnerCtl,
                 maxLines: 2,
                 decoration: const InputDecoration(
-                  labelText: 'Beginner version (optional)',
+                  label: LocalizedLabel(
+                    'Beginner version (optional)',
+                    'نسخة للمبتدئين (اختياري)',
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -482,7 +517,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
                 controller: exampleCtl,
                 maxLines: 2,
                 decoration: const InputDecoration(
-                  labelText: 'Example (optional)',
+                  label: LocalizedLabel('Example (optional)', 'مثال (اختياري)'),
                 ),
               ),
             ],
@@ -491,11 +526,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(c, false),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(c, true),
-            child: const Text('Save'),
+            child: const LocalizedLabel('Save', 'حفظ'),
           ),
         ],
       ),
@@ -514,7 +549,12 @@ class _MemoryScreenState extends State<MemoryScreen> {
     await _refresh();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Concept saved - it answers offline now')),
+      const SnackBar(
+        content: LocalizedLabel(
+          'Concept saved - it answers offline now',
+          'حُفظ المفهوم وأصبح متاحًا دون اتصال',
+        ),
+      ),
     );
   }
 
@@ -525,20 +565,22 @@ class _MemoryScreenState extends State<MemoryScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Clear all learned concepts?'),
-        content: const Text(
-          'Every concept the app learned is deleted: paraphrases will no '
-          'longer reach this knowledge offline. Exact-question replays and '
-          'the rest of memory are not affected.',
+        title: const LocalizedLabel(
+          'Clear all learned concepts?',
+          'مسح جميع المفاهيم المكتسبة؟',
+        ),
+        content: const LocalizedLabel(
+          'Every concept the app learned is deleted: paraphrases will no longer reach this knowledge offline. Exact-question replays and the rest of memory are not affected.',
+          'ستُحذف جميع المفاهيم المكتسبة ولن تسترجعها الصياغات البديلة محليًا. تظل الأسئلة المطابقة وبقية الذاكرة محفوظة.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(c, false),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(c, true),
-            child: const Text('Clear'),
+            child: const LocalizedLabel('Clear', 'مسح'),
           ),
         ],
       ),
@@ -548,9 +590,14 @@ class _MemoryScreenState extends State<MemoryScreen> {
     await mem.clearConcepts();
     if (!mounted) return;
     setState(() => _concepts = []);
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Learned concepts cleared')));
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: LocalizedLabel(
+          'Learned concepts cleared',
+          'مُسحت المفاهيم المكتسبة',
+        ),
+      ),
+    );
   }
 
   /// Correct one concept entry. The edited text is what the user means, so
@@ -564,7 +611,9 @@ class _MemoryScreenState extends State<MemoryScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text('Correct: ${entry.displayName}'),
+        title: LocalizedLabel.message('Correct: {0}', 'تصحيح {0}', [
+          '${entry.displayName}',
+        ]),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -583,8 +632,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
                 controller: answerCtl,
                 maxLines: 6,
                 decoration: const InputDecoration(
-                  labelText: 'Explanation',
-                  hintText: 'What the app will answer with',
+                  label: LocalizedLabel('Explanation', 'الشرح'),
+                  hint: LocalizedLabel(
+                    'What the app will answer with',
+                    'الإجابة التي يقدمها التطبيق',
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -592,8 +644,14 @@ class _MemoryScreenState extends State<MemoryScreen> {
                 controller: summaryCtl,
                 maxLines: 2,
                 decoration: const InputDecoration(
-                  labelText: 'Short version (optional)',
-                  hintText: 'Served when asked to explain briefly',
+                  label: LocalizedLabel(
+                    'Short version (optional)',
+                    'نسخة مختصرة (اختياري)',
+                  ),
+                  hint: LocalizedLabel(
+                    'Served when asked to explain briefly',
+                    'تُعرض عند طلب شرح مختصر',
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -601,8 +659,14 @@ class _MemoryScreenState extends State<MemoryScreen> {
                 controller: beginnerCtl,
                 maxLines: 2,
                 decoration: const InputDecoration(
-                  labelText: 'Beginner version (optional)',
-                  hintText: 'Served when asked to explain simply',
+                  label: LocalizedLabel(
+                    'Beginner version (optional)',
+                    'نسخة للمبتدئين (اختياري)',
+                  ),
+                  hint: LocalizedLabel(
+                    'Served when asked to explain simply',
+                    'تُعرض عند طلب شرح مبسّط',
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -610,8 +674,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
                 controller: exampleCtl,
                 maxLines: 2,
                 decoration: const InputDecoration(
-                  labelText: 'Example (optional)',
-                  hintText: 'Served when asked for an example',
+                  label: LocalizedLabel('Example (optional)', 'مثال (اختياري)'),
+                  hint: LocalizedLabel(
+                    'Served when asked for an example',
+                    'يُعرض عند طلب مثال',
+                  ),
                 ),
               ),
             ],
@@ -620,11 +687,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(c, false),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(c, true),
-            child: const Text('Save'),
+            child: const LocalizedLabel('Save', 'حفظ'),
           ),
         ],
       ),
@@ -649,9 +716,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
     await mem.forgetPhrasing(key);
     if (!mounted) return;
     setState(() => _phrasings.removeWhere((p) => p['phrasing'] == key));
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Phrasing forgotten')));
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: LocalizedLabel('Phrasing forgotten', 'تم نسيان الصياغة'),
+      ),
+    );
   }
 
   /// AUTO-LEARN: recurring failure patterns are filed automatically - no
@@ -742,13 +811,24 @@ class _MemoryScreenState extends State<MemoryScreen> {
       if (!mounted) return;
       setState(() => _diagnosticsPath = result['path']?.toString());
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Diagnostics archive created locally.')),
+        const SnackBar(
+          content: LocalizedLabel(
+            'Diagnostics archive created locally.',
+            'أُنشئ أرشيف التشخيص محليًا.',
+          ),
+        ),
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Diagnostics export failed: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: LocalizedLabel.message(
+            'Diagnostics export failed: {0}',
+            'تعذّر تصدير بيانات التشخيص — {0}',
+            ['$e'],
+          ),
+        ),
+      );
     } finally {
       if (mounted) setState(() => _diagnosticsBusy = false);
     }
@@ -768,14 +848,26 @@ class _MemoryScreenState extends State<MemoryScreen> {
       final path = fileDialogPath(uri);
       if (path == null) return;
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Memory backup saved to $path')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: LocalizedLabel.message(
+            'Memory backup saved to {0}',
+            'حُفظت نسخة الذاكرة الاحتياطية في {0}',
+            ['$path'],
+          ),
+        ),
+      );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Backup export failed: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: LocalizedLabel.message(
+            'Backup export failed: {0}',
+            'تعذّر تصدير النسخة الاحتياطية — {0}',
+            ['$e'],
+          ),
+        ),
+      );
     } finally {
       if (mounted) setState(() => _backupBusy = false);
     }
@@ -811,9 +903,15 @@ class _MemoryScreenState extends State<MemoryScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Encrypted export failed: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: LocalizedLabel.message(
+            'Encrypted export failed: {0}',
+            'تعذّر التصدير المشفّر — {0}',
+            ['$e'],
+          ),
+        ),
+      );
     } finally {
       if (mounted) setState(() => _backupBusy = false);
     }
@@ -859,7 +957,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
                       controller: second,
                       obscureText: true,
                       decoration: const InputDecoration(
-                        labelText: 'Type it again',
+                        label: LocalizedLabel('Type it again', 'أعد الإدخال'),
                       ),
                       onChanged: (_) => refreshDialog(() {}),
                     ),
@@ -884,8 +982,9 @@ class _MemoryScreenState extends State<MemoryScreen> {
                       ),
                     ),
                   if (!tooShort && mismatch)
-                    Text(
+                    LocalizedLabel(
                       'The two entries do not match.',
+                      'الإدخالان غير متطابقين.',
                       style: TextStyle(
                         color: Theme.of(dialogContext).colorScheme.error,
                       ),
@@ -895,7 +994,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
               actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(dialogContext),
-                  child: const Text('Cancel'),
+                  child: const LocalizedLabel('Cancel', 'إلغاء'),
                 ),
                 FilledButton(
                   onPressed: (tooShort || mismatch || entered.isEmpty)
@@ -1009,17 +1108,23 @@ class _MemoryScreenState extends State<MemoryScreen> {
         context: context,
         builder: (dialogContext) => StatefulBuilder(
           builder: (dialogContext, refreshDialog) => AlertDialog(
-            title: const Text('Restore or merge memory?'),
+            title: const LocalizedLabel(
+              'Restore or merge memory?',
+              'استعادة الذاكرة أم دمجها؟',
+            ),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Backup version $version${details.isEmpty ? '' : '\n$details'}',
+                LocalizedLabel.message(
+                  'Backup version {0}{1}',
+                  'إصدار النسخة الاحتياطية {0}{1}',
+                  ['$version', '${details.isEmpty ? '' : '\n$details'}'],
                 ),
                 const SizedBox(height: AppTheme.s10),
-                const Text(
+                const LocalizedLabel(
                   'Replace clears current saved history first. Merge keeps current history, adds new backup records, and avoids exact duplicates. Both actions save a local recovery copy first.',
+                  'يمسح الاستبدال السجل المحفوظ حاليًا. يحتفظ الدمج به ويضيف السجلات الجديدة دون تكرار. يحفظ الخياران نسخة استعادة محلية أولًا.',
                 ),
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
@@ -1027,32 +1132,37 @@ class _MemoryScreenState extends State<MemoryScreen> {
                   onChanged: (value) => refreshDialog(
                     () => preferBackupSettings = value ?? false,
                   ),
-                  title: const Text(
+                  title: const LocalizedLabel(
                     'For merge, use backup values for matching settings',
+                    'استخدام قيم النسخة الاحتياطية للإعدادات المتطابقة عند الدمج',
                   ),
                   controlAffinity: ListTileControlAffinity.leading,
                 ),
-                const Text(
+                const LocalizedLabel(
                   'Credentials remain in secure storage and are not carried by the backup.',
+                  'تبقى بيانات الاعتماد في التخزين الآمن ولا تُضمّن في النسخ الاحتياطية.',
                 ),
               ],
             ),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('Cancel'),
+                child: const LocalizedLabel('Cancel', 'إلغاء'),
               ),
               TextButton(
                 onPressed: () => Navigator.pop(dialogContext, (
                   'merge',
                   preferBackupSettings,
                 )),
-                child: const Text('Merge backup'),
+                child: const LocalizedLabel(
+                  'Merge backup',
+                  'دمج النسخة الاحتياطية',
+                ),
               ),
               FilledButton(
                 onPressed: () =>
                     Navigator.pop(dialogContext, ('replace', false)),
-                child: const Text('Replace all'),
+                child: const LocalizedLabel('Replace all', 'استبدال الكل'),
               ),
             ],
           ),
@@ -1080,7 +1190,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
       if (!mounted) return;
       messenger?.showSnackBar(
         SnackBar(
-          content: Text('Backup restore failed; current memory was kept: $e'),
+          content: LocalizedLabel.message(
+            'Backup restore failed; current memory was kept: {0}',
+            'تعذّرت الاستعادة واحتُفظ بالذاكرة الحالية — {0}',
+            ['$e'],
+          ),
         ),
       );
     } finally {
@@ -1109,19 +1223,25 @@ class _MemoryScreenState extends State<MemoryScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Restore the previous memory state?'),
-        content: const Text(
-          'This reapplies the local copy made before your last restore. '
-          'The current state will become the next recovery copy.',
+        title: const LocalizedLabel(
+          'Restore the previous memory state?',
+          'استعادة حالة الذاكرة السابقة؟',
+        ),
+        content: const LocalizedLabel(
+          'This reapplies the local copy made before your last restore. The current state will become the next recovery copy.',
+          'ستُطبّق النسخة المحلية السابقة لآخر استعادة، وتُحفظ الحالة الحالية كنسخة استعادة تالية.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Restore previous state'),
+            child: const LocalizedLabel(
+              'Restore previous state',
+              'استعادة الحالة السابقة',
+            ),
           ),
         ],
       ),
@@ -1135,15 +1255,23 @@ class _MemoryScreenState extends State<MemoryScreen> {
       await _refreshMisparse();
       messenger?.showSnackBar(
         SnackBar(
-          content: Text(
-            'Previous memory restored (${restored.values.fold<int>(0, (a, b) => a + b)} records).',
+          content: LocalizedLabel.message(
+            'Previous memory restored ({0} records).',
+            'استُعيدت الذاكرة السابقة بعدد سجلات {0}.',
+            ['${restored.values.fold<int>(0, (a, b) => a + b)}'],
           ),
         ),
       );
     } catch (e) {
       if (!mounted) return;
       messenger?.showSnackBar(
-        SnackBar(content: Text('Could not restore the previous state: $e')),
+        SnackBar(
+          content: LocalizedLabel.message(
+            'Could not restore the previous state: {0}',
+            'تعذّرت استعادة الحالة السابقة — {0}',
+            ['$e'],
+          ),
+        ),
       );
     } finally {
       if (mounted) setState(() => _backupBusy = false);
@@ -1353,9 +1481,9 @@ class _MemoryScreenState extends State<MemoryScreen> {
               'trusted - a rule with more misses is ranked lower.',
           children: [
             if (_rules.isEmpty)
-              Text(
-                'No rules learned yet. Teach the app in the chat ("always use '
-                'OSPF") or add one below.',
+              LocalizedLabel(
+                'No rules learned yet. Teach the app in the chat ("always use OSPF") or add one below.',
+                'لم يتعلم التطبيق قواعد بعد. علّمه في المحادثة مثل «استخدم OSPF دائمًا» أو أضف قاعدة أدناه.',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -1390,8 +1518,10 @@ class _MemoryScreenState extends State<MemoryScreen> {
                                     tone: AppTone.neutral,
                                   ),
                                   const SizedBox(width: AppTheme.s6),
-                                  Text(
-                                    'hits ${r.hits}  ·  miss ${r.misses}',
+                                  LocalizedLabel.message(
+                                    'hits {0}  ·  miss {1}',
+                                    'نجاح {0} · إخفاق {1}',
+                                    ['${r.hits}', '${r.misses}'],
                                     style: theme.textTheme.bodySmall?.copyWith(
                                       color: theme.colorScheme.onSurfaceVariant,
                                     ),
@@ -1402,7 +1532,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
                           ),
                         ),
                         IconButton(
-                          tooltip: 'This rule helped',
+                          tooltip: localizedCopy(
+                            context,
+                            'This rule helped',
+                            'أفادتني القاعدة',
+                          ),
                           visualDensity: VisualDensity.compact,
                           icon: const Icon(Icons.thumb_up_outlined, size: 16),
                           onPressed: () async {
@@ -1411,7 +1545,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
                           },
                         ),
                         IconButton(
-                          tooltip: 'This rule did not help',
+                          tooltip: localizedCopy(
+                            context,
+                            'This rule did not help',
+                            'لم تفدني القاعدة',
+                          ),
                           visualDensity: VisualDensity.compact,
                           icon: const Icon(Icons.thumb_down_outlined, size: 16),
                           onPressed: () async {
@@ -1430,7 +1568,10 @@ class _MemoryScreenState extends State<MemoryScreen> {
                   child: TextField(
                     controller: _ruleCtl,
                     decoration: const InputDecoration(
-                      hintText: 'Add rule manually, e.g. always use OSPF',
+                      hint: LocalizedLabel(
+                        'Add rule manually, e.g. always use OSPF',
+                        'إضافة قاعدة يدويًا مثل استخدام OSPF دائمًا',
+                      ),
                       prefixIcon: Icon(Icons.add, size: 18),
                     ),
                   ),
@@ -1443,7 +1584,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
                     _ruleCtl.clear();
                     await _refresh();
                   },
-                  child: const Text('Add rule'),
+                  child: const LocalizedLabel('Add rule', 'إضافة قاعدة'),
                 ),
               ],
             ),
@@ -1457,8 +1598,9 @@ class _MemoryScreenState extends State<MemoryScreen> {
               'addressing=10.0.0.0/16.',
           children: [
             if (_prefs.isEmpty)
-              Text(
+              LocalizedLabel(
                 'No preferences set.',
+                'لم تُحدّد تفضيلات.',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -1488,14 +1630,18 @@ class _MemoryScreenState extends State<MemoryScreen> {
                 Expanded(
                   child: TextField(
                     controller: _kCtl,
-                    decoration: const InputDecoration(hintText: 'key'),
+                    decoration: const InputDecoration(
+                      hint: LocalizedLabel('key', 'المفتاح'),
+                    ),
                   ),
                 ),
                 const SizedBox(width: AppTheme.s8),
                 Expanded(
                   child: TextField(
                     controller: _vCtl,
-                    decoration: const InputDecoration(hintText: 'value'),
+                    decoration: const InputDecoration(
+                      hint: LocalizedLabel('value', 'القيمة'),
+                    ),
                   ),
                 ),
                 const SizedBox(width: AppTheme.s8),
@@ -1507,7 +1653,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
                     _vCtl.clear();
                     await _refresh();
                   },
-                  child: const Text('Save'),
+                  child: const LocalizedLabel('Save', 'حفظ'),
                 ),
               ],
             ),
@@ -1541,9 +1687,9 @@ class _MemoryScreenState extends State<MemoryScreen> {
           'replays the plan instead of guessing. On this device only.',
       children: [
         if (_phrasings.isEmpty)
-          Text(
-            'Nothing learned yet. Clarify a vague request in chat and the '
-            'words that worked are kept here as a replayable plan.',
+          LocalizedLabel(
+            'Nothing learned yet. Clarify a vague request in chat and the words that worked are kept here as a replayable plan.',
+            'وضّح طلبًا غامضًا في المحادثة لتُحفظ الصياغة الناجحة هنا كمخطط قابل لإعادة الاستخدام.',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -1601,7 +1747,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
                       ),
                     ),
                     IconButton(
-                      tooltip: 'Forget this phrasing',
+                      tooltip: localizedCopy(
+                        context,
+                        'Forget this phrasing',
+                        'نسيان هذه الصياغة',
+                      ),
                       icon: const Icon(Icons.close, size: 18),
                       onPressed: () =>
                           _forgetPhrasing((p['phrasing'] ?? '').toString()),
@@ -1657,10 +1807,9 @@ class _MemoryScreenState extends State<MemoryScreen> {
             },
           ),
         if (proposed.isEmpty)
-          Text(
-            'No corrections yet. When the same words needed the same fix '
-            'three times, the correction is proposed here - and taught only '
-            'after you approve it.',
+          LocalizedLabel(
+            'No corrections yet. When the same words needed the same fix three times, the correction is proposed here - and taught only after you approve it.',
+            'لا توجد تصحيحات بعد. عند تكرار التصحيح نفسه للصياغة نفسها ثلاث مرات سيُقترح هنا، ولن يتعلمه التطبيق إلا بموافقتك.',
             style: theme.textTheme.bodySmall?.copyWith(
               color: scheme.onSurfaceVariant,
             ),
@@ -1669,8 +1818,10 @@ class _MemoryScreenState extends State<MemoryScreen> {
           for (final e in proposed) _misparseRow(theme, e),
         if (history.isNotEmpty) ...[
           const SizedBox(height: AppTheme.s4),
-          Text(
-            'Reviewed (${history.length})',
+          LocalizedLabel.message(
+            'Reviewed ({0})',
+            'تمت المراجعة ({0})',
+            ['${history.length}'],
             style: theme.textTheme.labelSmall?.copyWith(
               color: scheme.onSurfaceVariant,
               letterSpacing: 0.8,
@@ -1765,12 +1916,12 @@ class _MemoryScreenState extends State<MemoryScreen> {
               children: [
                 FilledButton(
                   onPressed: _misparseBusy ? null : () => _teachMisparse(e),
-                  child: const Text('Teach'),
+                  child: const LocalizedLabel('Teach', 'تعليم'),
                 ),
                 const SizedBox(width: AppTheme.s4),
                 TextButton(
                   onPressed: _misparseBusy ? null : () => _dismissMisparse(e),
-                  child: const Text('Dismiss'),
+                  child: const LocalizedLabel('Dismiss', 'تجاهل'),
                 ),
               ],
             ),
@@ -1813,7 +1964,12 @@ class _MemoryScreenState extends State<MemoryScreen> {
       await mem.dismissMisparse(e.key, e.corrected);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Dismissed - counted, never taught')),
+        const SnackBar(
+          content: LocalizedLabel(
+            'Dismissed - counted, never taught',
+            'تم التجاهل والتسجيل دون تعلّم',
+          ),
+        ),
       );
     } finally {
       if (mounted) setState(() => _misparseBusy = false);
@@ -1844,8 +2000,9 @@ class _MemoryScreenState extends State<MemoryScreen> {
               'Notes you deliberately teach are labeled when recalled.',
           children: [
             if (_learnedAnswers.isEmpty)
-              Text(
+              LocalizedLabel(
                 'No saved notes or drafts yet.',
+                'لا توجد ملاحظات أو مسودات محفوظة.',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -1908,7 +2065,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
                           ),
                         ),
                         IconButton(
-                          tooltip: 'Forget this answer',
+                          tooltip: localizedCopy(
+                            context,
+                            'Forget this answer',
+                            'نسيان هذه الإجابة',
+                          ),
                           icon: const Icon(Icons.close, size: 18),
                           onPressed: () => _forgetLearnedAnswer(
                             (a['id'] as num?)?.toInt() ?? 0,
@@ -1999,7 +2160,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
               fontWeight: FontWeight.w700,
             ),
           ),
-          Text(label, style: theme.textTheme.labelMedium),
+          Text(uiCopy(context, label), style: theme.textTheme.labelMedium),
           const SizedBox(height: 2),
           Text(
             note,
@@ -2043,7 +2204,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
             child: TextField(
               decoration: const InputDecoration(
                 prefixIcon: Icon(Icons.search, size: 20),
-                hintText: 'Search concepts',
+                hint: LocalizedLabel('Search concepts', 'البحث في المفاهيم'),
                 isDense: true,
               ),
               onChanged: (v) => setStateSafe(() => _conceptQuery = v),
@@ -2057,13 +2218,16 @@ class _MemoryScreenState extends State<MemoryScreen> {
               TextButton.icon(
                 onPressed: _addConcept,
                 icon: const Icon(Icons.add, size: 18),
-                label: const Text('Add your own'),
+                label: const LocalizedLabel('Add your own', 'أضف ما تريد'),
               ),
               if (_concepts.isNotEmpty)
                 TextButton.icon(
                   onPressed: _clearConcepts,
                   icon: const Icon(Icons.delete_sweep_outlined, size: 18),
-                  label: const Text('Clear all concepts'),
+                  label: const LocalizedLabel(
+                    'Clear all concepts',
+                    'مسح جميع المفاهيم',
+                  ),
                 ),
             ],
           ),
@@ -2149,12 +2313,20 @@ class _MemoryScreenState extends State<MemoryScreen> {
                       ),
                     ),
                     IconButton(
-                      tooltip: 'Correct this entry',
+                      tooltip: localizedCopy(
+                        context,
+                        'Correct this entry',
+                        'تصحيح هذا الإدخال',
+                      ),
                       icon: const Icon(Icons.edit_outlined, size: 18),
                       onPressed: () => _editConcept(c),
                     ),
                     IconButton(
-                      tooltip: 'Forget this concept',
+                      tooltip: localizedCopy(
+                        context,
+                        'Forget this concept',
+                        'نسيان هذا المفهوم',
+                      ),
                       icon: const Icon(Icons.close, size: 18),
                       onPressed: () => _forgetConcept(c.id),
                     ),
@@ -2186,9 +2358,9 @@ class _MemoryScreenState extends State<MemoryScreen> {
           'device only.',
       children: [
         if (_openQuestions.isEmpty)
-          Text(
-            'Nothing waiting. Questions the assistant cannot answer land '
-            'here so they can be taught in one place.',
+          LocalizedLabel(
+            'Nothing waiting. Questions the assistant cannot answer land here so they can be taught in one place.',
+            'لا توجد أسئلة معلّقة. تظهر هنا الأسئلة التي يعجز المساعد عن إجابتها لتعلّمه من مكان واحد.',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -2242,7 +2414,10 @@ class _MemoryScreenState extends State<MemoryScreen> {
                               ? null
                               : () => _teachOpenQuestion(q.question),
                           icon: const Icon(Icons.edit_outlined, size: 16),
-                          label: const Text('Answer this'),
+                          label: const LocalizedLabel(
+                            'Answer this',
+                            'أجب عن هذا',
+                          ),
                         ),
                         if (allowsCloud &&
                             NetworkingLookupService.canLookUp(q.question))
@@ -2251,11 +2426,15 @@ class _MemoryScreenState extends State<MemoryScreen> {
                                 ? null
                                 : () => _lookupSingleOpenQuestion(q.question),
                             icon: const Icon(Icons.travel_explore, size: 16),
-                            label: const Text('Look up'),
+                            label: const LocalizedLabel('Look up', 'بحث'),
                           ),
                         const Spacer(),
                         IconButton(
-                          tooltip: 'Dismiss this question',
+                          tooltip: localizedCopy(
+                            context,
+                            'Dismiss this question',
+                            'تجاهل السؤال',
+                          ),
                           icon: const Icon(Icons.close, size: 18),
                           onPressed: _queueBusy
                               ? null
@@ -2275,7 +2454,10 @@ class _MemoryScreenState extends State<MemoryScreen> {
                 FilledButton.tonalIcon(
                   onPressed: _queueBusy ? null : _resolveOpenQuestionQueue,
                   icon: const Icon(Icons.auto_fix_high, size: 18),
-                  label: const Text('Resolve queue'),
+                  label: const LocalizedLabel(
+                    'Resolve queue',
+                    'معالجة قائمة الانتظار',
+                  ),
                 ),
                 const SizedBox(width: AppTheme.s8),
               ],
@@ -2288,7 +2470,10 @@ class _MemoryScreenState extends State<MemoryScreen> {
                         await _refresh();
                       },
                 icon: const Icon(Icons.clear_all, size: 18),
-                label: const Text('Clear the queue'),
+                label: const LocalizedLabel(
+                  'Clear the queue',
+                  'مسح قائمة الانتظار',
+                ),
               ),
             ],
           ),
@@ -2313,12 +2498,12 @@ class _MemoryScreenState extends State<MemoryScreen> {
             OutlinedButton.icon(
               onPressed: _packBusy ? null : _exportKnowledgePack,
               icon: const Icon(Icons.upload_file_outlined, size: 18),
-              label: const Text('Export pack'),
+              label: const LocalizedLabel('Export pack', 'تصدير الحزمة'),
             ),
             FilledButton.tonalIcon(
               onPressed: _packBusy ? null : _importKnowledgePack,
               icon: const Icon(Icons.download_for_offline_outlined, size: 18),
-              label: const Text('Import pack'),
+              label: const LocalizedLabel('Import pack', 'استيراد الحزمة'),
             ),
           ],
         ),
@@ -2338,8 +2523,9 @@ class _MemoryScreenState extends State<MemoryScreen> {
       if (res == null) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text(
+            content: LocalizedLabel(
               'No usable networking reference found for that item.',
+              'لم يُعثر على مرجع شبكات مناسب لهذا العنصر.',
             ),
           ),
         );
@@ -2354,7 +2540,13 @@ class _MemoryScreenState extends State<MemoryScreen> {
         await _refresh();
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Saved for review from ${res.sourceLabel}.')),
+          SnackBar(
+            content: LocalizedLabel.message(
+              'Saved for review from {0}.',
+              'حُفظ للمراجعة من {0}.',
+              ['${res.sourceLabel}'],
+            ),
+          ),
         );
       }
     } finally {
@@ -2396,7 +2588,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Resolved $resolved of ${targets.length} questions.'),
+          content: LocalizedLabel.message(
+            'Resolved {0} of {1} questions.',
+            'تم حل {0} من أصل {1} سؤالًا.',
+            ['$resolved', '${targets.length}'],
+          ),
         ),
       );
     } finally {
@@ -2420,11 +2616,23 @@ class _MemoryScreenState extends State<MemoryScreen> {
       final path = fileDialogPath(uri);
       if (path == null) return;
       messenger?.showSnackBar(
-        SnackBar(content: Text('Knowledge pack exported to $path')),
+        SnackBar(
+          content: LocalizedLabel.message(
+            'Knowledge pack exported to {0}',
+            'صُدّرت حزمة المعرفة إلى {0}',
+            ['$path'],
+          ),
+        ),
       );
     } catch (e) {
       messenger?.showSnackBar(
-        SnackBar(content: Text('Knowledge pack export failed: $e')),
+        SnackBar(
+          content: LocalizedLabel.message(
+            'Knowledge pack export failed: {0}',
+            'تعذّر تصدير حزمة المعرفة — {0}',
+            ['$e'],
+          ),
+        ),
       );
     } finally {
       if (mounted) setState(() => _packBusy = false);
@@ -2458,7 +2666,13 @@ class _MemoryScreenState extends State<MemoryScreen> {
       );
     } catch (e) {
       messenger?.showSnackBar(
-        SnackBar(content: Text('Knowledge pack import failed: $e')),
+        SnackBar(
+          content: LocalizedLabel.message(
+            'Knowledge pack import failed: {0}',
+            'تعذّر استيراد حزمة المعرفة — {0}',
+            ['$e'],
+          ),
+        ),
       );
     } finally {
       if (mounted) setState(() => _packBusy = false);
@@ -2516,7 +2730,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Teach this answer'),
+        title: const LocalizedLabel('Teach this answer', 'تعليم هذه الإجابة'),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -2530,8 +2744,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
               TextField(
                 controller: topicCtl,
                 decoration: const InputDecoration(
-                  labelText: 'Topic',
-                  helperText: 'A differently-worded question finds this too',
+                  label: LocalizedLabel('Topic', 'الموضوع'),
+                  helper: LocalizedLabel(
+                    'A differently-worded question finds this too',
+                    'يمكن إيجاد الإجابة بصياغة مختلفة للسؤال',
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -2540,8 +2757,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
                 maxLines: 8,
                 autofocus: true,
                 decoration: const InputDecoration(
-                  labelText: 'Answer',
-                  hintText: 'What the app should answer with, offline',
+                  label: LocalizedLabel('Answer', 'الإجابة'),
+                  hint: LocalizedLabel(
+                    'What the app should answer with, offline',
+                    'الإجابة المطلوبة دون اتصال',
+                  ),
                 ),
               ),
             ],
@@ -2550,11 +2770,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(c, false),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(c, true),
-            child: const Text('Save'),
+            child: const LocalizedLabel('Save', 'حفظ'),
           ),
         ],
       ),
@@ -2572,7 +2792,10 @@ class _MemoryScreenState extends State<MemoryScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text('Saved - this question answers offline now'),
+        content: LocalizedLabel(
+          'Saved - this question answers offline now',
+          'تم الحفظ ويمكن الإجابة دون اتصال',
+        ),
       ),
     );
   }
@@ -2583,9 +2806,11 @@ class _MemoryScreenState extends State<MemoryScreen> {
     if (!mounted) return;
     await _refresh();
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Question dismissed')));
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: LocalizedLabel('Question dismissed', 'تم تجاهل السؤال'),
+      ),
+    );
   }
 
   // --- environment ---------------------------------------------------------
@@ -2617,9 +2842,9 @@ class _MemoryScreenState extends State<MemoryScreen> {
               if (p == null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: AppTheme.s12),
-                  child: Text(
-                    'Nothing learned yet. The advisor currently derives '
-                    'everything from each message, exactly as it always has.',
+                  child: LocalizedLabel(
+                    'Nothing learned yet. The advisor currently derives everything from each message, exactly as it always has.',
+                    'لم يُحفظ شيء بعد. يستنتج المستشار توصياته من كل رسالة.',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                     ),
@@ -2628,8 +2853,10 @@ class _MemoryScreenState extends State<MemoryScreen> {
               else ...[
                 Padding(
                   padding: const EdgeInsets.only(bottom: AppTheme.s12),
-                  child: Text(
-                    'Remembered now: ${p.summaryLine.isEmpty ? '(empty)' : p.summaryLine}',
+                  child: LocalizedLabel.message(
+                    'Remembered now: {0}',
+                    'حُفظ في الذاكرة — {0}',
+                    ['${p.summaryLine.isEmpty ? '(empty)' : p.summaryLine}'],
                     style: theme.textTheme.bodyMedium?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
@@ -2651,28 +2878,52 @@ class _MemoryScreenState extends State<MemoryScreen> {
                 key: const ValueKey('env-venue'),
                 initialValue: _envVenue,
                 decoration: const InputDecoration(
-                  labelText: 'Where the network lives',
+                  label: LocalizedLabel(
+                    'Where the network lives',
+                    'موقع الشبكة',
+                  ),
                   border: OutlineInputBorder(),
                 ),
                 items: const [
-                  DropdownMenuItem(value: '', child: Text('(not set)')),
-                  DropdownMenuItem(value: 'home', child: Text('Home')),
-                  DropdownMenuItem(value: 'office', child: Text('Office')),
+                  DropdownMenuItem(
+                    value: '',
+                    child: LocalizedLabel('(not set)', 'غير محدد'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'home',
+                    child: LocalizedLabel('Home', 'منزل'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'office',
+                    child: LocalizedLabel('Office', 'مكتب'),
+                  ),
                   DropdownMenuItem(
                     value: 'school',
-                    child: Text('School / campus'),
+                    child: LocalizedLabel(
+                      'School / campus',
+                      'مدرسة أو حرم جامعي',
+                    ),
                   ),
                   DropdownMenuItem(
                     value: 'clinic',
-                    child: Text('Clinic / hospital'),
+                    child: LocalizedLabel(
+                      'Clinic / hospital',
+                      'عيادة أو مستشفى',
+                    ),
                   ),
                   DropdownMenuItem(
                     value: 'hospitality',
-                    child: Text('Cafe / hotel / shop'),
+                    child: LocalizedLabel(
+                      'Cafe / hotel / shop',
+                      'مقهى أو فندق أو متجر',
+                    ),
                   ),
                   DropdownMenuItem(
                     value: 'industrial',
-                    child: Text('Industrial / warehouse'),
+                    child: LocalizedLabel(
+                      'Industrial / warehouse',
+                      'مصنع أو مستودع',
+                    ),
                   ),
                 ],
                 onChanged: (v) => setStateSafe(() => _envVenue = v ?? ''),
@@ -2683,9 +2934,12 @@ class _MemoryScreenState extends State<MemoryScreen> {
                 controller: _envScaleCtl,
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(
-                  labelText: 'How many people or devices it serves',
+                  label: LocalizedLabel(
+                    'How many people or devices it serves',
+                    'عدد الأشخاص أو الأجهزة المستفيدة',
+                  ),
                   border: OutlineInputBorder(),
-                  hintText: 'e.g. 40',
+                  hint: LocalizedLabel('e.g. 40', 'مثل 40'),
                 ),
               ),
               const SizedBox(height: AppTheme.s12),
@@ -2693,17 +2947,29 @@ class _MemoryScreenState extends State<MemoryScreen> {
                 key: const ValueKey('env-skill'),
                 initialValue: _envSkill,
                 decoration: const InputDecoration(
-                  labelText: 'Networking experience',
+                  label: LocalizedLabel(
+                    'Networking experience',
+                    'الخبرة في الشبكات',
+                  ),
                   border: OutlineInputBorder(),
                 ),
                 items: const [
-                  DropdownMenuItem(value: '', child: Text('(not set)')),
-                  DropdownMenuItem(value: 'beginner', child: Text('Beginner')),
+                  DropdownMenuItem(
+                    value: '',
+                    child: LocalizedLabel('(not set)', 'غير محدد'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'beginner',
+                    child: LocalizedLabel('Beginner', 'مبتدئ'),
+                  ),
                   DropdownMenuItem(
                     value: 'intermediate',
-                    child: Text('Intermediate'),
+                    child: LocalizedLabel('Intermediate', 'متوسط'),
                   ),
-                  DropdownMenuItem(value: 'advanced', child: Text('Advanced')),
+                  DropdownMenuItem(
+                    value: 'advanced',
+                    child: LocalizedLabel('Advanced', 'متقدم'),
+                  ),
                 ],
                 onChanged: (v) => setStateSafe(() => _envSkill = v ?? ''),
               ),
@@ -2711,9 +2977,13 @@ class _MemoryScreenState extends State<MemoryScreen> {
               SwitchListTile(
                 key: const ValueKey('env-budget'),
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Budget-conscious'),
-                subtitle: const Text(
+                title: const LocalizedLabel(
+                  'Budget-conscious',
+                  'ميزانية محدودة',
+                ),
+                subtitle: const LocalizedLabel(
                   'Advice then prefers the affordable option first',
+                  'تُعطى الأولوية للخيار الأقل تكلفة',
                 ),
                 value: _envBudget,
                 onChanged: (v) => setStateSafe(() => _envBudget = v),
@@ -2724,13 +2994,16 @@ class _MemoryScreenState extends State<MemoryScreen> {
                   FilledButton(
                     key: const ValueKey('env-save'),
                     onPressed: _saveEnvironment,
-                    child: const Text('Save'),
+                    child: const LocalizedLabel('Save', 'حفظ'),
                   ),
                   const SizedBox(width: AppTheme.s12),
                   if (_envProfile != null)
                     TextButton(
                       onPressed: _forgetEnvironment,
-                      child: const Text('Forget environment'),
+                      child: const LocalizedLabel(
+                        'Forget environment',
+                        'نسيان البيئة',
+                      ),
                     ),
                 ],
               ),
@@ -2770,7 +3043,10 @@ class _MemoryScreenState extends State<MemoryScreen> {
           'human look before anyone freezes a guess.',
       children: [
         if (!_fuzzyLoaded)
-          const Text('Mining the local diagnostics log...')
+          const LocalizedLabel(
+            'Mining the local diagnostics log...',
+            'جارٍ تحليل سجل التشخيص المحلي…',
+          )
         else if (report.candidates.isEmpty)
           Text(
             'No repeated fuzzy corrections yet '
@@ -2802,14 +3078,19 @@ class _MemoryScreenState extends State<MemoryScreen> {
                 if (!mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
-                    content: Text(
-                      'Copied ${report.safe.length} safe typo entries',
+                    content: LocalizedLabel.message(
+                      'Copied {0} safe typo entries',
+                      'نُسخت {0} تصحيحات إملائية آمنة',
+                      ['${report.safe.length}'],
                     ),
                   ),
                 );
               },
               icon: const Icon(Icons.copy_all_outlined, size: 18),
-              label: const Text('Copy Dart snippet'),
+              label: const LocalizedLabel(
+                'Copy Dart snippet',
+                'نسخ مقتطف Dart',
+              ),
             ),
           ],
         ],
@@ -2888,8 +3169,9 @@ class _MemoryScreenState extends State<MemoryScreen> {
           title: 'Autopilot learning (failure journal)',
           subtitle: 'Cross-run problem stats: $kindLine',
           children: [
-            Text(
+            LocalizedLabel(
               'This memory is automatic; no save/approve click is needed.',
+              'تُحفظ هذه الذاكرة تلقائيًا دون الحاجة إلى حفظ أو موافقة.',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: AppPalette.success(theme.colorScheme),
               ),
@@ -2912,7 +3194,10 @@ class _MemoryScreenState extends State<MemoryScreen> {
                 OutlinedButton.icon(
                   onPressed: _learnLoading ? null : () => _refreshLearning(),
                   icon: const Icon(Icons.refresh, size: 18),
-                  label: const Text('Refresh learning'),
+                  label: const LocalizedLabel(
+                    'Refresh learning',
+                    'تحديث التعلم',
+                  ),
                 ),
                 const SizedBox(width: AppTheme.s8),
                 OutlinedButton.icon(
@@ -2923,7 +3208,7 @@ class _MemoryScreenState extends State<MemoryScreen> {
                     await _refreshLearning();
                   },
                   icon: const Icon(Icons.clear_all, size: 18),
-                  label: const Text('Clear journal'),
+                  label: const LocalizedLabel('Clear journal', 'مسح السجل'),
                 ),
               ],
             ),
@@ -2940,8 +3225,9 @@ class _MemoryScreenState extends State<MemoryScreen> {
         if (_correctionsBusy && _corrections.isEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: AppTheme.s8),
-            child: Text(
+            child: LocalizedLabel(
               'Reading corrections from the sidecar...',
+              'جارٍ قراءة التصحيحات من الخدمة المساعدة…',
               style: theme.textTheme.bodySmall,
             ),
           ),
@@ -3013,8 +3299,9 @@ class _MemoryScreenState extends State<MemoryScreen> {
       subtitle: 'What each run actually did, including the failures.',
       children: [
         if (_attempts.isEmpty)
-          Text(
+          LocalizedLabel(
             'No attempts recorded yet.',
+            'لا توجد محاولات مسجلة بعد.',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -3085,18 +3372,27 @@ class _MemoryScreenState extends State<MemoryScreen> {
                 OutlinedButton.icon(
                   onPressed: _backupBusy ? null : _exportEncryptedMemoryBackup,
                   icon: const Icon(Icons.lock_outline, size: 18),
-                  label: const Text('Export encrypted backup'),
+                  label: const LocalizedLabel(
+                    'Export encrypted backup',
+                    'تصدير نسخة احتياطية مشفرة',
+                  ),
                 ),
                 OutlinedButton.icon(
                   onPressed: _backupBusy ? null : _restoreMemoryBackup,
                   icon: const Icon(Icons.restore_outlined, size: 18),
-                  label: const Text('Restore backup'),
+                  label: const LocalizedLabel(
+                    'Restore backup',
+                    'استعادة نسخة احتياطية',
+                  ),
                 ),
                 if (_restoreGuardAvailable)
                   TextButton.icon(
                     onPressed: _backupBusy ? null : _undoLastRestore,
                     icon: const Icon(Icons.undo, size: 18),
-                    label: const Text('Undo last restore'),
+                    label: const LocalizedLabel(
+                      'Undo last restore',
+                      'التراجع عن آخر استعادة',
+                    ),
                   ),
               ],
             ),
@@ -3116,13 +3412,15 @@ class _MemoryScreenState extends State<MemoryScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
+                      LocalizedLabel(
                         'Include screenshots',
+                        'تضمين لقطات الشاشة',
                         style: theme.textTheme.titleSmall,
                       ),
                       const SizedBox(height: 2),
-                      Text(
+                      LocalizedLabel(
                         'Screenshots may contain visible names or addresses.',
+                        'قد تظهر أسماء أو عناوين في اللقطات.',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
@@ -3174,7 +3472,10 @@ class _MemoryScreenState extends State<MemoryScreen> {
             OutlinedButton.icon(
               onPressed: () => _confirmClearAll(context.read<MemoryService>()),
               icon: const Icon(Icons.delete_outline, size: 18),
-              label: const Text('Clear all memory'),
+              label: const LocalizedLabel(
+                'Clear all memory',
+                'مسح الذاكرة بالكامل',
+              ),
             ),
           ],
         ),
@@ -3186,19 +3487,22 @@ class _MemoryScreenState extends State<MemoryScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Clear all local memory?'),
-        content: const Text(
-          'Every learned rule, phrasing and preference on this device is '
-          'deleted. Saved networks are not affected.',
+        title: const LocalizedLabel(
+          'Clear all local memory?',
+          'مسح كل الذاكرة المحلية؟',
+        ),
+        content: const LocalizedLabel(
+          'Every learned rule, phrasing and preference on this device is deleted. Saved networks are not affected.',
+          'ستُحذف جميع القواعد والصياغات والتفضيلات المكتسبة على الجهاز. لن تتأثر الشبكات المحفوظة.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(c, false),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(c, true),
-            child: const Text('Clear'),
+            child: const LocalizedLabel('Clear', 'مسح'),
           ),
         ],
       ),

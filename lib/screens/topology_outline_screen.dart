@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import '../services/topology_scope.dart';
 import 'manual_topology_references_screen.dart';
 import 'local_topology_sheets_screen.dart';
@@ -68,36 +69,51 @@ class _TopologyOutlineScreenState extends State<TopologyOutlineScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
+                    const LocalizedLabel(
                       'Left and Right move through results. Home or End jumps to the first or last device. Tab reaches the actions.',
+                      'تنقّل بين النتائج بالسهمين. ينتقل Home وEnd لأول جهاز وآخر جهاز، ويصل Tab إلى الإجراءات.',
                     ),
                     Text(node.type),
                     for (final a in addresses)
                       Text('${a.iface}: ${a.ipCidr} ${a.ip6Cidr ?? ""}'),
-                    if (addresses.isEmpty) const Text('No saved address rows.'),
+                    if (addresses.isEmpty)
+                      const LocalizedLabel(
+                        'No saved address rows.',
+                        'لا توجد عناوين محفوظة.',
+                      ),
                     for (final l in links)
                       Text(
                         l.a == node.name
                             ? '${l.aIf} connects to ${l.b} ${l.bIf}'
                             : '${l.bIf} connects to ${l.a} ${l.aIf}',
                       ),
-                    if (links.isEmpty) const Text('No saved cable peers.'),
+                    if (links.isEmpty)
+                      const LocalizedLabel(
+                        'No saved cable peers.',
+                        'لا توجد أطراف كابلات محفوظة.',
+                      ),
                   ],
                 ),
                 actions: [
                   TextButton(
                     onPressed: current > 0 ? () => move(-1) : null,
-                    child: const Text('Previous device'),
+                    child: const LocalizedLabel(
+                      'Previous device',
+                      'الجهاز السابق',
+                    ),
                   ),
                   TextButton(
                     onPressed: current < nodes.length - 1
                         ? () => move(1)
                         : null,
-                    child: const Text('Next device'),
+                    child: const LocalizedLabel('Next device', 'الجهاز التالي'),
                   ),
                   FilledButton(
                     onPressed: () => Navigator.pop(dialog),
-                    child: const Text('Close device browser'),
+                    child: const LocalizedLabel(
+                      'Close device browser',
+                      'إغلاق مستعرض الأجهزة',
+                    ),
                   ),
                 ],
               ),
@@ -178,7 +194,11 @@ class _TopologyOutlineScreenState extends State<TopologyOutlineScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.keyboard),
-            tooltip: 'Browse matching devices with keyboard',
+            tooltip: localizedCopy(
+              context,
+              'Browse matching devices with keyboard',
+              'تصفّح الأجهزة المطابقة بلوحة المفاتيح',
+            ),
             onPressed: nodes.isEmpty ? null : () => _browseResults(nodes),
           ),
           PopupMenuButton<String>(
@@ -255,7 +275,11 @@ class _TopologyOutlineScreenState extends State<TopologyOutlineScreen> {
             ],
           ),
           IconButton(
-            tooltip: 'Physical cable checklist',
+            tooltip: localizedCopy(
+              context,
+              'Physical cable checklist',
+              'قائمة فحص الكابلات الفعلية',
+            ),
             icon: const Icon(Icons.checklist),
             onPressed: () => Navigator.push<void>(
               context,
@@ -353,8 +377,9 @@ class _TopologyOutlineScreenState extends State<TopologyOutlineScreen> {
                             ),
                             children: [
                               ListTile(
-                                title: const Text(
+                                title: const LocalizedLabel(
                                   'Packet Tracer command reference',
+                                  'مرجع أوامر Packet Tracer',
                                 ),
                                 onTap: () => Navigator.push<void>(
                                   context,

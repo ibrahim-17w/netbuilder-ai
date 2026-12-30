@@ -1,3 +1,4 @@
+import '../l10n/ui_copy.dart';
 import 'package:flutter/material.dart';
 
 import 'app_palette.dart';
@@ -575,7 +576,7 @@ class AppSection extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      title.toUpperCase(),
+                      uiCopy(context, title).toUpperCase(),
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: theme.colorScheme.primary,
                         letterSpacing: 1.0,
@@ -585,7 +586,7 @@ class AppSection extends StatelessWidget {
                       Padding(
                         padding: const EdgeInsets.only(top: 3),
                         child: Text(
-                          subtitle!,
+                          uiCopy(context, subtitle!),
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
@@ -665,7 +666,7 @@ class AppStatusPill extends StatelessWidget {
           ),
           const SizedBox(width: AppTheme.s8),
           Text(
-            label,
+            uiCopy(context, label),
             style: Theme.of(context).textTheme.labelMedium?.copyWith(
               color: colors.fg,
               fontWeight: FontWeight.w700,
@@ -788,7 +789,7 @@ class AppEmptyState extends StatelessWidget {
               ),
               const SizedBox(height: AppTheme.s16),
               Text(
-                title,
+                uiCopy(context, title),
                 textAlign: TextAlign.center,
                 style: theme.textTheme.titleMedium,
               ),
@@ -846,7 +847,7 @@ class AppKeyValue extends StatelessWidget {
           SizedBox(
             width: 148,
             child: Text(
-              label,
+              uiCopy(context, label),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),

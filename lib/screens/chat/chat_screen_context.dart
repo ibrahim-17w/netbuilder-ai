@@ -580,7 +580,7 @@ extension _ChatScreenContext on _ChatScreenState {
     final question = await showDialog<ClarificationQuestion>(
       context: context,
       builder: (c) => SimpleDialog(
-        title: const Text('Edit current brief'),
+        title: const LocalizedLabel('Edit current brief', 'تعديل الوصف الحالي'),
         children: [
           for (final q in [
             ClarificationService.scaleQuestion,
@@ -618,11 +618,11 @@ extension _ChatScreenContext on _ChatScreenState {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(c),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           TextButton(
             onPressed: () => Navigator.pop(c, typed.trim()),
-            child: const Text('Preview'),
+            child: const LocalizedLabel('Preview', 'معاينة'),
           ),
         ],
       ),
@@ -647,8 +647,9 @@ extension _ChatScreenContext on _ChatScreenState {
     if (candidate == null || fact == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text(
+          content: LocalizedLabel(
             'That change cannot be applied safely. Your plan is unchanged.',
+            'تعذر تطبيق التغيير بأمان. لم يتغير المخطط.',
           ),
         ),
       );
@@ -665,7 +666,10 @@ extension _ChatScreenContext on _ChatScreenState {
     final accepted = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Review brief change'),
+        title: const LocalizedLabel(
+          'Review brief change',
+          'مراجعة تعديل الوصف',
+        ),
         content: SingleChildScrollView(
           child: Text(
             [
@@ -683,11 +687,14 @@ extension _ChatScreenContext on _ChatScreenState {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(c, false),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(c, true),
-            child: const Text('Apply to this lab'),
+            child: const LocalizedLabel(
+              'Apply to this lab',
+              'تطبيق على هذا المختبر',
+            ),
           ),
         ],
       ),

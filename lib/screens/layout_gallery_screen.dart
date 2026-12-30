@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -222,11 +223,14 @@ class _LayoutGalleryScreenState extends State<LayoutGalleryScreen> {
         : filteredStyles.length;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Choose a layout'),
+        title: const LocalizedLabel('Choose a layout', 'اختيار تخطيط'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(_selected),
-            child: const Text('Use this layout'),
+            child: const LocalizedLabel(
+              'Use this layout',
+              'استخدام هذا التخطيط',
+            ),
           ),
         ],
       ),
@@ -259,7 +263,7 @@ class _LayoutGalleryScreenState extends State<LayoutGalleryScreen> {
               runSpacing: AppTheme.s6,
               children: [
                 ChoiceChip(
-                  label: const Text('All'),
+                  label: const LocalizedLabel('All', 'الكل'),
                   selected: _selectedFamily == 'all',
                   onSelected: (_) => _selectFamily('all'),
                 ),
@@ -310,8 +314,10 @@ class _LayoutGalleryScreenState extends State<LayoutGalleryScreen> {
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Text(
-                    '$visibleCount of ${filteredStyles.length} designs shown',
+                  LocalizedLabel.message(
+                    '{0} of {1} designs shown',
+                    'عرض {0} من أصل {1} تصميمًا',
+                    ['$visibleCount', '${filteredStyles.length}'],
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -319,7 +325,10 @@ class _LayoutGalleryScreenState extends State<LayoutGalleryScreen> {
                   FilledButton.tonalIcon(
                     onPressed: _showMoreStyles,
                     icon: const Icon(Icons.expand_more),
-                    label: const Text('Show more designs'),
+                    label: const LocalizedLabel(
+                      'Show more designs',
+                      'عرض المزيد من التصاميم',
+                    ),
                   ),
                 ],
               ),
@@ -334,8 +343,10 @@ class _LayoutGalleryScreenState extends State<LayoutGalleryScreen> {
               ),
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: Text(
-                  'All ${filteredStyles.length} designs shown',
+                child: LocalizedLabel.message(
+                  'All {0} designs shown',
+                  'جميع التصاميم معروضة وعددها {0}',
+                  ['${filteredStyles.length}'],
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -361,11 +372,17 @@ class _LayoutGalleryScreenState extends State<LayoutGalleryScreen> {
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
-          tooltip: 'Back to layouts',
+          tooltip: localizedCopy(
+            context,
+            'Back to layouts',
+            'العودة إلى التخطيطات',
+          ),
           icon: const Icon(Icons.arrow_back),
           onPressed: () => setState(() => _zoomed = null),
         ),
-        title: Text('${layoutStyleLabel(style)} - preview'),
+        title: LocalizedLabel.message('{0} - preview', 'معاينة {0}', [
+          '${layoutStyleLabel(style)}',
+        ]),
         actions: [
           TextButton(
             onPressed: () {
@@ -374,7 +391,10 @@ class _LayoutGalleryScreenState extends State<LayoutGalleryScreen> {
                 _zoomed = null;
               });
             },
-            child: const Text('Use this layout'),
+            child: const LocalizedLabel(
+              'Use this layout',
+              'استخدام هذا التخطيط',
+            ),
           ),
         ],
       ),
@@ -493,7 +513,7 @@ class _LayoutCard extends StatelessWidget {
                       bottom: 4,
                       right: 4,
                       child: IconButton(
-                        tooltip: 'Enlarge',
+                        tooltip: localizedCopy(context, 'Enlarge', 'تكبير'),
                         iconSize: 18,
                         onPressed: onZoom,
                         icon: const Icon(Icons.zoom_in),

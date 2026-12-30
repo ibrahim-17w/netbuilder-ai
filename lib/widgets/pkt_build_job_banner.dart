@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../models/build_record.dart';
@@ -29,14 +30,18 @@ class _PktBuildJobBannerState extends State<PktBuildJobBanner> {
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Open the original project'),
-          content: const Text(
+          title: const LocalizedLabel(
+            'Open the original project',
+            'فتح المشروع الأصلي',
+          ),
+          content: const LocalizedLabel(
             'This job has no usable saved plan. Reopen the original project to start a new build. No file was overwritten.',
+            'لا تتوفر لهذه المهمة خطة محفوظة صالحة. أعد فتح المشروع الأصلي للبناء مجددًا. لم يُستبدل أي ملف.',
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('Close'),
+              child: const LocalizedLabel('Close', 'إغلاق'),
             ),
           ],
         ),
@@ -59,13 +64,16 @@ class _PktBuildJobBannerState extends State<PktBuildJobBanner> {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => Scaffold(
-          appBar: AppBar(title: const Text('Recovered plan')),
+          appBar: AppBar(
+            title: const LocalizedLabel('Recovered plan', 'المخطط المستعاد'),
+          ),
           body: Column(
             children: [
               const Padding(
                 padding: EdgeInsets.all(12),
-                child: Text(
+                child: LocalizedLabel(
                   'Review this snapshot before building a new file. Passwords are not restored; nothing was saved or published automatically.',
+                  'راجع هذه اللقطة قبل بناء ملف جديد. لم تُستعد كلمات المرور ولم يُحفظ أو يُنشر شيء تلقائيًا.',
                 ),
               ),
               Expanded(
@@ -179,16 +187,26 @@ class _PktBuildJobBannerState extends State<PktBuildJobBanner> {
                       TextButton.icon(
                         onPressed: widget.onSave,
                         icon: const Icon(Icons.save_alt_rounded, size: 18),
-                        label: const Text('Save .pkt'),
+                        label: const LocalizedLabel(
+                          'Save .pkt',
+                          'حفظ ملف ‎.pkt',
+                        ),
                       )
                     else if (entry != null && entry.interrupted)
                       TextButton(
                         onPressed: () => _recover(entry),
-                        child: const Text('Recover plan'),
+                        child: const LocalizedLabel(
+                          'Recover plan',
+                          'استعادة المخطط',
+                        ),
                       )
                     else if (failed || cancelled)
                       IconButton(
-                        tooltip: 'Retry build',
+                        tooltip: localizedCopy(
+                          context,
+                          'Retry build',
+                          'إعادة محاولة البناء',
+                        ),
                         visualDensity: VisualDensity.compact,
                         onPressed: jobs.retry,
                         icon: const Icon(Icons.refresh_rounded),
@@ -205,7 +223,11 @@ class _PktBuildJobBannerState extends State<PktBuildJobBanner> {
                       ),
                     if (!running)
                       IconButton(
-                        tooltip: 'Dismiss build notice',
+                        tooltip: localizedCopy(
+                          context,
+                          'Dismiss build notice',
+                          'إخفاء إشعار البناء',
+                        ),
                         visualDensity: VisualDensity.compact,
                         onPressed: jobs.dismiss,
                         icon: const Icon(Icons.close_rounded, size: 19),

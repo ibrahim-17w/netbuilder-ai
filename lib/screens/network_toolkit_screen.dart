@@ -1,3 +1,5 @@
+import '../l10n/ui_copy.dart';
+import '../l10n/localized_label.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -145,10 +147,14 @@ class _NetworkToolkitScreenState extends State<NetworkToolkitScreen> {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Network toolkit'),
+        title: const LocalizedLabel('Network toolkit', 'أدوات الشبكة'),
         actions: [
           IconButton(
-            tooltip: 'Explain this section',
+            tooltip: localizedCopy(
+              context,
+              'Explain this section',
+              'شرح هذا القسم',
+            ),
             icon: const Icon(Icons.info_outline),
             onPressed: () => showLinesDialog(
               context,
@@ -189,7 +195,7 @@ class _NetworkToolkitScreenState extends State<NetworkToolkitScreen> {
                           child: ChoiceChip(
                             selected: section == _section,
                             avatar: Icon(section.icon, size: 16),
-                            label: Text(section.title),
+                            label: Text(uiCopy(context, section.title)),
                             onSelected: (_) =>
                                 setState(() => _section = section),
                           ),
@@ -228,8 +234,9 @@ class _NetworkToolkitScreenState extends State<NetworkToolkitScreen> {
                         AppTheme.s8,
                         AppTheme.s8,
                       ),
-                      child: Text(
+                      child: LocalizedLabel(
                         'TOOLS',
+                        'الأدوات',
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                           letterSpacing: 1.1,
@@ -371,9 +378,9 @@ class _Field extends StatelessWidget {
             ? const TextStyle(fontFamily: 'monospace', fontSize: 13)
             : null,
         decoration: InputDecoration(
-          labelText: label,
-          hintText: hint.isEmpty ? null : hint,
-          helperText: helper.isEmpty ? null : helper,
+          labelText: uiCopy(context, label),
+          hintText: hint.isEmpty ? null : uiCopy(context, hint),
+          helperText: helper.isEmpty ? null : uiCopy(context, helper),
           helperMaxLines: 2,
           border: const OutlineInputBorder(),
         ),
@@ -399,7 +406,7 @@ class _Result extends StatelessWidget {
       title: title,
       actions: [
         IconButton(
-          tooltip: 'Copy',
+          tooltip: localizedCopy(context, 'Copy', 'نسخ'),
           visualDensity: VisualDensity.compact,
           iconSize: 18,
           icon: const Icon(Icons.copy_all_outlined),
@@ -407,8 +414,9 @@ class _Result extends StatelessWidget {
         ),
       ],
       child: body.trim().isEmpty
-          ? Text(
+          ? LocalizedLabel(
               'Nothing to show.',
+              'لا توجد بيانات للعرض.',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
@@ -453,9 +461,12 @@ class _ProbeLog extends StatelessWidget {
           onPressed: () =>
               copyText(context, all, message: 'Copied every result'),
           icon: const Icon(Icons.copy_all_outlined, size: 18),
-          label: const Text('Copy all'),
+          label: const LocalizedLabel('Copy all', 'نسخ الكل'),
         ),
-        TextButton(onPressed: onClear, child: const Text('Clear')),
+        TextButton(
+          onPressed: onClear,
+          child: const LocalizedLabel('Clear', 'مسح'),
+        ),
       ],
       children: [
         for (final entry in entries)
@@ -615,8 +626,9 @@ class _SubnetToolState extends State<_SubnetTool> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
+                  LocalizedLabel(
                     'Split it',
+                    'تقسيم',
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                   const SizedBox(height: AppTheme.s4),
@@ -858,8 +870,10 @@ class _Ipv6ToolState extends State<_Ipv6Tool> {
                 onChanged: (value) => _recompute(),
               ),
               if (hasMac && eui64 == null)
-                Text(
-                  '"$mac" is not a 48-bit MAC.',
+                LocalizedLabel.message(
+                  '"{0}" is not a 48-bit MAC.',
+                  '«{0}» ليس عنوان MAC بطول 48 بت.',
+                  ['$mac'],
                   style: TextStyle(
                     color: AppPalette.danger(Theme.of(context).colorScheme),
                   ),
@@ -997,7 +1011,7 @@ class _VlsmToolState extends State<_VlsmTool> {
                 _compute();
               },
               icon: const Icon(Icons.add, size: 18),
-              label: const Text('Add site'),
+              label: const LocalizedLabel('Add site', 'إضافة موقع'),
             ),
           ],
           children: [
@@ -1012,7 +1026,7 @@ class _VlsmToolState extends State<_VlsmTool> {
                         controller: _rows[i].name,
                         onChanged: (_) => _compute(),
                         decoration: const InputDecoration(
-                          labelText: 'Department',
+                          label: LocalizedLabel('Department', 'القسم'),
                           isDense: true,
                         ),
                       ),
@@ -1025,7 +1039,10 @@ class _VlsmToolState extends State<_VlsmTool> {
                         keyboardType: TextInputType.number,
                         onChanged: (_) => _compute(),
                         decoration: const InputDecoration(
-                          labelText: 'Current hosts',
+                          label: LocalizedLabel(
+                            'Current hosts',
+                            'المضيفون الحاليون',
+                          ),
                           isDense: true,
                         ),
                       ),
@@ -1037,13 +1054,16 @@ class _VlsmToolState extends State<_VlsmTool> {
                         keyboardType: TextInputType.number,
                         onChanged: (_) => _compute(),
                         decoration: const InputDecoration(
-                          labelText: 'Growth reserve',
+                          label: LocalizedLabel(
+                            'Growth reserve',
+                            'احتياطي التوسعة',
+                          ),
                           isDense: true,
                         ),
                       ),
                     ),
                     IconButton(
-                      tooltip: 'Remove',
+                      tooltip: localizedCopy(context, 'Remove', 'إزالة'),
                       icon: const Icon(Icons.remove_circle_outline),
                       onPressed: () {
                         final row = _rows.removeAt(i);
@@ -1165,8 +1185,9 @@ class _SummarizeToolState extends State<_SummarizeTool> {
           _Result(title: 'Not valid', body: invalid.join('\n'), error: true),
         ],
         const Divider(height: AppTheme.s32),
-        Text(
+        LocalizedLabel(
           'Address range to prefixes',
+          'تحويل نطاق العناوين إلى بادئات',
           style: Theme.of(context).textTheme.titleSmall,
         ),
         const SizedBox(height: AppTheme.s8),
@@ -1384,7 +1405,11 @@ class _AddressingToolState extends State<_AddressingTool> {
           ),
           const Divider(height: AppTheme.s32),
         ],
-        Text('Manual check', style: Theme.of(context).textTheme.titleSmall),
+        LocalizedLabel(
+          'Manual check',
+          'فحص يدوي',
+          style: Theme.of(context).textTheme.titleSmall,
+        ),
         const SizedBox(height: AppTheme.s8),
         _Field(
           label: 'Subnets, one per line',
@@ -1523,12 +1548,18 @@ class _AclToolState extends State<_AclTool> {
                   child: DropdownButtonFormField<String>(
                     initialValue: _action,
                     decoration: const InputDecoration(
-                      labelText: 'Action',
+                      label: LocalizedLabel('Action', 'الإجراء'),
                       isDense: true,
                     ),
                     items: const [
-                      DropdownMenuItem(value: 'permit', child: Text('permit')),
-                      DropdownMenuItem(value: 'deny', child: Text('deny')),
+                      DropdownMenuItem(
+                        value: 'permit',
+                        child: LocalizedLabel('permit', 'سماح'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'deny',
+                        child: LocalizedLabel('deny', 'منع'),
+                      ),
                     ],
                     onChanged: (v) => setState(() => _action = v ?? 'permit'),
                   ),
@@ -1538,7 +1569,7 @@ class _AclToolState extends State<_AclTool> {
                   child: DropdownButtonFormField<String>(
                     initialValue: _protocol,
                     decoration: const InputDecoration(
-                      labelText: 'Protocol',
+                      label: LocalizedLabel('Protocol', 'البروتوكول'),
                       isDense: true,
                     ),
                     items: const [
@@ -1636,7 +1667,7 @@ class _DiagnosticsToolState extends State<_DiagnosticsTool> {
                       return r.summary;
                     }),
               icon: const Icon(Icons.dns_outlined, size: 18),
-              label: const Text('DNS lookup'),
+              label: const LocalizedLabel('DNS lookup', 'استعلام DNS'),
             ),
             OutlinedButton.icon(
               onPressed: _busy
@@ -1646,7 +1677,7 @@ class _DiagnosticsToolState extends State<_DiagnosticsTool> {
                       return r.summary;
                     }),
               icon: const Icon(Icons.abc, size: 18),
-              label: const Text('Reverse DNS'),
+              label: const LocalizedLabel('Reverse DNS', 'استعلام DNS عكسي'),
             ),
             OutlinedButton.icon(
               onPressed: _busy
@@ -1661,7 +1692,10 @@ class _DiagnosticsToolState extends State<_DiagnosticsTool> {
                               : 'the host answered but lost packets, which points at the link rather than the device.'}';
                     }),
               icon: const Icon(Icons.network_ping, size: 18),
-              label: const Text('Ping (desktop)'),
+              label: const LocalizedLabel(
+                'Ping (desktop)',
+                'اختبار الاتصال على الحاسوب',
+              ),
             ),
             OutlinedButton.icon(
               onPressed: _busy
@@ -1671,7 +1705,10 @@ class _DiagnosticsToolState extends State<_DiagnosticsTool> {
                       return r.summary;
                     }),
               icon: const Icon(Icons.route_outlined, size: 18),
-              label: const Text('Traceroute (desktop)'),
+              label: const LocalizedLabel(
+                'Traceroute (desktop)',
+                'تتبّع المسار على الحاسوب',
+              ),
             ),
             OutlinedButton.icon(
               onPressed: _busy
@@ -1683,7 +1720,10 @@ class _DiagnosticsToolState extends State<_DiagnosticsTool> {
                           '${results.map((r) => r.summary).join('\n')}';
                     }),
               icon: const Icon(Icons.lan_outlined, size: 18),
-              label: const Text('Scan common ports'),
+              label: const LocalizedLabel(
+                'Scan common ports',
+                'فحص المنافذ الشائعة',
+              ),
             ),
           ],
         ),
@@ -1710,7 +1750,7 @@ class _DiagnosticsToolState extends State<_DiagnosticsTool> {
                         );
                         return r.summary;
                       }),
-                child: const Text('Check port'),
+                child: const LocalizedLabel('Check port', 'فحص المنفذ'),
               ),
             ),
           ],
@@ -1731,15 +1771,15 @@ class _DiagnosticsToolState extends State<_DiagnosticsTool> {
                     return r.summary;
                   }),
             icon: const Icon(Icons.public, size: 18),
-            label: const Text('HTTP check'),
+            label: const LocalizedLabel('HTTP check', 'فحص HTTP'),
           ),
         ),
         if (_busy) const LinearProgressIndicator(minHeight: 2),
         _ProbeLog(entries: _log, onClear: () => setState(_log.clear)),
         const SizedBox(height: AppTheme.s12),
-        Text(
-          'Every probe runs from this machine to the address you typed. '
-          'Nothing is sent to a third party, and nothing is stored.',
+        LocalizedLabel(
+          'Every probe runs from this machine to the address you typed. Nothing is sent to a third party, and nothing is stored.',
+          'تعمل الفحوص من هذا الجهاز إلى العنوان المدخل. لا تُرسل بيانات إلى طرف ثالث ولا تُخزّن.',
           style: Theme.of(context).textTheme.bodySmall?.copyWith(
             color: Theme.of(context).colorScheme.onSurfaceVariant,
           ),
@@ -1799,7 +1839,7 @@ class _LocalToolState extends State<_LocalTool> {
                       return list.map((i) => i.summary).join('\n\n');
                     }),
               icon: const Icon(Icons.settings_ethernet, size: 18),
-              label: const Text('My interfaces'),
+              label: const LocalizedLabel('My interfaces', 'واجهاتي'),
             ),
             OutlinedButton.icon(
               onPressed: _busy
@@ -1820,7 +1860,7 @@ class _LocalToolState extends State<_LocalTool> {
                           .join('\n');
                     }),
               icon: const Icon(Icons.table_rows_outlined, size: 18),
-              label: const Text('ARP table'),
+              label: const LocalizedLabel('ARP table', 'جدول ARP'),
             ),
             OutlinedButton.icon(
               onPressed: _busy
@@ -1830,7 +1870,7 @@ class _LocalToolState extends State<_LocalTool> {
                       return r.summary;
                     }),
               icon: const Icon(Icons.alt_route, size: 18),
-              label: const Text('Route table'),
+              label: const LocalizedLabel('Route table', 'جدول التوجيه'),
             ),
             OutlinedButton.icon(
               onPressed: _busy
@@ -1840,7 +1880,10 @@ class _LocalToolState extends State<_LocalTool> {
                       return r.summary;
                     }),
               icon: const Icon(Icons.cable_outlined, size: 18),
-              label: const Text('Open connections'),
+              label: const LocalizedLabel(
+                'Open connections',
+                'الاتصالات المفتوحة',
+              ),
             ),
           ],
         ),
@@ -1958,9 +2001,14 @@ interface GigabitEthernet0/1
           maxLines: 12,
           style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
           decoration: const InputDecoration(
-            labelText: 'Paste one or more device running-configs',
-            hintText:
-                'Cisco IOS (`hostname R1`), MikroTik (`/ip service`), FortiGate (`config system`), or Junos (`set system`)',
+            label: LocalizedLabel(
+              'Paste one or more device running-configs',
+              'الصق الإعدادات الجارية لجهاز أو أكثر',
+            ),
+            hint: LocalizedLabel(
+              'Cisco IOS (`hostname R1`), MikroTik (`/ip service`), FortiGate (`config system`), or Junos (`set system`)',
+              'Cisco IOS ‏(hostname R1) أو MikroTik ‏(/ip service) أو FortiGate ‏(config system) أو Junos ‏(set system)',
+            ),
             alignLabelWithHint: true,
           ),
         ),
@@ -1972,17 +2020,20 @@ interface GigabitEthernet0/1
             FilledButton.icon(
               onPressed: _runAudit,
               icon: const Icon(Icons.security_outlined, size: 18),
-              label: const Text('Run audit'),
+              label: const LocalizedLabel('Run audit', 'بدء التدقيق'),
             ),
             OutlinedButton.icon(
               onPressed: _pickFile,
               icon: const Icon(Icons.folder_open_outlined, size: 18),
-              label: const Text('Load .cfg / .txt'),
+              label: const LocalizedLabel(
+                'Load .cfg / .txt',
+                'تحميل ملف ‎.cfg أو ‎.txt',
+              ),
             ),
             TextButton.icon(
               onPressed: _loadSample,
               icon: const Icon(Icons.science_outlined, size: 18),
-              label: const Text('Load sample'),
+              label: const LocalizedLabel('Load sample', 'تحميل مثال'),
             ),
           ],
         ),
@@ -2015,7 +2066,9 @@ interface GigabitEthernet0/1
                 runSpacing: AppTheme.s6,
                 children: [
                   ChoiceChip(
-                    label: Text('All (${report.findings.length})'),
+                    label: LocalizedLabel.message('All ({0})', 'الكل ({0})', [
+                      '${report.findings.length}',
+                    ]),
                     selected: _filter == null,
                     onSelected: (_) => setState(() => _filter = null),
                   ),
@@ -2039,7 +2092,10 @@ interface GigabitEthernet0/1
                     message: 'Copied remediation CLI script',
                   ),
                   icon: const Icon(Icons.copy_all_outlined, size: 18),
-                  label: const Text('Copy fix script'),
+                  label: const LocalizedLabel(
+                    'Copy fix script',
+                    'نسخ أوامر الإصلاح',
+                  ),
                 ),
               ],
             ],
@@ -2085,8 +2141,10 @@ interface GigabitEthernet0/1
                       Text(f.explanation),
                       if (f.evidence.isNotEmpty) ...[
                         const SizedBox(height: AppTheme.s6),
-                        Text(
-                          'Evidence: ${f.evidence}',
+                        LocalizedLabel.message(
+                          'Evidence: {0}',
+                          'الدليل — {0}',
+                          ['${f.evidence}'],
                           style: TextStyle(
                             fontFamily: 'monospace',
                             fontSize: 12,
@@ -2268,9 +2326,12 @@ class _ExportTile extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(title, style: Theme.of(context).textTheme.titleSmall),
                   Text(
-                    description,
+                    uiCopy(context, title),
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  Text(
+                    uiCopy(context, description),
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
@@ -2295,7 +2356,7 @@ class _ExportTile extends StatelessWidget {
                 );
               },
               icon: const Icon(Icons.description_outlined, size: 18),
-              label: const Text('Generate'),
+              label: const LocalizedLabel('Generate', 'إنشاء'),
             ),
           ],
         ),
@@ -2343,7 +2404,10 @@ class _AddressTablePanelState extends State<_AddressTablePanel> {
               Expanded(
                 child: TextField(
                   decoration: const InputDecoration(
-                    hintText: 'Filter: device, interface, address, VLAN',
+                    hint: LocalizedLabel(
+                      'Filter: device, interface, address, VLAN',
+                      'تصفية حسب الجهاز أو الواجهة أو العنوان أو VLAN',
+                    ),
                     prefixIcon: Icon(Icons.search, size: 18),
                     isDense: true,
                   ),
@@ -2368,23 +2432,24 @@ class _AddressTablePanelState extends State<_AddressTablePanel> {
                         );
                       },
                 icon: const Icon(Icons.table_view, size: 17),
-                label: const Text('Copy CSV'),
+                label: const LocalizedLabel('Copy CSV', 'نسخ CSV'),
               ),
             ],
           ),
           const SizedBox(height: AppTheme.s8),
           if (all.isEmpty)
-            Text(
-              'No addresses in this plan yet. Address the devices in the '
-              'brief ("PCs in 192.168.1.0/24 with gateway .1") and the table '
-              'fills.',
+            LocalizedLabel(
+              'No addresses in this plan yet. Address the devices in the brief ("PCs in 192.168.1.0/24 with gateway .1") and the table fills.',
+              'لا توجد عناوين في المخطط بعد. اذكر في الوصف مثلًا «أجهزة ضمن ‎192.168.1.0/24 والبوابة ‎.1» لتعبئة الجدول.',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             )
           else if (rows.isEmpty)
-            Text(
-              'Nothing matches "$_query".',
+            LocalizedLabel.message(
+              'Nothing matches "{0}".',
+              'لا توجد نتائج مطابقة لـ«{0}».',
+              ['$_query'],
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -2398,8 +2463,8 @@ class _AddressTablePanelState extends State<_AddressTablePanel> {
                 dataRowMinHeight: 34,
                 dataRowMaxHeight: 40,
                 columns: const [
-                  DataColumn(label: Text('Device')),
-                  DataColumn(label: Text('Interface')),
+                  DataColumn(label: LocalizedLabel('Device', 'الجهاز')),
+                  DataColumn(label: LocalizedLabel('Interface', 'الواجهة')),
                   DataColumn(label: Text('IPv4')),
                   DataColumn(label: Text('IPv6')),
                   DataColumn(label: Text('VLAN')),
@@ -2473,7 +2538,10 @@ class _AddressTablePanelState extends State<_AddressTablePanel> {
               TextField(
                 controller: v4,
                 decoration: InputDecoration(
-                  labelText: 'IPv4 address/prefix',
+                  label: LocalizedLabel(
+                    'IPv4 address/prefix',
+                    'عنوان IPv4 والبادئة',
+                  ),
                   errorText: v4Error,
                   hintText: '192.168.1.10/24',
                 ),
@@ -2483,7 +2551,10 @@ class _AddressTablePanelState extends State<_AddressTablePanel> {
               TextField(
                 controller: v6,
                 decoration: InputDecoration(
-                  labelText: 'IPv6 address/prefix (optional)',
+                  label: LocalizedLabel(
+                    'IPv6 address/prefix (optional)',
+                    'عنوان IPv6 والبادئة (اختياري)',
+                  ),
                   errorText: v6Error,
                   hintText: '2001:db8:1::10/64',
                 ),
@@ -2494,7 +2565,7 @@ class _AddressTablePanelState extends State<_AddressTablePanel> {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Cancel'),
+              child: const LocalizedLabel('Cancel', 'إلغاء'),
             ),
             FilledButton(
               onPressed: () {
@@ -2510,7 +2581,7 @@ class _AddressTablePanelState extends State<_AddressTablePanel> {
                 if (v4Bad != null || v6Bad != null) return;
                 Navigator.of(dialogContext).pop(true);
               },
-              child: const Text('Apply'),
+              child: const LocalizedLabel('Apply', 'تطبيق'),
             ),
           ],
         ),
@@ -2533,7 +2604,10 @@ class _AddressTablePanelState extends State<_AddressTablePanel> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('The address change could not be saved.'),
+            content: LocalizedLabel(
+              'The address change could not be saved.',
+              'تعذر حفظ تغيير العنوان.',
+            ),
           ),
         );
       }

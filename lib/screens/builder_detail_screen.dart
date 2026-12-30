@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import '../widgets/gns3_cabling_preview.dart';
 import 'gns3_snapshot_compare_screen.dart';
 import 'dart:async';
@@ -782,8 +783,10 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen>
             ),
         ],
         if ((_audit?['scope'] as List? ?? []).isNotEmpty)
-          Text(
-            'Evidence: ${(_audit!['scope'] as List).join(' · ')}',
+          LocalizedLabel.message(
+            'Evidence: {0}',
+            'الدليل — {0}',
+            ['${(_audit!['scope'] as List).join(' · ')}'],
             style: TextStyle(
               fontSize: 11,
               color: AppPalette.mutedText(Theme.of(context).colorScheme),
@@ -825,9 +828,9 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen>
                 ? null
                 : _applyFixes,
             icon: const Icon(Icons.build_outlined, size: 18),
-            label: Text(
-              'Apply ${HumanLanguage.count(_selectedFixes.length, 'selected fix')}',
-            ),
+            label: LocalizedLabel.message('Apply {0}', 'تطبيق {0}', [
+              '${HumanLanguage.count(_selectedFixes.length, 'selected fix')}',
+            ]),
           ),
         ),
       ],
@@ -899,8 +902,9 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen>
         if (findings.isEmpty)
           Padding(
             padding: const EdgeInsets.all(8),
-            child: Text(
+            child: LocalizedLabel(
               'Clean - nothing to fix.',
+              'لا توجد مشكلات تحتاج إلى إصلاح.',
               style: TextStyle(
                 color: AppPalette.success(Theme.of(context).colorScheme),
               ),
@@ -957,7 +961,7 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen>
                   child: TextField(
                     controller: _pcFixFields[name]![0],
                     decoration: const InputDecoration(
-                      labelText: 'PC IP',
+                      label: LocalizedLabel('PC IP', 'عنوان IP للحاسوب'),
                       hintText: '192.168.10.10',
                       isDense: true,
                     ),
@@ -968,7 +972,7 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen>
                   child: TextField(
                     controller: _pcFixFields[name]![1],
                     decoration: const InputDecoration(
-                      labelText: 'Mask',
+                      label: LocalizedLabel('Mask', 'القناع'),
                       isDense: true,
                     ),
                   ),
@@ -978,7 +982,7 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen>
                   child: TextField(
                     controller: _pcFixFields[name]![2],
                     decoration: const InputDecoration(
-                      labelText: 'Gateway',
+                      label: LocalizedLabel('Gateway', 'البوابة'),
                       hintText: '192.168.10.1',
                       isDense: true,
                     ),
@@ -1039,8 +1043,10 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen>
         for (final item in skipped)
           Padding(
             padding: const EdgeInsets.only(top: AppTheme.s4),
-            child: Text(
-              'Skipped ${item['source']}: ${item['reason']}',
+            child: LocalizedLabel.message(
+              'Skipped {0}: {1}',
+              'تخطي {0} بسبب {1}',
+              ['${item['source']}', '${item['reason']}'],
               style: TextStyle(
                 fontSize: 12,
                 color: AppPalette.mutedText(Theme.of(context).colorScheme),
@@ -1350,8 +1356,9 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen>
         .toList();
     if (proposals.isEmpty) {
       return const [
-        Text(
+        LocalizedLabel(
           'No usable proposals for the current failures.',
+          'لا توجد مقترحات قابلة للتطبيق على الأعطال الحالية.',
           style: TextStyle(fontSize: 12),
         ),
       ];
@@ -1384,20 +1391,24 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen>
           style: const TextStyle(fontSize: 12),
         ),
         if (p['screenedOut'] != null)
-          Text(
-            '  rejected before evaluation: ${p['screenedOut']}',
+          LocalizedLabel.message(
+            '  rejected before evaluation: {0}',
+            '  رُفض قبل التقييم — {0}',
+            ['${p['screenedOut']}'],
             style: const TextStyle(fontSize: 11, fontStyle: FontStyle.italic),
           ),
         if (p['accepted'] == true && p['correctionId'] != null)
-          const Text(
-            '  saved as a proposed correction - verify it '
-            'with a teach run',
+          const LocalizedLabel(
+            '  saved as a proposed correction - verify it with a teach run',
+            '  حُفظ كتصحيح مقترح. تحقّق منه بجولة تعليمية',
             style: TextStyle(fontSize: 11),
           ),
         if (p['accepted'] != true &&
             p['concern']?.toString().isNotEmpty == true)
-          Text(
-            '  why not: ${p['concern']}',
+          LocalizedLabel.message(
+            '  why not: {0}',
+            '  سبب الرفض — {0}',
+            ['${p['concern']}'],
             style: const TextStyle(fontSize: 11, fontStyle: FontStyle.italic),
           ),
         _proposalBadges(p),
@@ -2402,14 +2413,17 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen>
             ),
             onPressed: _stopPending ? null : _ptStop,
             icon: const Icon(Icons.stop_circle, size: 18),
-            label: const Text('STOP AUTOPILOT'),
+            label: const LocalizedLabel(
+              'STOP AUTOPILOT',
+              'إيقاف التشغيل التلقائي',
+            ),
           ),
         ],
       ),
       const SizedBox(height: AppTheme.s8),
-      Text(
-        'Safety: press STOP to cancel all autopilot work. If needed, '
-        'move the mouse to a screen corner for the emergency failsafe.',
+      LocalizedLabel(
+        'Safety: press STOP to cancel all autopilot work. If needed, move the mouse to a screen corner for the emergency failsafe.',
+        'اضغط على زر الإيقاف لإلغاء جميع إجراءات التشغيل التلقائي. عند الطوارئ حرّك المؤشر إلى إحدى زوايا الشاشة.',
         style: TextStyle(
           fontSize: 12,
           color: AppPalette.mutedText(Theme.of(context).colorScheme),
@@ -2500,17 +2514,17 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen>
             ButtonSegment(
               value: _BuilderDetailTab.build,
               icon: Icon(Icons.play_circle_outline, size: 16),
-              label: Text('Build'),
+              label: LocalizedLabel('Build', 'بناء'),
             ),
             ButtonSegment(
               value: _BuilderDetailTab.details,
               icon: Icon(Icons.description_outlined, size: 16),
-              label: Text('Details'),
+              label: LocalizedLabel('Details', 'التفاصيل'),
             ),
             ButtonSegment(
               value: _BuilderDetailTab.advanced,
               icon: Icon(Icons.tune, size: 16),
-              label: Text('Advanced'),
+              label: LocalizedLabel('Advanced', 'متقدم'),
             ),
           ],
           selected: {_tab},
@@ -2531,28 +2545,43 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen>
                   OutlinedButton.icon(
                     onPressed: _busy ? null : _pushGns3,
                     icon: const Icon(Icons.hub_outlined, size: 18),
-                    label: const Text('Push to GNS3'),
+                    label: const LocalizedLabel(
+                      'Push to GNS3',
+                      'إرسال إلى GNS3',
+                    ),
                   ),
                   Gns3SnapshotCompareButton(plan: widget.intent),
                   FilledButton.icon(
                     onPressed: _busy ? null : _ptAutopilot,
                     icon: const Icon(Icons.smart_toy_outlined, size: 18),
-                    label: const Text('PT Autopilot Start'),
+                    label: const LocalizedLabel(
+                      'PT Autopilot Start',
+                      'بدء التشغيل التلقائي في Packet Tracer',
+                    ),
                   ),
                   OutlinedButton.icon(
                     onPressed: _busy ? null : _ptCablesOnly,
                     icon: const Icon(Icons.cable_outlined, size: 18),
-                    label: const Text('Cables + CLI only'),
+                    label: const LocalizedLabel(
+                      'Cables + CLI only',
+                      'الكابلات وسطر الأوامر فقط',
+                    ),
                   ),
                   OutlinedButton.icon(
                     onPressed: (_busy || _verifying) ? null : _generatePkt,
                     icon: const Icon(Icons.save_outlined, size: 18),
-                    label: const Text('Generate .pkt (no PT)'),
+                    label: const LocalizedLabel(
+                      'Generate .pkt (no PT)',
+                      'إنشاء ملف ‎.pkt دون Packet Tracer',
+                    ),
                   ),
                   OutlinedButton.icon(
                     onPressed: (_busy || _verifying) ? null : _verifyBuild,
                     icon: const Icon(Icons.network_ping, size: 18),
-                    label: const Text('Verify network and services'),
+                    label: const LocalizedLabel(
+                      'Verify network and services',
+                      'التحقق من الشبكة والخدمات',
+                    ),
                   ),
                 ],
               ),
@@ -2560,7 +2589,11 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen>
               // second chrome block: offline reads the .pkt without Packet
               // Tracer; live opens each device and checks the real network.
               const SizedBox(height: AppTheme.s16),
-              Text('Audit', style: Theme.of(context).textTheme.titleSmall),
+              LocalizedLabel(
+                'Audit',
+                'تدقيق',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
               const SizedBox(height: AppTheme.s8),
               LayoutBuilder(
                 builder: (context, constraints) {
@@ -2753,7 +2786,7 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen>
               TextButton.icon(
                 onPressed: _busy ? null : _checkSidecar,
                 icon: const Icon(Icons.refresh, size: 16),
-                label: const Text('Refresh'),
+                label: const LocalizedLabel('Refresh', 'تحديث'),
               ),
             ],
           ),
@@ -2770,7 +2803,10 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen>
                   OutlinedButton.icon(
                     onPressed: _busy ? null : _harvestModels,
                     icon: const Icon(Icons.inventory_2_outlined, size: 18),
-                    label: const Text('Extend model library'),
+                    label: const LocalizedLabel(
+                      'Extend model library',
+                      'توسيع مكتبة الطرازات',
+                    ),
                   ),
                   OutlinedButton.icon(
                     onPressed: _busy ? null : _checkSidecar,
@@ -2778,27 +2814,39 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen>
                       Icons.health_and_safety_outlined,
                       size: 18,
                     ),
-                    label: const Text('Check Sidecar'),
+                    label: const LocalizedLabel(
+                      'Check Sidecar',
+                      'فحص الخدمة المساعدة',
+                    ),
                   ),
                   OutlinedButton.icon(
                     onPressed: _busy ? null : _showInventory,
                     icon: const Icon(Icons.devices_other_outlined, size: 18),
-                    label: const Text('Live Inventory'),
+                    label: const LocalizedLabel(
+                      'Live Inventory',
+                      'الجرد المباشر',
+                    ),
                   ),
                   OutlinedButton.icon(
                     onPressed: _busy ? null : _proveMove,
                     icon: const Icon(Icons.mouse_outlined, size: 18),
-                    label: const Text('Test Mouse Move'),
+                    label: const LocalizedLabel(
+                      'Test Mouse Move',
+                      'اختبار حركة الفأرة',
+                    ),
                   ),
                   OutlinedButton.icon(
                     onPressed: _inspectPt,
                     icon: const Icon(Icons.troubleshoot_outlined, size: 18),
-                    label: const Text('Inspect PT'),
+                    label: const LocalizedLabel(
+                      'Inspect PT',
+                      'فحص Packet Tracer',
+                    ),
                   ),
                   OutlinedButton.icon(
                     onPressed: _busy ? null : _pollLogs,
                     icon: const Icon(Icons.article_outlined, size: 18),
-                    label: const Text('Logs'),
+                    label: const LocalizedLabel('Logs', 'السجلات'),
                   ),
                 ],
               ),
@@ -2817,12 +2865,18 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen>
                   OutlinedButton.icon(
                     onPressed: _busy ? null : _previewSearch,
                     icon: const Icon(Icons.preview_outlined, size: 18),
-                    label: const Text('Preview Web Search'),
+                    label: const LocalizedLabel(
+                      'Preview Web Search',
+                      'معاينة بحث الويب',
+                    ),
                   ),
                   ElevatedButton.icon(
                     onPressed: _busy ? null : _runSearch,
                     icon: const Icon(Icons.travel_explore_outlined, size: 18),
-                    label: const Text('Search Web For Fix'),
+                    label: const LocalizedLabel(
+                      'Search Web For Fix',
+                      'البحث عن حل على الويب',
+                    ),
                   ),
                 ],
               ),
@@ -2839,12 +2893,12 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen>
                 children: [
                   OutlinedButton(
                     onPressed: _loadCal,
-                    child: const Text('Load'),
+                    child: const LocalizedLabel('Load', 'تحميل'),
                   ),
                   const SizedBox(width: 8),
                   ElevatedButton(
                     onPressed: _busy ? null : _saveCal,
-                    child: const Text('Save'),
+                    child: const LocalizedLabel('Save', 'حفظ'),
                   ),
                 ],
               ),
@@ -2874,15 +2928,24 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen>
                 children: [
                   OutlinedButton(
                     onPressed: () => _clickSlot(0),
-                    child: const Text('Test slot 0'),
+                    child: const LocalizedLabel(
+                      'Test slot 0',
+                      'اختبار الفتحة 0',
+                    ),
                   ),
                   OutlinedButton(
                     onPressed: () => _clickSlot(1),
-                    child: const Text('Test slot 1'),
+                    child: const LocalizedLabel(
+                      'Test slot 1',
+                      'اختبار الفتحة 1',
+                    ),
                   ),
                   OutlinedButton(
                     onPressed: () => _clickSlot(2),
-                    child: const Text('Test slot 2'),
+                    child: const LocalizedLabel(
+                      'Test slot 2',
+                      'اختبار الفتحة 2',
+                    ),
                   ),
                 ],
               ),
@@ -2891,18 +2954,25 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen>
                 children: [
                   OutlinedButton(
                     onPressed: _showRemembered,
-                    child: const Text('Remembered spots'),
+                    child: const LocalizedLabel(
+                      'Remembered spots',
+                      'المواضع المحفوظة',
+                    ),
                   ),
                   const SizedBox(width: 8),
                   OutlinedButton(
                     onPressed: _forgetRemembered,
-                    child: const Text('Forget spots'),
+                    child: const LocalizedLabel(
+                      'Forget spots',
+                      'نسيان المواضع',
+                    ),
                   ),
                 ],
               ),
               const SizedBox(height: 8),
-              const Text(
+              const LocalizedLabel(
                 'One-time teach (fixes category-only clicks forever):',
+                'علّم المواضع مرة واحدة لإصلاح النقر على الفئة فقط',
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
               ),
               Wrap(
@@ -2914,27 +2984,31 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen>
                       'pal_router',
                       'Routers CATEGORY icon (bottom bar)',
                     ),
-                    child: const Text('Teach Router icon'),
+                    child: const LocalizedLabel(
+                      'Teach Router icon',
+                      'تحديد أيقونة الموجّه',
+                    ),
                   ),
                   OutlinedButton(
                     onPressed: () =>
                         _teach('pal_switch', 'Switches CATEGORY icon'),
-                    child: const Text('Teach Switch icon'),
+                    child: const LocalizedLabel(
+                      'Teach Switch icon',
+                      'تحديد أيقونة المبدّل',
+                    ),
                   ),
                   OutlinedButton(
                     onPressed: () =>
                         _teach('model_col0', 'FIRST router MODEL thumbnail'),
-                    child: const Text('Teach Model'),
+                    child: const LocalizedLabel('Teach Model', 'تعريف الطراز'),
                   ),
                 ],
               ),
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 8),
-                child: Text(
-                  'Category-only bug = MODEL click lands on empty space so PT never arms placement. '
-                  'Fix: Teach Router icon, Teach Switch icon, Teach Model once each '
-                  '(hover exact spot within 3s, Logs to confirm, Load to refresh). '
-                  'Then autopilot drops real devices. Shots in sidecar/shots/.',
+                child: LocalizedLabel(
+                  'Category-only bug = MODEL click lands on empty space so PT never arms placement. Fix: Teach Router icon, Teach Switch icon, Teach Model once each (hover exact spot within 3s, Logs to confirm, Load to refresh). Then autopilot drops real devices. Shots in sidecar/shots/.',
+                  'إذا وقع النقر على الطراز في مساحة فارغة فلن يبدأ وضع الجهاز. علّم أيقونة الموجّه وأيقونة المبدّل والطراز مرة لكل منها. ضع المؤشر في الموضع الصحيح خلال 3 ثوانٍ، ثم راجع السجلات وأعد التحميل. تُحفظ اللقطات في sidecar/shots/.',
                   style: TextStyle(fontSize: 12),
                 ),
               ),
@@ -2987,8 +3061,10 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen>
                 controller: _fix,
                 maxLines: 3,
                 decoration: const InputDecoration(
-                  hintText:
-                      'e.g. always use OSPF area 0 with auth, VLAN 10 users',
+                  hint: LocalizedLabel(
+                    'e.g. always use OSPF area 0 with auth, VLAN 10 users',
+                    'مثلاً استخدم دائمًا منطقة OSPF 0 مع المصادقة وVLAN 10 للمستخدمين',
+                  ),
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -2998,7 +3074,10 @@ class _BuilderDetailScreenState extends State<BuilderDetailScreen>
                   ElevatedButton.icon(
                     onPressed: _saveCorrection,
                     icon: const Icon(Icons.save_outlined, size: 18),
-                    label: const Text('Save correction as rule'),
+                    label: const LocalizedLabel(
+                      'Save correction as rule',
+                      'حفظ التصحيح كقاعدة',
+                    ),
                   ),
                 ],
               ),

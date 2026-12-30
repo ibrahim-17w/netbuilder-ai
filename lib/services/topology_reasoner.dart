@@ -58,6 +58,7 @@ class ReasonStep {
   final List<String> fixes;
 
   /// Optional link endpoints and status for visual packet-trace rendering.
+  final StaticRouteConfig? missingRoute;
   final String? linkFrom;
   final String? linkTo;
   final String status;
@@ -71,6 +72,7 @@ class ReasonStep {
     this.atDevice,
     this.atPort,
     this.fixes = const [],
+    this.missingRoute,
     this.linkFrom,
     this.linkTo,
     String? status,
@@ -1310,10 +1312,8 @@ class TopologyReasoner {
     fixes: fixes,
   );
 
-  /// The router one hop behind a layer-2 first hop. The path's own next node
-  /// is tried first (that is the walk the packets take); anything else falls
-  /// back to the first router cabled to that switch, in plan order - the
-  /// deterministic choice the adapter's gateway walk also lands on.
+  /// Follow the selected path through consecutive layer-2 devices to
+  /// the first routed interface, in either direction.
   static ({String name, String iface})? _routerBehindSwitch(
     NetworkIntent plan,
     _Path path,
@@ -1321,15 +1321,16 @@ class TopologyReasoner {
     bool fromEnd,
   ) {
     final switchKey = switchName.toLowerCase();
-    if (path.nodes.length >= 3) {
-      // links[i] joins nodes[i] and nodes[i+1], so the link between the node
-      // one hop beyond the switch and the switch itself sits at the SMALLER
-      // of the two indices - nodes.length - 3 for the far end, never
-      // links.length - 3 (that is one link too early).
-      final nextIdx = fromEnd ? 2 : path.nodes.length - 3;
-      final linkIdx = fromEnd ? 1 : path.nodes.length - 3;
+    for (var distance = 2; distance < path.nodes.length; distance++) {
+      final nextIdx = fromEnd ? distance : path.nodes.length - 1 - distance;
+      final linkIdx = fromEnd ? nextIdx - 1 : nextIdx;
       final next = _nodeOf(plan, path.nodes[nextIdx]);
-      if (next != null && _routingCapable.contains(next.type)) {
+      if (next == null ||
+          (!_layer2.contains(next.type) &&
+              !_routingCapable.contains(next.type))) {
+        break;
+      }
+      if (_routingCapable.contains(next.type)) {
         final link = path.links[linkIdx];
         return (
           name: next.name,
@@ -1717,9 +1718,15 @@ class TopologyReasoner {
       );
     }
 
-    // Static typed instances: only judge routers that actually state routes.
-    final stating = instances.where((i) => i.staticRoutes.isNotEmpty).toList();
-    if (stating.isEmpty) return null;
+    // In a typed static design, include explicitly empty return tables.
+    // Infer routes only when there is no explicit static path.
+    if (!instances.any((i) => i.staticRoutes.isNotEmpty) &&
+        instances.where((i) => i.protocol == 'static').length < 2) {
+      return null;
+    }
+    final stating = instances
+        .where((i) => i.protocol == 'static' || i.staticRoutes.isNotEmpty)
+        .toList();
 
     bool hasRoute(RoutingInstanceConfig inst, String targetCidr) {
       final ip = targetCidr.split('/').first.trim();
@@ -1770,6 +1777,13 @@ class TopologyReasoner {
           check: 'Routing',
           blocked: true,
           atDevice: inst.device,
+          missingRoute: nextHop == null || info == null
+              ? null
+              : StaticRouteConfig(
+                  prefix: info.network,
+                  prefixLength: info.prefix,
+                  nextHop: nextHop,
+                ),
           detail:
               '${inst.device} has a typed static route table but no route to '
               '$network - the packet would be dropped with destination '

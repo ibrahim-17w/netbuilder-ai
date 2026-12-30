@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 import '../models/network_intent.dart';
 import '../services/plan_reference_review.dart';
@@ -116,8 +117,10 @@ class PlanReferenceReviewScreen extends StatelessWidget {
           Text(_t(c, 'Exact matching inventory rows', 'صفوف الجرد المطابقة')),
         for (final i in row.deviceRows)
           ListTile(
-            title: Text(
-              'nodes[$i]: ${plan.nodes[i].name}',
+            title: LocalizedLabel.message(
+              'nodes[{0}]: {1}',
+              'العقدة [{0}] — {1}',
+              ['$i', '${plan.nodes[i].name}'],
               textDirection: TextDirection.ltr,
             ),
             subtitle: Text(

@@ -531,6 +531,139 @@ class OnDevicePktFixer {
     return null;
   }
 
+  static (int, int, String) _configuration(
+    String doc,
+    String device,
+    String tag,
+  ) {
+    final span =
+        _findDeviceSpan(doc, _escapeXml(device)) ??
+        _findDeviceSpan(doc, device);
+    if (span == null) {
+      throw const OnDevicePktFixError('Device record unavailable.');
+    }
+    final block = doc.substring(span.$1, span.$2);
+    final re = RegExp(
+      '<$tag(?:\\s[^>]*)?/>|<$tag(?:\\s[^>]*)?>.*?</$tag>',
+      dotAll: true,
+    );
+    final matches = re.allMatches(block).toList();
+    if (matches.length != 1) {
+      throw OnDevicePktFixError('Expected one $tag section.');
+    }
+    final m = matches.single;
+    return (span.$1 + m.start, span.$1 + m.end, m[0]!);
+  }
+
+  static Future<String> readIosText(
+    Uint8List bytes,
+    String name,
+    bool startup,
+  ) => Isolate.run(() => editableIos(bytes, name, startup: startup));
+  static Future<Uint8List> writeIosText(
+    Uint8List bytes,
+    String name,
+    String draft,
+    bool startup,
+  ) => Isolate.run(() => editIos(bytes, name, draft, startup: startup));
+
+  static List<String> _configText(String section) {
+    final root = xml.XmlDocument.parse(section).rootElement;
+    if (root.attributes.isNotEmpty ||
+        root.children.any(
+          (child) =>
+              child is! xml.XmlElement && child.innerText.trim().isNotEmpty,
+        ) ||
+        root.childElements.any(
+          (e) =>
+              e.name.local != 'LINE' ||
+              e.childElements.isNotEmpty ||
+              e.attributes.isNotEmpty,
+        )) {
+      throw const OnDevicePktFixError(
+        'Unknown nested configuration. Nothing was changed.',
+      );
+    }
+    return [for (final e in root.childElements) e.innerText];
+  }
+
+  /// This is a text-only operation. Never interpret commands as automation
+  /// or reserialize unrelated XML. Preserve the order of private lines.
+  static String editableIos(
+    Uint8List bytes,
+    String device, {
+    bool startup = false,
+  }) {
+    final doc = utf8.decode(decryptPkt(bytes));
+    final lines = _configText(
+      _configuration(
+        doc,
+        device,
+        startup ? 'STARTUPCONFIG' : 'RUNNINGCONFIG',
+      ).$3,
+    );
+    return [
+      for (final (i, line) in lines.indexed)
+        _hidden(line) ? '! [private $i]' : line,
+    ].join('\n');
+  }
+
+  static bool _hidden(String line) =>
+      _secretRe.hasMatch(line) ||
+      RegExp(
+        r'\b(?:community|key|token|credential|authentication-key|key-string|username|passphrase|private-key)\b',
+        caseSensitive: false,
+      ).hasMatch(line);
+
+  static Uint8List editIos(
+    Uint8List bytes,
+    String device,
+    String draft, {
+    bool startup = false,
+  }) {
+    final doc = utf8.decode(decryptPkt(bytes));
+    final tag = startup ? 'STARTUPCONFIG' : 'RUNNINGCONFIG';
+    final (start, end, section) = _configuration(doc, device, tag);
+    final original = _configText(section);
+    final protected = {
+      for (final (i, line) in original.indexed)
+        if (_hidden(line)) '! [private $i]': line,
+    };
+    if (draft.trim().isEmpty ||
+        RegExp(r'[\x00-\x08\x0b\x0c\x0e-\x1f]').hasMatch(draft)) {
+      throw const OnDevicePktFixError('Enter nonempty IOS text.');
+    }
+    final lines = <String>[];
+    for (final line
+        in draft.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n')) {
+      if (protected.containsKey(line) && line != protected.keys.first) {
+        throw const OnDevicePktFixError(
+          'Keep private markers in their original order.',
+        );
+      }
+      final prior = protected.remove(line);
+      if (prior == null && line.startsWith('! [private ')) {
+        throw const OnDevicePktFixError('Invalid private line marker.');
+      }
+      lines.add(prior ?? line);
+    }
+    if (protected.isNotEmpty) {
+      throw const OnDevicePktFixError('Keep all private line markers.');
+    }
+    final replacement = _replaceConfigTag(section, tag, lines);
+    final updated = doc.replaceRange(start, end, replacement);
+    final output = encryptPkt(updated);
+    final reopened = utf8.decode(decryptPkt(output));
+    if (reopened != updated ||
+        !_listEquals(
+          _configText(_configuration(reopened, device, tag).$3),
+          lines,
+        )) {
+      throw const OnDevicePktFixError('Configuration read-back mismatch.');
+    }
+    return output;
+  }
+
   static List<String> _linesOf(String body) {
     final lines = <String>[];
     for (final match in RegExp(

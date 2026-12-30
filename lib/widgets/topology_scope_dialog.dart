@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../models/network_intent.dart';
@@ -16,21 +17,27 @@ Future<TopologyScope?> chooseTopologyScope(
     builder: (_) => StatefulBuilder(
       builder: (context, refresh) => AlertDialog(
         scrollable: true,
-        title: const Text('Filter topology'),
+        title: const LocalizedLabel('Filter topology', 'تصفية مخطط الشبكة'),
         content: SizedBox(
           width: 400,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
+              const LocalizedLabel(
                 'Uses explicit site and VLAN settings only. Unspecified devices are not inferred as members.',
+                'تُستخدم إعدادات الموقع وVLAN الصريحة فقط دون افتراض انتماء أجهزة أخرى.',
               ),
               DropdownButtonFormField<String>(
                 initialValue: index.sites.contains(site) ? site : '',
-                decoration: const InputDecoration(labelText: 'Site'),
+                decoration: const InputDecoration(
+                  label: LocalizedLabel('Site', 'الموقع'),
+                ),
                 isExpanded: true,
                 items: [
-                  const DropdownMenuItem(value: '', child: Text('All sites')),
+                  const DropdownMenuItem(
+                    value: '',
+                    child: LocalizedLabel('All sites', 'كل المواقع'),
+                  ),
                   for (final item in index.sites)
                     DropdownMenuItem(value: item, child: Text(item)),
                 ],
@@ -42,7 +49,10 @@ Future<TopologyScope?> chooseTopologyScope(
                 decoration: const InputDecoration(labelText: 'VLAN'),
                 isExpanded: true,
                 items: [
-                  const DropdownMenuItem(value: 0, child: Text('All VLANs')),
+                  const DropdownMenuItem(
+                    value: 0,
+                    child: LocalizedLabel('All VLANs', 'كل شبكات VLAN'),
+                  ),
                   for (final item in index.vlans)
                     DropdownMenuItem(value: item, child: Text('VLAN $item')),
                 ],
@@ -55,15 +65,15 @@ Future<TopologyScope?> chooseTopologyScope(
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, (site: null, vlan: null)),
-            child: const Text('Clear filters'),
+            child: const LocalizedLabel('Clear filters', 'مسح عوامل التصفية'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, (site: site, vlan: vlan)),
-            child: const Text('Apply filters'),
+            child: const LocalizedLabel('Apply filters', 'تطبيق عوامل التصفية'),
           ),
         ],
       ),

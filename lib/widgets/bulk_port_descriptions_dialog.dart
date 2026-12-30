@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../models/network_intent.dart';
@@ -137,24 +138,31 @@ class _BulkPortDescriptionsDialogState
   @override
   Widget build(BuildContext context) => AlertDialog(
     scrollable: true,
-    title: const Text('Bulk port descriptions'),
+    title: const LocalizedLabel(
+      'Bulk port descriptions',
+      'وصف المنافذ دفعة واحدة',
+    ),
     content: SizedBox(
       width: 470,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
+          const LocalizedLabel(
             'Labels only. This does not rename hardware ports or change cables, VLANs or addressing.',
+            'تسميات فقط دون تغيير أسماء المنافذ أو الكابلات أو شبكات VLAN أو العناوين.',
           ),
           TextField(
             controller: _pattern,
             onChanged: (_) => setState(_clear),
             decoration: const InputDecoration(
-              labelText: 'Description template',
+              label: LocalizedLabel('Description template', 'قالب الوصف'),
             ),
           ),
           if (_ports.isEmpty)
-            const Text('No modeled interfaces in this selection.'),
+            const LocalizedLabel(
+              'No modeled interfaces in this selection.',
+              'لا توجد واجهات ضمن التحديد.',
+            ),
           SizedBox(
             height: 180,
             child: ListView(
@@ -177,7 +185,11 @@ class _BulkPortDescriptionsDialogState
           ),
           if (_error.isNotEmpty) Text(_error),
           if (_preview != null) ...[
-            Text('${_lines.length} port descriptions to change'),
+            LocalizedLabel.message(
+              '{0} port descriptions to change',
+              'عدد أوصاف المنافذ المراد تغييرها {0}',
+              ['${_lines.length}'],
+            ),
             for (final line in _lines) Text(line),
           ],
         ],
@@ -186,17 +198,17 @@ class _BulkPortDescriptionsDialogState
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
+        child: const LocalizedLabel('Cancel', 'إلغاء'),
       ),
       OutlinedButton(
         onPressed: () => setState(_review),
-        child: const Text('Preview descriptions'),
+        child: const LocalizedLabel('Preview descriptions', 'معاينة الأوصاف'),
       ),
       FilledButton(
         onPressed: _preview == null
             ? null
             : () => Navigator.pop(context, _preview),
-        child: const Text('Apply descriptions'),
+        child: const LocalizedLabel('Apply descriptions', 'تطبيق الأوصاف'),
       ),
     ],
   );

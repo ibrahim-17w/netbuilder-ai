@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
@@ -39,16 +40,19 @@ class _RuleDialogState extends State<RuleDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       icon: const Icon(Icons.bookmark_add_outlined),
-      title: const Text('Remember this as a rule'),
+      title: const LocalizedLabel(
+        'Remember this as a rule',
+        'تذكّر هذا كقاعدة',
+      ),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 560),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              'Rules are read before every plan this app makes, so the next '
-              'build already follows it. Edit it into one instruction.',
+            LocalizedLabel(
+              'Rules are read before every plan this app makes, so the next build already follows it. Edit it into one instruction.',
+              'يقرأ التطبيق القواعد قبل كل تخطيط وسيطبقها في البناء التالي. صغ القاعدة كتعليمة واحدة.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: AppTheme.s12),
@@ -58,9 +62,11 @@ class _RuleDialogState extends State<RuleDialog> {
               minLines: 2,
               maxLines: 5,
               decoration: const InputDecoration(
-                labelText: 'The rule',
-                hintText:
-                    'Always use /30 between routers and document the link',
+                label: LocalizedLabel('The rule', 'القاعدة'),
+                hint: LocalizedLabel(
+                  'Always use /30 between routers and document the link',
+                  'استخدم ‎/30 دائمًا بين الموجّهات ووثّق الوصلة',
+                ),
               ),
             ),
           ],
@@ -69,11 +75,11 @@ class _RuleDialogState extends State<RuleDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: const LocalizedLabel('Cancel', 'إلغاء'),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(_controller.text),
-          child: const Text('Save rule'),
+          child: const LocalizedLabel('Save rule', 'حفظ القاعدة'),
         ),
       ],
     );

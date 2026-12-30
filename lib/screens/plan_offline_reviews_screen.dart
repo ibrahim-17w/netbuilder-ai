@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../models/network_intent.dart';
@@ -68,7 +69,11 @@ class _OutageImpactScreenState extends State<OutageImpactScreen> {
         appBar: AppBar(
           actions: [
             IconButton(
-              tooltip: 'Primary and backup uplinks',
+              tooltip: localizedCopy(
+                context,
+                'Primary and backup uplinks',
+                'وصلتا الربط الأساسية والاحتياطية',
+              ),
               icon: const Icon(Icons.alt_route),
               onPressed: () => Navigator.push<void>(
                 context,

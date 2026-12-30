@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../models/network_intent.dart';
@@ -72,10 +73,14 @@ class _SubnetWorksheetScreenState extends State<SubnetWorksheetScreen> {
         .toList();
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Subnet worksheet'),
+        title: const LocalizedLabel('Subnet worksheet', 'ورقة الشبكات الفرعية'),
         actions: [
           IconButton(
-            tooltip: 'IPv4 allocation map',
+            tooltip: localizedCopy(
+              context,
+              'IPv4 allocation map',
+              'خريطة تخصيص IPv4',
+            ),
             icon: const Icon(Icons.stacked_bar_chart),
             onPressed: () => Navigator.push<void>(
               context,
@@ -91,15 +96,19 @@ class _SubnetWorksheetScreenState extends State<SubnetWorksheetScreen> {
           children: [
             const Padding(
               padding: EdgeInsets.all(12),
-              child: Text(
+              child: LocalizedLabel(
                 'Select existing interfaces, enter IPv4 host/prefix and total required hosts. Identical subnets can be shared; differently sized overlapping subnets are blocked.',
+                'اختر واجهات موجودة وأدخل عنوان IPv4 وطول البادئة وعدد المضيفين المطلوب. يمكن مشاركة الشبكات المتطابقة ويُمنع تداخل الشبكات المختلفة في الحجم.',
               ),
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: TextField(
                 decoration: const InputDecoration(
-                  labelText: 'Filter worksheet interfaces',
+                  label: LocalizedLabel(
+                    'Filter worksheet interfaces',
+                    'تصفية واجهات ورقة العمل',
+                  ),
                 ),
                 onChanged: (text) =>
                     setState(() => _query = text.trim().toLowerCase()),
@@ -129,7 +138,10 @@ class _SubnetWorksheetScreenState extends State<SubnetWorksheetScreen> {
                             key: ValueKey('worksheet-address-$title'),
                             controller: row.address,
                             decoration: const InputDecoration(
-                              labelText: 'IPv4 host and prefix',
+                              label: LocalizedLabel(
+                                'IPv4 host and prefix',
+                                'عنوان مضيف IPv4 والبادئة',
+                              ),
                             ),
                             onChanged: (_) => setState(() => _review = null),
                           ),
@@ -138,7 +150,10 @@ class _SubnetWorksheetScreenState extends State<SubnetWorksheetScreen> {
                             controller: row.hosts,
                             keyboardType: TextInputType.number,
                             decoration: const InputDecoration(
-                              labelText: 'Required hosts',
+                              label: LocalizedLabel(
+                                'Required hosts',
+                                'عدد المضيفين المطلوب',
+                              ),
                             ),
                             onChanged: (_) => setState(() => _review = null),
                           ),
@@ -179,13 +194,19 @@ class _SubnetWorksheetScreenState extends State<SubnetWorksheetScreen> {
                                 ),
                           ]),
                     ),
-                    child: const Text('Check selected allocations'),
+                    child: const LocalizedLabel(
+                      'Check selected allocations',
+                      'فحص التخصيصات المحددة',
+                    ),
                   ),
                   FilledButton(
                     onPressed: _review?.plan == null
                         ? null
                         : () => Navigator.pop(context, _review!.plan),
-                    child: const Text('Apply selected allocations'),
+                    child: const LocalizedLabel(
+                      'Apply selected allocations',
+                      'تطبيق التخصيصات المحددة',
+                    ),
                   ),
                 ],
               ),

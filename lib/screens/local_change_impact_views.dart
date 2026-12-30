@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../models/network_intent.dart';
@@ -13,14 +14,15 @@ Future<bool> showLocalChangeImpact(
     await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
-        title: const Text('Review edit impact'),
+        title: const LocalizedLabel('Review edit impact', 'مراجعة أثر التعديل'),
         scrollable: true,
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text(
+            const LocalizedLabel(
               'Compare the draft with the saved plan. This review does not change devices or run live checks.',
+              'قارن المسودة بالمخطط المحفوظ. لا تعدّل المراجعة الأجهزة ولا تشغّل فحوصًا مباشرة.',
             ),
             _list(
               'Clients with changed plan inputs',
@@ -49,23 +51,25 @@ Future<bool> showLocalChangeImpact(
             ),
             if (report.modeledChecks.isNotEmpty) _ModeledCheckPreview(report),
             if (!report.detailedEndpointComparison)
-              const Text(
+              const LocalizedLabel(
                 'For large plans, the review compares saved input rows rather than recalculating every client’s generated IP configuration.',
+                'في المخططات الكبيرة تُقارن صفوف الإدخال المحفوظة دون إعادة حساب إعدادات IP لكل عميل.',
               ),
             if (!report.checksAvailable)
-              const Text(
+              const LocalizedLabel(
                 'Saved check evidence was not available for this project.',
+                'لم تتوفر أدلة الفحوص المحفوظة لهذا المشروع.',
               ),
           ],
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialog, false),
-            child: const Text('Keep editing'),
+            child: const LocalizedLabel('Keep editing', 'متابعة التعديل'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialog, true),
-            child: const Text('Continue to save'),
+            child: const LocalizedLabel('Continue to save', 'متابعة الحفظ'),
           ),
         ],
       ),
@@ -83,7 +87,10 @@ Widget _list(String title, List<String> rows, String next) {
           style: const TextStyle(fontWeight: FontWeight.bold),
         ),
         Text(rows.take(8).join(', ')),
-        if (rows.length > 8) Text('… and ${rows.length - 8} more'),
+        if (rows.length > 8)
+          LocalizedLabel.message('… and {0} more', '… و{0} إضافية', [
+            '${rows.length - 8}',
+          ]),
         Text(next),
       ],
     ),
@@ -108,13 +115,14 @@ class _ModeledCheckPreview extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          const LocalizedLabel(
             'Saved project check expectations',
+            'التوقعات المحفوظة لفحوص المشروع',
             style: TextStyle(fontWeight: FontWeight.bold),
           ),
-          const Text(
-            'Offline model only: no packets were sent and no live service was verified. '
-            'A modeled block does not establish that the intended isolation policy works.',
+          const LocalizedLabel(
+            'Offline model only: no packets were sent and no live service was verified. A modeled block does not establish that the intended isolation policy works.',
+            'محاكاة محلية فقط دون إرسال حزم أو التحقق من خدمة فعلية. لا يثبت الحظر المحاكى نجاح سياسة العزل المقصودة.',
           ),
           for (final (change, title) in [
             (LocalCheckChange.changed, 'Changed'),
@@ -123,8 +131,10 @@ class _ModeledCheckPreview extends StatelessWidget {
           ])
             _group(change, title),
           if (report.undisplayedChecks > 0)
-            Text(
-              '${report.undisplayedChecks} additional checks were not previewed.',
+            LocalizedLabel.message(
+              '{0} additional checks were not previewed.',
+              'لم تُعرض معاينة {0} فحوص إضافية.',
+              ['${report.undisplayedChecks}'],
             ),
         ],
       ),
@@ -153,7 +163,10 @@ class _ModeledCheckPreview extends StatelessWidget {
                 '${check.note == null ? '' : '\n${check.note}'}',
               ),
             ),
-          if (checks.length > 4) Text('And ${checks.length - 4} more.'),
+          if (checks.length > 4)
+            LocalizedLabel.message('And {0} more.', 'و{0} إضافية.', [
+              '${checks.length - 4}',
+            ]),
         ],
       ),
     );
@@ -197,24 +210,38 @@ class _CidrMapState extends State<CidrMapScreen> {
       map = CidrOccupation.inspect(widget.plan, scope.text);
     });
     return Scaffold(
-      appBar: AppBar(title: const Text('IPv4 allocation map')),
+      appBar: AppBar(
+        title: const LocalizedLabel('IPv4 allocation map', 'خريطة تخصيص IPv4'),
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text(
+          const LocalizedLabel(
             'Map a parent range against recorded interface subnets. Unlisted is a candidate for review, not proof an address is free in DHCP, another network, or on a live device.',
+            'قارن النطاق الرئيسي بشبكات الواجهات المسجلة. راجع العناوين غير المدرجة فقد تكون مستخدمة في DHCP أو شبكة أخرى أو جهاز فعلي.',
           ),
           TextField(
             controller: scope,
             onSubmitted: (_) => scan(),
-            decoration: const InputDecoration(labelText: 'Parent IPv4 CIDR'),
+            decoration: const InputDecoration(
+              label: LocalizedLabel(
+                'Parent IPv4 CIDR',
+                'نطاق IPv4 الرئيسي بصيغة CIDR',
+              ),
+            ),
           ),
           OutlinedButton(
             onPressed: scan,
-            child: const Text('Show allocation map'),
+            child: const LocalizedLabel(
+              'Show allocation map',
+              'عرض خريطة التخصيص',
+            ),
           ),
           if (submitted && m == null)
-            const Text('Enter a valid IPv4 CIDR, such as 192.168.1.0/24.'),
+            const LocalizedLabel(
+              'Enter a valid IPv4 CIDR, such as 192.168.1.0/24.',
+              'أدخل نطاق IPv4 صالحًا بصيغة CIDR مثل ‎192.168.1.0/24.',
+            ),
           if (m != null) ...[
             Text(m.network, style: Theme.of(context).textTheme.titleMedium),
             ExcludeSemantics(
@@ -303,16 +330,23 @@ class _BackupOutageState extends State<BackupOutageScreen> {
         primary != backup;
     final r = result;
     return Scaffold(
-      appBar: AppBar(title: const Text('Primary and backup uplinks')),
+      appBar: AppBar(
+        title: const LocalizedLabel(
+          'Primary and backup uplinks',
+          'وصلتا الربط الأساسية والاحتياطية',
+        ),
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text(
+          const LocalizedLabel(
             'Declare a flow expected to survive loss of the primary cable. The test only masks existing uplinks on scratch copies; it does not send packets, reconfigure links, or measure protocol convergence.',
+            'حدد تدفقًا يُفترض استمراره بعد انقطاع الكابل الأساسي. تُعطّل الوصلات في نسخ مؤقتة فقط دون إرسال حزم أو تغيير الإعدادات أو قياس زمن تقارب البروتوكولات.',
           ),
           if (cases.length < 2)
-            const Text(
+            const LocalizedLabel(
               'This exercise needs two eligible uplinks in a supported plan.',
+              'يتطلب التمرين وصلتين صاعدتين مؤهلتين في مخطط مدعوم.',
             ),
           if (cases.length >= 2) ...[
             field('Flow source', from, names, (n) => n, (v) => from = v),
@@ -343,19 +377,28 @@ class _BackupOutageState extends State<BackupOutageScreen> {
                       );
                     })
                   : null,
-              child: const Text('Compare modeled outage'),
+              child: const LocalizedLabel(
+                'Compare modeled outage',
+                'مقارنة الانقطاع المحاكى',
+              ),
             ),
             if (r != null) ...[
               ListTile(
-                title: const Text('Baseline'),
+                title: const LocalizedLabel('Baseline', 'الحالة الأساسية'),
                 subtitle: Text(state(r.baseline)),
               ),
               ListTile(
-                title: const Text('Primary out'),
+                title: const LocalizedLabel(
+                  'Primary out',
+                  'تعطل الوصلة الأساسية',
+                ),
                 subtitle: Text(state(r.withoutPrimary)),
               ),
               ListTile(
-                title: const Text('Primary and backup out'),
+                title: const LocalizedLabel(
+                  'Primary and backup out',
+                  'تعطل الوصلتين الأساسية والاحتياطية',
+                ),
                 subtitle: Text(state(r.withoutEither)),
               ),
               Text(
@@ -364,8 +407,9 @@ class _BackupOutageState extends State<BackupOutageScreen> {
                     : 'Use of the selected backup was not proven. A different path may still work.',
               ),
               if (r.baseline != true)
-                const Text(
+                const LocalizedLabel(
                   'The baseline flow was not established; the failover expectation is inconclusive.',
+                  'لم يثبت التدفق الأساسي، لذا تعذر حسم نتيجة التحويل الاحتياطي.',
                 ),
             ],
           ],

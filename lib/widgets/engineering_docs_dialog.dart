@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -69,14 +70,24 @@ class _EngineeringDocsDialogState extends State<_EngineeringDocsDialog> {
       final path = fileDialogPath(uri);
       if (path == null) return;
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Saved $fileName')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: LocalizedLabel.message('Saved {0}', 'حُفظ {0}', [
+            '$fileName',
+          ]),
+        ),
+      );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Could not save file: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: LocalizedLabel.message(
+            'Could not save file: {0}',
+            'تعذّر حفظ الملف — {0}',
+            ['$e'],
+          ),
+        ),
+      );
     }
   }
 
@@ -85,7 +96,11 @@ class _EngineeringDocsDialogState extends State<_EngineeringDocsDialog> {
     final content = _contentFor(_selected);
     final scheme = Theme.of(context).colorScheme;
     return AlertDialog(
-      title: Text('${widget.bundle.projectName} — Engineering Docs'),
+      title: LocalizedLabel.message(
+        '{0} — Engineering Docs',
+        '{0} — المستندات الهندسية',
+        ['${widget.bundle.projectName}'],
+      ),
       content: SizedBox(
         width: 720,
         height: 460,
@@ -131,18 +146,20 @@ class _EngineeringDocsDialogState extends State<_EngineeringDocsDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Close'),
+          child: const LocalizedLabel('Close', 'إغلاق'),
         ),
         OutlinedButton.icon(
           onPressed: _saveToFile,
           icon: const Icon(Icons.save_alt, size: 18),
-          label: Text('Save .${_selected.ext}'),
+          label: LocalizedLabel.message('Save .{0}', 'حفظ بصيغة ‎.{0}', [
+            '${_selected.ext}',
+          ]),
         ),
         FilledButton.icon(
           onPressed: () =>
               copyText(context, content, message: 'Copied ${_selected.label}'),
           icon: const Icon(Icons.copy_all_outlined, size: 18),
-          label: const Text('Copy'),
+          label: const LocalizedLabel('Copy', 'نسخ'),
         ),
       ],
     );

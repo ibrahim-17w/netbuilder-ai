@@ -1,3 +1,5 @@
+import '../l10n/ui_copy.dart';
+import '../l10n/localized_label.dart';
 import 'dart:async';
 
 import '../app/destinations.dart' show l10nOf;
@@ -312,9 +314,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         const SnackBar(
-          content: Text(
-            'Memory is not available in this session, so the style was not '
-            'saved.',
+          content: LocalizedLabel(
+            'Memory is not available in this session, so the style was not saved.',
+            'الذاكرة غير متاحة في هذه الجلسة، لذا لم يُحفظ النمط.',
           ),
         ),
       );
@@ -331,9 +333,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await mem.setPref(key, value);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.maybeOf(
-        context,
-      )?.showSnackBar(SnackBar(content: Text('Could not save that style: $e')));
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: LocalizedLabel.message(
+            'Could not save that style: {0}',
+            'تعذّر حفظ النمط — {0}',
+            ['$e'],
+          ),
+        ),
+      );
       await _loadVoicePrefs();
       if (mounted) setState(() {});
     }
@@ -490,14 +498,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   const SizedBox(height: AppTheme.s12),
                 ],
-                Text(
-                  'App version: ${AppVersion.full}',
+                LocalizedLabel.message(
+                  'App version: {0}',
+                  'إصدار التطبيق {0}',
+                  ['${AppVersion.full}'],
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 ),
-                Text(
-                  'Seen version: ${s.seenChangelog.isEmpty ? 'none' : s.seenChangelog}',
+                LocalizedLabel.message(
+                  'Seen version: {0}',
+                  'الإصدار الذي تمت مشاهدته {0}',
+                  ['${s.seenChangelog.isEmpty ? 'none' : s.seenChangelog}'],
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
@@ -512,11 +524,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               await s.markChangelogSeen(kChangelogEntries.first.version);
               if (context.mounted) Navigator.of(context).pop();
             },
-            child: const Text('Mark as seen'),
+            child: const LocalizedLabel('Mark as seen', 'تحديد كمقروء'),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Done'),
+            child: const LocalizedLabel('Done', 'تم'),
           ),
         ],
       ),
@@ -746,24 +758,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
           icon: Icons.format_align_left_outlined,
           title: 'Answer length and tone',
           children: [
-            Text(
+            LocalizedLabel(
               'Answer length',
+              'طول الإجابة',
               style: Theme.of(context).textTheme.titleSmall,
             ),
             const SizedBox(height: AppTheme.s8),
             SegmentedButton<String>(
               showSelectedIcon: false,
               segments: const [
-                ButtonSegment(value: '', label: Text('Default')),
+                ButtonSegment(
+                  value: '',
+                  label: LocalizedLabel('Default', 'افتراضي'),
+                ),
                 ButtonSegment(
                   value: AssistantVoice.concise,
                   icon: Icon(Icons.compress, size: 16),
-                  label: Text('Shorter'),
+                  label: LocalizedLabel('Shorter', 'أقصر'),
                 ),
                 ButtonSegment(
                   value: AssistantVoice.detailed,
                   icon: Icon(Icons.notes, size: 16),
-                  label: Text('More detail'),
+                  label: LocalizedLabel('More detail', 'تفاصيل إضافية'),
                 ),
               ],
               selected: {
@@ -779,21 +795,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   _setVoicePref(AssistantVoice.lengthKey, values.first),
             ),
             const SizedBox(height: AppTheme.s16),
-            Text('Tone', style: Theme.of(context).textTheme.titleSmall),
+            LocalizedLabel(
+              'Tone',
+              'النبرة',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
             const SizedBox(height: AppTheme.s8),
             SegmentedButton<String>(
               showSelectedIcon: false,
               segments: const [
-                ButtonSegment(value: '', label: Text('Default')),
+                ButtonSegment(
+                  value: '',
+                  label: LocalizedLabel('Default', 'افتراضي'),
+                ),
                 ButtonSegment(
                   value: AssistantVoice.casual,
                   icon: Icon(Icons.chat_bubble_outline, size: 16),
-                  label: Text('Casual'),
+                  label: LocalizedLabel('Casual', 'غير رسمي'),
                 ),
                 ButtonSegment(
                   value: AssistantVoice.formal,
                   icon: Icon(Icons.work_outline, size: 16),
-                  label: Text('Formal'),
+                  label: LocalizedLabel('Formal', 'رسمي'),
                 ),
               ],
               selected: {
@@ -817,10 +840,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           children: [
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Read new answers aloud'),
-              subtitle: const Text(
-                'After each new answer, the device speaks it. Tap Listen on '
-                'any answer to hear it once.',
+              title: const LocalizedLabel(
+                'Read new answers aloud',
+                'قراءة الإجابات الجديدة بصوت عالٍ',
+              ),
+              subtitle: const LocalizedLabel(
+                'After each new answer, the device speaks it. Tap Listen on any answer to hear it once.',
+                'يقرأ الجهاز كل إجابة جديدة بصوت عالٍ. اضغط على «استماع» لسماع إجابة مرة واحدة.',
               ),
               value: s.readRepliesAloud,
               onChanged: (value) => s.setReadRepliesAloud(value),
@@ -864,13 +890,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
               initialValue: hasSaved ? saved : '',
               isExpanded: true,
               decoration: const InputDecoration(
-                labelText: 'Default drawing',
+                label: LocalizedLabel('Default drawing', 'الرسم الافتراضي'),
                 isDense: true,
               ),
               items: <DropdownMenuItem<String>>[
                 const DropdownMenuItem(
                   value: '',
-                  child: Text('No saved style (site trees)'),
+                  child: LocalizedLabel(
+                    'No saved style (site trees)',
+                    'لا يوجد نمط محفوظ لأشجار المواقع',
+                  ),
                 ),
                 for (final style in LayoutRequest.allStyles)
                   if (style != 'grouped')
@@ -894,7 +923,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: TextButton.icon(
                 onPressed: hasSaved ? () => _setDrawingStyle('') : null,
                 icon: const Icon(Icons.clear, size: 18),
-                label: const Text('Clear saved style'),
+                label: const LocalizedLabel(
+                  'Clear saved style',
+                  'مسح النمط المحفوظ',
+                ),
               ),
             ),
           ],
@@ -936,12 +968,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
             DropdownButtonFormField<String>(
               initialValue: s.providerName,
               isExpanded: true,
-              decoration: const InputDecoration(labelText: 'AI provider'),
+              decoration: const InputDecoration(
+                label: LocalizedLabel('AI provider', 'مزود الذكاء الاصطناعي'),
+              ),
               items: const [
                 DropdownMenuItem(value: 'gemini', child: Text('Google Gemini')),
                 DropdownMenuItem(
                   value: 'openai',
-                  child: Text('OpenAI-compatible provider'),
+                  child: LocalizedLabel(
+                    'OpenAI-compatible provider',
+                    'مزود متوافق مع OpenAI',
+                  ),
                 ),
               ],
               onChanged: (value) {
@@ -973,20 +1010,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
               controller: _key,
               obscureText: _obscure,
               decoration: InputDecoration(
-                labelText: 'Gemini API key',
+                label: LocalizedLabel('Gemini API key', 'مفتاح Gemini API'),
                 hintText: 'AIza...',
                 suffixIcon: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     IconButton(
-                      tooltip: 'show/hide',
+                      tooltip: localizedCopy(
+                        context,
+                        'show/hide',
+                        'إظهار أو إخفاء',
+                      ),
                       icon: Icon(
                         _obscure ? Icons.visibility : Icons.visibility_off,
                       ),
                       onPressed: () => setState(() => _obscure = !_obscure),
                     ),
                     IconButton(
-                      tooltip: 'clear',
+                      tooltip: localizedCopy(context, 'clear', 'مسح'),
                       icon: const Icon(Icons.clear),
                       onPressed: () => setState(() {
                         _key.clear();
@@ -1009,7 +1050,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             TextField(
               controller: _openAiBase,
               decoration: const InputDecoration(
-                labelText: 'Base URL',
+                label: LocalizedLabel('Base URL', 'عنوان URL الأساسي'),
                 hintText: 'https://api.groq.com/openai/v1',
               ),
               onChanged: (_) => setState(() => _dirty = true),
@@ -1017,14 +1058,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: AppTheme.s8),
             TextField(
               controller: _openAiModel,
-              decoration: const InputDecoration(labelText: 'Model id'),
+              decoration: const InputDecoration(
+                label: LocalizedLabel('Model id', 'معرّف النموذج'),
+              ),
               onChanged: (_) => setState(() => _dirty = true),
             ),
             const SizedBox(height: AppTheme.s8),
             TextField(
               controller: _openAiOrganization,
               decoration: const InputDecoration(
-                labelText: 'Organization (optional)',
+                label: LocalizedLabel(
+                  'Organization (optional)',
+                  'المؤسسة (اختياري)',
+                ),
               ),
               onChanged: (_) => setState(() => _dirty = true),
             ),
@@ -1033,8 +1079,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               controller: _openAiKey,
               obscureText: _obscureOpenAi,
               decoration: InputDecoration(
-                labelText: 'Provider API key',
-                helperText: 'Leave empty to clear the saved key.',
+                label: LocalizedLabel('Provider API key', 'مفتاح API للمزود'),
+                helper: LocalizedLabel(
+                  'Leave empty to clear the saved key.',
+                  'اتركه فارغًا لمسح المفتاح المحفوظ.',
+                ),
                 suffixIcon: IconButton(
                   tooltip: _obscureOpenAi ? 'Show key' : 'Hide key',
                   onPressed: () =>
@@ -1052,8 +1101,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
               minLines: 1,
               maxLines: 3,
               decoration: const InputDecoration(
-                labelText: 'Extra headers (optional)',
-                helperText: 'One Header: value pair per line.',
+                label: LocalizedLabel(
+                  'Extra headers (optional)',
+                  'ترويسات إضافية (اختياري)',
+                ),
+                helper: LocalizedLabel(
+                  'One Header: value pair per line.',
+                  'أدخل اسم الترويسة وقيمتها في سطر مستقل يفصل بينهما الرمز «:».',
+                ),
               ),
               onChanged: (_) => setState(() => _dirty = true),
             ),
@@ -1098,7 +1153,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     const SizedBox(width: AppTheme.s8),
                     IconButton.filledTonal(
-                      tooltip: 'Detect models for this key and choose one',
+                      tooltip: localizedCopy(
+                        context,
+                        'Detect models for this key and choose one',
+                        'اكتشاف النماذج المتاحة لهذا المفتاح واختيار أحدها',
+                      ),
                       onPressed: _busy ? null : _pickModel,
                       icon: const Icon(Icons.auto_awesome_outlined, size: 18),
                     ),
@@ -1138,9 +1197,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
             if (!SettingsService.isMobile)
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Include live run context in chat'),
-                subtitle: const Text(
+                title: const LocalizedLabel(
+                  'Include live run context in chat',
+                  'تضمين سياق التشغيل المباشر في المحادثة',
+                ),
+                subtitle: const LocalizedLabel(
                   'Adds the current Packet Tracer run summary to relevant prompts.',
+                  'يضيف ملخص تشغيل Packet Tracer الحالي إلى الطلبات ذات الصلة.',
                 ),
                 value: s.liveContext,
                 onChanged: s.setLiveContext,
@@ -1185,8 +1248,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text(
+              title: const LocalizedLabel(
                 'Show context diagnostics in the debug console',
+                'عرض تشخيص السياق في وحدة التصحيح',
               ),
               value: s.contextDebug,
               onChanged: s.setContextDebug,
@@ -1198,16 +1262,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     child: OutlinedButton.icon(
                       onPressed: _busy ? null : _listModels,
                       icon: const Icon(Icons.list_alt_outlined, size: 18),
-                      label: const Text('Browse available models'),
+                      label: const LocalizedLabel(
+                        'Browse available models',
+                        'استعراض النماذج المتاحة',
+                      ),
                     ),
                   ),
                 ],
               ),
             const SizedBox(height: AppTheme.s6),
-            Text(
-              'With no key the chat answers from the offline assistant and '
-              'the planner stays deterministic - the app never needs a key '
-              'to work.',
+            LocalizedLabel(
+              'With no key the chat answers from the offline assistant and the planner stays deterministic - the app never needs a key to work.',
+              'دون مفتاح يجيب المساعد المحلي ويظل التخطيط قائمًا على القواعد. يعمل التطبيق دون مفتاح.',
               style: Theme.of(
                 context,
               ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
@@ -1258,9 +1324,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
             TextField(
               controller: _pktVersion,
               decoration: const InputDecoration(
-                labelText: 'Installed Packet Tracer version',
-                hintText: 'For example, 9.0.0.0810',
-                helperText: 'Leave blank when unknown.',
+                label: LocalizedLabel(
+                  'Installed Packet Tracer version',
+                  'نسخة Packet Tracer المثبتة',
+                ),
+                hint: LocalizedLabel(
+                  'For example, 9.0.0.0810',
+                  'مثلاً ‎9.0.0.0810',
+                ),
+                helper: LocalizedLabel(
+                  'Leave blank when unknown.',
+                  'اتركه فارغًا إن لم تعرفه.',
+                ),
               ),
               onSubmitted: (value) => s.setPacketTracerVersion(value),
             ),
@@ -1274,7 +1349,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   }
                 },
                 icon: const Icon(Icons.save_outlined, size: 17),
-                label: const Text('Save version'),
+                label: const LocalizedLabel('Save version', 'حفظ النسخة'),
               ),
             ),
           ],
@@ -1297,10 +1372,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ] else ...[
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Prefer on-device .pkt building'),
-                subtitle: const Text(
-                  'Uses bundled templates first; the local PC engine is still '
-                  'available for live Packet Tracer runs.',
+                title: const LocalizedLabel(
+                  'Prefer on-device .pkt building',
+                  'تفضيل إنشاء ملفات ‎.pkt على الجهاز',
+                ),
+                subtitle: const LocalizedLabel(
+                  'Uses bundled templates first; the local PC engine is still available for live Packet Tracer runs.',
+                  'تُستخدم القوالب المدمجة أولًا. يظل محرك الحاسوب المحلي متاحًا لتشغيل Packet Tracer مباشرة.',
                 ),
                 value: s.preferOnDevicePkt,
                 onChanged: s.setPreferOnDevicePkt,
@@ -1308,7 +1386,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               TextField(
                 controller: _engine,
                 decoration: InputDecoration(
-                  labelText: 'Engine address (local only)',
+                  label: LocalizedLabel(
+                    'Engine address (local only)',
+                    'عنوان المحرك (محلي فقط)',
+                  ),
                   helperText: SettingsService.engineHint(_engine.text),
                   helperMaxLines: 4,
                 ),
@@ -1342,7 +1423,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       }
                     },
                     icon: const Icon(Icons.save_outlined, size: 17),
-                    label: const Text('Save address'),
+                    label: const LocalizedLabel('Save address', 'حفظ العنوان'),
                   ),
                   OutlinedButton.icon(
                     onPressed: _testingEngine ? null : _testEngine,
@@ -1353,7 +1434,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.wifi_tethering_outlined, size: 17),
-                    label: const Text('Test connection'),
+                    label: const LocalizedLabel(
+                      'Test connection',
+                      'اختبار الاتصال',
+                    ),
                   ),
                 ],
               ),
@@ -1376,8 +1460,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               TextField(
                 controller: _outputDir,
                 decoration: const InputDecoration(
-                  labelText: 'Output folder',
-                  helperText: 'Leave empty to use the engine default folder.',
+                  label: LocalizedLabel('Output folder', 'مجلد المخرجات'),
+                  helper: LocalizedLabel(
+                    'Leave empty to use the engine default folder.',
+                    'اتركه فارغًا لاستخدام مجلد المحرك الافتراضي.',
+                  ),
                 ),
               ),
               Wrap(
@@ -1386,7 +1473,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   OutlinedButton.icon(
                     onPressed: () => _chooseOutputFolder(s),
                     icon: const Icon(Icons.folder_open_outlined, size: 17),
-                    label: const Text('Choose folder'),
+                    label: const LocalizedLabel('Choose folder', 'اختيار مجلد'),
                   ),
                   FilledButton.tonal(
                     onPressed: () async {
@@ -1395,13 +1482,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         _say('Output folder saved.', tone: AppTone.success);
                       }
                     },
-                    child: const Text('Save folder'),
+                    child: const LocalizedLabel('Save folder', 'حفظ المجلد'),
                   ),
                 ],
               ),
             ] else
-              const Text(
+              const LocalizedLabel(
                 'After a file is ready, use Save to choose a destination through Android.',
+                'عندما يجهز الملف اختر «حفظ» لتحديد وجهته عبر Android.',
               ),
           ],
         ),
@@ -1462,7 +1550,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         obscureText: _obscureGns3,
                         decoration: InputDecoration(
                           suffixIcon: IconButton(
-                            tooltip: 'show/hide',
+                            tooltip: localizedCopy(
+                              context,
+                              'show/hide',
+                              'إظهار أو إخفاء',
+                            ),
                             icon: Icon(
                               _obscureGns3
                                   ? Icons.visibility
@@ -1491,7 +1583,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.save_outlined, size: 17),
-                    label: const Text('Save and test GNS3'),
+                    label: const LocalizedLabel(
+                      'Save and test GNS3',
+                      'حفظ GNS3 واختباره',
+                    ),
                   ),
                 ],
               ),
@@ -1649,7 +1744,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ])
                   ChoiceChip(
                     avatar: Icon(icon, size: 18),
-                    label: Text(label),
+                    label: Text(uiCopy(context, label)),
                     selected: s.privacyMode == mode,
                     onSelected: (selected) {
                       if (selected) s.setPrivacyMode(mode);
@@ -1727,7 +1822,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     OutlinedButton.icon(
                       onPressed: queued == 0 ? null : _shareCrashReports,
                       icon: const Icon(Icons.share_outlined, size: 18),
-                      label: const Text('Share queued reports'),
+                      label: const LocalizedLabel(
+                        'Share queued reports',
+                        'مشاركة التقارير المعلّقة',
+                      ),
                     ),
                     TextButton.icon(
                       onPressed: queued == 0
@@ -1741,7 +1839,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               );
                             },
                       icon: const Icon(Icons.delete_outline, size: 18),
-                      label: const Text('Clear queue'),
+                      label: const LocalizedLabel(
+                        'Clear queue',
+                        'مسح قائمة الانتظار',
+                      ),
                     ),
                   ],
                 );
@@ -2005,13 +2106,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'Version ${AppVersion.full}',
+                      LocalizedLabel.message(
+                        'Version {0}',
+                        'الإصدار {0}',
+                        ['${AppVersion.full}'],
                         style: Theme.of(context).textTheme.titleSmall,
                       ),
                       const SizedBox(height: AppTheme.s4),
-                      Text(
+                      LocalizedLabel(
                         'Local-first network builder for Packet Tracer and GNS3.',
+                        'أداة محلية لبناء شبكات Packet Tracer وGNS3.',
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: scheme.onSurfaceVariant,
                         ),
@@ -2057,12 +2161,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 OutlinedButton.icon(
                   onPressed: () => FirstRunTour(settings: s).show(context),
                   icon: const Icon(Icons.tour_outlined, size: 18),
-                  label: const Text('Replay the tour'),
+                  label: const LocalizedLabel(
+                    'Replay the tour',
+                    'إعادة الجولة',
+                  ),
                 ),
                 OutlinedButton.icon(
                   onPressed: s.showReadiness,
                   icon: const Icon(Icons.checklist_rounded, size: 18),
-                  label: const Text('Show setup checklist'),
+                  label: const LocalizedLabel(
+                    'Show setup checklist',
+                    'عرض قائمة الإعداد',
+                  ),
                 ),
               ],
             ),
@@ -2086,9 +2196,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               value: "The engine's pkt_output folder, with a manifest",
             ),
             const SizedBox(height: AppTheme.s8),
-            Text(
-              'Nothing leaves this machine unless a model call is made, and '
-              'Private Mode stops those entirely.',
+            LocalizedLabel(
+              'Nothing leaves this machine unless a model call is made, and Private Mode stops those entirely.',
+              'لا تغادر البيانات هذا الجهاز إلا عند استدعاء نموذج. يمنع الوضع الخاص جميع هذه الاستدعاءات.',
               style: Theme.of(
                 context,
               ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
@@ -2121,8 +2231,8 @@ class _SwitchRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Padding(
-      padding: EdgeInsets.only(
-        left: indent ? AppTheme.s16 : 0,
+      padding: EdgeInsetsDirectional.only(
+        start: indent ? AppTheme.s16 : 0,
         top: AppTheme.s4,
         bottom: AppTheme.s4,
       ),
@@ -2134,7 +2244,7 @@ class _SwitchRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  title,
+                  uiCopy(context, title),
                   style: theme.textTheme.titleSmall?.copyWith(
                     color: onChanged == null
                         ? theme.colorScheme.onSurfaceVariant
@@ -2143,7 +2253,7 @@ class _SwitchRow extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  subtitle,
+                  uiCopy(context, subtitle),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),

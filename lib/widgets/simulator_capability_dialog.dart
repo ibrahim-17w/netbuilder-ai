@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../models/network_intent.dart';
@@ -31,7 +32,9 @@ class SimulatorCapabilityDialog extends StatelessWidget {
     final arabic = Localizations.localeOf(context).languageCode == 'ar';
     String t(String en, String ar) => arabic ? ar : en;
     return AlertDialog(
-      title: Text('$target compatibility'),
+      title: LocalizedLabel.message('{0} compatibility', 'توافق {0}', [
+        '$target',
+      ]),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -112,12 +115,12 @@ class SimulatorCapabilityDialog extends StatelessWidget {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context, false),
-          child: const Text('Back'),
+          child: const LocalizedLabel('Back', 'رجوع'),
         ),
         if (unsupported.isEmpty)
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Continue'),
+            child: const LocalizedLabel('Continue', 'متابعة'),
           ),
       ],
     );

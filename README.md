@@ -96,6 +96,8 @@ live provider request; a real keyed run is the normal
 
 ## Documentation
 
+- [Network studio](docs/network-studio.md) covers department expansion, wireless planning, access rules, terminals, guided diagnosis and PDF reports.
+
 - [Architecture](docs/architecture.md) - how the app, engine and memory fit
   together, and where the security boundaries are.
 - [Troubleshooting](docs/troubleshooting.md) - engine, startup, database and

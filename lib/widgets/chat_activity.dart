@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../models/network_intent.dart';
@@ -127,7 +128,11 @@ class ActivityPanel extends StatelessWidget {
                         width: 30,
                         height: 30,
                         child: IconButton(
-                          tooltip: 'Hide this list',
+                          tooltip: localizedCopy(
+                            context,
+                            'Hide this list',
+                            'إخفاء القائمة',
+                          ),
                           visualDensity: VisualDensity.compact,
                           padding: EdgeInsets.zero,
                           iconSize: 14,
@@ -276,13 +281,18 @@ class NetworkInspector extends StatelessWidget {
                 const Icon(Icons.lan_outlined, size: 16),
                 const SizedBox(width: AppTheme.s8),
                 Expanded(
-                  child: Text(
+                  child: LocalizedLabel(
                     'Network inspector',
+                    'فاحص الشبكة',
                     style: theme.textTheme.titleSmall,
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Hide the inspector',
+                  tooltip: localizedCopy(
+                    context,
+                    'Hide the inspector',
+                    'إخفاء لوحة الفحص',
+                  ),
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.close, size: 18),
                   onPressed: onClose,

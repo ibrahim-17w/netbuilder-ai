@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../models/chat_message.dart';
@@ -118,26 +119,27 @@ class ChatActionCard extends StatelessWidget {
           else if (chooseDesignFirst)
             Padding(
               padding: const EdgeInsets.only(top: 4, left: 26),
-              child: Text(
+              child: LocalizedLabel(
                 'Preview the drawings and choose one for this network.',
+                'عاين الرسومات واختر أحدها لهذه الشبكة.',
                 style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
               ),
             )
           else if (action.kind == 'pkt_fix')
             Padding(
               padding: const EdgeInsets.only(top: 4, left: 26),
-              child: Text(
-                'Creates a separate encrypted .pkt copy offline. Your original '
-                'file is unchanged, and Packet Tracer is not opened.',
+              child: LocalizedLabel(
+                'Creates a separate encrypted .pkt copy offline. Your original file is unchanged, and Packet Tracer is not opened.',
+                'ينشئ نسخة ‎.pkt مشفرة مستقلة محليًا دون تغيير الملف الأصلي أو فتح Packet Tracer.',
                 style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
               ),
             )
           else if (action.touchesPacketTracer)
             Padding(
               padding: const EdgeInsets.only(top: 4, left: 26),
-              child: Text(
-                'Approving this types into Packet Tracer and is verified on '
-                'screen afterwards.',
+              child: LocalizedLabel(
+                'Approving this types into Packet Tracer and is verified on screen afterwards.',
+                'عند الموافقة ستُدخل الأوامر في Packet Tracer ثم يجري التحقق منها على الشاشة.',
                 style: TextStyle(
                   fontSize: 11,
                   color: AppPalette.warning(scheme),
@@ -173,8 +175,9 @@ class ChatActionCard extends StatelessWidget {
                       color: AppPalette.success(scheme),
                     ),
                     const SizedBox(width: 4),
-                    Text(
+                    LocalizedLabel(
                       'Done',
+                      'تم',
                       style: TextStyle(
                         fontSize: 12,
                         color: AppPalette.success(scheme),
@@ -189,11 +192,11 @@ class ChatActionCard extends StatelessWidget {
                     if (action.kind == 'pkt_fix') ...[
                       TextButton(
                         onPressed: busy ? null : onReject,
-                        child: const Text('Reject'),
+                        child: const LocalizedLabel('Reject', 'رفض'),
                       ),
                       TextButton(
                         onPressed: busy ? null : onModify,
-                        child: const Text('Modify'),
+                        child: const LocalizedLabel('Modify', 'تعديل'),
                       ),
                     ],
                     const Spacer(),
@@ -206,8 +209,9 @@ class ChatActionCard extends StatelessWidget {
                             color: AppPalette.danger(scheme),
                           ),
                           const SizedBox(width: 4),
-                          Text(
+                          LocalizedLabel(
                             'Expired',
+                            'انتهت الصلاحية',
                             style: TextStyle(
                               fontSize: 12,
                               color: AppPalette.danger(scheme),
@@ -223,7 +227,10 @@ class ChatActionCard extends StatelessWidget {
                           Icons.dashboard_customize_outlined,
                           size: 18,
                         ),
-                        label: const Text('Choose network design'),
+                        label: const LocalizedLabel(
+                          'Choose network design',
+                          'اختيار تصميم الشبكة',
+                        ),
                       )
                     else if (action.kind == 'pkt_generate' &&
                         blockReason != null &&
@@ -231,14 +238,20 @@ class ChatActionCard extends StatelessWidget {
                         repairWouldHelp)
                       FilledButton.tonal(
                         onPressed: busy ? null : onFixPlan,
-                        child: const Text('Fix the plan'),
+                        child: const LocalizedLabel(
+                          'Fix the plan',
+                          'إصلاح المخطط',
+                        ),
                       )
                     else if (action.kind == 'pkt_generate' &&
                         blockReason != null &&
                         !expiredBuildCard)
                       FilledButton.tonal(
                         onPressed: busy ? null : onShowBlockers,
-                        child: const Text('Show what blocks it'),
+                        child: const LocalizedLabel(
+                          'Show what blocks it',
+                          'عرض العوائق',
+                        ),
                       )
                     else
                       FilledButton(
@@ -539,8 +552,13 @@ class ChatActionCard extends StatelessWidget {
             childrenPadding: const EdgeInsets.only(bottom: 4),
             dense: true,
             visualDensity: VisualDensity.compact,
-            title: Text(
-              'Preview CLI diff (${diffs.length} ${diffs.length == 1 ? 'device' : 'devices'})',
+            title: LocalizedLabel.message(
+              'Preview CLI diff ({0} {1})',
+              'معاينة اختلافات الأوامر ({0} {1})',
+              [
+                '${diffs.length}',
+                '${diffs.length == 1 ? 'device' : 'devices'}',
+              ],
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
@@ -722,8 +740,9 @@ class _ChatFindingFixRowsState extends State<ChatFindingFixRows> {
               ),
               onPressed: widget.busy ? null : () => widget.onFix!(fixKind),
               icon: const Icon(Icons.build_circle_outlined, size: 15),
-              label: const Text(
+              label: const LocalizedLabel(
                 'Apply this fix',
+                'تطبيق الإصلاح',
                 style: TextStyle(fontSize: 11),
               ),
             ),

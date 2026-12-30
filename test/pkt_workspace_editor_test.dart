@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:net_builder/services/pkt/on_device_pkt_fixer.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +17,68 @@ void main() {
     () async => source = await LabSubmissionService.inspectFile(path: path),
   );
 
+  test('IOS text round trips independently of the original', () {
+    final before = OnDevicePktFixer.editableIos(source.bytes, 'SW1');
+    final draft = '! A & B <test>\n$before';
+    final out = OnDevicePktFixer.editIos(source.bytes, 'SW1', draft);
+    expect(OnDevicePktFixer.editableIos(out, 'SW1'), draft);
+    expect(OnDevicePktFixer.editableIos(source.bytes, 'SW1'), before);
+  });
+
+  test('private IOS lines stay masked across isolated edits', () async {
+    final before = await OnDevicePktFixer.readIosText(
+      source.bytes,
+      'SW1',
+      false,
+    );
+    final bytes = await OnDevicePktFixer.writeIosText(
+      source.bytes,
+      'SW1',
+      'enable secret example-only\n$before',
+      false,
+    );
+    final masked = await OnDevicePktFixer.readIosText(bytes, 'SW1', false);
+    expect(masked, startsWith('! [private 0]'));
+    expect(masked, isNot(contains('example-only')));
+    expect(
+      () => OnDevicePktFixer.editIos(
+        bytes,
+        'SW1',
+        masked.replaceFirst('! [private 0]', ''),
+      ),
+      throwsA(isA<OnDevicePktFixError>()),
+    );
+    final updated = await OnDevicePktFixer.writeIosText(
+      bytes,
+      'SW1',
+      '$masked\n! end',
+      false,
+    );
+    expect(
+      await OnDevicePktFixer.readIosText(updated, 'SW1', false),
+      '$masked\n! end',
+    );
+  });
+  test('batch adds wired DHCP PCs without changing source', () async {
+    final ports = PktWorkspaceEditor.expansionPorts(
+      source,
+      'SW1',
+    ).take(2).toList();
+    expect(ports.length, 2);
+    final next = await PktWorkspaceEditor.addWorkstations(
+      source,
+      'SW1',
+      ports,
+      10,
+      const Offset(800, 400),
+    );
+    expect(next.evidence.links.length, source.evidence.links.length + 2);
+    expect(next.evidence.devices.length, source.evidence.devices.length + 2);
+    for (final port in ports) {
+      expect(next.evidence.device('SW1')!.portFor(port)!.accessVlan, 10);
+    }
+    expect(source.bytes, File(path).readAsBytesSync());
+  });
   test(
     'reconnecting the same two devices changes only the selected cable',
     () async {

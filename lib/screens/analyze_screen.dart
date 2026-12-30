@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -223,7 +224,10 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
     final approved = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Approve network fixes?'),
+        title: const LocalizedLabel(
+          'Approve network fixes?',
+          'هل توافق على إصلاحات الشبكة؟',
+        ),
         content: SizedBox(
           width: 520,
           child: SingleChildScrollView(
@@ -231,9 +235,9 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text(
-                  'The following changes will be typed into Packet Tracer. '
-                  'Review them before approving:',
+                const LocalizedLabel(
+                  'The following changes will be typed into Packet Tracer. Review them before approving:',
+                  'ستُدخل التغييرات التالية في Packet Tracer. راجعها قبل الموافقة.',
                 ),
                 const SizedBox(height: 8),
                 for (final text in selectedText)
@@ -242,9 +246,9 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
                     child: Text('• $text'),
                   ),
                 const SizedBox(height: 8),
-                Text(
-                  'The app will verify the result after the run. '
-                  'It will not apply unselected findings.',
+                LocalizedLabel(
+                  'The app will verify the result after the run. It will not apply unselected findings.',
+                  'سيتحقق التطبيق من النتيجة بعد التنفيذ وسيطبق النتائج المحددة فقط.',
                   style: TextStyle(
                     fontSize: 12,
                     color: AppPalette.mutedText(Theme.of(context).colorScheme),
@@ -257,11 +261,11 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Approve and apply'),
+            child: const LocalizedLabel('Approve and apply', 'موافقة وتطبيق'),
           ),
         ],
       ),
@@ -416,7 +420,10 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
               controller: _project,
               enabled: !_busy,
               decoration: const InputDecoration(
-                labelText: 'Packet Tracer project name',
+                label: LocalizedLabel(
+                  'Packet Tracer project name',
+                  'اسم مشروع Packet Tracer',
+                ),
                 hintText: 'office-net',
                 prefixIcon: Icon(Icons.folder_open_outlined, size: 18),
               ),
@@ -427,7 +434,7 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
               OutlinedButton.icon(
                 onPressed: _stoppingAnalysis ? null : _stopAnalysis,
                 icon: const Icon(Icons.stop_circle_outlined),
-                label: const Text('Stop analysis'),
+                label: const LocalizedLabel('Stop analysis', 'إيقاف التحليل'),
               ),
             OutlinedButton.icon(
               onPressed: () => Navigator.of(context).push(
@@ -436,7 +443,10 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
                 ),
               ),
               icon: const Icon(Icons.description_outlined),
-              label: const Text('Review configuration or command output'),
+              label: const LocalizedLabel(
+                'Review configuration or command output',
+                'مراجعة الإعدادات أو مخرجات الأوامر',
+              ),
             ),
             FilledButton.icon(
               onPressed: _busy ? null : _analyze,
@@ -836,8 +846,9 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
                         ),
                       ),
                       const SizedBox(width: AppTheme.s8),
-                      Text(
+                      LocalizedLabel(
                         'Clean - no actionable issue found.',
+                        'لم يُعثر على مشكلة تستدعي إجراءً.',
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           color: AppPalette.success(
                             Theme.of(context).colorScheme,
@@ -857,7 +868,7 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
                         child: TextField(
                           controller: _pcFixFields[name]![0],
                           decoration: const InputDecoration(
-                            labelText: 'PC IP',
+                            label: LocalizedLabel('PC IP', 'عنوان IP للحاسوب'),
                             isDense: true,
                           ),
                         ),
@@ -867,7 +878,7 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
                         child: TextField(
                           controller: _pcFixFields[name]![1],
                           decoration: const InputDecoration(
-                            labelText: 'Mask',
+                            label: LocalizedLabel('Mask', 'القناع'),
                             isDense: true,
                           ),
                         ),
@@ -877,7 +888,7 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
                         child: TextField(
                           controller: _pcFixFields[name]![2],
                           decoration: const InputDecoration(
-                            labelText: 'Gateway',
+                            label: LocalizedLabel('Gateway', 'البوابة'),
                             isDense: true,
                           ),
                         ),
@@ -916,8 +927,10 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
                 children: [
                   Text(finding['text'].toString()),
                   const SizedBox(height: 2),
-                  Text(
-                    '$severity - informational only',
+                  LocalizedLabel.message(
+                    '{0} - informational only',
+                    '{0} — للمعلومات فقط',
+                    ['$severity'],
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
@@ -1073,8 +1086,10 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
         for (final item in skipped)
           Padding(
             padding: const EdgeInsets.only(top: AppTheme.s4),
-            child: Text(
-              'Skipped ${item['source']}: ${item['reason']}',
+            child: LocalizedLabel.message(
+              'Skipped {0}: {1}',
+              'تخطي {0} بسبب {1}',
+              ['${item['source']}', '${item['reason']}'],
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),

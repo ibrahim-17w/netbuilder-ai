@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../models/design_brief.dart';
@@ -63,8 +64,9 @@ class BriefCardWidget extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
+                child: LocalizedLabel(
                   'Design brief',
+                  'وصف التصميم',
                   style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
@@ -73,7 +75,11 @@ class BriefCardWidget extends StatelessWidget {
               ),
               if (onEdit != null)
                 IconButton(
-                  tooltip: 'Review and edit current brief',
+                  tooltip: localizedCopy(
+                    context,
+                    'Review and edit current brief',
+                    'مراجعة الوصف الحالي وتعديله',
+                  ),
                   icon: const Icon(Icons.edit_outlined),
                   onPressed: onEdit,
                 ),
@@ -84,8 +90,9 @@ class BriefCardWidget extends StatelessWidget {
             if (brief.has(id)) _factRow(context, id, brief.facts[id]!),
           if (open.isNotEmpty) ...[
             const SizedBox(height: 8),
-            Text(
+            LocalizedLabel(
               'Still open',
+              'لا يزال مفتوحًا',
               style: theme.textTheme.labelSmall?.copyWith(
                 color: scheme.onSurfaceVariant,
                 fontWeight: FontWeight.w700,

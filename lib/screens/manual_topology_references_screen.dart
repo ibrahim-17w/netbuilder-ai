@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -49,7 +50,12 @@ class _DeviceCommandReferenceScreenState
         .where((r) => r.syntax.toLowerCase().contains(_command))
         .toList();
     return Scaffold(
-      appBar: AppBar(title: const Text('Packet Tracer command reference')),
+      appBar: AppBar(
+        title: const LocalizedLabel(
+          'Packet Tracer command reference',
+          'مرجع أوامر Packet Tracer',
+        ),
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -60,8 +66,9 @@ class _DeviceCommandReferenceScreenState
               if (widget.device.model != null) widget.device.model!,
             ].join(' | '),
           ),
-          const Text(
+          const LocalizedLabel(
             'Offline NetBuilder reference for Packet Tracer-style syntax. Only the modeled, read-only examples are listed. An omitted command is unverified here, not necessarily unsupported by Packet Tracer or real hardware. Nothing is run.',
+            'مرجع NetBuilder المحلي لصيغة أوامر Packet Tracer. يعرض الأمثلة المحاكية للقراءة فقط. قد تدعم الأجهزة أو المحاكي أوامر أخرى لم يُتحقق منها هنا. لا تُنفّذ أوامر.',
           ),
           if (ports.isNotEmpty)
             DropdownButton<String>(
@@ -70,7 +77,10 @@ class _DeviceCommandReferenceScreenState
               items: [
                 const DropdownMenuItem(
                   value: '',
-                  child: Text('Device-wide commands'),
+                  child: LocalizedLabel(
+                    'Device-wide commands',
+                    'أوامر على مستوى الجهاز',
+                  ),
                 ),
                 for (final p in ports)
                   DropdownMenuItem(value: p, child: Text(p)),
@@ -79,7 +89,9 @@ class _DeviceCommandReferenceScreenState
                   setState(() => _port = choice == '' ? null : choice),
             ),
           TextField(
-            decoration: const InputDecoration(labelText: 'Find a command'),
+            decoration: const InputDecoration(
+              label: LocalizedLabel('Find a command', 'بحث عن أمر'),
+            ),
             textDirection: TextDirection.ltr,
             onChanged: (typed) => setState(
               () => _command = typed.trim().toLowerCase().replaceAll(
@@ -90,16 +102,24 @@ class _DeviceCommandReferenceScreenState
           ),
           if (commands.isEmpty)
             const ListTile(
-              title: Text('Device CLI profile unverified'),
-              subtitle: Text(
+              title: LocalizedLabel(
+                'Device CLI profile unverified',
+                'لم يُتحقق من ملف أوامر الجهاز',
+              ),
+              subtitle: LocalizedLabel(
                 'This reference does not infer commands from a different device type.',
+                'تقتصر الأوامر على نوع الجهاز المحدد.',
               ),
             )
           else if (filtered.isEmpty)
             const ListTile(
-              title: Text('Command not verified for this view'),
-              subtitle: Text(
+              title: LocalizedLabel(
+                'Command not verified for this view',
+                'لم يُتحقق من الأمر في هذا العرض',
+              ),
+              subtitle: LocalizedLabel(
                 'Check spelling, device profile, interface, or command mode.',
+                'راجع التهجئة وملف الجهاز والواجهة ووضع الأوامر.',
               ),
             ),
           for (final row in filtered)
@@ -243,10 +263,17 @@ class _PhysicalCableChecklistScreenState
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: const Text('Physical cable checklist'),
+      title: const LocalizedLabel(
+        'Physical cable checklist',
+        'قائمة فحص الكابلات الفعلية',
+      ),
       actions: [
         IconButton(
-          tooltip: 'Save printable checklist',
+          tooltip: localizedCopy(
+            context,
+            'Save printable checklist',
+            'حفظ قائمة فحص للطباعة',
+          ),
           icon: const Icon(Icons.print_outlined),
           onPressed: _busy || _savingFile ? null : _savePrintable,
         ),
@@ -255,20 +282,32 @@ class _PhysicalCableChecklistScreenState
     body: ListView(
       padding: const EdgeInsets.all(12),
       children: [
-        Text('Physical revision ${_checklist.revision.substring(0, 12)}'),
-        const Text(
+        LocalizedLabel.message(
+          'Physical revision {0}',
+          'نسخة التوصيلات الفعلية {0}',
+          ['${_checklist.revision.substring(0, 12)}'],
+        ),
+        const LocalizedLabel(
           'Manual check-off only. Nothing in the simulator is read or changed. Verify the endpoint names and cable first.',
+          'تأشير يدوي فقط دون قراءة المحاكي أو تعديله. تحقّق من أسماء الطرفين والكابل أولًا.',
         ),
         if (_storageKey == null)
-          const Text(
+          const LocalizedLabel(
             'This temporary plan has no saved project scope. Marks last only on this screen.',
+            'لا يرتبط هذا المخطط المؤقت بمشروع محفوظ. تبقى العلامات في هذه الشاشة فقط.',
           ),
         if (_changed)
-          const Text(
+          const LocalizedLabel(
             'Cable mapping or hardware changed; prior revision marks were cleared.',
+            'تغيّر توصيل الكابلات أو العتاد. مُسحت علامات النسخة السابقة.',
           ),
         if (_checklist.rows.isEmpty)
-          const ListTile(title: Text('No planned physical cables')),
+          const ListTile(
+            title: LocalizedLabel(
+              'No planned physical cables',
+              'لا توجد كابلات فعلية مخططة',
+            ),
+          ),
         for (final (i, r) in _checklist.rows.indexed)
           CheckboxListTile(
             key: ValueKey('cable-check-$i'),

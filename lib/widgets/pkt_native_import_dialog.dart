@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 import '../services/pkt/pkt_native_transcript.dart';
 
@@ -16,7 +17,10 @@ Future<NativeTranscript?> showNativeImport(
     context: context,
     builder: (dialog) => StatefulBuilder(
       builder: (context, update) => AlertDialog(
-        title: const Text('Import simulator output'),
+        title: const LocalizedLabel(
+          'Import simulator output',
+          'استيراد مخرجات المحاكي',
+        ),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -30,7 +34,10 @@ Future<NativeTranscript?> showNativeImport(
                 maxLength: 16000,
                 maxLines: 5,
                 decoration: const InputDecoration(
-                  labelText: 'Paste one numeric IPv4 ping or traceroute result',
+                  label: LocalizedLabel(
+                    'Paste one numeric IPv4 ping or traceroute result',
+                    'الصق نتيجة واحدة لاختبار الاتصال أو تتبّع المسار لعنوان IPv4 رقمي',
+                  ),
                 ),
                 onChanged: (text) => update(() {
                   parsed = NativeTranscript.parse(text, target);
@@ -51,8 +58,9 @@ Future<NativeTranscript?> showNativeImport(
                 onChanged: parsed == null
                     ? null
                     : (v) => update(() => confirmed = v == true),
-                title: const Text(
+                title: const LocalizedLabel(
                   'I ran this on the source shown, using this exact saved file.',
+                  'أجريت هذا الاختبار على المصدر الظاهر باستخدام الملف المحفوظ نفسه.',
                 ),
               ),
             ],
@@ -61,11 +69,11 @@ Future<NativeTranscript?> showNativeImport(
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialog),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           FilledButton(
             onPressed: confirmed ? () => Navigator.pop(dialog, parsed) : null,
-            child: const Text('Use observation'),
+            child: const LocalizedLabel('Use observation', 'استخدام الملاحظة'),
           ),
         ],
       ),

@@ -1,4 +1,6 @@
+import '../ios_supplement.dart';
 import '../rip_path_model.dart';
+import '../packet_tracer/catalog.dart';
 import '../../models/network_intent.dart';
 import '../../models/typed_plan_config.dart';
 import '../network_tools.dart';
@@ -19,6 +21,11 @@ class CiscoAdapter {
       final sb = StringBuffer();
       sb.writeln('hostname ${n.name.replaceAll(RegExp(r'\s+'), '-')}');
       sb.writeln('no ip domain-lookup');
+      final domain = n.serviceRules['iosDomain'];
+      if (domain is String &&
+          RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$').hasMatch(domain)) {
+        sb.writeln('ip domain-name $domain');
+      }
       sb.writeln('service password-encryption');
       sb.writeln('!');
       final allAddrs = intent.addressing
@@ -42,6 +49,20 @@ class CiscoAdapter {
           sb.writeln(
             ' ip address ${_netHost(a.ipCidr)} ${_mask(_prefix(a.ipCidr))}',
           );
+        }
+        final helpers = n.serviceRules['iosHelpers'];
+        if (helpers is Map) {
+          for (final pair in helpers.entries) {
+            if (ptPortName(pair.key.toString()) != ptPortName(a.iface) ||
+                pair.value is! List) {
+              continue;
+            }
+            for (final ip in (pair.value as List).whereType<String>()) {
+              if (NetworkTools.ipToInt(ip) != null) {
+                sb.writeln(' ip helper-address $ip');
+              }
+            }
+          }
         }
         if (isDceSerial(intent, n.name, a.iface)) {
           // Packet Tracer rejects a serial interface without a clock rate on
@@ -184,8 +205,15 @@ class CiscoAdapter {
       }
       if (n.type == 'router') {
         final dhcp = n.serviceRules['dhcp'];
-        if (dhcp is Map && dhcp['mode'] == 'server') {
-          sb.write(PlanConfigComposer.routerDhcpConfig(intent, n.name));
+        final planned = dhcp is Map && dhcp['mode'] == 'server';
+        if (planned || n.serviceRules['cliDhcpPools'] is List) {
+          sb.write(
+            PlanConfigComposer.routerDhcpConfig(
+              intent,
+              n.name,
+              includePlanned: planned,
+            ),
+          );
         }
         _renderStaticRoutes(sb, intent, n);
         // A firewall on the WAN edge is the LAN's default way out: without
@@ -205,6 +233,17 @@ class CiscoAdapter {
       _renderSecurity(sb, intent, n);
       if (n.type == 'router') {
         _renderHsrp(sb, intent, n);
+      }
+      for (final e in IosSupplement.read(n.serviceRules['iosExtra']).entries) {
+        if (e.key.isNotEmpty) {
+          sb.writeln(
+            IosSupplement.isBlock(e.key) ? e.key : 'interface ${e.key}',
+          );
+        }
+        for (final line in e.value) {
+          sb.writeln(e.key.isEmpty ? line : ' $line');
+        }
+        if (e.key.isNotEmpty) sb.writeln(' exit');
       }
       sb.writeln('end');
       sb.writeln('write memory');
@@ -663,20 +702,24 @@ class CiscoAdapter {
       );
       final toRouterOrSwitch =
           otherNode.type == 'router' || otherNode.type == 'switch';
-      final isMultiVlan = vlans.length > 1;
+      final inherited = vlans
+          .where((v) => !intent.notes.contains('department-vlan:$v'))
+          .toList();
+      if (inherited.isEmpty) continue;
+      final isMultiVlan = inherited.length > 1;
       if (toRouterOrSwitch && isMultiVlan) {
         // Trunk: carries every VLAN to the router-on-a-stick or the peer
         // switch, with VLAN 1 native so unused traffic keeps a home.
         sb.writeln('interface $myIf');
         sb.writeln(' switchport mode trunk');
-        sb.writeln(' switchport trunk allowed vlan ${vlans.join(",")}');
+        sb.writeln(' switchport trunk allowed vlan ${inherited.join(",")}');
         sb.writeln(' switchport trunk native vlan $nativeVlan');
         sb.writeln('exit');
       } else if (!toRouterOrSwitch) {
         // Access port for the end device hanging off this switch.
         sb.writeln('interface $myIf');
         sb.writeln(' switchport mode access');
-        final accessVlan = _accessVlan(intent, otherNode, vlans, l);
+        final accessVlan = _accessVlan(intent, otherNode, inherited, l);
         if (accessVlan != null) {
           sb.writeln(' switchport access vlan $accessVlan');
         }
@@ -707,7 +750,31 @@ class CiscoAdapter {
   /// A site-tagged VLAN plan keeps the explicitly requested server VLAN at
   /// HQ only. Generic plans retain their original shared VLAN list.
   static List<int> _vlansForSwitch(NetworkIntent intent, NetNode device) {
-    final requested = intent.vlans.toSet();
+    final scoped = <int>{
+      for (final s in intent.notes)
+        if (s.startsWith('department-vlan:')) ?int.tryParse(s.substring(16)),
+    };
+    final global = intent.vlans.where((v) => !scoped.contains(v)).toList();
+    final requested = global.toSet();
+    final local = <int>{
+      for (final c in intent.interfaces.where(
+        (i) => i.device == device.name,
+      )) ...[?c.accessVlan, ...c.trunkAllowedVlans],
+    }.intersection(scoped);
+    if (scoped.isNotEmpty) {
+      return [
+        ..._vlansForSwitch(
+          intent.copyWith(
+            vlans: global,
+            notes: intent.notes
+                .where((s) => !s.startsWith('department-vlan:'))
+                .toList(),
+          ),
+          device,
+        ),
+        ...local,
+      ];
+    }
     final hasSitePlan = [10, 20, 40, 99].every(requested.contains);
     if (!hasSitePlan) return intent.vlans;
     final name = device.name.toUpperCase();
@@ -811,10 +878,11 @@ class CiscoAdapter {
     final switches = intent.nodes.where((n) => n.type == 'switch').toList();
     if (switches.isEmpty || switches.first.name != device.name) return;
     sb.writeln('spanning-tree mode rapid-pvst');
-    if (intent.vlans.isEmpty) {
+    final treeVlans = _vlansForSwitch(intent, device);
+    if (treeVlans.isEmpty) {
       sb.writeln('spanning-tree vlan 1 root primary');
     } else {
-      for (final v in intent.vlans) {
+      for (final v in treeVlans) {
         sb.writeln('spanning-tree vlan $v root primary');
       }
     }
@@ -1045,7 +1113,10 @@ class CiscoAdapter {
     final dhcpIp = _findNodeIp(intent, 'DHCP1');
     final routerDhcp = device.serviceRules['dhcp'];
     final localDhcp = routerDhcp is Map && routerDhcp['mode'] == 'server';
-    if (!localDhcp && dhcpIp != null && lan.isNotEmpty) {
+    final localScopes = routerDhcp is Map ? routerDhcp['scopeNetworks'] : null;
+    if ((!localDhcp || localScopes is List) &&
+        dhcpIp != null &&
+        lan.isNotEmpty) {
       final serverAddress = intent.addressing
           .where(
             (a) => a.node == 'DHCP1' && a.ipCidr.split('/').first == dhcpIp,
@@ -1058,6 +1129,15 @@ class CiscoAdapter {
       final remoteOnly =
           serverRules is Map && serverRules['relayScope'] == 'remote-only';
       for (final a in lan) {
+        if (localScopes is List &&
+            localScopes.contains(NetworkTools.subnet(a.ipCidr)?.network)) {
+          continue;
+        }
+        final explicitHelpers = device.serviceRules['iosHelpers'];
+        if (explicitHelpers is Map &&
+            explicitHelpers.containsKey(ptPortName(a.iface))) {
+          continue;
+        }
         final physical = a.iface.split('.').first;
         final typedTrunk =
             intent.interfaceConfigFor(device.name, physical)?.mode == 'trunk';

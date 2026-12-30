@@ -1,0 +1,42 @@
+# Working on an existing network
+
+Choose **Edit → More actions → Network studio** in the topology preview. Studio keeps a working draft. **Apply draft** returns changes to the canvas as one undoable edit. Choose **Save** there to keep the revision. PDF export uses the displayed draft, including unapplied changes.
+
+## Expand a department
+
+With a plan open in chat, try either of these requests.
+
+- Add a Support department with 25 PCs, 2 printers and Wi-Fi. Use VLAN 30 and DHCP.
+- ضيف قسم الدعم فيه ٢٥ كمبيوتر و٢ طابعات وواي فاي VLAN ٣٠
+
+Check the extracted fields. Give the department a unique name, select a router and optionally choose a switch with spare ports. Blank VLAN and subnet fields request automatic allocation. You can also start from **Build** or use **Expansion branch** to save a separate project.
+
+The planner uses a dedicated free router interface and access VLAN. Extra switches connect over trunks. It respects plan reservations and recognized occupied ranges. Review the chosen routes and IOS changes before accepting. The planner cannot infer unrecorded allocations or guarantee a working return path outside the modeled topology.
+
+## Change a saved Packet Tracer file
+
+Open a saved file and choose **Add PCs**. This requires an existing PC template and suitable spare switch ports. Review the port list, access VLAN and count. The added clients request DHCP. Configure the upstream path and DHCP service separately. Save a copy to export. Converting a file into an editable plan can omit unsupported fields.
+
+On supported IOS devices, open the device sheet and select **Edit running-config** or **Edit startup-config**. Edit the existing section, leave private markers in order, preview line changes and apply them to the working copy. NetBuilder reopens the result and checks that the lines survived. Use **Save a copy** to write the file. IOS text, hardware fields and service records are separate. Use the dedicated editors for port state and IPv4 settings. Text read-back cannot establish that a particular simulator accepts or executes an IOS command.
+
+## Wireless and policy
+
+Assign profiles to both an access point and its clients. Set the drawing scale, frequency, transmit power, combined antenna gain, noise floor, receiver sensitivity and path loss exponent. Tap two points on the map to add a wall. Glass, drywall, brick and concrete apply estimated losses only on paths crossing the segment. The wall-count slider adds a uniform 6 dB per wall to every path, so leave it at zero when all walls are drawn. Undo removes the last segment. Save the draft to retain the radio settings.
+
+The map uses free-space loss at one metre and a log-distance model beyond that. Green indicates that at least one access point meets receiver sensitivity and a 15 dB signal-to-interference-plus-noise threshold. Select an AP to specify its primary channel, transmit power, client limit and estimated channel use. On 5 GHz and 6 GHz, select a bandwidth of 20, 40 or 80 MHz. The model weights interference by the fraction of each transmitting channel that overlaps the receiver bandwidth and adjusts receiver noise for bandwidth. **Distribute channels within each band** assigns channels in name order, preferring the lowest estimated interference from previously allocated APs. Previously unassigned APs use the shared frequency band and start at 10% utilization.
+
+With an AP selected, set the measured RSSI and tap its location on the map. Nearby predictions incorporate the difference between the measurement and the propagation estimate. Remove stale readings after moving an AP or changing its settings. Deselect the AP to draw walls. Set **Reflected power fraction** above zero to include a single specular bounce from each wall. The model adds the received powers of valid reflected paths and accounts for other walls along each path. It does not resolve phase, multiple successive bounces, real packet contention or live radio measurements.
+
+**Roaming preview** lets you restrict a client to a frequency band and tap a destination. The preview samples 41 points between its saved position and the destination. It marks handovers and coverage gaps without moving the client. The margin slider controls how much stronger an alternative must be before a connected client switches. Association considers compatible profiles, known keys, available capacity and signal quality. When an AP fills up, the planner tries to reassign clients with alternatives before reporting a capacity gap. Client placement, authentication mode, VLAN and SSID affect predicted associations. Credentials and runtime association require separate confirmation. Only the first planned profile per device feeds the Packet Tracer adapter, subject to saved device rules.
+
+Policy rows are sources and columns are destinations. Choose a protocol or service and cycle a cell through permit, deny and inherit. Rules apply inbound on the selected router interface. Unmatched traffic remains permitted. Review IOS changes, particularly broad IP rules and exceptions. Existing unmanaged inbound ACLs are protected.
+
+## Troubleshooting and learning
+
+- **Project Checks** offers candidate changes for failed allowed pings. Choose an intended VLAN before looking for port changes. When both access ports have the same explicit VLAN, the planner can infer that VLAN for trunk corrections. The search considers shutdown ports, VLAN membership, allowed trunks, static routes and OSPF area disagreements. It can combine up to six edits within a 96-candidate budget. A proposed repair must restore the modeled path and preserve previously satisfied checks and intentional denials.
+- **Review automatic repairs** runs after offline checks. It combines supported corrections for failed expectations into one proposed revision. Named checks can set the requested administrative state or propose a host route through a directly connected router on the requested port. Review any outstanding differences before saving.
+- **Diagnose** compares local DHCP, DNS, HTTP and isolation evidence. You can correct DNS records, enable HTTP or request DHCP. DHCP changes require a simulated lease from the chosen provider. The editor can create a scoped pool on a matching router LAN if no DHCP role exists. An application response still requires runtime evidence.
+- **Terminals** keeps separate device consoles. Changes marked as draft updates follow the plan. Additional supported IOS statements are saved by device and port and appear in generated IOS. Session-only commands are temporary. Use **Edit or open a local .cfg file** to edit generated IOS, save any command text or reopen a UTF-8 file. Choose **Simulate locally** to run a script on an isolated copy of the design. The transcript distinguishes draft changes, session-only commands and errors. **Apply and continue** replaces the selected terminal session and updates the working draft. Errors prevent applying the script. The interpreter uses the same command set as the interactive terminal. It accepts pasted prompts belonging to the selected device. Private command lines and unsupported input block application. Expand **IOS changes** to compare the generated configurations. The terminal supports line settings, routing process settings, command recall, guided suggestions, and read-only queries from configuration mode. Use a filter with literal text and optional start and end anchors. Examples include `do show ip interface brief`, `show running-config | section interface`, and `show running-config | include description | count`. In a router DHCP pool, use `option 150 ip 192.168.1.5` to advertise an address or `no option 150` to remove it. Address options appear in `show ip dhcp pool` and on leased clients in `ipconfig /all`. The simulator displays the advertised values without starting the corresponding services. For the local wireless model, enter `show wireless clients` in a router or switch session or `netsh wlan show interfaces` in a host session. These reports never query a physical network. Commands are applied in order, so omitting a line does not remove an earlier setting. The editor stores plain text separately from the project.
+- **Learn** explains a selected device and lets you predict a ping with or without a cable. The exercise leaves the draft intact.
+- **Export** creates a PDF with the diagram, addresses, cabling, configuration and optional unit costs. The revision list reflects available editor history. Review the contents before sharing.
+

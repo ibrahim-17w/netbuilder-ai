@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -127,7 +128,10 @@ class _ImportScreenState extends State<ImportScreen> {
       if (path == null || path.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Files did not provide a readable copy.'),
+            content: LocalizedLabel(
+              'Files did not provide a readable copy.',
+              'لم تتوفر نسخة قابلة للقراءة من الملفات.',
+            ),
           ),
         );
         return;
@@ -144,7 +148,13 @@ class _ImportScreenState extends State<ImportScreen> {
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not open the lab. $error')),
+          SnackBar(
+            content: LocalizedLabel.message(
+              'Could not open the lab. {0}',
+              'تعذّر فتح المختبر. {0}',
+              ['$error'],
+            ),
+          ),
         );
       }
     }
@@ -273,7 +283,10 @@ class _ImportScreenState extends State<ImportScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('No plan is open - open or create a plan first.'),
+          content: LocalizedLabel(
+            'No plan is open - open or create a plan first.',
+            'افتح مخططًا أو أنشئ واحدًا أولًا.',
+          ),
         ),
       );
       return;
@@ -468,12 +481,18 @@ class _ImportScreenState extends State<ImportScreen> {
                   OutlinedButton.icon(
                     onPressed: _busy ? null : _openInventory,
                     icon: const Icon(Icons.table_chart_outlined),
-                    label: const Text('Import inventory'),
+                    label: const LocalizedLabel(
+                      'Import inventory',
+                      'استيراد الجرد',
+                    ),
                   ),
                 FilledButton.icon(
                   onPressed: _openViewer,
                   icon: const Icon(Icons.account_tree_outlined),
-                  label: const Text('Open .pkt in viewer'),
+                  label: const LocalizedLabel(
+                    'Open .pkt in viewer',
+                    'فتح ملف ‎.pkt في العارض',
+                  ),
                 ),
               ],
               description: mobile
@@ -483,12 +502,21 @@ class _ImportScreenState extends State<ImportScreen> {
           ),
           if (_interruptedImport case final marker?)
             ListTile(
-              title: const Text('Previous import was interrupted'),
-              subtitle: Text(
-                'Last step: ${marker.description}. Reselect the file to inspect it from the beginning.',
+              title: const LocalizedLabel(
+                'Previous import was interrupted',
+                'انقطع الاستيراد السابق',
+              ),
+              subtitle: LocalizedLabel.message(
+                'Last step: {0}. Reselect the file to inspect it from the beginning.',
+                'آخر خطوة كانت {0}. أعد اختيار الملف لفحصه من البداية.',
+                ['${marker.description}'],
               ),
               trailing: IconButton(
-                tooltip: 'Dismiss import notice',
+                tooltip: localizedCopy(
+                  context,
+                  'Dismiss import notice',
+                  'إخفاء إشعار الاستيراد',
+                ),
                 onPressed: _forgetImport,
                 icon: const Icon(Icons.close),
               ),
@@ -528,7 +556,10 @@ class _ImportScreenState extends State<ImportScreen> {
                               TextButton.icon(
                                 onPressed: () => _importTask?.cancel(),
                                 icon: const Icon(Icons.close),
-                                label: const Text('Cancel import'),
+                                label: const LocalizedLabel(
+                                  'Cancel import',
+                                  'إلغاء الاستيراد',
+                                ),
                               ),
                             ],
                           ],
@@ -575,7 +606,10 @@ class _ImportScreenState extends State<ImportScreen> {
         OutlinedButton.icon(
           onPressed: _openEditablePlan,
           icon: const Icon(Icons.edit_outlined),
-          label: const Text('Open this file as an editable plan'),
+          label: const LocalizedLabel(
+            'Open this file as an editable plan',
+            'فتح الملف كمخطط قابل للتعديل',
+          ),
         ),
       ],
       if (_auditReport != null) ...[
@@ -623,7 +657,10 @@ class _ImportScreenState extends State<ImportScreen> {
       FilledButton.icon(
         onPressed: _runDiff,
         icon: const Icon(Icons.difference_outlined),
-        label: const Text('Pick two saves to diff'),
+        label: const LocalizedLabel(
+          'Pick two saves to diff',
+          'اختيار نسختين للمقارنة',
+        ),
       ),
       if (_diffReport != null) ...[
         const SizedBox(height: AppTheme.s16),
@@ -659,7 +696,10 @@ class _ImportScreenState extends State<ImportScreen> {
       FilledButton.icon(
         onPressed: _runGrade,
         icon: const Icon(Icons.fact_check_outlined),
-        label: const Text('Pick a .pkt and grade it'),
+        label: const LocalizedLabel(
+          'Pick a .pkt and grade it',
+          'اختيار ملف ‎.pkt وتقييمه',
+        ),
       ),
       if (_gradeReport != null) ...[
         const SizedBox(height: AppTheme.s16),
@@ -734,7 +774,11 @@ class _ImportScreenState extends State<ImportScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Devices', style: TextStyle(fontWeight: FontWeight.bold)),
+          const LocalizedLabel(
+            'Devices',
+            'الأجهزة',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
           for (final d in devices.whereType<Map>())
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 2),
@@ -759,8 +803,9 @@ class _ImportScreenState extends State<ImportScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            const LocalizedLabel(
               'Service panels',
+              'لوحات الخدمات',
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
             for (final name in names)
@@ -808,8 +853,10 @@ class _ImportScreenState extends State<ImportScreen> {
       for (final c in changes.whereType<Map>()) ...[
         Padding(
           padding: const EdgeInsets.only(top: AppTheme.s8, bottom: 4),
-          child: Text(
-            '${c['device']} config changed',
+          child: LocalizedLabel.message(
+            '{0} config changed',
+            'تغيّرت إعدادات {0}',
+            ['${c['device']}'],
             style: const TextStyle(fontWeight: FontWeight.bold),
           ),
         ),
@@ -832,8 +879,9 @@ class _ImportScreenState extends State<ImportScreen> {
     return [
       const Padding(
         padding: EdgeInsets.only(top: AppTheme.s8, bottom: 4),
-        child: Text(
+        child: LocalizedLabel(
           'Service panels changed',
+          'تغيّرت لوحات الخدمات',
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
       ),

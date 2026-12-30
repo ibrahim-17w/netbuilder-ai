@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 import '../models/network_intent.dart';
 import '../services/packet_tracer/catalog.dart';
@@ -164,7 +165,11 @@ class _PacketTracerConnectionEditorState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('$name / $port is already in use.'),
+        LocalizedLabel.message(
+          '{0} / {1} is already in use.',
+          'المنفذ {1} على {0} مستخدم بالفعل.',
+          ['$name', '$port'],
+        ),
         for (final link in holders)
           ListTile(
             contentPadding: EdgeInsets.zero,
@@ -270,9 +275,16 @@ class _PacketTracerConnectionEditorState
         controller: controller,
         decoration: InputDecoration(
           labelText: '$name port',
-          hintText: 'Select a compatible port',
+          hint: LocalizedLabel(
+            'Select a compatible port',
+            'اختيار منفذ متوافق',
+          ),
           suffixIcon: PopupMenuButton<String>(
-            tooltip: 'Free compatible ports',
+            tooltip: localizedCopy(
+              context,
+              'Free compatible ports',
+              'المنافذ المتوافقة المتاحة',
+            ),
             onSelected: (v) => setState(() => controller.text = v),
             itemBuilder: (_) => [
               for (final port in ports(name))
@@ -300,17 +312,26 @@ class _PacketTracerConnectionEditorState
             style: Theme.of(context).textTheme.titleLarge,
           ),
           const SizedBox(height: 6),
-          const Text('Choose the cable and the exact port at each end.'),
+          const LocalizedLabel(
+            'Choose the cable and the exact port at each end.',
+            'اختر الكابل وحدد المنفذ في كل طرف.',
+          ),
           const SizedBox(height: 16),
           DropdownButtonFormField<String>(
             initialValue: _cable,
             isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Cable type'),
+            decoration: const InputDecoration(
+              label: LocalizedLabel('Cable type', 'نوع الكابل'),
+            ),
             items: [
               if (_unknownCable)
                 DropdownMenuItem(
                   value: 'unknown',
-                  child: Text('Unknown: ${widget.existing?.cable}'),
+                  child: LocalizedLabel.message(
+                    'Unknown: {0}',
+                    'غير معروف — {0}',
+                    ['${widget.existing?.cable}'],
+                  ),
                 ),
               for (final c in _catalog.cables)
                 DropdownMenuItem(value: c.id, child: Text(c.label)),
@@ -335,8 +356,10 @@ class _PacketTracerConnectionEditorState
                 : 'This cable is understood. You can save the connection in your plan, but building it requires desktop support.',
           ),
           if (_cable.startsWith('serial'))
-            Text(
-              'Clocking (DCE) end: ${_cable == 'serial-dte' ? widget.b : widget.a}',
+            LocalizedLabel.message(
+              'Clocking (DCE) end: {0}',
+              'طرف التوقيت DCE — {0}',
+              ['${_cable == 'serial-dte' ? widget.b : widget.a}'],
             ),
           if (_error != null)
             Padding(
@@ -356,7 +379,7 @@ class _PacketTracerConnectionEditorState
           ),
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
         ],
       ),

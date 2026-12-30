@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../theme/app_kit.dart';
@@ -51,7 +52,10 @@ class VerificationReport extends StatelessWidget {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.refresh, size: 18),
-                label: const Text('Re-run tests'),
+                label: const LocalizedLabel(
+                  'Re-run tests',
+                  'إعادة تشغيل الاختبارات',
+                ),
               ),
             ]
           : const [],
@@ -68,8 +72,9 @@ class VerificationReport extends StatelessWidget {
                     ),
                     SizedBox(width: 12),
                     Expanded(
-                      child: Text(
+                      child: LocalizedLabel(
                         'Checking network reachability and DNS in Packet Tracer...',
+                        'جارٍ التحقق من إمكانية الوصول إلى الشبكة وDNS في Packet Tracer…',
                       ),
                     ),
                   ],
@@ -158,7 +163,10 @@ class VerificationReport extends StatelessWidget {
                     child: TextButton.icon(
                       onPressed: () => onReviewFailure!(t),
                       icon: const Icon(Icons.auto_fix_high, size: 16),
-                      label: const Text('Review a fix in chat'),
+                      label: const LocalizedLabel(
+                        'Review a fix in chat',
+                        'مراجعة إصلاح في المحادثة',
+                      ),
                       style: TextButton.styleFrom(
                         visualDensity: VisualDensity.compact,
                         padding: const EdgeInsets.symmetric(horizontal: 4),

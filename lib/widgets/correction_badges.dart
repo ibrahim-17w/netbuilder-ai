@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../services/autopilot_service.dart';
@@ -141,7 +142,11 @@ class CorrectionsCard extends StatelessWidget {
       actions: [
         if (onRefresh != null)
           IconButton(
-            tooltip: 'Refresh corrections',
+            tooltip: localizedCopy(
+              context,
+              'Refresh corrections',
+              'تحديث التصحيحات',
+            ),
             visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.refresh, size: 18),
             onPressed: onRefresh,
@@ -149,9 +154,9 @@ class CorrectionsCard extends StatelessWidget {
       ],
       children: [
         if (snapshot.isEmpty)
-          const Text(
-            'No corrections yet. Every fix you teach lands here first as '
-            'PENDING; a teach run verifies it on screen.',
+          const LocalizedLabel(
+            'No corrections yet. Every fix you teach lands here first as PENDING; a teach run verifies it on screen.',
+            'لا توجد تصحيحات بعد. يظهر كل تصحيح تعلّمه للتطبيق هنا بانتظار التحقق منه على الشاشة في جولة تعليمية.',
             style: TextStyle(fontSize: 11),
           ),
         if (snapshot.hasStale)
@@ -254,8 +259,9 @@ Widget _rowTile(
                                 color: Theme.of(context).colorScheme.primary,
                               ),
                               const SizedBox(width: 2),
-                              Text(
+                              LocalizedLabel(
                                 'teach',
+                                'تعليم',
                                 style: TextStyle(
                                   fontSize: 10,
                                   color: Theme.of(context).colorScheme.primary,
@@ -291,8 +297,9 @@ Widget _rowTile(
                                 ),
                               ),
                               const SizedBox(width: 2),
-                              Text(
+                              LocalizedLabel(
                                 'un-teach',
+                                'إلغاء التعليم',
                                 style: TextStyle(
                                   fontSize: 10,
                                   color: AppPalette.mutedText(

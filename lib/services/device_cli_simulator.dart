@@ -14,6 +14,9 @@
 // `vlanAssignments` grouping (first address per node, subnet = first three
 // octets, ids by order of appearance) for the same reason.
 
+import 'dart:ui' show Offset;
+import 'network_studio.dart' show RadioPlan;
+import 'ios_supplement.dart';
 import 'dart:math' as math;
 
 import '../models/network_intent.dart';
@@ -175,11 +178,49 @@ typedef _IfaceEntry = ({
 
 /// One interactive CLI session on one plan device.
 class DeviceCliSession {
-  DeviceCliSession({required this.intent, required String deviceName})
-    : _deviceName = deviceName,
-      _hostname = _sanitizeHostname(deviceName) {
+  final bool sharedDraft;
+  Map<String, Offset> drawing = const {};
+  bool arabicReports = false;
+  DeviceCliSession({
+    required this.intent,
+    required String deviceName,
+    this.sharedDraft = false,
+  }) : _deviceName = deviceName,
+       _hostname = _sanitizeHostname(deviceName) {
     _initialIntent = intent;
     _initialDeviceName = deviceName;
+    final rules = intent.nodes
+        .where((n) => n.name == deviceName)
+        .firstOrNull
+        ?.serviceRules;
+    final domain = rules?['iosDomain'];
+    if (domain is String &&
+        RegExp(r'^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$').hasMatch(domain)) {
+      _sessionConfig.add('ip domain-name $domain');
+    }
+    final helpers = rules?['iosHelpers'];
+    if (helpers is Map) {
+      for (final e in helpers.entries) {
+        if (e.value is List) {
+          _ifaceSessionLines[_canonIface(e.key.toString())] = [
+            for (final ip in (e.value as List).whereType<String>())
+              if (NetworkTools.ipToInt(ip) != null) 'ip helper-address $ip',
+          ];
+        }
+      }
+    }
+    for (final e in IosSupplement.read(rules?['iosExtra']).entries) {
+      if (IosSupplement.isBlock(e.key)) continue;
+      if (e.key.isNotEmpty) {
+        final key = _canonIface(e.key);
+        _ifaceDisplayByCanon[key] = e.key;
+        _ifaceSessionLines
+            .putIfAbsent(key, () => [])
+            .addAll(e.value.map((l) => l.toLowerCase()));
+      } else {
+        _sessionConfig.addAll(e.value);
+      }
+    }
     // Capture the initial router startup output before the first edit.
     _initialStartup.length;
   }
@@ -222,6 +263,7 @@ class DeviceCliSession {
   // Active router process from `router ospf|eigrp|rip|bgp <id>` in
   // config-router mode, so its `network` statements land on the device's
   // typed routing instance.
+  String? _lineScope;
   String? _routerProtocol;
   int? _routerProcessId;
   // Lower-cased config-if lines per canonical interface, so shows and
@@ -604,7 +646,12 @@ class DeviceCliSession {
   CliReply handle(String rawInput) {
     final trimmed = rawInput.trim();
     if (trimmed.isEmpty) return const CliReply([]);
-    _recordHistory(trimmed);
+    if (!RegExp(
+      r'\b(password|passwd|secret|private-key|token|community|key|psk|passphrase|username)\b',
+      caseSensitive: false,
+    ).hasMatch(trimmed)) {
+      _recordHistory(trimmed);
+    }
     final original = trimmed.split(RegExp(r'\s+'));
     final lower = [for (final t in original) t.toLowerCase()];
     final first = lower.first;
@@ -614,9 +661,272 @@ class DeviceCliSession {
     // (wired by the UI owner) before calling [handle] at all.
     if (first == 'cls' || first == 'clr') return const CliReply([]);
 
+    final query = lower.join(' ');
+    if (query == 'show wireless clients' ||
+        query == 'do show wireless clients' ||
+        (isHost && query == 'netsh wlan show interfaces')) {
+      final positions = {
+        ...drawing,
+        for (final e in intent.layout.entries)
+          if (e.value != null) e.key: e.value!,
+      };
+      return CliReply(
+        RadioPlan.report(
+          intent,
+          positions,
+          arabic: arabicReports,
+          clientName: isHost ? _canonicalDevice : null,
+        ),
+      );
+    }
     if (isHost) return _handleHost(lower, original);
     if (_isGuiOnly) return _handleGuiOnly(lower, original);
+    final useDo =
+        first == 'do' && _mode != _CliMode.user && _mode != _CliMode.privileged;
+    if (useDo || trimmed.contains('|') && 'show'.startsWith(first)) {
+      return _execQuery(useDo ? original.skip(1).join(' ') : trimmed, useDo);
+    }
+    if (_mode == _CliMode.config &&
+        RegExp(r'^no ip domain[- ]name(?: \S+)?$').hasMatch(lower.join(' '))) {
+      final n = _deviceNode;
+      if (n == null) return const CliReply([_invalidInput]);
+      final rules = {...n.serviceRules}..remove('iosDomain');
+      _sessionConfig.removeWhere(
+        (s) => s.toLowerCase().startsWith('ip domain-name '),
+      );
+      return _replaceRules(n, rules);
+    }
+    if (_mode == _CliMode.configIf &&
+        lower.length >= 3 &&
+        lower.take(3).join(' ') == 'no ip helper-address') {
+      final n = _deviceNode;
+      if (n == null ||
+          _currentIface == null ||
+          lower.length > 4 ||
+          lower.length == 4 && NetworkTools.ipToInt(lower.last) == null) {
+        return const CliReply([_invalidInput]);
+      }
+      final rules = {...n.serviceRules};
+      final old = rules['iosHelpers'];
+      final helpers = <String, dynamic>{
+        if (old is Map) ...Map<String, dynamic>.from(old),
+      };
+      final ports = _currentIfaceIsRange ? _interfaceRange : [_currentIface!];
+      for (final port in ports) {
+        final key = ptPortName(port);
+        final prior = helpers[key];
+        final keep = [
+          if (prior is List)
+            for (final address in prior.whereType<String>())
+              if (lower.length == 4 && address != lower.last) address,
+        ];
+        if (keep.isEmpty) {
+          helpers.remove(key);
+        } else {
+          helpers[key] = keep;
+        }
+        _ifaceSessionLines[_canonIface(port)]?.removeWhere(
+          (line) =>
+              line.startsWith('ip helper-address ') &&
+              (lower.length == 3 || line.endsWith(' ${lower.last}')),
+        );
+      }
+      if (helpers.isEmpty) {
+        rules.remove('iosHelpers');
+      } else {
+        rules['iosHelpers'] = helpers;
+      }
+      _sessionConfig.removeWhere(
+        (line) =>
+            line.startsWith('ip helper-address ') &&
+            (lower.length == 3 || line.endsWith(' ${lower.last}')),
+      );
+      return _replaceRules(n, rules);
+    }
+    if (first == 'no' &&
+        (_mode == _CliMode.config || _mode == _CliMode.configIf)) {
+      final n = _deviceNode;
+      if (n != null) {
+        final extra = IosSupplement.read(n.serviceRules['iosExtra']);
+        final ports = _mode == _CliMode.config
+            ? ['']
+            : _currentIfaceIsRange
+            ? _interfaceRange
+            : [?_currentIface];
+        final body = lower.skip(1).join(' ');
+        var removed = false;
+        for (final port in ports) {
+          final key = port.isEmpty ? '' : ptPortName(port);
+          final lines = extra[key];
+          if (lines == null || body.isEmpty) continue;
+          bool matches(String line) =>
+              line.toLowerCase() == body ||
+              const {
+                    'ip name-server',
+                    'ip default-gateway',
+                    'ip ssh version',
+                    'speed',
+                    'duplex',
+                    'mtu',
+                    'bandwidth',
+                    'delay',
+                    'clock rate',
+                    'channel-protocol',
+                    'vtp domain',
+                    'vtp mode',
+                    'vtp version',
+                  }.contains(body) &&
+                  line.toLowerCase().startsWith('$body ');
+          if (!lines.any(matches)) continue;
+          lines.removeWhere(matches);
+          if (lines.isEmpty) extra.remove(key);
+          if (key.isEmpty) {
+            _sessionConfig.removeWhere(matches);
+          } else {
+            _ifaceSessionLines[_canonIface(port)]?.removeWhere(matches);
+          }
+          removed = true;
+        }
+        if (removed) {
+          final rules = {...n.serviceRules};
+          if (extra.isEmpty) {
+            rules.remove('iosExtra');
+          } else {
+            rules['iosExtra'] = extra;
+          }
+          return _replaceRules(n, rules);
+        }
+      }
+    }
+    if (_mode == _CliMode.configLine &&
+        _lineScope != null &&
+        IosSupplement.valid(_lineScope!, trimmed)) {
+      if (first == 'exec-timeout' &&
+          (lower.length != 3 ||
+              int.tryParse(lower[1]) == null ||
+              int.tryParse(lower[2]) == null ||
+              int.parse(lower[1]) < 0 ||
+              int.parse(lower[2]) < 0 ||
+              int.parse(lower[2]) > 59)) {
+        return const CliReply([_invalidInput]);
+      }
+      if (first == 'transport' &&
+          (lower.length < 3 ||
+              !{'input', 'output', 'preferred'}.contains(lower[1]) ||
+              !lower
+                  .skip(2)
+                  .every({'all', 'none', 'ssh', 'telnet', 'rlogin'}.contains)))
+        return const CliReply([_invalidInput]);
+      if (first == 'login' && lower.length > 1 && lower[1] != 'local')
+        return const CliReply([_invalidInput]);
+      return _persistScoped(_lineScope!, trimmed);
+    }
+    if (_mode == _CliMode.configRouter && _routerProtocol != null) {
+      final scope =
+          'router $_routerProtocol${_routerProcessId == null ? "" : " $_routerProcessId"}';
+      if (IosSupplement.valid(scope, trimmed) && first != 'neighbor') {
+        if (first == 'router-id' &&
+            (original.length != 2 ||
+                NetworkTools.ipToInt(original.last) == null))
+          return const CliReply([_invalidInput]);
+        return _persistScoped(scope, trimmed);
+      }
+    }
+    if (_mode == _CliMode.config &&
+        lower.length == 3 &&
+        lower[0] == 'ip' &&
+        lower[1] == 'default-gateway') {
+      if (NetworkTools.ipToInt(lower.last) == null)
+        return const CliReply([_invalidInput]);
+      return _persistScoped('', trimmed);
+    }
     return _handleCli(lower, original);
+  }
+
+  CliReply _replaceRules(NetNode node, Map<String, dynamic> rules) {
+    final updated = NetNode.fromJson(node.toJson()..['serviceRules'] = rules);
+    intent = intent.copyWith(
+      nodes: [
+        for (final current in intent.nodes)
+          identical(current, node) ? updated : current,
+      ],
+    );
+    return CliReply(const [], updatedIntent: intent);
+  }
+
+  CliReply _persistScoped(String scope, String command) {
+    final node = _deviceNode;
+    if (node == null || !IosSupplement.valid(scope, command))
+      return const CliReply([_invalidInput]);
+    final extra = IosSupplement.read(node.serviceRules['iosExtra']);
+    IosSupplement.put(extra.putIfAbsent(scope, () => []), command);
+    if (scope.isEmpty) IosSupplement.put(_sessionConfig, command);
+    return _replaceRules(node, {...node.serviceRules, 'iosExtra': extra});
+  }
+
+  CliReply _execQuery(String text, bool useDo) {
+    final parts = text.split('|').map((e) => e.trim()).toList();
+    final request = parts.first.split(RegExp(r'\s+'));
+    final verb = request.first.toLowerCase();
+    if (verb.isEmpty ||
+        !('show'.startsWith(verb) ||
+            useDo && {'ping', 'traceroute'}.contains(verb)))
+      return const CliReply([_invalidInput]);
+    final mode = _mode;
+    try {
+      if (useDo) _mode = _CliMode.privileged;
+      final reply = _handleCli(
+        request.map((w) => w.toLowerCase()).toList(),
+        request,
+      );
+      if (reply.lines.any((s) => s.trimLeft().startsWith('%'))) return reply;
+      var lines = reply.lines;
+      for (final part in parts.skip(1)) {
+        final spec = RegExp(
+          r'^(include|exclude|begin|section|count)\b\s*(.*)$',
+          caseSensitive: false,
+        ).firstMatch(part);
+        if (spec == null) return const CliReply([_invalidInput]);
+        final op = spec[1]!.toLowerCase(), pattern = spec[2]!.toLowerCase();
+        if (pattern.isEmpty && op != 'count')
+          return const CliReply([_incomplete]);
+        // Literal substring with optional start and end anchors.
+        bool matches(String line) {
+          final value = line.toLowerCase();
+          final start = pattern.startsWith('^'), end = pattern.endsWith(r'$');
+          final body = pattern.substring(
+            start ? 1 : 0,
+            pattern.length - (end ? 1 : 0),
+          );
+          return start && end
+              ? value == body
+              : start
+              ? value.startsWith(body)
+              : end
+              ? value.endsWith(body)
+              : value.contains(body);
+        }
+
+        if (op == 'section') {
+          final kept = <String>[];
+          bool capture = false;
+          for (final l in lines) {
+            if (l.trimLeft() == l) capture = matches(l);
+            if (capture) kept.add(l);
+          }
+          lines = kept;
+        } else if (op == 'begin') {
+          lines = lines.skipWhile((l) => !matches(l)).toList();
+        } else if (op == 'count') {
+          lines = ['${lines.where(matches).length}'];
+        } else {
+          lines = lines.where((l) => matches(l) == (op == 'include')).toList();
+        }
+      }
+      return CliReply(lines);
+    } finally {
+      _mode = mode;
+    }
   }
 
   void _recordHistory(String trimmed) {
@@ -859,7 +1169,8 @@ class DeviceCliSession {
     'dhcp-dns-server': 'dns-server <ip>',
     'dhcp-domain-name': 'domain-name <name>',
     'dhcp-lease': 'lease <days> [hours] [minutes]',
-    'dhcp-option': 'option <code> ip <ip>',
+    'dhcp-option': 'option <code> ip <address> [addresses]',
+    'dhcp-no-option': 'no option <code>',
     'nslookup': 'nslookup <name-or-ip>',
     'netstat': 'netstat [-n]',
     'telnet': 'telnet <ip-or-host>',
@@ -1519,6 +1830,13 @@ class DeviceCliSession {
         args: 3,
         modes: {_CliMode.configDhcp},
       ),
+      _CmdPattern(
+        'dhcp-no-option',
+        ['no', 'option'],
+        extra: true,
+        args: 1,
+        modes: {_CliMode.configDhcp},
+      ),
       // --- extra Packet Tracer configurations ----------------------------
       // Families every PT router/switch/ASA teaches. Ids start with
       // `store-` so the dispatcher keeps the line in the session config;
@@ -1811,11 +2129,102 @@ class DeviceCliSession {
     if (res.incomplete) return const CliReply([_incomplete]);
     final id = res.id;
     if (id == null) return CliReply(_rejected(lower));
+    if (sharedDraft && const {'hostname', 'reload', 'erase'}.contains(id)) {
+      return const CliReply([
+        '% Use the single-device console for this operation.',
+      ]);
+    }
     if (id == 'store-ipv6' && lower.length >= 2) {
       if ('address'.startsWith(lower[1])) return _ipv6Address(original);
       if ('route'.startsWith(lower[1])) return _ipv6Static(original);
     }
-    if (id.startsWith('store-')) return _storeConfigLine(original);
+    if (id == 'store-ip-domain-name' || id == 'store-ip-helper') {
+      final helper = id == 'store-ip-helper';
+      final value = original.last;
+      final iface = _currentIface;
+      if (original.length != 3 ||
+          (helper
+              ? (iface == null ||
+                    _currentIfaceIsRange ||
+                    NetworkTools.ipToInt(value) == null)
+              : !RegExp(
+                  r'^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$',
+                ).hasMatch(value))) {
+        return const CliReply([
+          '% Check the value and select a single interface for relay.',
+        ]);
+      }
+      final node = intent.nodes.singleWhere((n) => n.name == _deviceName);
+      final rules = {...node.serviceRules};
+      if (helper) {
+        final existing = rules['iosHelpers'];
+        final helpers = <String, dynamic>{
+          if (existing is Map) ...Map<String, dynamic>.from(existing),
+        };
+        final prior = helpers[ptPortName(iface!)];
+        helpers[ptPortName(iface)] = <String>{
+          if (prior is List) ...prior.whereType<String>(),
+          value,
+        }.toList();
+        rules['iosHelpers'] = helpers;
+      } else {
+        rules['iosDomain'] = value;
+      }
+      final updated = NetNode.fromJson(node.toJson()..['serviceRules'] = rules);
+      intent = intent.copyWith(
+        nodes: [for (final n in intent.nodes) n == node ? updated : n],
+      );
+      if (!helper) {
+        _sessionConfig.removeWhere(
+          (line) => line.startsWith('ip domain-name '),
+        );
+      }
+      _storeConfigLine(
+        helper ? ['ip', 'helper-address', value] : ['ip', 'domain-name', value],
+      );
+      return CliReply(const [], updatedIntent: intent);
+    }
+    if (id.startsWith('store-')) {
+      final reply = _storeConfigLine(original);
+      if (reply.updatedIntent != null ||
+          reply.lines.isNotEmpty ||
+          !{_CliMode.config, _CliMode.configIf}.contains(_mode)) {
+        return reply;
+      }
+      final line = original.join(' ').trim();
+      final scopes = _mode == _CliMode.config
+          ? ['']
+          : _currentIfaceIsRange
+          ? _interfaceRange
+          : [?_currentIface];
+      final node = intent.nodes.singleWhere((n) => n.name == _deviceName);
+      final extra = IosSupplement.read(node.serviceRules['iosExtra']);
+      var changed = false;
+      for (final port in scopes) {
+        final scope = port.isEmpty ? '' : ptPortName(port);
+        if (!IosSupplement.valid(scope, line)) continue;
+        IosSupplement.put(extra.putIfAbsent(scope, () => []), line);
+        if (scope.isEmpty) {
+          IosSupplement.put(_sessionConfig, line);
+        } else {
+          _sessionConfig.remove(line);
+          IosSupplement.put(
+            _ifaceSessionLines.putIfAbsent(_canonIface(port), () => []),
+            line.toLowerCase(),
+          );
+        }
+        changed = true;
+      }
+      if (!changed) return reply;
+      final updated = NetNode.fromJson(
+        node.toJson()
+          ..['serviceRules'] = {...node.serviceRules, 'iosExtra': extra},
+      );
+      intent = intent.copyWith(
+        nodes: [for (final n in intent.nodes) n == node ? updated : n],
+      );
+      return CliReply(reply.lines, updatedIntent: intent);
+    }
 
     switch (id) {
       case 'help':
@@ -2090,8 +2499,12 @@ class DeviceCliSession {
       case 'enable-password':
         return _storeSecretLine(original, 'enable password');
       case 'line':
+        final header = 'line ${lower.skip(1).join(" ")}';
+        if (!IosSupplement.isBlock(header))
+          return const CliReply([_invalidInput]);
+        _lineScope = header;
         _mode = _CliMode.configLine;
-        return _storeConfigLine(original);
+        return const CliReply([]);
       case 'line-password':
         return _storeSecretLine(original, 'password');
       case 'username':
@@ -2189,9 +2602,23 @@ class DeviceCliSession {
           value: original.skip(1).join(' '),
         );
       case 'dhcp-option':
-        return const CliReply([
-          '% Custom DHCP option codes are not modeled; no change applied.',
-        ]);
+      case 'dhcp-no-option':
+        final removeOption = id == 'dhcp-no-option';
+        final number = int.tryParse(original[removeOption ? 2 : 1], radix: 10);
+        if (number == null ||
+            number < 1 ||
+            number > 254 ||
+            (removeOption
+                ? original.length != 3
+                : original[2].toLowerCase() != 'ip')) {
+          return const CliReply([
+            '% Use option <1-254> ip <address> [addresses] or no option <code>.',
+          ]);
+        }
+        return _setDhcpOption(
+          key: 'option $number',
+          value: removeOption ? null : 'ip ' + original.skip(3).join(' '),
+        );
       default:
         return CliReply([_unrecognized(original.first)]);
     }
@@ -3880,6 +4307,21 @@ class DeviceCliSession {
       }
       body.add('!');
     }
+    final blocks = IosSupplement.read(_deviceNode?.serviceRules['iosExtra']);
+    for (final e in blocks.entries.where((e) => IosSupplement.isBlock(e.key))) {
+      final index = body.indexOf(e.key);
+      if (index < 0) {
+        body.addAll([e.key, ...e.value.map((line) => ' $line'), '!']);
+      } else {
+        if (e.key.startsWith('line ') &&
+            body[index + 1] == ' login' &&
+            e.value.any(
+              (l) => l.startsWith('login') || l.startsWith('no login'),
+            ))
+          body.removeAt(index + 1);
+        body.insertAll(index + 1, e.value.map((line) => ' $line'));
+      }
+    }
     for (final pool in _authoredPools) {
       body.addAll(pool.config);
     }
@@ -3994,8 +4436,16 @@ class DeviceCliSession {
   /// Appends the lines this session configured (VLANs, routes, passwords,
   /// trunks) after a `!` separator, so the generated plan config stays first
   /// and the two can never be confused.
-  List<String> _withSessionConfig(List<String> lines) =>
-      _sessionConfig.isEmpty ? lines : [...lines, '!', ..._sessionConfig];
+  List<String> _withSessionConfig(List<String> lines) {
+    final node = intent.nodes.where((n) => n.name == _deviceName).firstOrNull;
+    final extra =
+        IosSupplement.read(node?.serviceRules['iosExtra'])[''] ??
+        const <String>[];
+    final remaining = _sessionConfig.where(
+      (line) => !extra.contains(line) || !lines.contains(line),
+    );
+    return remaining.isEmpty ? lines : [...lines, '!', ...remaining];
+  }
 
   List<String> _baseRunningConfig() {
     final generated = _generatedConfigText();
@@ -6184,10 +6634,16 @@ class DeviceCliSession {
     );
     if (idx >= 0 && key == null) return const CliReply([]);
     final previous = idx >= 0 ? pools[idx] : CliDhcpPool(name, const {});
-    final updated = CliDhcpPool(previous.name, {
-      ...previous.settings,
-      ?key: value!,
-    });
+    final settings = Map.of(previous.settings);
+    if (key != null) {
+      if (value == null) {
+        if (settings.remove(key) == null)
+          return const CliReply(['% Option is not configured.']);
+      } else {
+        settings[key] = value;
+      }
+    }
+    final updated = CliDhcpPool(previous.name, settings);
     final error = updated.validate();
     if (error != null) return CliReply([error]);
     if (idx >= 0) {
@@ -6527,6 +6983,10 @@ class DeviceCliSession {
     }
     final taken = <String>{
       pool.gateway,
+      if (authored != null)
+        for (final entry in authored.settings.entries)
+          if (entry.key.startsWith('option '))
+            ...entry.value.split(' ').skip(1),
       if (pool.dns != null) pool.dns!,
       for (final row in intent.addressing)
         if (!intent.nodes.any(
@@ -6620,6 +7080,22 @@ class DeviceCliSession {
         globalV6 = ip;
       }
     }
+    final currentLease = _leases[_canonicalDevice.toLowerCase()];
+    final options = <String>[];
+    if (view.dhcp && !_hostReleased && currentLease != null) {
+      for (final server in intent.nodes.where(
+        (n) => n.name == currentLease.server,
+      )) {
+        for (final pool in CliDhcpPool.read(
+          server,
+        ).where((p) => p.name == currentLease.pool)) {
+          for (final entry in pool.settings.entries) {
+            if (entry.key.startsWith('option '))
+              options.add('   DHCP ' + entry.key + ' : ' + entry.value);
+          }
+        }
+      }
+    }
     final dhcpIp = view.dhcp && !_hostReleased ? _dhcpServerIp() : null;
     final dns = (view.dns == null || view.dns == '0.0.0.0')
         ? '0.0.0.0'
@@ -6637,6 +7113,7 @@ class DeviceCliSession {
       '   Default Gateway.................: ::',
       '                                     $gateway',
       '   DHCP Servers....................: ${dhcpIp ?? '0.0.0.0'}',
+      ...options,
       '   DHCPv6 IAID.....................: ',
       '   DHCPv6 Client DUID..............: $duid',
       '   DNS Servers.....................: ::',
@@ -6917,7 +7394,8 @@ class DeviceCliSession {
     'dhcp-dns-server': 'Set the pool DNS server',
     'dhcp-domain-name': 'Set the pool domain name',
     'dhcp-lease': 'Set the lease duration',
-    'dhcp-option': 'Set a DHCP option',
+    'dhcp-option': 'Set an IPv4 address option',
+    'dhcp-no-option': 'Remove a DHCP option',
     'nat-translations': 'NAT translations',
     'port-security': 'Port security information',
     'etherchannel-summary': 'EtherChannel summary',

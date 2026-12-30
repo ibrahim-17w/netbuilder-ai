@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -119,13 +120,21 @@ class _RevisionComparisonState extends State<RevisionComparisonScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Devices: ${metrics.deviceCount}'),
-            Text('Cables: ${metrics.cableCount}'),
-            Text(
-              'Spare known wired ports: ${ports.knownDevices == 0 ? "Unknown" : ports.spare}',
+            LocalizedLabel.message('Devices: {0}', 'الأجهزة — {0}', [
+              '${metrics.deviceCount}',
+            ]),
+            LocalizedLabel.message('Cables: {0}', 'الكابلات — {0}', [
+              '${metrics.cableCount}',
+            ]),
+            LocalizedLabel.message(
+              'Spare known wired ports: {0}',
+              'المنافذ السلكية المتاحة المعروفة — {0}',
+              ['${ports.knownDevices == 0 ? "Unknown" : ports.spare}'],
             ),
-            Text(
-              'Port coverage: ${ports.knownDevices} known / ${ports.unknownDevices} unknown',
+            LocalizedLabel.message(
+              'Port coverage: {0} known / {1} unknown',
+              'تغطية المنافذ — {0} معروفة و{1} غير معروفة',
+              ['${ports.knownDevices}', '${ports.unknownDevices}'],
             ),
             if (path != null) ...[
               const Divider(),
@@ -207,7 +216,12 @@ class _RevisionComparisonState extends State<RevisionComparisonScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Compare saved revisions')),
+    appBar: AppBar(
+      title: const LocalizedLabel(
+        'Compare saved revisions',
+        'مقارنة النسخ المحفوظة',
+      ),
+    ),
     body: FutureBuilder<List<_Revision>>(
       future: _versions,
       builder: (context, snapshot) {
@@ -216,7 +230,10 @@ class _RevisionComparisonState extends State<RevisionComparisonScreen> {
         }
         if (snapshot.hasError) {
           return const Center(
-            child: Text('Saved revisions could not be read.'),
+            child: LocalizedLabel(
+              'Saved revisions could not be read.',
+              'تعذرت قراءة النسخ المحفوظة.',
+            ),
           );
         }
         final versions = snapshot.data ?? const <_Revision>[];
@@ -224,8 +241,9 @@ class _RevisionComparisonState extends State<RevisionComparisonScreen> {
           return const Center(
             child: Padding(
               padding: EdgeInsets.all(16),
-              child: Text(
+              child: LocalizedLabel(
                 'Save at least two versions of this project to compare them.',
+                'احفظ نسختين على الأقل من المشروع للمقارنة.',
               ),
             ),
           );
@@ -246,10 +264,9 @@ class _RevisionComparisonState extends State<RevisionComparisonScreen> {
               widget.anchor.projectName,
               style: Theme.of(context).textTheme.titleLarge,
             ),
-            const Text(
-              'Saved versions of this project only. Nothing is changed. '
-              'Port totals count only known catalog hardware and cable assignments. '
-              'Path results are offline design checks, not live tests.',
+            const LocalizedLabel(
+              'Saved versions of this project only. Nothing is changed. Port totals count only known catalog hardware and cable assignments. Path results are offline design checks, not live tests.',
+              'مقارنة نسخ هذا المشروع المحفوظة دون تغييرها. يشمل عدد المنافذ العتاد المعروف في الدليل والكابلات المعينة فقط. تُفحص المسارات محليًا.',
             ),
             const SizedBox(height: 12),
             Row(

@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -233,7 +234,7 @@ class _ActionHubPanelState extends State<ActionHubPanel> {
                       ),
                     ),
                     IconButton(
-                      tooltip: 'Close',
+                      tooltip: localizedCopy(context, 'Close', 'إغلاق'),
                       icon: const Icon(Icons.close),
                       onPressed: widget.onClose,
                     ),

@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -6,6 +7,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:crypto/crypto.dart' as digest;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'expand_department.dart' as expansion;
 import '../services/request_understanding/campus_scope_clarifier.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';

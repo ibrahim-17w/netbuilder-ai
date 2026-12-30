@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
@@ -11,6 +12,16 @@ import '../services/settings_service.dart';
 /// keep it to the things a user would actually notice.
 const List<({String version, String date, List<String> changes})>
 kChangelogEntries = [
+  (
+    version: '1.3.9',
+    date: 'December 2026',
+    changes: [
+      'Expand a department and review network repairs before applying them.',
+      'Explore estimated Wi-Fi coverage and roaming in Network Studio.',
+      'Practice CLI scripts locally and compare configuration changes.',
+      'Use more tools and settings in Arabic.',
+    ],
+  ),
   (
     version: '1.3.8',
     date: 'December 2026',
@@ -463,7 +474,7 @@ class FirstRunTour extends StatelessWidget {
                               }
                               onDone?.call();
                             },
-                            child: const Text('Skip'),
+                            child: const LocalizedLabel('Skip', 'تخطّي'),
                           ),
                           const SizedBox(width: 8),
                           FilledButton(
@@ -572,7 +583,14 @@ class ChangelogCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 6),
-            for (final change in latest.changes.take(_bullets))
+            for (final change in (ar && latest.version == '1.3.9'
+                ? const [
+                    'وسّع شبكة قسم وراجع الإصلاحات قبل تطبيقها.',
+                    'استكشف تقديرات التغطية اللاسلكية والتجوال في استوديو الشبكة.',
+                    'تدرّب على الأوامر محليًا وقارن تغييرات الإعدادات.',
+                    'استخدم المزيد من الأدوات والإعدادات بالعربية.',
+                  ]
+                : latest.changes).take(_bullets))
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Row(
@@ -588,8 +606,10 @@ class ChangelogCard extends StatelessWidget {
             if (latest.changes.length > _bullets)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  'and ${latest.changes.length - _bullets} more in Settings',
+                child: LocalizedLabel.message(
+                  'and {0} more in Settings',
+                  'و{0} تغييرات أخرى في الإعدادات',
+                  ['${latest.changes.length - _bullets}'],
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),

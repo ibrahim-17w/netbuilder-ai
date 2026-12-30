@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'build_recipes_screen.dart';
 import 'predict_network_screen.dart';
 import 'simulator_output_practice_screen.dart';
@@ -202,8 +203,9 @@ class _LabsScreenState extends State<LabsScreen> {
     if (scenario == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text(
+          content: LocalizedLabel(
             'This plan needs at least two devices to practise a fault.',
+            'يتطلب التدرّب على عطل جهازين على الأقل.',
           ),
         ),
       );
@@ -298,8 +300,9 @@ class _LabsScreenState extends State<LabsScreen> {
       if (builds.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text(
+            content: LocalizedLabel(
               'Build or save a plan first, then come back to grade it.',
+              'أنشئ مخططًا أو احفظه أولًا ثم عُد لتقييمه.',
             ),
           ),
         );
@@ -308,7 +311,10 @@ class _LabsScreenState extends State<LabsScreen> {
       final chosen = await showDialog<BuildRecord>(
         context: context,
         builder: (dialogContext) => SimpleDialog(
-          title: const Text('Choose a saved plan'),
+          title: const LocalizedLabel(
+            'Choose a saved plan',
+            'اختيار مخطط محفوظ',
+          ),
           children: [
             for (final build in builds)
               ListTile(
@@ -340,7 +346,11 @@ class _LabsScreenState extends State<LabsScreen> {
         builder: (dialogContext) {
           final passed = results.where((r) => r.passed).length;
           return AlertDialog(
-            title: Text('${lab.title}: $passed/${results.length} goals'),
+            title: LocalizedLabel.message(
+              '{0}: {1}/{2} goals',
+              '{0} — الأهداف المحققة {1} من {2}',
+              ['${lab.title}', '$passed', '${results.length}'],
+            ),
             content: SizedBox(
               width: 560,
               child: SingleChildScrollView(
@@ -375,7 +385,7 @@ class _LabsScreenState extends State<LabsScreen> {
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('Close'),
+                child: const LocalizedLabel('Close', 'إغلاق'),
               ),
               LabGradeReceiptButton(
                 receipt: LabGradeReceipt.forPlan(plan.revision, results),
@@ -387,7 +397,10 @@ class _LabsScreenState extends State<LabsScreen> {
                     Navigator.pop(dialogContext);
                     widget.onUseBrief(lab.brief, _projectFor(lab));
                   },
-                  child: const Text('Try this lab'),
+                  child: const LocalizedLabel(
+                    'Try this lab',
+                    'تجربة هذا المختبر',
+                  ),
                 ),
             ],
           );
@@ -396,7 +409,13 @@ class _LabsScreenState extends State<LabsScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not grade this plan: $e')),
+          SnackBar(
+            content: LocalizedLabel.message(
+              'Could not grade this plan: {0}',
+              'تعذّر تقييم المخطط — {0}',
+              ['$e'],
+            ),
+          ),
         );
       }
     } finally {
@@ -1154,7 +1173,9 @@ class _LabsScreenState extends State<LabsScreen> {
       title: lab.title,
       subtitle: '${lab.level} · ${lab.goal}',
       children: [
-        Text('Challenge: ${lab.brief}'),
+        LocalizedLabel.message('Challenge: {0}', 'التحدي — {0}', [
+          '${lab.brief}',
+        ]),
         if (_progress[lab.id] case final saved?)
           Text(
             '${saved['passed']}/${saved['total']} goals · '
@@ -1168,14 +1189,14 @@ class _LabsScreenState extends State<LabsScreen> {
             if (_progress.containsKey(lab.id))
               OutlinedButton(
                 onPressed: _busy ? null : () => _continue(lab),
-                child: const Text('Continue lab'),
+                child: const LocalizedLabel('Continue lab', 'متابعة المختبر'),
               ),
             FilledButton.icon(
               onPressed: _busy
                   ? null
                   : () => widget.onUseBrief(lab.brief, _projectFor(lab)),
               icon: const Icon(Icons.play_arrow),
-              label: const Text('Start this lab'),
+              label: const LocalizedLabel('Start this lab', 'بدء هذا المختبر'),
             ),
             OutlinedButton.icon(
               onPressed: _busy ? null : () => _grade(lab),
@@ -1186,7 +1207,10 @@ class _LabsScreenState extends State<LabsScreen> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.fact_check_outlined),
-              label: const Text('Grade a saved plan'),
+              label: const LocalizedLabel(
+                'Grade a saved plan',
+                'تقييم مخطط محفوظ',
+              ),
             ),
           ],
         ),

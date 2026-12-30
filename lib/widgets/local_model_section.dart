@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../services/settings_service.dart';
@@ -188,8 +189,9 @@ class _LocalModelSectionState extends State<LocalModelSection> {
         Row(
           children: [
             Flexible(
-              child: Text(
+              child: LocalizedLabel(
                 'Local model (fully offline)',
+                'نموذج محلي بالكامل دون اتصال',
                 style: theme.textTheme.bodyMedium?.copyWith(
                   fontWeight: FontWeight.w600,
                 ),
@@ -204,8 +206,9 @@ class _LocalModelSectionState extends State<LocalModelSection> {
                 color: AppPalette.success(theme.colorScheme),
               ),
               const SizedBox(width: 2),
-              Text(
+              LocalizedLabel(
                 'reachable',
+                'يمكن الوصول إليه',
                 style: TextStyle(
                   fontSize: 11,
                   color: AppPalette.success(theme.colorScheme),
@@ -253,13 +256,19 @@ class _LocalModelSectionState extends State<LocalModelSection> {
               if (s.usesOpenAi)
                 OutlinedButton(
                   onPressed: _testing ? null : _test,
-                  child: const Text('Test local server'),
+                  child: const LocalizedLabel(
+                    'Test local server',
+                    'اختبار الخادم المحلي',
+                  ),
                 ),
               if (!SettingsService.isMobile)
                 FilledButton.tonalIcon(
                   onPressed: _testing ? null : _detectLocalServer,
                   icon: const Icon(Icons.radar_outlined, size: 16),
-                  label: const Text('Detect local server'),
+                  label: const LocalizedLabel(
+                    'Detect local server',
+                    'اكتشاف الخادم المحلي',
+                  ),
                 ),
             ],
           ),
@@ -289,7 +298,11 @@ class _LocalModelSectionState extends State<LocalModelSection> {
                   for (final id in _probe!.models)
                     ActionChip(
                       label: Text(id),
-                      tooltip: 'Use this model',
+                      tooltip: localizedCopy(
+                        context,
+                        'Use this model',
+                        'استخدام هذا النموذج',
+                      ),
                       onPressed: () {
                         widget.modelId.text = id;
                         s.setOpenAiModel(id);

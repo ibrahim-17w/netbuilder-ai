@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -83,7 +84,10 @@ class _ConversationSearchState extends State<ConversationSearch> {
       if (mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
           const SnackBar(
-            content: Text('Could not save the bookmark on this device.'),
+            content: LocalizedLabel(
+              'Could not save the bookmark on this device.',
+              'تعذّر حفظ الإشارة المرجعية على الجهاز.',
+            ),
           ),
         );
       }
@@ -179,7 +183,10 @@ class _ConversationSearchState extends State<ConversationSearch> {
                   },
                   decoration: const InputDecoration(
                     prefixIcon: Icon(Icons.search, size: 20),
-                    hintText: 'Search this conversation',
+                    hint: LocalizedLabel(
+                      'Search this conversation',
+                      'البحث في المحادثة',
+                    ),
                     border: OutlineInputBorder(),
                     isDense: true,
                   ),
@@ -191,7 +198,10 @@ class _ConversationSearchState extends State<ConversationSearch> {
                   child: Align(
                     alignment: AlignmentDirectional.centerStart,
                     child: FilterChip(
-                      label: const Text('Bookmarked turns'),
+                      label: const LocalizedLabel(
+                        'Bookmarked turns',
+                        'الرسائل المحفوظة',
+                      ),
                       avatar: const Icon(Icons.bookmark_outline, size: 17),
                       selected: _bookmarksOnly,
                       onSelected: (value) {

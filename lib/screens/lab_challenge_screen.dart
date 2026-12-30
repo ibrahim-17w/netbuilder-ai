@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'lab_custom_screen.dart';
 import 'dart:async';
 
@@ -708,7 +709,9 @@ class _LabChallengeScreenState extends State<LabChallengeScreen> {
                     .map(
                       (minutes) => DropdownMenuItem(
                         value: minutes,
-                        child: Text('$minutes min'),
+                        child: LocalizedLabel.message('{0} min', '{0} دقيقة', [
+                          '$minutes',
+                        ]),
                       ),
                     )
                     .toList(),

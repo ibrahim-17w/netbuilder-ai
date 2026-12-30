@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../services/gemini_model_catalog.dart';
@@ -118,7 +119,10 @@ class _GeminiModelPickerDialogState extends State<GeminiModelPickerDialog> {
     final media = MediaQuery.of(context);
     return AlertDialog(
       icon: const Icon(Icons.auto_awesome_outlined),
-      title: const Text('Choose a Gemini model'),
+      title: const LocalizedLabel(
+        'Choose a Gemini model',
+        'اختيار نموذج Gemini',
+      ),
       insetPadding: const EdgeInsets.symmetric(
         horizontal: AppTheme.s16,
         vertical: AppTheme.s24,
@@ -140,7 +144,10 @@ class _GeminiModelPickerDialogState extends State<GeminiModelPickerDialog> {
                     children: [
                       CircularProgressIndicator(),
                       SizedBox(height: AppTheme.s12),
-                      Text('Detecting the models this key can use...'),
+                      LocalizedLabel(
+                        'Detecting the models this key can use...',
+                        'جارٍ تحديد النماذج المتاحة لهذا المفتاح…',
+                      ),
                     ],
                   ),
                 );
@@ -156,7 +163,7 @@ class _GeminiModelPickerDialogState extends State<GeminiModelPickerDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: const LocalizedLabel('Cancel', 'إلغاء'),
         ),
       ],
     );
@@ -214,12 +221,15 @@ class _GeminiModelPickerDialogState extends State<GeminiModelPickerDialog> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'Recommended: ${result.recommended!.name}',
+                      LocalizedLabel.message(
+                        'Recommended: {0}',
+                        'الموصى به — {0}',
+                        ['${result.recommended!.name}'],
                         style: theme.textTheme.titleSmall,
                       ),
-                      Text(
+                      LocalizedLabel(
                         'The latest stable version this key can use.',
+                        'أحدث نسخة مستقرة متاحة لهذا المفتاح.',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
@@ -230,7 +240,7 @@ class _GeminiModelPickerDialogState extends State<GeminiModelPickerDialog> {
                 FilledButton(
                   onPressed: () =>
                       Navigator.of(context).pop(result.recommended!.name),
-                  child: const Text('Use'),
+                  child: const LocalizedLabel('Use', 'استخدام'),
                 ),
               ],
             ),
@@ -241,7 +251,7 @@ class _GeminiModelPickerDialogState extends State<GeminiModelPickerDialog> {
           controller: _search,
           onChanged: (_) => setState(() {}),
           decoration: InputDecoration(
-            labelText: 'Search',
+            label: LocalizedLabel('Search', 'بحث'),
             prefixIcon: const Icon(Icons.search, size: 18),
             isDense: true,
           ),
@@ -250,8 +260,10 @@ class _GeminiModelPickerDialogState extends State<GeminiModelPickerDialog> {
         Expanded(
           child: filtered.isEmpty
               ? Center(
-                  child: Text(
-                    'No model matches "${_search.text.trim()}".',
+                  child: LocalizedLabel.message(
+                    'No model matches "{0}".',
+                    'لا يوجد نموذج يطابق «{0}».',
+                    ['${_search.text.trim()}'],
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
@@ -294,7 +306,10 @@ class _GeminiModelPickerDialogState extends State<GeminiModelPickerDialog> {
                                   size: 14,
                                   color: theme.colorScheme.primary,
                                 ),
-                                label: const Text('Recommended'),
+                                label: const LocalizedLabel(
+                                  'Recommended',
+                                  'موصى به',
+                                ),
                                 visualDensity: VisualDensity.compact,
                               ),
                             )
@@ -308,11 +323,15 @@ class _GeminiModelPickerDialogState extends State<GeminiModelPickerDialog> {
         const SizedBox(height: AppTheme.s8),
         TextField(
           decoration: const InputDecoration(
-            labelText: 'Or type any model id',
+            label: LocalizedLabel(
+              'Or type any model id',
+              'أو أدخل معرّف أي نموذج',
+            ),
             hintText: 'gemini-2.5-flash',
-            helperText:
-                'A model released after this build still works - the '
-                'field accepts anything.',
+            helper: LocalizedLabel(
+              'A model released after this build still works - the field accepts anything.',
+              'يمكن إدخال معرّف أي نموذج حتى لو صدر بعد هذا الإصدار.',
+            ),
             isDense: true,
           ),
           onChanged: (v) => setState(() => _custom = v.trim()),
@@ -323,7 +342,9 @@ class _GeminiModelPickerDialogState extends State<GeminiModelPickerDialog> {
             alignment: Alignment.centerRight,
             child: FilledButton(
               onPressed: () => Navigator.of(context).pop(_custom!.trim()),
-              child: Text('Use "${_custom!.trim()}"'),
+              child: LocalizedLabel.message('Use "{0}"', 'استخدام «{0}»', [
+                '${_custom!.trim()}',
+              ]),
             ),
           ),
       ],

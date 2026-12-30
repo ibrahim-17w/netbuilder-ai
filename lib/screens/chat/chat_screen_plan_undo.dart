@@ -74,7 +74,10 @@ extension _LocalChatPlanUndo on _ChatScreenState {
     final undo = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Local network changes'),
+        title: const LocalizedLabel(
+          'Local network changes',
+          'تغييرات الشبكة المحلية',
+        ),
         content: PlanChangeReviewBody(
           diff: reviewed,
           contextNote:
@@ -85,11 +88,14 @@ extension _LocalChatPlanUndo on _ChatScreenState {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Keep changes'),
+            child: const LocalizedLabel('Keep changes', 'الاحتفاظ بالتغييرات'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Undo local edit'),
+            child: const LocalizedLabel(
+              'Undo local edit',
+              'التراجع عن التعديل المحلي',
+            ),
           ),
         ],
       ),

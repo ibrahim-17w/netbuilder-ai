@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
@@ -74,18 +75,26 @@ class _InventoryImportScreenState extends State<InventoryImportScreen> {
   Widget build(BuildContext context) {
     final p = _preview;
     return Scaffold(
-      appBar: AppBar(title: const Text('Import device inventory')),
+      appBar: AppBar(
+        title: const LocalizedLabel(
+          'Import device inventory',
+          'استيراد جرد الأجهزة',
+        ),
+      ),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            const Text(
+            const LocalizedLabel(
               'Paste spreadsheet cells or select a UTF-8 CSV/TSV. Each row is one device. Nothing changes until you open a new draft.',
+              'الصق خلايا الجدول أو اختر ملف CSV أو TSV بترميز UTF-8. يمثل كل صف جهازًا واحدًا. لن يتغير شيء حتى تفتح مسودة جديدة.',
             ),
             const SizedBox(height: 12),
             TextField(
               controller: _title,
-              decoration: const InputDecoration(labelText: 'New project name'),
+              decoration: const InputDecoration(
+                label: LocalizedLabel('New project name', 'اسم المشروع الجديد'),
+              ),
               maxLength: 80,
               onChanged: (_) => setState(() {}),
             ),
@@ -95,7 +104,7 @@ class _InventoryImportScreenState extends State<InventoryImportScreen> {
               maxLines: 8,
               maxLength: SpreadsheetInventory.maxBytes,
               decoration: const InputDecoration(
-                labelText: 'Device inventory',
+                label: LocalizedLabel('Device inventory', 'جرد الأجهزة'),
                 hintText: SpreadsheetInventory.example,
                 border: OutlineInputBorder(),
               ),
@@ -111,7 +120,10 @@ class _InventoryImportScreenState extends State<InventoryImportScreen> {
                 OutlinedButton.icon(
                   onPressed: _picking ? null : _pick,
                   icon: const Icon(Icons.folder_open),
-                  label: const Text('Choose CSV / TSV'),
+                  label: const LocalizedLabel(
+                    'Choose CSV / TSV',
+                    'اختيار CSV أو TSV',
+                  ),
                 ),
                 OutlinedButton(
                   onPressed: _input.text.isNotEmpty
@@ -122,7 +134,7 @@ class _InventoryImportScreenState extends State<InventoryImportScreen> {
                             _preview = null;
                           });
                         },
-                  child: const Text('Use example'),
+                  child: const LocalizedLabel('Use example', 'استخدام المثال'),
                 ),
                 FilledButton(
                   onPressed: _picking
@@ -131,34 +143,50 @@ class _InventoryImportScreenState extends State<InventoryImportScreen> {
                           _preview = SpreadsheetInventory.parse(_input.text);
                           _error = '';
                         }),
-                  child: const Text('Review inventory'),
+                  child: const LocalizedLabel(
+                    'Review inventory',
+                    'مراجعة الجرد',
+                  ),
                 ),
               ],
             ),
             if (_error.isNotEmpty) Text(_error),
             if (p != null) ...[
               const Divider(),
-              Text(
-                '${p.devices.length} devices recognized · 0 cables created',
+              LocalizedLabel.message(
+                '{0} devices recognized · 0 cables created',
+                'تم التعرف على {0} من الأجهزة ولم تُنشأ كابلات',
+                ['${p.devices.length}'],
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               for (final message in p.errors.take(20)) Text(message),
               if (p.errors.length > 20)
-                Text(
-                  '${p.errors.length - 20} more issues. Correct these rows and review again.',
+                LocalizedLabel.message(
+                  '{0} more issues. Correct these rows and review again.',
+                  'توجد {0} مشكلات إضافية. صحح هذه الصفوف وأعد المراجعة.',
+                  ['${p.errors.length - 20}'],
                 ),
               if (p.unconfirmedLinks.isNotEmpty) ...[
-                const Text('Unconfirmed connections (not added as cables):'),
+                const LocalizedLabel(
+                  'Unconfirmed connections (not added as cables):',
+                  'وصلات غير مؤكدة لم تُضف ككابلات',
+                ),
                 for (final h in p.unconfirmedLinks.take(20)) Text(h),
                 if (p.unconfirmedLinks.length > 20)
-                  Text('…and ${p.unconfirmedLinks.length - 20} more'),
+                  LocalizedLabel.message('…and {0} more', '… و{0} إضافية', [
+                    '${p.unconfirmedLinks.length - 20}',
+                  ]),
               ],
               for (final dev in p.devices.take(12))
                 Text(
                   '${dev.name} · ${dev.type} · ${dev.siteId}${dev.model == null ? '' : ' · ${dev.model}'}',
                 ),
               if (p.devices.length > 12)
-                Text('…and ${p.devices.length - 12} more devices'),
+                LocalizedLabel.message(
+                  '…and {0} more devices',
+                  '… و{0} أجهزة إضافية',
+                  ['${p.devices.length - 12}'],
+                ),
               if (p.canOpen)
                 FilledButton(
                   onPressed: _title.text.trim().isEmpty
@@ -167,7 +195,10 @@ class _InventoryImportScreenState extends State<InventoryImportScreen> {
                           context,
                           p.draft(_title.text),
                         ),
-                  child: const Text('Open as new draft'),
+                  child: const LocalizedLabel(
+                    'Open as new draft',
+                    'فتح كمسودة جديدة',
+                  ),
                 ),
             ],
           ],

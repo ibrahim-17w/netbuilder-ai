@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 import '../models/network_intent.dart';
 import '../services/packet_tracer/catalog.dart';
@@ -76,7 +77,10 @@ Future<NetworkIntent?> previewBlueprintFork(
                 if (department) ...[
                   TextField(
                     decoration: const InputDecoration(
-                      labelText: 'New department name',
+                      label: LocalizedLabel(
+                        'New department name',
+                        'اسم القسم الجديد',
+                      ),
                     ),
                     onChanged: (s) => changed(() => label = s),
                   ),
@@ -88,7 +92,10 @@ Future<NetworkIntent?> previewBlueprintFork(
                   ),
                   TextField(
                     decoration: const InputDecoration(
-                      labelText: 'Free switch port',
+                      label: LocalizedLabel(
+                        'Free switch port',
+                        'منفذ متاح في المبدّل',
+                      ),
                       hintText: 'GigabitEthernet0/2',
                     ),
                     onChanged: (s) => changed(() => port = s.trim()),
@@ -129,7 +136,7 @@ Future<NetworkIntent?> previewBlueprintFork(
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
+              child: const LocalizedLabel('Cancel', 'إلغاء'),
             ),
             TextButton(
               onPressed:
@@ -154,13 +161,16 @@ Future<NetworkIntent?> previewBlueprintFork(
                               ),
                             ),
                     ),
-              child: const Text('Preview'),
+              child: const LocalizedLabel('Preview', 'معاينة'),
             ),
             FilledButton(
               onPressed: preview?.candidate == null
                   ? null
                   : () => Navigator.pop(ctx, preview!.candidate),
-              child: const Text('Use in new project'),
+              child: const LocalizedLabel(
+                'Use in new project',
+                'استخدام في مشروع جديد',
+              ),
             ),
           ],
         );

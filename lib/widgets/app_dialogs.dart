@@ -1,3 +1,5 @@
+import '../l10n/ui_copy.dart';
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -15,7 +17,7 @@ Future<void> copyText(
   if (!context.mounted) return;
   ScaffoldMessenger.maybeOf(context)?.showSnackBar(
     SnackBar(
-      content: Text(message),
+      content: Text(uiCopy(context, message)),
       duration: const Duration(seconds: 2),
       behavior: SnackBarBehavior.floating,
     ),
@@ -58,12 +60,15 @@ Future<void> showArtifactDialog(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(title, style: theme.textTheme.titleMedium),
+                        Text(
+                          uiCopy(context, title),
+                          style: theme.textTheme.titleMedium,
+                        ),
                         if (subtitle.trim().isNotEmpty)
                           Padding(
                             padding: const EdgeInsets.only(top: 2),
                             child: Text(
-                              subtitle,
+                              uiCopy(context, subtitle),
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: theme.colorScheme.onSurfaceVariant,
                               ),
@@ -73,7 +78,7 @@ Future<void> showArtifactDialog(
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Close',
+                    tooltip: localizedCopy(context, 'Close', 'إغلاق'),
                     icon: const Icon(Icons.close),
                     onPressed: () => Navigator.of(dialogContext).pop(),
                   ),
@@ -126,11 +131,11 @@ Future<void> showArtifactDialog(
                   OutlinedButton.icon(
                     onPressed: () => copyText(dialogContext, text),
                     icon: const Icon(Icons.copy_all_outlined, size: 18),
-                    label: Text(copyLabel),
+                    label: Text(uiCopy(context, copyLabel)),
                   ),
                   FilledButton(
                     onPressed: () => Navigator.of(dialogContext).pop(),
-                    child: const Text('Done'),
+                    child: const LocalizedLabel('Done', 'تم'),
                   ),
                 ],
               ),
@@ -161,7 +166,7 @@ Future<void> showLinesDialog(
         icon,
         color: warn ? theme.colorScheme.error : theme.colorScheme.primary,
       ),
-      title: Text(title),
+      title: Text(uiCopy(context, title)),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 720, maxHeight: 460),
         child: Column(
@@ -172,7 +177,7 @@ Future<void> showLinesDialog(
               Padding(
                 padding: const EdgeInsets.only(bottom: AppTheme.s8),
                 child: Text(
-                  subtitle,
+                  uiCopy(context, subtitle),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
@@ -216,11 +221,11 @@ Future<void> showLinesDialog(
       actions: [
         TextButton(
           onPressed: () => copyText(dialogContext, body.join('\n')),
-          child: const Text('Copy'),
+          child: const LocalizedLabel('Copy', 'نسخ'),
         ),
         FilledButton(
           onPressed: () => Navigator.of(dialogContext).pop(),
-          child: const Text('Close'),
+          child: const LocalizedLabel('Close', 'إغلاق'),
         ),
       ],
     ),
@@ -241,13 +246,13 @@ Future<String?> promptText(
   return showDialog<String>(
     context: context,
     builder: (dialogContext) => AlertDialog(
-      title: Text(title),
+      title: Text(uiCopy(context, title)),
       content: TextField(
         controller: controller,
         autofocus: true,
         decoration: InputDecoration(
-          labelText: label.isEmpty ? null : label,
-          hintText: hint.isEmpty ? null : hint,
+          labelText: label.isEmpty ? null : uiCopy(context, label),
+          hintText: hint.isEmpty ? null : uiCopy(context, hint),
           helperText: helper.isEmpty ? null : helper,
           helperMaxLines: 3,
         ),
@@ -256,11 +261,11 @@ Future<String?> promptText(
       actions: [
         TextButton(
           onPressed: () => Navigator.of(dialogContext).pop(),
-          child: const Text('Cancel'),
+          child: const LocalizedLabel('Cancel', 'إلغاء'),
         ),
         FilledButton(
           onPressed: () => Navigator.of(dialogContext).pop(controller.text),
-          child: const Text('OK'),
+          child: const LocalizedLabel('OK', 'موافق'),
         ),
       ],
     ),
@@ -281,7 +286,7 @@ Future<bool> confirmAction(
     context: context,
     builder: (dialogContext) => AlertDialog(
       icon: Icon(icon, color: danger ? theme.colorScheme.error : null),
-      title: Text(title),
+      title: Text(uiCopy(context, title)),
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 520),
         child: Text(body),
@@ -289,7 +294,7 @@ Future<bool> confirmAction(
       actions: [
         TextButton(
           onPressed: () => Navigator.of(dialogContext).pop(false),
-          child: const Text('Cancel'),
+          child: const LocalizedLabel('Cancel', 'إلغاء'),
         ),
         FilledButton(
           style: danger
@@ -299,7 +304,7 @@ Future<bool> confirmAction(
                 )
               : null,
           onPressed: () => Navigator.of(dialogContext).pop(true),
-          child: Text(confirmLabel),
+          child: Text(uiCopy(context, confirmLabel)),
         ),
       ],
     ),
@@ -318,7 +323,10 @@ Future<T?> runWithFeedback<T>(
 }) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
   messenger?.showSnackBar(
-    SnackBar(content: Text(busyLabel), duration: const Duration(seconds: 30)),
+    SnackBar(
+      content: Text(uiCopy(context, busyLabel)),
+      duration: const Duration(seconds: 30),
+    ),
   );
   try {
     final result = await action();
@@ -326,7 +334,7 @@ Future<T?> runWithFeedback<T>(
     if (successLabel.isNotEmpty) {
       messenger?.showSnackBar(
         SnackBar(
-          content: Text(successLabel),
+          content: Text(uiCopy(context, successLabel)),
           behavior: SnackBarBehavior.floating,
         ),
       );

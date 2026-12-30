@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -28,20 +29,26 @@ class PktAcceptancePackButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => TextButton.icon(
     icon: const Icon(Icons.checklist),
-    label: const Text('Packet Tracer acceptance checklist'),
+    label: const LocalizedLabel(
+      'Packet Tracer acceptance checklist',
+      'قائمة القبول في Packet Tracer',
+    ),
     onPressed: () => showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Native acceptance checklist'),
+        title: const LocalizedLabel(
+          'Native acceptance checklist',
+          'قائمة القبول في التطبيق الأصلي',
+        ),
         content: SingleChildScrollView(child: SelectableText(pack)),
         actions: [
           TextButton(
             onPressed: () => Clipboard.setData(ClipboardData(text: pack)),
-            child: const Text('Copy checklist'),
+            child: const LocalizedLabel('Copy checklist', 'نسخ قائمة الفحص'),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Close'),
+            child: const LocalizedLabel('Close', 'إغلاق'),
           ),
         ],
       ),

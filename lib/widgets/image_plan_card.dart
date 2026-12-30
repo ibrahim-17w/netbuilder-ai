@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../services/image_topology_service.dart';
@@ -195,8 +196,10 @@ class ImagePlanCardWidget extends StatelessWidget {
                 ),
               ),
             if (hiddenLinks > 0)
-              Text(
-                '+ $hiddenLinks more',
+              LocalizedLabel.message(
+                '+ {0} more',
+                'و{0} إضافية',
+                ['$hiddenLinks'],
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),

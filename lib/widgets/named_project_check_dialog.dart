@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 import '../models/network_intent.dart';
 import '../services/modeled_check_details.dart';
@@ -41,7 +42,10 @@ class _NamedProjectCheckDialogState extends State<NamedProjectCheckDialog> {
         port != null &&
         (!route || ModeledCheckDetails.validSubject(kind, address));
     return AlertDialog(
-      title: const Text('Add named offline check'),
+      title: const LocalizedLabel(
+        'Add named offline check',
+        'إضافة فحص محلي باسم',
+      ),
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
@@ -49,26 +53,37 @@ class _NamedProjectCheckDialogState extends State<NamedProjectCheckDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              const LocalizedLabel(
                 'Saved design only. These checks do not run in Packet Tracer.',
+                'للتصميم المحفوظ فقط. لا تُشغّل هذه الفحوص في Packet Tracer.',
               ),
               TextField(
                 maxLength: 80,
-                decoration: const InputDecoration(labelText: 'Check name'),
+                decoration: const InputDecoration(
+                  label: LocalizedLabel('Check name', 'اسم الفحص'),
+                ),
                 onChanged: (value) => setState(() => name = value),
               ),
               DropdownButtonFormField<String>(
                 initialValue: kind,
                 isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Check type'),
+                decoration: const InputDecoration(
+                  label: LocalizedLabel('Check type', 'نوع الفحص'),
+                ),
                 items: const [
                   DropdownMenuItem(
                     value: modeledAdminCheck,
-                    child: Text('Interface administrative setting'),
+                    child: LocalizedLabel(
+                      'Interface administrative setting',
+                      'الحالة الإدارية للواجهة',
+                    ),
                   ),
                   DropdownMenuItem(
                     value: modeledRouteCheck,
-                    child: Text('IPv4 route egress'),
+                    child: LocalizedLabel(
+                      'IPv4 route egress',
+                      'منفذ خروج مسار IPv4',
+                    ),
                   ),
                 ],
                 onChanged: (value) {
@@ -100,7 +115,7 @@ class _NamedProjectCheckDialogState extends State<NamedProjectCheckDialog> {
               if (route)
                 TextField(
                   decoration: const InputDecoration(
-                    labelText: 'IPv4 destination',
+                    label: LocalizedLabel('IPv4 destination', 'وجهة IPv4'),
                   ),
                   maxLength: 15,
                   onChanged: (value) => setState(() {
@@ -142,7 +157,10 @@ class _NamedProjectCheckDialogState extends State<NamedProjectCheckDialog> {
                           ModeledCheckDetails.validSubject(kind, address)
                       ? () => setState(() => explain = true)
                       : null,
-                  child: const Text('Explain route selection'),
+                  child: const LocalizedLabel(
+                    'Explain route selection',
+                    'شرح اختيار المسار',
+                  ),
                 ),
               if (route && explain && node != null)
                 Text(
@@ -159,7 +177,7 @@ class _NamedProjectCheckDialogState extends State<NamedProjectCheckDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: const LocalizedLabel('Cancel', 'إلغاء'),
         ),
         FilledButton(
           onPressed: ready
@@ -176,7 +194,7 @@ class _NamedProjectCheckDialogState extends State<NamedProjectCheckDialog> {
                   ),
                 )
               : null,
-          child: const Text('Save named check'),
+          child: const LocalizedLabel('Save named check', 'حفظ الفحص باسم'),
         ),
       ],
     );

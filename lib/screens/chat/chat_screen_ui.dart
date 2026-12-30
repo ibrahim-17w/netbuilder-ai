@@ -200,7 +200,7 @@ extension _ChatScreenUi on _ChatScreenState {
                 if (_failedText != null)
                   TextButton(
                     onPressed: _busy ? null : _retry,
-                    child: const Text('Retry'),
+                    child: const LocalizedLabel('Retry', 'إعادة المحاولة'),
                   ),
               ],
             ),
@@ -381,19 +381,22 @@ extension _ChatScreenUi on _ChatScreenState {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Delete this conversation?'),
-        content: const Text(
-          'The transcript, its summary and its change log are removed. Saved '
-          'rules and preferences are not touched.',
+        title: const LocalizedLabel(
+          'Delete this conversation?',
+          'حذف هذه المحادثة؟',
+        ),
+        content: const LocalizedLabel(
+          'The transcript, its summary and its change log are removed. Saved rules and preferences are not touched.',
+          'سيُحذف نص المحادثة وملخصها وسجل تغييراتها. تظل القواعد والتفضيلات المحفوظة كما هي.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Delete'),
+            child: const LocalizedLabel('Delete', 'حذف'),
           ),
         ],
       ),
@@ -683,8 +686,9 @@ extension _ChatScreenUi on _ChatScreenState {
     if (memory == null || !memory.ready) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text(
+          content: LocalizedLabel(
             'Memory is still opening. Try the export again in a moment.',
+            'جارٍ فتح الذاكرة. أعد محاولة التصدير بعد قليل.',
           ),
         ),
       );
@@ -693,7 +697,10 @@ extension _ChatScreenUi on _ChatScreenState {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Export all chats for training?'),
+        title: const LocalizedLabel(
+          'Export all chats for training?',
+          'تصدير كل المحادثات للتدريب؟',
+        ),
         content: const SingleChildScrollView(
           child: Text(
             'Creates one JSON file on this device. It includes every '
@@ -709,12 +716,12 @@ extension _ChatScreenUi on _ChatScreenState {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           FilledButton.icon(
             onPressed: () => Navigator.of(dialogContext).pop(true),
             icon: const Icon(Icons.download_outlined, size: 18),
-            label: const Text('Export'),
+            label: const LocalizedLabel('Export', 'تصدير'),
           ),
         ],
       ),
@@ -749,7 +756,15 @@ extension _ChatScreenUi on _ChatScreenState {
         ),
       );
     } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('Chat export failed: $e')));
+      messenger.showSnackBar(
+        SnackBar(
+          content: LocalizedLabel.message(
+            'Chat export failed: {0}',
+            'تعذّر تصدير المحادثة — {0}',
+            ['$e'],
+          ),
+        ),
+      );
     } finally {
       if (mounted) _setState(() => _exportingChats = false);
     }
@@ -1021,16 +1036,16 @@ extension _ChatScreenUi on _ChatScreenState {
               else if (status.canStartLocally)
                 TextButton(
                   onPressed: _startEngine,
-                  child: const Text('Start engine'),
+                  child: const LocalizedLabel('Start engine', 'تشغيل المحرك'),
                 ),
               TextButton(
                 onPressed: _openSettings,
-                child: const Text('Set address'),
+                child: const LocalizedLabel('Set address', 'تعيين العنوان'),
               ),
               TextButton.icon(
                 onPressed: status.isBusy ? null : _checkEngine,
                 icon: const Icon(Icons.refresh, size: 16),
-                label: const Text('Check again'),
+                label: const LocalizedLabel('Check again', 'إعادة الفحص'),
               ),
             ],
           ),
@@ -1375,7 +1390,10 @@ extension _ChatScreenUi on _ChatScreenState {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Clear this conversation?'),
+        title: const LocalizedLabel(
+          'Clear this conversation?',
+          'مسح هذه المحادثة؟',
+        ),
         content: Text(
           'This removes the "$id" transcript, its saved summary, its '
           'structured state and its change log. Other conversations, saved '
@@ -1384,11 +1402,11 @@ extension _ChatScreenUi on _ChatScreenState {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Clear'),
+            child: const LocalizedLabel('Clear', 'مسح'),
           ),
         ],
       ),
@@ -1929,18 +1947,22 @@ extension _ChatScreenUi on _ChatScreenState {
         final choose = await showDialog<bool>(
           context: context,
           builder: (c) => AlertDialog(
-            title: const Text('Locate original lab file'),
-            content: const Text(
+            title: const LocalizedLabel(
+              'Locate original lab file',
+              'تحديد موقع ملف المختبر الأصلي',
+            ),
+            content: const LocalizedLabel(
               'This file is missing or its contents changed. Choose the original .pkt in its new location. Only an exact copy will be linked.',
+              'الملف مفقود أو تغيّر محتواه. اختر ملف ‎.pkt الأصلي في موقعه الجديد. لن يتم الربط إلا بنسخة مطابقة.',
             ),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(c, false),
-                child: const Text('Cancel'),
+                child: const LocalizedLabel('Cancel', 'إلغاء'),
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(c, true),
-                child: const Text('Locate file'),
+                child: const LocalizedLabel('Locate file', 'تحديد موقع الملف'),
               ),
             ],
           ),
@@ -1957,7 +1979,10 @@ extension _ChatScreenUi on _ChatScreenState {
             if (mounted && current()) {
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(
-                  content: Text('Not the same lab file. Link unchanged.'),
+                  content: LocalizedLabel(
+                    'Not the same lab file. Link unchanged.',
+                    'الملف مختلف. لم يتغير الارتباط.',
+                  ),
                 ),
               );
             }
@@ -1988,13 +2013,21 @@ extension _ChatScreenUi on _ChatScreenState {
           _setState(() => _messages[_messages.indexOf(message)] = updated);
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text('Verified file linked. Tap its name to open.'),
+              content: LocalizedLabel(
+                'Verified file linked. Tap its name to open.',
+                'رُبط الملف بعد التحقق. اضغط على اسمه لفتحه.',
+              ),
             ),
           );
         } catch (_) {
           if (mounted && current()) {
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Could not relink this file.')),
+              const SnackBar(
+                content: LocalizedLabel(
+                  'Could not relink this file.',
+                  'تعذرت إعادة ربط الملف.',
+                ),
+              ),
             );
           }
         }
@@ -2121,7 +2154,7 @@ extension _ChatScreenUi on _ChatScreenState {
               style: style,
               onPressed: () => _copyMessage(message.text),
               icon: Icon(Icons.copy_all_outlined, size: 14, color: muted),
-              label: const Text('Copy'),
+              label: const LocalizedLabel('Copy', 'نسخ'),
             ),
           ),
           if (isUser) ...[
@@ -2129,17 +2162,25 @@ extension _ChatScreenUi on _ChatScreenState {
               style: style,
               onPressed: _busy ? null : () => _editAndResend(index, message),
               icon: const Icon(Icons.edit_outlined, size: 14),
-              label: const Text('Edit'),
+              label: const LocalizedLabel('Edit', 'تعديل'),
             ),
             if (_canReviewLocalEdit(message))
               IconButton(
-                tooltip: 'Review plan changes',
+                tooltip: localizedCopy(
+                  context,
+                  'Review plan changes',
+                  'مراجعة تغييرات المخطط',
+                ),
                 onPressed: () => _showLocalEditDiff(message),
                 icon: Icon(Icons.difference_outlined, size: 17, color: muted),
               ),
           ] else
             PopupMenuButton<String>(
-              tooltip: 'More message actions',
+              tooltip: localizedCopy(
+                context,
+                'More message actions',
+                'إجراءات إضافية للرسالة',
+              ),
               enabled: !_busy,
               icon: Icon(Icons.more_horiz, size: 18, color: muted),
               onSelected: (value) {
@@ -2187,7 +2228,7 @@ extension _ChatScreenUi on _ChatScreenState {
                     child: ListTile(
                       dense: true,
                       leading: Icon(Icons.refresh),
-                      title: Text('Answer again'),
+                      title: LocalizedLabel('Answer again', 'إعادة الإجابة'),
                     ),
                   ),
                 PopupMenuItem(
@@ -2195,7 +2236,7 @@ extension _ChatScreenUi on _ChatScreenState {
                   child: ListTile(
                     dense: true,
                     leading: Icon(Icons.bookmark_add_outlined),
-                    title: Text('Remember as a rule'),
+                    title: LocalizedLabel('Remember as a rule', 'تذكّر كقاعدة'),
                   ),
                 ),
                 // The one piece of feedback the corpus learns from: the
@@ -2206,7 +2247,7 @@ extension _ChatScreenUi on _ChatScreenState {
                   child: ListTile(
                     dense: true,
                     leading: Icon(Icons.thumb_down_outlined),
-                    title: Text('Not helpful'),
+                    title: LocalizedLabel('Not helpful', 'غير مفيد'),
                   ),
                 ),
                 PopupMenuItem(
@@ -2214,7 +2255,7 @@ extension _ChatScreenUi on _ChatScreenState {
                   child: ListTile(
                     dense: true,
                     leading: Icon(Icons.compress),
-                    title: Text('Shorter answers'),
+                    title: LocalizedLabel('Shorter answers', 'إجابات أقصر'),
                   ),
                 ),
                 PopupMenuItem(
@@ -2222,7 +2263,7 @@ extension _ChatScreenUi on _ChatScreenState {
                   child: ListTile(
                     dense: true,
                     leading: Icon(Icons.notes),
-                    title: Text('More detail'),
+                    title: LocalizedLabel('More detail', 'تفاصيل إضافية'),
                   ),
                 ),
                 PopupMenuItem(
@@ -2230,7 +2271,7 @@ extension _ChatScreenUi on _ChatScreenState {
                   child: ListTile(
                     dense: true,
                     leading: Icon(Icons.chat_bubble_outline),
-                    title: Text('Less formal'),
+                    title: LocalizedLabel('Less formal', 'أقل رسمية'),
                   ),
                 ),
                 PopupMenuItem(
@@ -2238,7 +2279,7 @@ extension _ChatScreenUi on _ChatScreenState {
                   child: ListTile(
                     dense: true,
                     leading: Icon(Icons.work_outline),
-                    title: Text('More formal'),
+                    title: LocalizedLabel('More formal', 'أكثر رسمية'),
                   ),
                 ),
               ],
@@ -2373,7 +2414,13 @@ extension _ChatScreenUi on _ChatScreenState {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not save this message: $e')),
+          SnackBar(
+            content: LocalizedLabel.message(
+              'Could not save this message: {0}',
+              'تعذّر حفظ الرسالة — {0}',
+              ['$e'],
+            ),
+          ),
         );
       }
       return turn;
@@ -2406,7 +2453,10 @@ extension _ChatScreenUi on _ChatScreenState {
     final choice = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Edit or revert message'),
+        title: const LocalizedLabel(
+          'Edit or revert message',
+          'تعديل الرسالة أو التراجع عنها',
+        ),
         content: Text(
           canRevert
               ? 'Start from the local plan before this message in a new chat. This message and ${later == 1 ? '1 later message' : '$later later messages'} stay in the original under Chats. No simulator changes or files are undone.'
@@ -2415,12 +2465,15 @@ extension _ChatScreenUi on _ChatScreenState {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           if (canRevert)
             TextButton(
               onPressed: () => Navigator.pop(context, 'revert'),
-              child: const Text('Revert in new chat'),
+              child: const LocalizedLabel(
+                'Revert in new chat',
+                'التراجع في محادثة جديدة',
+              ),
             ),
           FilledButton(
             onPressed: () =>
@@ -2534,7 +2587,11 @@ extension _ChatScreenUi on _ChatScreenState {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
-          content: Text('Learned as a rule: $trimmed'),
+          content: LocalizedLabel.message(
+            'Learned as a rule: {0}',
+            'تعلّم التطبيق قاعدة — {0}',
+            ['$trimmed'],
+          ),
           duration: const Duration(seconds: 2),
         ),
       );
@@ -2615,7 +2672,9 @@ extension _ChatScreenUi on _ChatScreenState {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
-          content: Text('Noted: ${merged.summaryLine}'),
+          content: LocalizedLabel.message('Noted: {0}', 'تم التسجيل — {0}', [
+            '${merged.summaryLine}',
+          ]),
           duration: const Duration(seconds: 2),
         ),
       );
@@ -2651,8 +2710,10 @@ extension _ChatScreenUi on _ChatScreenState {
       border: Border.all(color: Theme.of(context).dividerColor),
       borderRadius: BorderRadius.circular(6),
     ),
-    child: Text(
-      'missing\n${image.name}',
+    child: LocalizedLabel.message(
+      'missing\n{0}',
+      'مفقود\n{0}',
+      ['${image.name}'],
       textAlign: TextAlign.center,
       style: const TextStyle(fontSize: 10),
     ),

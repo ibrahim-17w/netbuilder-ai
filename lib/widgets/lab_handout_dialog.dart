@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -29,7 +30,10 @@ class _LabHandoutDialogState extends State<_LabHandoutDialog> {
     final label = _answers ? 'answer key' : 'student handout';
     return AlertDialog(
       scrollable: true,
-      title: const Text('Lab handout and answer key'),
+      title: const LocalizedLabel(
+        'Lab handout and answer key',
+        'ورقة المختبر ونموذج الإجابة',
+      ),
       content: SizedBox(
         width: 640,
         child: Column(
@@ -38,12 +42,15 @@ class _LabHandoutDialogState extends State<_LabHandoutDialog> {
               spacing: 8,
               children: [
                 ChoiceChip(
-                  label: const Text('Student handout'),
+                  label: const LocalizedLabel('Student handout', 'ورقة الطالب'),
                   selected: !_answers,
                   onSelected: (_) => setState(() => _answers = false),
                 ),
                 ChoiceChip(
-                  label: const Text('Instructor answer key'),
+                  label: const LocalizedLabel(
+                    'Instructor answer key',
+                    'نموذج إجابة المدرّس',
+                  ),
                   selected: _answers,
                   onSelected: (_) => setState(() => _answers = true),
                 ),
@@ -63,18 +70,22 @@ class _LabHandoutDialogState extends State<_LabHandoutDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Close'),
+          child: const LocalizedLabel('Close', 'إغلاق'),
         ),
         TextButton(
           onPressed: () async {
             await Clipboard.setData(ClipboardData(text: text));
             if (context.mounted) {
-              ScaffoldMessenger.of(
-                context,
-              ).showSnackBar(SnackBar(content: Text('Copied $label')));
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: LocalizedLabel.message('Copied {0}', 'نُسخ {0}', [
+                    '$label',
+                  ]),
+                ),
+              );
             }
           },
-          child: Text('Copy $label'),
+          child: LocalizedLabel.message('Copy {0}', 'نسخ {0}', ['$label']),
         ),
         FilledButton(
           onPressed: () async {
@@ -89,12 +100,17 @@ class _LabHandoutDialogState extends State<_LabHandoutDialog> {
             } catch (_) {
               if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Could not save the document.')),
+                  const SnackBar(
+                    content: LocalizedLabel(
+                      'Could not save the document.',
+                      'تعذر حفظ المستند.',
+                    ),
+                  ),
                 );
               }
             }
           },
-          child: Text('Save $label'),
+          child: LocalizedLabel.message('Save {0}', 'حفظ {0}', ['$label']),
         ),
       ],
     );

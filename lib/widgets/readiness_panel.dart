@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
@@ -150,7 +151,11 @@ class _ReadinessPanelState extends State<ReadinessPanel> {
                       ),
                     ),
                     IconButton(
-                      tooltip: 'Hide the setup checklist',
+                      tooltip: localizedCopy(
+                        context,
+                        'Hide the setup checklist',
+                        'إخفاء قائمة الإعداد',
+                      ),
                       visualDensity: VisualDensity.compact,
                       onPressed: widget.onDismiss,
                       icon: const Icon(Icons.close, size: 18),

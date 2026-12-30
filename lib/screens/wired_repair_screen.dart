@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 import '../services/labs/wired_repair_case.dart';
 import '../widgets/topology_canvas.dart';
@@ -69,7 +70,10 @@ class _WiredRepairState extends State<WiredRepairScreen> {
               height: 190,
               child: TopologyCanvas(intent: model, allowNodeDrag: false),
             ),
-            Text('Files: 10.24.8.2/24   ·   Print: 10.24.8.200/24'),
+            LocalizedLabel(
+              'Files: 10.24.8.2/24   ·   Print: 10.24.8.200/24',
+              'الملفات ‎10.24.8.2/24 · الطباعة ‎10.24.8.200/24',
+            ),
             TextField(
               controller: prediction,
               decoration: InputDecoration(

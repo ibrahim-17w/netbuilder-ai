@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -54,24 +55,27 @@ class _AddressImportDialogState extends State<AddressImportDialog> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     scrollable: true,
-    title: const Text('Import IP addresses'),
+    title: const LocalizedLabel('Import IP addresses', 'استيراد عناوين IP'),
     content: SizedBox(
       width: 525,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          const LocalizedLabel(
             'Use columns device,port,ip,prefix. IPv4 and IPv6 on existing devices only. No changes apply until you approve the preview.',
+            'استخدم الأعمدة device,port,ip,prefix لعناوين IPv4 وIPv6 على الأجهزة الموجودة فقط. لن تُطبق التغييرات قبل موافقتك على المعاينة.',
           ),
           TextButton.icon(
             onPressed: _chooseFile,
             icon: const Icon(Icons.file_open),
-            label: const Text('Open CSV file'),
+            label: const LocalizedLabel('Open CSV file', 'فتح ملف CSV'),
           ),
           TextField(
             controller: _input,
             maxLines: 5,
-            decoration: const InputDecoration(labelText: 'Paste CSV'),
+            decoration: const InputDecoration(
+              label: LocalizedLabel('Paste CSV', 'لصق CSV'),
+            ),
             onChanged: (_) => setState(() {
               _preview = null;
               _error = null;
@@ -80,17 +84,23 @@ class _AddressImportDialogState extends State<AddressImportDialog> {
           if (_error != null) Text(_error!),
           if (_preview case final result?) ...[
             if (result.errors.isEmpty && result.changes.isEmpty)
-              const Text('No address changes.'),
+              const LocalizedLabel(
+                'No address changes.',
+                'لا توجد تغييرات في العناوين.',
+              ),
             for (final error in result.errors.take(25)) Text(error),
             if (result.errors.isNotEmpty)
-              const Text(
+              const LocalizedLabel(
                 'Nothing will be imported until every error is fixed.',
+                'لن تُستورد بيانات حتى تصحيح جميع الأخطاء.',
               ),
             if (result.errors.isEmpty)
               for (final change in result.changes.take(25)) Text(change),
             if (result.errors.isEmpty && result.changes.length > 25)
-              Text(
-                'Plus ${result.changes.length - 25} additional address changes.',
+              LocalizedLabel.message(
+                'Plus {0} additional address changes.',
+                'بالإضافة إلى {0} تغييرات أخرى في العناوين.',
+                ['${result.changes.length - 25}'],
               ),
           ],
         ],
@@ -99,19 +109,22 @@ class _AddressImportDialogState extends State<AddressImportDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
+        child: const LocalizedLabel('Cancel', 'إلغاء'),
       ),
       TextButton(
         onPressed: () => setState(
           () => _preview = AddressImportPreview.parse(widget.plan, _input.text),
         ),
-        child: const Text('Preview changes'),
+        child: const LocalizedLabel('Preview changes', 'معاينة التغييرات'),
       ),
       FilledButton(
         onPressed: _preview?.plan == null
             ? null
             : () => Navigator.pop(context, _preview!.plan),
-        child: const Text('Apply address changes'),
+        child: const LocalizedLabel(
+          'Apply address changes',
+          'تطبيق تغييرات العناوين',
+        ),
       ),
     ],
   );

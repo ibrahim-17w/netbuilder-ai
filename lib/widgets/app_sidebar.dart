@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../app/destinations.dart';
@@ -109,7 +110,11 @@ class AppSidebar extends StatelessWidget {
                         child: _SidebarAction(
                           icon: Icons.calculate_outlined,
                           label: 'Network toolkit',
-                          tooltip: 'Network toolkit',
+                          tooltip: localizedCopy(
+                            context,
+                            'Network toolkit',
+                            'أدوات الشبكة',
+                          ),
                           onTap: onToolkit,
                         ),
                       ),
@@ -162,8 +167,9 @@ class _HubButton extends StatelessWidget {
               Icon(Icons.search, size: 16, color: scheme.onSurfaceVariant),
               const SizedBox(width: AppTheme.s8),
               Expanded(
-                child: Text(
+                child: LocalizedLabel(
                   'Search actions',
+                  'بحث عن إجراء',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: scheme.onSurfaceVariant,
                   ),

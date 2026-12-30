@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show File;
@@ -174,7 +175,7 @@ class _BuildWorkspaceScreenState extends State<BuildWorkspaceScreen> {
     );
     final review = IconButton(
       key: const Key('open-plan-engineering-review'),
-      tooltip: 'Engineering review',
+      tooltip: localizedCopy(context, 'Engineering review', 'مراجعة هندسية'),
       icon: const Icon(Icons.fact_check_outlined),
       onPressed: () => Navigator.of(context).push(
         MaterialPageRoute<void>(
@@ -195,7 +196,7 @@ class _BuildWorkspaceScreenState extends State<BuildWorkspaceScreen> {
         ButtonSegment(
           value: WorkspacePhase.thinking,
           icon: Icon(Icons.psychology_outlined, size: 16),
-          label: const Text('Plan'),
+          label: const LocalizedLabel('Plan', 'المخطط'),
         ),
         ButtonSegment(
           value: WorkspacePhase.execution,
@@ -372,13 +373,16 @@ class _BuildWorkspaceScreenState extends State<BuildWorkspaceScreen> {
         if (errors > 0 && widget.onOpenChat != null)
           TextButton(
             onPressed: widget.onOpenChat,
-            child: const Text('Ask about the findings'),
+            child: const LocalizedLabel(
+              'Ask about the findings',
+              'اسأل عن النتائج',
+            ),
           ),
         if (widget.onOpenAnalyze != null)
           TextButton.icon(
             onPressed: widget.onOpenAnalyze,
             icon: const Icon(Icons.troubleshoot, size: 16),
-            label: const Text('Analyze and fix'),
+            label: const LocalizedLabel('Analyze and fix', 'تحليل وإصلاح'),
           ),
       ],
     );
@@ -475,8 +479,10 @@ class _PhoneBuildPanelState extends State<_PhoneBuildPanel> {
     widget.onDesignChosen(intent.copyWith(notes: notes));
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
-        content: Text(
-          'Design selected: ${layoutStyleLabel(picked)}. The build is ready.',
+        content: LocalizedLabel.message(
+          'Design selected: {0}. The build is ready.',
+          'اختير التصميم {0}. البناء جاهز.',
+          ['${layoutStyleLabel(picked)}'],
         ),
         duration: const Duration(seconds: 2),
       ),
@@ -859,7 +865,10 @@ class _WindowsDesignGate extends StatelessWidget {
               child: FilledButton.icon(
                 onPressed: () => _choose(context),
                 icon: const Icon(Icons.dashboard_customize_outlined),
-                label: const Text('Choose network design'),
+                label: const LocalizedLabel(
+                  'Choose network design',
+                  'اختيار تصميم الشبكة',
+                ),
               ),
             ),
           ],
@@ -927,7 +936,7 @@ class _ThinkingPanel extends StatelessWidget {
             OutlinedButton.icon(
               onPressed: onChat,
               icon: const Icon(Icons.chat_bubble_outline, size: 18),
-              label: const Text('Ask in chat'),
+              label: const LocalizedLabel('Ask in chat', 'اسأل في المحادثة'),
             ),
           ],
         ),
@@ -1051,8 +1060,9 @@ class _ThinkingPanel extends StatelessWidget {
           title: 'Checks',
           children: [
             if (issues.isEmpty)
-              Text(
+              LocalizedLabel(
                 'No issues found — ready to build.',
+                'لا توجد مشكلات. جاهز للبناء.',
                 style: theme.textTheme.bodyMedium,
               )
             else

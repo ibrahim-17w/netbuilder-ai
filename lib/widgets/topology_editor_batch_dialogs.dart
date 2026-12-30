@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 import '../models/network_intent.dart';
 import '../services/topology_editor_batch.dart';
@@ -12,26 +13,35 @@ Future<AddWireOption?> chooseAddWire(BuildContext context, AddWireDraft draft) {
     builder: (context) => StatefulBuilder(
       builder: (context, refresh) => AlertDialog(
         scrollable: true,
-        title: const Text('Review Add & Wire'),
+        title: const LocalizedLabel(
+          'Review Add & Wire',
+          'مراجعة الإضافة والتوصيل',
+        ),
         content: SizedBox(
           width: 480,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                'Add ${draft.node.name} (${draft.node.model}) and one cable to the local plan. No addresses are assigned.',
+              LocalizedLabel.message(
+                'Add {0} ({1}) and one cable to the local plan. No addresses are assigned.',
+                'إضافة {0} ({1}) وكابل واحد إلى المخطط المحلي دون تخصيص عناوين.',
+                ['${draft.node.name}', '${draft.node.model}'],
               ),
               const SizedBox(height: 10),
               if (selected == null)
-                const Text(
+                const LocalizedLabel(
                   'No free, confirmed compatible port pair. No device will be added.',
+                  'لا يوجد زوج منافذ متاح ومؤكد التوافق. لن يُضاف جهاز.',
                 )
               else ...[
                 DropdownButtonFormField<AddWireOption>(
                   initialValue: selected,
                   isExpanded: true,
                   decoration: const InputDecoration(
-                    labelText: 'Compatible port pair',
+                    label: LocalizedLabel(
+                      'Compatible port pair',
+                      'زوج منافذ متوافق',
+                    ),
                   ),
                   items: [
                     for (final option in draft.options)
@@ -45,8 +55,15 @@ Future<AddWireOption?> chooseAddWire(BuildContext context, AddWireDraft draft) {
                   ],
                   onChanged: (v) => refresh(() => selected = v),
                 ),
-                Text(
-                  'Preview: ${selected!.link.a} ${selected!.link.aIf} → ${selected!.link.b} ${selected!.link.bIf}',
+                LocalizedLabel.message(
+                  'Preview: {0} {1} → {2} {3}',
+                  'معاينة {0} {1} → {2} {3}',
+                  [
+                    '${selected!.link.a}',
+                    '${selected!.link.aIf}',
+                    '${selected!.link.b}',
+                    '${selected!.link.bIf}',
+                  ],
                 ),
               ],
             ],
@@ -55,13 +72,16 @@ Future<AddWireOption?> chooseAddWire(BuildContext context, AddWireDraft draft) {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           FilledButton(
             onPressed: selected == null
                 ? null
                 : () => Navigator.pop(context, selected),
-            child: const Text('Add device and wire'),
+            child: const LocalizedLabel(
+              'Add device and wire',
+              'إضافة جهاز وتوصيله',
+            ),
           ),
         ],
       ),
@@ -78,19 +98,23 @@ Future<ClashAction?> chooseAddressClash(
     context: context,
     builder: (context) => AlertDialog(
       scrollable: true,
-      title: const Text('Address clashes'),
+      title: const LocalizedLabel('Address clashes', 'تعارض العناوين'),
       content: SizedBox(
         width: 460,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
+            const LocalizedLabel(
               'Repeated interface addresses in this local plan. Intentionally isolated sites can reuse addresses; nothing changes without your review.',
+              'توجد عناوين واجهات متكررة في المخطط. قد تتشارك المواقع المعزولة عمدًا العناوين. لن يتغير شيء قبل المراجعة.',
             ),
             if (clashes.isEmpty)
               const Padding(
                 padding: EdgeInsets.only(top: 12),
-                child: Text('No repeated interface addresses found.'),
+                child: LocalizedLabel(
+                  'No repeated interface addresses found.',
+                  'لم تُكتشف عناوين واجهات مكررة.',
+                ),
               ),
             for (final clash in clashes) ...[
               const Divider(),
@@ -121,7 +145,7 @@ Future<ClashAction?> chooseAddressClash(
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Close'),
+          child: const LocalizedLabel('Close', 'إغلاق'),
         ),
       ],
     ),
@@ -160,20 +184,29 @@ class _BulkAccessVlanDialogState extends State<BulkAccessVlanDialog> {
         .toList();
     return AlertDialog(
       scrollable: true,
-      title: const Text('Bulk access VLAN'),
+      title: const LocalizedLabel(
+        'Bulk access VLAN',
+        'تعيين VLAN لمجموعة منافذ وصول',
+      ),
       content: SizedBox(
         width: 465,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
+            const LocalizedLabel(
               'Only explicitly configured access ports can change. Selecting a trunk, routed or unconfirmed port blocks the whole batch.',
+              'يمكن تعديل منافذ الوصول المهيأة صراحةً فقط. اختيار منفذ جذعي أو موجّه أو غير مؤكد يوقف الدفعة كلها.',
             ),
             if (rows.isEmpty)
-              const Text('No configured interfaces match the selection.'),
+              const LocalizedLabel(
+                'No configured interfaces match the selection.',
+                'لا توجد واجهات معدّة تطابق التحديد.',
+              ),
             DropdownButtonFormField<int>(
               initialValue: _vlan,
-              decoration: const InputDecoration(labelText: 'Destination VLAN'),
+              decoration: const InputDecoration(
+                label: LocalizedLabel('Destination VLAN', 'شبكة VLAN الوجهة'),
+              ),
               items: [
                 for (final v in vlanIds)
                   DropdownMenuItem(value: v, child: Text('VLAN $v')),
@@ -211,15 +244,21 @@ class _BulkAccessVlanDialogState extends State<BulkAccessVlanDialog> {
             if (_vlan != null)
               for (final reserve in PlanReservation.of(widget.plan))
                 if (PlanReservation('vlan', '$_vlan', '').overlaps(reserve))
-                  Text(
-                    'VLAN $_vlan is in planned reserve ${reserve.range} (${reserve.label}).',
+                  LocalizedLabel.message(
+                    'VLAN {0} is in planned reserve {1} ({2}).',
+                    'شبكة VLAN {0} ضمن الحجز المخطط {1} ({2}).',
+                    ['$_vlan', '${reserve.range}', '${reserve.label}'],
                   ),
             if (_review != null) ...[
               if (_review!.errors.isNotEmpty) ...[
-                const Text('Batch blocked'),
+                const LocalizedLabel('Batch blocked', 'تعذر تطبيق الدفعة'),
                 for (final error in _review!.errors) Text(error),
               ] else ...[
-                Text('${_review!.changes.length} access ports to change'),
+                LocalizedLabel.message(
+                  '{0} access ports to change',
+                  'عدد منافذ الوصول المراد تغييرها {0}',
+                  ['${_review!.changes.length}'],
+                ),
                 for (final line in _review!.changes) Text(line),
               ],
             ],
@@ -229,7 +268,7 @@ class _BulkAccessVlanDialogState extends State<BulkAccessVlanDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: const LocalizedLabel('Cancel', 'إلغاء'),
         ),
         OutlinedButton(
           onPressed: _vlan == null || _chosen.isEmpty
@@ -241,13 +280,19 @@ class _BulkAccessVlanDialogState extends State<BulkAccessVlanDialog> {
                     _vlan,
                   ),
                 ),
-          child: const Text('Preview VLAN changes'),
+          child: const LocalizedLabel(
+            'Preview VLAN changes',
+            'معاينة تغييرات VLAN',
+          ),
         ),
         FilledButton(
           onPressed: _review?.plan == null
               ? null
               : () => Navigator.pop(context, _review!.plan),
-          child: const Text('Apply VLAN changes'),
+          child: const LocalizedLabel(
+            'Apply VLAN changes',
+            'تطبيق تغييرات VLAN',
+          ),
         ),
       ],
     );

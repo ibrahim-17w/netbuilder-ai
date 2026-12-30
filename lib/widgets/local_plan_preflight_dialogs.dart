@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 import '../models/network_intent.dart';
 import '../services/local_plan_preflight.dart';
@@ -10,20 +11,25 @@ Future<HardwareTarget?> showLocalHardwarePreflight(
   return showDialog<HardwareTarget>(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text('Offline hardware preflight'),
+      title: const LocalizedLabel(
+        'Offline hardware preflight',
+        'الفحص المحلي المسبق للعتاد',
+      ),
       scrollable: true,
       content: SizedBox(
         width: 510,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            const LocalizedLabel(
               'Checks the modeled catalog, module and cable data, and the app’s offline size limit. It does not inspect any simulator or physical device.',
+              'يفحص بيانات الدليل والوحدات والكابلات وحد الحجم المحلي للتطبيق دون فحص محاكي أو جهاز فعلي.',
             ),
             if (findings.isEmpty)
               const ListTile(
-                title: Text(
+                title: LocalizedLabel(
                   'No catalog or cable conflicts found in the checked fields.',
+                  'لم تُكتشف تعارضات في الدليل أو الكابلات ضمن الحقول المفحوصة.',
                 ),
               ),
             for (final finding in findings)
@@ -49,7 +55,7 @@ Future<HardwareTarget?> showLocalHardwarePreflight(
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Close'),
+          child: const LocalizedLabel('Close', 'إغلاق'),
         ),
       ],
     ),
@@ -78,47 +84,64 @@ class _ReservationPlannerState extends State<ReservationPlanner> {
         _rows.length < 50;
     return AlertDialog(
       scrollable: true,
-      title: const Text('Reserve IP / VLAN ranges'),
+      title: const LocalizedLabel(
+        'Reserve IP / VLAN ranges',
+        'حجز نطاقات IP وVLAN',
+      ),
       content: SizedBox(
         width: 500,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            const LocalizedLabel(
               'Planning only. Reservations do not change any address, VLAN, command or device.',
+              'للتخطيط فقط. لا تغيّر الحجوزات العناوين أو شبكات VLAN أو الأوامر أو الأجهزة.',
             ),
             DropdownButtonFormField<String>(
               initialValue: _kind,
               items: const [
                 DropdownMenuItem(
                   value: 'ip',
-                  child: Text('Network CIDR (IPv4 or IPv6)'),
+                  child: LocalizedLabel(
+                    'Network CIDR (IPv4 or IPv6)',
+                    'نطاق الشبكة بصيغة CIDR لإصدار IPv4 أو IPv6',
+                  ),
                 ),
-                DropdownMenuItem(value: 'vlan', child: Text('VLAN range')),
+                DropdownMenuItem(
+                  value: 'vlan',
+                  child: LocalizedLabel('VLAN range', 'نطاق VLAN'),
+                ),
               ],
               onChanged: (value) => setState(() => _kind = value ?? 'ip'),
             ),
             TextField(
               maxLength: 64,
               decoration: InputDecoration(
-                labelText: 'Reservation range',
+                label: LocalizedLabel('Reservation range', 'نطاق الحجز'),
                 hintText: _kind == 'ip' ? 'e.g. 192.168.3.0/24' : 'e.g. 20-35',
               ),
               onChanged: (value) => setState(() => _range = value),
             ),
             TextField(
               maxLength: 80,
-              decoration: const InputDecoration(labelText: 'Purpose'),
+              decoration: const InputDecoration(
+                label: LocalizedLabel('Purpose', 'الغرض'),
+              ),
               onChanged: (value) => setState(() => _label = value),
             ),
             if (_range.trim().isNotEmpty && next.bounds == null)
-              const Text(
+              const LocalizedLabel(
                 'Enter a canonical network CIDR or an ascending VLAN range (1–4094).',
+                'أدخل نطاق شبكة صالحًا بصيغة CIDR أو نطاق VLAN تصاعديًا بين 1 و4094.',
               ),
             for (final warning in warnings.take(12))
               Text(warning, key: ValueKey('reservation-proposed-$warning')),
             if (warnings.length > 12)
-              Text('+${warnings.length - 12} additional conflicts.'),
+              LocalizedLabel.message(
+                '+{0} additional conflicts.',
+                'و{0} تعارضات إضافية.',
+                ['${warnings.length - 12}'],
+              ),
             TextButton(
               onPressed: good
                   ? () => setState(() {
@@ -157,7 +180,7 @@ class _ReservationPlannerState extends State<ReservationPlanner> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
+          child: const LocalizedLabel('Cancel', 'إلغاء'),
         ),
         FilledButton(
           onPressed: !_dirty
@@ -172,7 +195,7 @@ class _ReservationPlannerState extends State<ReservationPlanner> {
                     ],
                   ),
                 ),
-          child: const Text('Apply reservations'),
+          child: const LocalizedLabel('Apply reservations', 'تطبيق الحجوزات'),
         ),
       ],
     );

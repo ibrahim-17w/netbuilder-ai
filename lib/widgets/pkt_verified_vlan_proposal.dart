@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:flutter/material.dart';
 
@@ -129,7 +130,10 @@ class _VlanProposal extends State<VerifiedAccessVlanProposal> {
                       if (mounted) setState(() => writing = false);
                     }
                   },
-            child: const Text('Create separate trial .pkt'),
+            child: const LocalizedLabel(
+              'Create separate trial .pkt',
+              'إنشاء ملف ‎.pkt تجريبي مستقل',
+            ),
           ),
         if (receipt != null) SelectableText(receipt!),
         if (candidatePath != null)
@@ -149,7 +153,10 @@ class _VlanProposal extends State<VerifiedAccessVlanProposal> {
               }
             },
             icon: const Icon(Icons.share_outlined),
-            label: const Text('Share trial file…'),
+            label: const LocalizedLabel(
+              'Share trial file…',
+              'مشاركة الملف التجريبي…',
+            ),
           ),
       ],
     );

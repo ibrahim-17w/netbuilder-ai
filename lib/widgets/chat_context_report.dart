@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../services/context_budget.dart';
@@ -36,8 +37,9 @@ void showChatContextReportSheet({
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
                 child: Align(
                   alignment: Alignment.centerLeft,
-                  child: Text(
+                  child: LocalizedLabel(
                     'Context report',
+                    'تقرير السياق',
                     style: Theme.of(sheetContext).textTheme.labelLarge
                         ?.copyWith(fontWeight: FontWeight.w700),
                   ),
@@ -112,8 +114,10 @@ class ChatContextDetail extends StatelessWidget {
           ],
           if (memoriesBlock.isNotEmpty) ...[
             const SizedBox(height: AppTheme.s8),
-            Text(
-              'Long-term memory injected this turn:\n$memoriesText',
+            LocalizedLabel.message(
+              'Long-term memory injected this turn:\n{0}',
+              'الذاكرة طويلة الأمد المستخدمة في هذه الرسالة\n{0}',
+              ['$memoriesText'],
               style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
             ),
           ],

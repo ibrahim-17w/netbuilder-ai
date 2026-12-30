@@ -14,11 +14,11 @@ class AppVersion {
   /// [PackageInfo] on a real launch.
   static String version = const String.fromEnvironment(
     'FLUTTER_BUILD_NAME',
-    defaultValue: '1.3.8',
+    defaultValue: '1.3.9',
   );
   static String buildNumber = const String.fromEnvironment(
     'FLUTTER_BUILD_NUMBER',
-    defaultValue: '5015',
+    defaultValue: '5016',
   );
 
   /// `1.0.0+1` when a build number exists, otherwise just `1.0.0`.

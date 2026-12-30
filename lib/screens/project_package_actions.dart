@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:file_picker/file_picker.dart';
 
 import '../services/file_dialogs.dart';
@@ -14,22 +15,32 @@ class ProjectPackageActions {
     final includePkt = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Export project package'),
-        content: const Text(
+        title: const LocalizedLabel(
+          'Export project package',
+          'تصدير حزمة المشروع',
+        ),
+        content: const LocalizedLabel(
           'Includes the design, saved checks, configuration and report. Credentials are omitted. You can also rebuild a portable .pkt from this sanitized design; review its credentials before use.',
+          'تتضمن الحزمة التصميم والفحوص المحفوظة والإعدادات والتقرير دون بيانات الاعتماد. يمكنك إعادة بناء ملف ‎.pkt محمول من التصميم المنقّح. راجع بيانات اعتماده قبل الاستخدام.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(c),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           TextButton(
             onPressed: () => Navigator.pop(c, false),
-            child: const Text('Design and reports'),
+            child: const LocalizedLabel(
+              'Design and reports',
+              'التصميم والتقارير',
+            ),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(c, true),
-            child: const Text('Include rebuilt .pkt'),
+            child: const LocalizedLabel(
+              'Include rebuilt .pkt',
+              'تضمين ملف ‎.pkt المعاد بناؤه',
+            ),
           ),
         ],
       ),
@@ -37,7 +48,12 @@ class ProjectPackageActions {
     if (includePkt == null || !context.mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     messenger.showSnackBar(
-      const SnackBar(content: Text('Preparing project package…')),
+      const SnackBar(
+        content: LocalizedLabel(
+          'Preparing project package…',
+          'جارٍ تجهيز حزمة المشروع…',
+        ),
+      ),
     );
     try {
       final bytes = await ProjectPackage.export(
@@ -53,11 +69,23 @@ class ProjectPackageActions {
       final path = fileDialogPath(uri);
       if (path == null) return;
       messenger.showSnackBar(
-        SnackBar(content: Text('Project package saved to $path')),
+        SnackBar(
+          content: LocalizedLabel.message(
+            'Project package saved to {0}',
+            'حُفظت حزمة المشروع في {0}',
+            ['$path'],
+          ),
+        ),
       );
     } catch (e) {
       messenger.showSnackBar(
-        SnackBar(content: Text('Could not export project: $e')),
+        SnackBar(
+          content: LocalizedLabel.message(
+            'Could not export project: {0}',
+            'تعذّر تصدير المشروع — {0}',
+            ['$e'],
+          ),
+        ),
       );
     }
   }
@@ -85,7 +113,9 @@ class ProjectPackageActions {
       final accepted = await showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
-          title: Text('Import ${preview.plan.projectName}?'),
+          title: LocalizedLabel.message('Import {0}?', 'استيراد {0}؟', [
+            '${preview.plan.projectName}',
+          ]),
           content: SizedBox(
             width: 480,
             child: SingleChildScrollView(
@@ -98,41 +128,63 @@ class ProjectPackageActions {
                         ? 'ZIP project preview'
                         : 'Project package preview',
                   ),
-                  Text(
-                    '${preview.plan.nodes.length} devices · ${preview.plan.links.length} cables',
+                  LocalizedLabel.message(
+                    '{0} devices · {1} cables',
+                    '{0} أجهزة · {1} كابلات',
+                    [
+                      '${preview.plan.nodes.length}',
+                      '${preview.plan.links.length}',
+                    ],
                   ),
-                  Text(
-                    '${preview.checks.length} saved checks (unverified after import)',
+                  LocalizedLabel.message(
+                    '{0} saved checks (unverified after import)',
+                    '{0} فحوص محفوظة لم تُتحقق بعد الاستيراد',
+                    ['${preview.checks.length}'],
                   ),
                   if (preview.duplicateAddresses > 0)
-                    Text(
-                      'Warning: ${preview.duplicateAddresses} duplicate addresses across devices. Review before using this design.',
+                    LocalizedLabel.message(
+                      'Warning: {0} duplicate addresses across devices. Review before using this design.',
+                      'تنبيه، توجد {0} عناوين مكررة بين الأجهزة. راجعها قبل استخدام التصميم.',
+                      ['${preview.duplicateAddresses}'],
                     ),
                   if (preview.danglingCables > 0)
-                    Text(
-                      'Warning: ${preview.danglingCables} cables have missing endpoints.',
+                    LocalizedLabel.message(
+                      'Warning: {0} cables have missing endpoints.',
+                      'تنبيه، توجد {0} كابلات بأطراف مفقودة.',
+                      ['${preview.danglingCables}'],
                     ),
                   if (preview.detachedAddressRows > 0)
-                    Text(
-                      'Warning: ${preview.detachedAddressRows} address rows refer to devices that are missing.',
+                    LocalizedLabel.message(
+                      'Warning: {0} address rows refer to devices that are missing.',
+                      'تنبيه، تشير {0} صفوف عناوين إلى أجهزة مفقودة.',
+                      ['${preview.detachedAddressRows}'],
                     ),
                   const SizedBox(height: 8),
                   if (preview.artifacts.isEmpty)
-                    const Text('No attachments.')
+                    const LocalizedLabel('No attachments.', 'لا توجد مرفقات.')
                   else ...[
-                    const Text('Attachments (not opened or run):'),
+                    const LocalizedLabel(
+                      'Attachments (not opened or run):',
+                      'المرفقات التي لم تُفتح أو تُشغّل',
+                    ),
                     for (final entry in preview.artifacts.entries)
-                      Text('${entry.key} · ${entry.value.length} bytes'),
+                      LocalizedLabel.message(
+                        '{0} · {1} bytes',
+                        '{0} · {1} بايت',
+                        ['${entry.key}', '${entry.value.length}'],
+                      ),
                     if (preview.artifacts.keys.any(
                       (name) => name.endsWith('.pkt'),
                     ))
-                      const Text(
+                      const LocalizedLabel(
                         'A bundled .pkt is a separate, unverified file. Review it before opening.',
+                        'ملف ‎.pkt المرفق مستقل ولم يُتحقق منه. راجعه قبل فتحه.',
                       ),
                   ],
                   const SizedBox(height: 8),
-                  const Text(
+                  const LocalizedLabel(
                     'Import creates a separate local project. Credentials must be supplied again. Cancel saves nothing.',
+                    'ينشئ الاستيراد مشروعًا محليًا مستقلًا. يجب إدخال بيانات الاعتماد مجددًا. لا يحفظ الإلغاء شيئًا.',
                   ),
                 ],
               ),
@@ -141,11 +193,14 @@ class ProjectPackageActions {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(c, false),
-              child: const Text('Cancel'),
+              child: const LocalizedLabel('Cancel', 'إلغاء'),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(c, true),
-              child: const Text('Import as new project'),
+              child: const LocalizedLabel(
+                'Import as new project',
+                'استيراد كمشروع جديد',
+              ),
             ),
           ],
         ),
@@ -154,7 +209,13 @@ class ProjectPackageActions {
       return await ProjectPackage.import(bytes, memory);
     } catch (e) {
       messenger.showSnackBar(
-        SnackBar(content: Text('Could not import project: $e')),
+        SnackBar(
+          content: LocalizedLabel.message(
+            'Could not import project: {0}',
+            'تعذّر استيراد المشروع — {0}',
+            ['$e'],
+          ),
+        ),
       );
       return null;
     }
@@ -175,7 +236,10 @@ class ProjectPackageActions {
       if (entries.isEmpty) {
         messenger.showSnackBar(
           const SnackBar(
-            content: Text('This project has no imported attachments.'),
+            content: LocalizedLabel(
+              'This project has no imported attachments.',
+              'لا توجد مرفقات مستوردة لهذا المشروع.',
+            ),
           ),
         );
         return;
@@ -183,12 +247,17 @@ class ProjectPackageActions {
       final name = await showDialog<String>(
         context: context,
         builder: (c) => SimpleDialog(
-          title: const Text('Save an imported attachment'),
+          title: const LocalizedLabel(
+            'Save an imported attachment',
+            'حفظ مرفق مستورد',
+          ),
           children: [
             for (final e in entries.entries)
               ListTile(
                 title: Text(e.key),
-                subtitle: Text('${e.value.length} bytes'),
+                subtitle: LocalizedLabel.message('{0} bytes', '{0} بايت', [
+                  '${e.value.length}',
+                ]),
                 onTap: () => Navigator.pop(c, e.key),
               ),
           ],
@@ -201,10 +270,20 @@ class ProjectPackageActions {
       );
       final path = fileDialogPath(uri);
       if (path == null) return;
-      messenger.showSnackBar(SnackBar(content: Text('Saved $name')));
+      messenger.showSnackBar(
+        SnackBar(
+          content: LocalizedLabel.message('Saved {0}', 'حُفظ {0}', ['$name']),
+        ),
+      );
     } catch (e) {
       messenger.showSnackBar(
-        SnackBar(content: Text('Could not save attachment: $e')),
+        SnackBar(
+          content: LocalizedLabel.message(
+            'Could not save attachment: {0}',
+            'تعذّر حفظ المرفق — {0}',
+            ['$e'],
+          ),
+        ),
       );
     }
   }

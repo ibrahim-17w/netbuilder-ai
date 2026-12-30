@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../models/pkt_verification.dart';
@@ -247,7 +248,11 @@ class PktVerificationStatus extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: Text('Export status', style: theme.textTheme.bodySmall),
+              child: LocalizedLabel(
+                'Export status',
+                'حالة التصدير',
+                style: theme.textTheme.bodySmall,
+              ),
             ),
             const SizedBox(width: 12),
             Text(

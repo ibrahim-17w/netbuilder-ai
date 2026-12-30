@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../services/packet_tracer/catalog.dart';
@@ -73,7 +74,9 @@ class _PacketTracerCatalogSheetState extends State<PacketTracerCatalogSheet> {
                     '${compatibility.recognitionLabel} · ${compatibility.buildLabel}',
                   ),
                   const SizedBox(height: 8),
-                  Text('Verification: ${compatibility.verifyLabel}'),
+                  LocalizedLabel.message('Verification: {0}', 'التحقق — {0}', [
+                    '${compatibility.verifyLabel}',
+                  ]),
                   const SizedBox(height: 6),
                   Text(compatibility.versionNote),
                   if (device.variants.isNotEmpty) ...[
@@ -82,7 +85,10 @@ class _PacketTracerCatalogSheetState extends State<PacketTracerCatalogSheet> {
                       initialValue: selected,
                       isExpanded: true,
                       decoration: const InputDecoration(
-                        labelText: 'Hardware / modules',
+                        label: LocalizedLabel(
+                          'Hardware / modules',
+                          'العتاد والوحدات',
+                        ),
                       ),
                       items: [
                         for (var i = 0; i < device.variants.length; i++)
@@ -101,8 +107,10 @@ class _PacketTracerCatalogSheetState extends State<PacketTracerCatalogSheet> {
                           refresh(() => selected = value ?? 0),
                     ),
                     const SizedBox(height: 12),
-                    Text(
-                      '${device.variants[selected].ports.length} named ports',
+                    LocalizedLabel.message(
+                      '{0} named ports',
+                      '{0} منافذ مسمّاة',
+                      ['${device.variants[selected].ports.length}'],
                     ),
                     const SizedBox(height: 6),
                     Wrap(
@@ -117,8 +125,9 @@ class _PacketTracerCatalogSheetState extends State<PacketTracerCatalogSheet> {
                       ],
                     ),
                     if (device.variants[selected].ports.isEmpty)
-                      const Text(
+                      const LocalizedLabel(
                         'No usable connector names are available for this hardware.',
+                        'لا تتوفر أسماء موصلات صالحة لهذا العتاد.',
                       ),
                   ],
                 ],
@@ -128,7 +137,7 @@ class _PacketTracerCatalogSheetState extends State<PacketTracerCatalogSheet> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialog),
-              child: const Text('Close'),
+              child: const LocalizedLabel('Close', 'إغلاق'),
             ),
             if (widget.selectDevice)
               FilledButton(
@@ -138,7 +147,7 @@ class _PacketTracerCatalogSheetState extends State<PacketTracerCatalogSheet> {
                         dialog,
                         PtDeviceChoice(device, device.variants[selected]),
                       ),
-                child: const Text('Use device'),
+                child: const LocalizedLabel('Use device', 'استخدام الجهاز'),
               ),
           ],
         ),
@@ -182,7 +191,11 @@ class _PacketTracerCatalogSheetState extends State<PacketTracerCatalogSheet> {
                 ),
               ),
               IconButton(
-                tooltip: 'Close catalog',
+                tooltip: localizedCopy(
+                  context,
+                  'Close catalog',
+                  'إغلاق الدليل',
+                ),
                 onPressed: () => Navigator.pop(context),
                 icon: const Icon(Icons.close),
               ),
@@ -191,8 +204,10 @@ class _PacketTracerCatalogSheetState extends State<PacketTracerCatalogSheet> {
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Text(
-            'Recognition, build templates, and live verification are tracked separately. Catalog source: Packet Tracer ${catalog.version}.',
+          child: LocalizedLabel.message(
+            'Recognition, build templates, and live verification are tracked separately. Catalog source: Packet Tracer {0}.',
+            'يُتابع التعرف على الطراز وقوالب البناء والتحقق المباشر كل على حدة. مصدر الدليل Packet Tracer {0}.',
+            ['${catalog.version}'],
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ),
@@ -201,12 +216,19 @@ class _PacketTracerCatalogSheetState extends State<PacketTracerCatalogSheet> {
           child: TextField(
             controller: _search,
             decoration: InputDecoration(
-              labelText: 'Search models, names or cables',
+              label: LocalizedLabel(
+                'Search models, names or cables',
+                'البحث عن طرازات أو أسماء أو كابلات',
+              ),
               prefixIcon: const Icon(Icons.search),
               suffixIcon: _query.isEmpty
                   ? null
                   : IconButton(
-                      tooltip: 'Clear search',
+                      tooltip: localizedCopy(
+                        context,
+                        'Clear search',
+                        'مسح البحث',
+                      ),
                       onPressed: () {
                         _search.clear();
                         setState(() => _query = '');
@@ -223,12 +245,12 @@ class _PacketTracerCatalogSheetState extends State<PacketTracerCatalogSheet> {
             segments: const [
               ButtonSegment(
                 value: false,
-                label: Text('Devices'),
+                label: LocalizedLabel('Devices', 'الأجهزة'),
                 icon: Icon(Icons.devices),
               ),
               ButtonSegment(
                 value: true,
-                label: Text('Cables'),
+                label: LocalizedLabel('Cables', 'الكابلات'),
                 icon: Icon(Icons.cable),
               ),
             ],
@@ -249,11 +271,13 @@ class _PacketTracerCatalogSheetState extends State<PacketTracerCatalogSheet> {
                   child: DropdownButtonFormField<String>(
                     initialValue: _category,
                     isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Category'),
+                    decoration: const InputDecoration(
+                      label: LocalizedLabel('Category', 'الفئة'),
+                    ),
                     items: [
                       const DropdownMenuItem<String>(
                         value: null,
-                        child: Text('All devices'),
+                        child: LocalizedLabel('All devices', 'كل الأجهزة'),
                       ),
                       for (final category in categories)
                         DropdownMenuItem(
@@ -266,7 +290,7 @@ class _PacketTracerCatalogSheetState extends State<PacketTracerCatalogSheet> {
                 ),
                 const SizedBox(width: 10),
                 FilterChip(
-                  label: const Text('Buildable'),
+                  label: const LocalizedLabel('Buildable', 'قابل للبناء'),
                   selected: _available,
                   onSelected: (v) => setState(() => _available = v),
                 ),
@@ -298,7 +322,7 @@ class _PacketTracerCatalogSheetState extends State<PacketTracerCatalogSheet> {
                             actions: [
                               TextButton(
                                 onPressed: () => Navigator.pop(context),
-                                child: const Text('Close'),
+                                child: const LocalizedLabel('Close', 'إغلاق'),
                               ),
                             ],
                           ),
@@ -309,8 +333,9 @@ class _PacketTracerCatalogSheetState extends State<PacketTracerCatalogSheet> {
                 )
               : devices.isEmpty
               ? const Center(
-                  child: Text(
+                  child: LocalizedLabel(
                     'No matching devices. Try a model number or another category.',
+                    'لا توجد أجهزة مطابقة. جرّب رقم الطراز أو فئة أخرى.',
                   ),
                 )
               : ListView.builder(

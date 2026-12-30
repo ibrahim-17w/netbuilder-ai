@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../services/bidi_text.dart';
@@ -456,7 +457,9 @@ class ChatMarkdownView extends StatelessWidget {
                 ),
                 onTap: () => onFilePathTap(generatedFile),
               ),
-              Text('Path: $generatedFile', style: base),
+              LocalizedLabel.message('Path: {0}', 'المسار — {0}', [
+                '$generatedFile',
+              ], style: base),
             ],
           );
         }
@@ -614,7 +617,7 @@ class _CodeBlock extends StatelessWidget {
                       'commands',
                 ),
                 icon: const Icon(Icons.copy_all_outlined, size: 14),
-                label: const Text('Copy'),
+                label: const LocalizedLabel('Copy', 'نسخ'),
                 style: TextButton.styleFrom(
                   foregroundColor: scheme.onSurfaceVariant,
                   minimumSize: const Size(0, 30),

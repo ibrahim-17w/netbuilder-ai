@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 import '../models/network_intent.dart';
 import '../services/ip_renumber_review.dart';
@@ -38,20 +39,26 @@ class _IpRenumberDialogState extends State<IpRenumberDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('IP renumber preview'),
+    title: const LocalizedLabel(
+      'IP renumber preview',
+      'معاينة إعادة ترقيم عناوين IP',
+    ),
     scrollable: true,
     content: SizedBox(
       width: 470,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
+          const LocalizedLabel(
             'Changes one interface in the local design only. Stored references are not edited automatically; unmodeled references cannot be checked. No commands are sent.',
+            'يغيّر واجهة واحدة في التصميم المحلي. لا تُعدّل المراجع تلقائيًا ولا يمكن فحص المراجع خارج النموذج. لن تُرسل أوامر.',
           ),
           DropdownButtonFormField<InterfaceAddr>(
             initialValue: widget.initial,
             isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Interface'),
+            decoration: const InputDecoration(
+              label: LocalizedLabel('Interface', 'الواجهة'),
+            ),
             items: [
               for (final row in widget.plan.addressing)
                 DropdownMenuItem(
@@ -77,24 +84,38 @@ class _IpRenumberDialogState extends State<IpRenumberDialog> {
                   }),
           ),
           if (_source != null)
-            Text(
-              'Current: ${(_ipv6 ? _source!.ip6Cidr : _source!.ipCidr) ?? 'unassigned'}',
-            ),
+            LocalizedLabel.message('Current: {0}', 'الحالي — {0}', [
+              '${(_ipv6 ? _source!.ip6Cidr : _source!.ipCidr) ?? 'unassigned'}',
+            ]),
           TextField(
             controller: _cidr,
-            decoration: const InputDecoration(labelText: 'New address/prefix'),
+            decoration: const InputDecoration(
+              label: LocalizedLabel(
+                'New address/prefix',
+                'العنوان والبادئة الجديدان',
+              ),
+            ),
             onChanged: (_) => setState(() => _review = null),
           ),
           if (_review != null) ...[
             for (final error in _review!.result.errors) Text(error),
             for (final row in _review!.result.changes) Text(row),
             if (_review!.result.plan != null) ...[
-              const Text('Review separately (unchanged):'),
+              const LocalizedLabel(
+                'Review separately (unchanged):',
+                'راجع هذه العناصر بشكل مستقل دون تعديل',
+              ),
               if (_review!.evidence.isEmpty)
-                const Text('No explicit references found.'),
+                const LocalizedLabel(
+                  'No explicit references found.',
+                  'لم يُعثر على مراجع صريحة.',
+                ),
               for (final hit in _review!.evidence) Text(hit),
             ] else if (_review!.result.errors.isEmpty)
-              const Text('Nothing to change.'),
+              const LocalizedLabel(
+                'Nothing to change.',
+                'لا يوجد ما يلزم تغييره.',
+              ),
           ],
         ],
       ),
@@ -102,7 +123,7 @@ class _IpRenumberDialogState extends State<IpRenumberDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
+        child: const LocalizedLabel('Cancel', 'إلغاء'),
       ),
       OutlinedButton(
         onPressed: _source == null
@@ -115,13 +136,19 @@ class _IpRenumberDialogState extends State<IpRenumberDialog> {
                   ipv6: _ipv6,
                 ),
               ),
-        child: const Text('Review renumbering'),
+        child: const LocalizedLabel(
+          'Review renumbering',
+          'مراجعة إعادة الترقيم',
+        ),
       ),
       FilledButton(
         onPressed: _review?.result.plan == null
             ? null
             : () => Navigator.pop(context, _review!.result.plan),
-        child: const Text('Apply interface change'),
+        child: const LocalizedLabel(
+          'Apply interface change',
+          'تطبيق تغيير الواجهة',
+        ),
       ),
     ],
   );

@@ -720,8 +720,9 @@ extension _ChatScreenCommands on _ChatScreenState {
                 ),
                 const SizedBox(width: 6),
                 Expanded(
-                  child: Text(
+                  child: LocalizedLabel(
                     'Skills - tap one; Enter sends',
+                    'اضغط على مهارة ثم اضغط Enter للإرسال',
                     style: Theme.of(context).textTheme.labelSmall,
                   ),
                 ),

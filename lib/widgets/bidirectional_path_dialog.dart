@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../models/network_intent.dart';
@@ -45,11 +46,19 @@ class BidirectionalPathDialog extends StatelessWidget {
             if (findings.isNotEmpty)
               Text('${findings.last.check}: ${findings.last.detail}'),
             if (verdict.reachable == true && verdict.hopNodes.length > 1)
-              Text('Modeled path: ${verdict.hopNodes.join(' → ')}'),
+              LocalizedLabel.message(
+                'Modeled path: {0}',
+                'المسار المحاكى — {0}',
+                ['${verdict.hopNodes.join(' → ')}'],
+              ),
             if (verdict.reachable != true &&
                 findings.isNotEmpty &&
                 findings.last.atDevice != null)
-              Text('Finding concerns: ${findings.last.atDevice}'),
+              LocalizedLabel.message(
+                'Finding concerns: {0}',
+                'تخص النتيجة {0}',
+                ['${findings.last.atDevice}'],
+              ),
           ],
         ),
       ),
@@ -58,7 +67,7 @@ class BidirectionalPathDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Forward & reply paths'),
+    title: const LocalizedLabel('Forward & reply paths', 'مسارا الذهاب والرد'),
     scrollable: true,
     content: SizedBox(
       width: 480,
@@ -66,9 +75,9 @@ class BidirectionalPathDialog extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text(
-            'Offline model only. Each direction is evaluated separately. '
-            'This is not a measured packet trace or a guarantee of ping.',
+          const LocalizedLabel(
+            'Offline model only. Each direction is evaluated separately. This is not a measured packet trace or a guarantee of ping.',
+            'تُقيّم المحاكاة المحلية كل اتجاه على حدة. لا تمثل النتائج تتبعًا فعليًا للحزم ولا تضمن نجاح الاتصال.',
           ),
           _direction('Forward', _evaluate(from, to)),
           _direction('Reply', _evaluate(to, from)),
@@ -78,7 +87,7 @@ class BidirectionalPathDialog extends StatelessWidget {
     actions: [
       TextButton(
         onPressed: () => Navigator.of(context).pop(),
-        child: const Text('Close'),
+        child: const LocalizedLabel('Close', 'إغلاق'),
       ),
     ],
   );

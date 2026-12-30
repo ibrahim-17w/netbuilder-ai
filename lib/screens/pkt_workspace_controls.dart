@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../services/labs/lab_evidence.dart';
@@ -49,7 +50,11 @@ Future<String?> showPktPortPicker(
                 slivers: [
                   SliverToBoxAdapter(
                     child: ListTile(
-                      title: Text('Choose a port on $device'),
+                      title: LocalizedLabel.message(
+                        'Choose a port on {0}',
+                        'اختر منفذًا على {0}',
+                        ['$device'],
+                      ),
                       trailing: CloseButton(
                         onPressed: () => Navigator.pop(sheet),
                       ),
@@ -61,7 +66,10 @@ Future<String?> showPktPortPicker(
                       child: TextField(
                         decoration: const InputDecoration(
                           prefixIcon: Icon(Icons.search),
-                          labelText: 'Find an Ethernet port',
+                          label: LocalizedLabel(
+                            'Find an Ethernet port',
+                            'البحث عن منفذ إيثرنت',
+                          ),
                         ),
                         autocorrect: false,
                         onChanged: (value) =>
@@ -71,7 +79,12 @@ Future<String?> showPktPortPicker(
                   ),
                   if (matches.isEmpty)
                     const SliverToBoxAdapter(
-                      child: ListTile(title: Text('No matching ports')),
+                      child: ListTile(
+                        title: LocalizedLabel(
+                          'No matching ports',
+                          'لا توجد منافذ مطابقة',
+                        ),
+                      ),
                     )
                   else
                     SliverList.builder(
@@ -107,7 +120,11 @@ Future<PktHostSettings?> showPktHostSettings(
     context: context,
     builder: (dialog) => StatefulBuilder(
       builder: (context, update) => AlertDialog(
-        title: Text('${host.name} IPv4 settings'),
+        title: LocalizedLabel.message(
+          '{0} IPv4 settings',
+          'إعدادات IPv4 على {0}',
+          ['${host.name}'],
+        ),
         scrollable: true,
         content: Form(
           key: form,
@@ -116,7 +133,10 @@ Future<PktHostSettings?> showPktHostSettings(
             children: [
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Obtain address using DHCP'),
+                title: const LocalizedLabel(
+                  'Obtain address using DHCP',
+                  'الحصول على عنوان عبر DHCP',
+                ),
                 value: dhcp,
                 onChanged: (value) => update(() => dhcp = value),
               ),
@@ -149,7 +169,7 @@ Future<PktHostSettings?> showPktHostSettings(
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialog),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           FilledButton(
             onPressed: () {
@@ -161,7 +181,10 @@ Future<PktHostSettings?> showPktHostSettings(
                 gateway: gateway,
               ));
             },
-            child: const Text('Apply IPv4 settings'),
+            child: const LocalizedLabel(
+              'Apply IPv4 settings',
+              'تطبيق إعدادات IPv4',
+            ),
           ),
         ],
       ),
@@ -237,17 +260,34 @@ Future<PktSwitchportSettings?> showPktSwitchportSettings(
             children: [
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Interface enabled'),
+                title: const LocalizedLabel(
+                  'Interface enabled',
+                  'الواجهة مفعّلة',
+                ),
                 value: enabled,
                 onChanged: (value) => update(() => enabled = value),
               ),
               DropdownButtonFormField<String>(
                 initialValue: mode,
-                decoration: const InputDecoration(labelText: 'Switchport mode'),
+                decoration: const InputDecoration(
+                  label: LocalizedLabel('Switchport mode', 'وضع منفذ المبدّل'),
+                ),
                 items: const [
-                  DropdownMenuItem(value: '', child: Text('Keep current mode')),
-                  DropdownMenuItem(value: 'access', child: Text('Access')),
-                  DropdownMenuItem(value: 'trunk', child: Text('Trunk')),
+                  DropdownMenuItem(
+                    value: '',
+                    child: LocalizedLabel(
+                      'Keep current mode',
+                      'الإبقاء على الوضع الحالي',
+                    ),
+                  ),
+                  DropdownMenuItem(
+                    value: 'access',
+                    child: LocalizedLabel('Access', 'وصول'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'trunk',
+                    child: LocalizedLabel('Trunk', 'جذع'),
+                  ),
                 ],
                 onChanged: (value) => update(() => mode = value ?? ''),
               ),
@@ -286,8 +326,15 @@ Future<PktSwitchportSettings?> showPktSwitchportSettings(
               const SizedBox(height: 12),
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Exact change to this port'),
-                subtitle: Text('Saved: $before\nStaged: ${preview()}'),
+                title: const LocalizedLabel(
+                  'Exact change to this port',
+                  'التغيير المحدد لهذا المنفذ',
+                ),
+                subtitle: LocalizedLabel.message(
+                  'Saved: {0}\nStaged: {1}',
+                  'المحفوظ — {0}\nالمقترح — {1}',
+                  ['$before', '${preview()}'],
+                ),
               ),
             ],
           ),
@@ -295,7 +342,7 @@ Future<PktSwitchportSettings?> showPktSwitchportSettings(
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialog),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           FilledButton(
             onPressed: () {
@@ -318,7 +365,10 @@ Future<PktSwitchportSettings?> showPktSwitchportSettings(
                 vlans: vlans,
               ));
             },
-            child: const Text('Apply port settings'),
+            child: const LocalizedLabel(
+              'Apply port settings',
+              'تطبيق إعدادات المنفذ',
+            ),
           ),
         ],
       ),

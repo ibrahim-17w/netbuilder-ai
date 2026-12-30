@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 import '../models/network_intent.dart';
 import '../services/scoped_port_preview.dart';
@@ -26,22 +27,44 @@ class _State extends State<ScopedPortScreen> {
     }.toList()..sort();
     final delta = preview;
     return Scaffold(
-      appBar: AppBar(title: const Text('Bulk label access ports')),
+      appBar: AppBar(
+        title: const LocalizedLabel(
+          'Bulk label access ports',
+          'تسمية منافذ الوصول دفعة واحدة',
+        ),
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text(
+          const LocalizedLabel(
             'Edit descriptions in this local plan only. Only explicitly configured access ports are included. Trunks are excluded. One Undo reverses the entire batch.',
+            'عدّل الأوصاف في المخطط المحلي فقط. يشمل ذلك منافذ الوصول المهيأة صراحةً ويستثني المنافذ الجذعية. تراجع مرة واحدة لعكس الدفعة كاملة.',
           ),
           DropdownButtonFormField<String>(
             isExpanded: true,
             initialValue: scope,
-            decoration: const InputDecoration(labelText: 'Department or VLAN'),
+            decoration: const InputDecoration(
+              label: LocalizedLabel('Department or VLAN', 'القسم أو VLAN'),
+            ),
             items: [
               for (final s in sites)
-                DropdownMenuItem(value: 's:$s', child: Text('Department: $s')),
+                DropdownMenuItem(
+                  value: 's:$s',
+                  child: LocalizedLabel.message(
+                    'Department: {0}',
+                    'القسم — {0}',
+                    ['$s'],
+                  ),
+                ),
               for (final v in vlans)
-                DropdownMenuItem(value: 'v:$v', child: Text('Access VLAN $v')),
+                DropdownMenuItem(
+                  value: 'v:$v',
+                  child: LocalizedLabel.message(
+                    'Access VLAN {0}',
+                    'شبكة الوصول VLAN {0}',
+                    ['$v'],
+                  ),
+                ),
             ],
             onChanged: (v) => setState(() {
               scope = v;
@@ -51,7 +74,10 @@ class _State extends State<ScopedPortScreen> {
           TextField(
             maxLength: 64,
             decoration: const InputDecoration(
-              labelText: 'New port description',
+              label: LocalizedLabel(
+                'New port description',
+                'الوصف الجديد للمنفذ',
+              ),
             ),
             onChanged: (v) => setState(() {
               description = v;
@@ -75,10 +101,14 @@ class _State extends State<ScopedPortScreen> {
                       description: description,
                     );
                   }),
-            child: const Text('Preview changes'),
+            child: const LocalizedLabel('Preview changes', 'معاينة التغييرات'),
           ),
           if (delta != null) ...[
-            Text('${delta.rows.length} access ports would change'),
+            LocalizedLabel.message(
+              '{0} access ports would change',
+              'عدد منافذ الوصول التي ستتغير {0}',
+              ['${delta.rows.length}'],
+            ),
             for (final i in delta.rows)
               ListTile(
                 title: Text(
@@ -92,7 +122,10 @@ class _State extends State<ScopedPortScreen> {
               onPressed: delta.rows.isEmpty
                   ? null
                   : () => Navigator.pop(context, delta.apply()),
-              child: const Text('Apply to local plan'),
+              child: const LocalizedLabel(
+                'Apply to local plan',
+                'تطبيق على المخطط المحلي',
+              ),
             ),
           ],
         ],

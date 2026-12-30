@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -550,8 +551,10 @@ class _PktFilesScreenState extends State<PktFilesScreen> {
         if (report['backup'] != null)
           Padding(
             padding: const EdgeInsets.only(top: AppTheme.s8),
-            child: Text(
-              'Backup: ${report['backup']}',
+            child: LocalizedLabel.message(
+              'Backup: {0}',
+              'النسخة الاحتياطية — {0}',
+              ['${report['backup']}'],
               style: const TextStyle(fontSize: 12),
             ),
           ),
@@ -622,12 +625,12 @@ class _PktFilesScreenState extends State<PktFilesScreen> {
           FilledButton.icon(
             onPressed: _openViewer,
             icon: const Icon(Icons.account_tree_outlined),
-            label: const Text('Open in viewer'),
+            label: const LocalizedLabel('Open in viewer', 'فتح في العارض'),
           ),
           OutlinedButton.icon(
             onPressed: _busy ? null : _pickPkt,
             icon: const Icon(Icons.folder_open, size: 18),
-            label: const Text('Choose .pkt file'),
+            label: const LocalizedLabel('Choose .pkt file', 'اختيار ملف ‎.pkt'),
           ),
         ],
       ),
@@ -679,22 +682,28 @@ class _PktFilesScreenState extends State<PktFilesScreen> {
                 OutlinedButton.icon(
                   onPressed: _busy ? null : _read,
                   icon: const Icon(Icons.description, size: 18),
-                  label: const Text('Inspect .pkt'),
+                  label: const LocalizedLabel('Inspect .pkt', 'فحص ملف ‎.pkt'),
                 ),
                 OutlinedButton.icon(
                   onPressed: _busy ? null : _open,
                   icon: const Icon(Icons.folder_open, size: 18),
-                  label: const Text('Open + backup'),
+                  label: const LocalizedLabel(
+                    'Open + backup',
+                    'فتح ونسخ احتياطي',
+                  ),
                 ),
                 FilledButton.icon(
                   onPressed: _busy ? null : _openAndAnalyze,
                   icon: const Icon(Icons.analytics_outlined, size: 18),
-                  label: const Text('Open + analyze'),
+                  label: const LocalizedLabel('Open + analyze', 'فتح وتحليل'),
                 ),
                 OutlinedButton.icon(
                   onPressed: _busy ? null : _verify,
                   icon: const Icon(Icons.verified, size: 18),
-                  label: const Text('Reopen verify'),
+                  label: const LocalizedLabel(
+                    'Reopen verify',
+                    'إعادة الفتح للتحقق',
+                  ),
                 ),
               ],
             ),
@@ -725,12 +734,18 @@ class _PktFilesScreenState extends State<PktFilesScreen> {
                 OutlinedButton.icon(
                   onPressed: _busy ? null : _saveAs,
                   icon: const Icon(Icons.save_as, size: 18),
-                  label: const Text('Save current topology as new .pkt'),
+                  label: const LocalizedLabel(
+                    'Save current topology as new .pkt',
+                    'حفظ الشبكة الحالية كملف ‎.pkt جديد',
+                  ),
                 ),
                 FilledButton.icon(
                   onPressed: _busy ? null : _saveVerified,
                   icon: const Icon(Icons.inventory_2, size: 18),
-                  label: const Text('Save verified artifact (.pkt + report)'),
+                  label: const LocalizedLabel(
+                    'Save verified artifact (.pkt + report)',
+                    'حفظ الملف والتقرير بعد التحقق',
+                  ),
                 ),
               ],
             ),
@@ -742,7 +757,7 @@ class _PktFilesScreenState extends State<PktFilesScreen> {
           TextButton.icon(
             onPressed: _stopping ? null : _stop,
             icon: const Icon(Icons.stop_circle_outlined),
-            label: const Text('Stop analysis'),
+            label: const LocalizedLabel('Stop analysis', 'إيقاف التحليل'),
           ),
         AppLiveText(
           text: _message,
@@ -775,7 +790,10 @@ class _PktFilesScreenState extends State<PktFilesScreen> {
                   ? null
                   : () => widget.onAnalyze!(_project.text.trim()),
               icon: const Icon(Icons.fact_check, size: 18),
-              label: const Text('Analyze loaded topology'),
+              label: const LocalizedLabel(
+                'Analyze loaded topology',
+                'تحليل الشبكة المحمّلة',
+              ),
             ),
           ],
         ),

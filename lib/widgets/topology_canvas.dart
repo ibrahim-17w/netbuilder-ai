@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'dart:math' as math;
 import 'dart:ui' as ui show PictureRecorder, ImageByteFormat, PointMode;
 import '../services/file_dialogs.dart';
@@ -5,6 +6,7 @@ import '../services/file_dialogs.dart';
 import 'package:flutter/foundation.dart'
     show ValueListenable, listEquals, mapEquals, setEquals;
 import 'package:flutter/material.dart';
+import '../services/network_studio.dart';
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 
 import '../models/network_intent.dart';
@@ -622,8 +624,14 @@ List<(String ap, String client)> ptWirelessAssociations(
     'printer',
     'smartphone',
   };
+  final modeled = RadioPlan.estimate(intent, positions);
   final out = <(String, String)>[];
   for (final n in intent.nodes) {
+    if (modeled.containsKey(n.name)) {
+      final signal = modeled[n.name];
+      if (signal != null) out.add((signal.ap, n.name));
+      continue;
+    }
     if (!clientTypes.contains(n.type.toLowerCase())) continue;
     final p = positions[n.name];
     if (p == null) continue;
@@ -2445,7 +2453,11 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                     borderRadius: BorderRadius.circular(4),
                   ),
                   child: IconButton(
-                    tooltip: 'Fit network to screen',
+                    tooltip: localizedCopy(
+                      context,
+                      'Fit network to screen',
+                      'ملاءمة الشبكة للشاشة',
+                    ),
                     iconSize: 18,
                     visualDensity: VisualDensity.compact,
                     color: kWorkspaceLabel,
@@ -2485,8 +2497,9 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                               horizontal: 8,
                               vertical: 5,
                             ),
-                            child: Text(
+                            child: LocalizedLabel(
                               'Logical',
+                              'منطقي',
                               style: TextStyle(
                                 color: kWorkspaceLabel,
                                 fontSize: 11,
@@ -2508,7 +2521,7 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       IconButton(
-                        tooltip: 'Zoom out',
+                        tooltip: localizedCopy(context, 'Zoom out', 'تصغير'),
                         visualDensity: VisualDensity.compact,
                         color: kWorkspaceInk,
                         icon: const Icon(Icons.remove, size: 20),
@@ -2530,14 +2543,18 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                         ),
                       ),
                       IconButton(
-                        tooltip: 'Fit network',
+                        tooltip: localizedCopy(
+                          context,
+                          'Fit network',
+                          'ملاءمة الشبكة',
+                        ),
                         visualDensity: VisualDensity.compact,
                         color: kWorkspaceInk,
                         icon: const Icon(Icons.fit_screen, size: 20),
                         onPressed: () => _overview(viewport),
                       ),
                       IconButton(
-                        tooltip: 'Zoom in',
+                        tooltip: localizedCopy(context, 'Zoom in', 'تكبير'),
                         visualDensity: VisualDensity.compact,
                         color: kWorkspaceInk,
                         icon: const Icon(Icons.add, size: 20),
@@ -2725,18 +2742,26 @@ class _TopologyCanvasState extends State<TopologyCanvas> {
                       },
                     ),
                   if (ports.length > 16)
-                    Text('Showing 16 of ${ports.length} ports'),
+                    LocalizedLabel.message(
+                      'Showing 16 of {0} ports',
+                      'عرض 16 من أصل {0} منفذًا',
+                      ['${ports.length}'],
+                    ),
                 ] else
                   const Padding(
                     padding: EdgeInsets.only(top: 8),
-                    child: Text(
+                    child: LocalizedLabel(
                       'This model is recognized; its port template is not available yet.',
+                      'الطراز معروف لكن قالب المنافذ غير متاح بعد.',
                     ),
                   ),
                 const SizedBox(height: 6),
                 ExpansionTile(
                   tilePadding: EdgeInsets.zero,
-                  title: const Text('Generated configuration'),
+                  title: const LocalizedLabel(
+                    'Generated configuration',
+                    'الإعدادات المولّدة',
+                  ),
                   children: [
                     Align(
                       alignment: Alignment.centerLeft,
@@ -2818,7 +2843,7 @@ class _SiteNavigatorState extends State<_SiteNavigator> {
             .toList()
           ..sort();
     return AlertDialog(
-      title: const Text('Go to site'),
+      title: const LocalizedLabel('Go to site', 'الانتقال إلى الموقع'),
       content: SizedBox(
         width: 360,
         child: Column(
@@ -2827,7 +2852,9 @@ class _SiteNavigatorState extends State<_SiteNavigator> {
           children: [
             if (widget.counts.length > 6)
               TextField(
-                decoration: const InputDecoration(labelText: 'Find site'),
+                decoration: const InputDecoration(
+                  label: LocalizedLabel('Find site', 'البحث عن موقع'),
+                ),
                 onChanged: (value) => setState(() => _search = value),
               ),
             Flexible(
@@ -2838,14 +2865,18 @@ class _SiteNavigatorState extends State<_SiteNavigator> {
                   itemCount: 2 + (sites.isEmpty ? 1 : sites.length),
                   itemBuilder: (context, i) {
                     if (i == 0) {
-                      return const Text(
+                      return const LocalizedLabel(
                         'Moves the camera only. All cables stay connected, and active trace hops stay in view.',
+                        'يحرّك الكاميرا فقط. تظل الكابلات متصلة وتبقى قفزات المسار النشط مرئية.',
                       );
                     }
                     if (i == 1) {
                       return ListTile(
                         leading: const Icon(Icons.fit_screen),
-                        title: const Text('Whole network'),
+                        title: const LocalizedLabel(
+                          'Whole network',
+                          'الشبكة بأكملها',
+                        ),
                         subtitle: Text(
                           HumanLanguage.count(widget.allCount, 'device'),
                         ),
@@ -2855,7 +2886,12 @@ class _SiteNavigatorState extends State<_SiteNavigator> {
                       );
                     }
                     if (sites.isEmpty) {
-                      return const ListTile(title: Text('No matching sites'));
+                      return const ListTile(
+                        title: LocalizedLabel(
+                          'No matching sites',
+                          'لا توجد مواقع مطابقة',
+                        ),
+                      );
                     }
                     final site = sites[i - 2];
                     return ListTile(
@@ -2877,7 +2913,7 @@ class _SiteNavigatorState extends State<_SiteNavigator> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Close'),
+          child: const LocalizedLabel('Close', 'إغلاق'),
         ),
       ],
     );
@@ -2997,7 +3033,7 @@ class TopologyLegend extends StatelessWidget {
         runSpacing: AppTheme.s4,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          Text('Key', style: style),
+          LocalizedLabel('Key', 'المفتاح', style: style),
           if (showStpEstimate)
             Text(
               Localizations.localeOf(context).languageCode == 'ar'
@@ -3068,7 +3104,7 @@ class TopologyLegend extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: AppTheme.s4),
-              Text('cable', style: style),
+              LocalizedLabel('cable', 'كابل', style: style),
             ],
           ),
           if (hasSerial)
@@ -3087,7 +3123,7 @@ class TopologyLegend extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: AppTheme.s4),
-                Text('serial', style: style),
+                LocalizedLabel('serial', 'تسلسلي', style: style),
               ],
             ),
           if (withIssues.isNotEmpty)
@@ -3100,7 +3136,12 @@ class TopologyLegend extends StatelessWidget {
                   color: AppPalette.warning(theme.colorScheme),
                 ),
                 const SizedBox(width: AppTheme.s4),
-                Text('! ${withIssues.length} with issues', style: style),
+                LocalizedLabel.message(
+                  '! {0} with issues',
+                  'توجد مشكلات في {0}',
+                  ['${withIssues.length}'],
+                  style: style,
+                ),
               ],
             ),
         ],
@@ -4482,7 +4523,12 @@ class _DownloadState extends State<_DiagramDownloadButton> {
           );
           if (saved != null && mounted) {
             messenger?.showSnackBar(
-              const SnackBar(content: Text('Network image saved.')),
+              const SnackBar(
+                content: LocalizedLabel(
+                  'Network image saved.',
+                  'حُفظت صورة الشبكة.',
+                ),
+              ),
             );
           }
         } finally {
@@ -4496,7 +4542,10 @@ class _DownloadState extends State<_DiagramDownloadButton> {
       if (mounted) {
         messenger?.showSnackBar(
           const SnackBar(
-            content: Text('Could not save the network image. Try again.'),
+            content: LocalizedLabel(
+              'Could not save the network image. Try again.',
+              'تعذر حفظ صورة الشبكة. حاول مجددًا.',
+            ),
           ),
         );
       }
@@ -4516,19 +4565,39 @@ class _DownloadState extends State<_DiagramDownloadButton> {
         color: kWorkspaceBackground,
         borderRadius: BorderRadius.circular(4),
         child: PopupMenuButton<int>(
-          tooltip: 'Download network image (PNG)',
+          tooltip: localizedCopy(
+            context,
+            'Download network image (PNG)',
+            'تنزيل صورة الشبكة بصيغة PNG',
+          ),
           enabled: !busy,
           icon: const Icon(Icons.download_outlined),
           onSelected: (index) async =>
               save(index <= 0 ? null : sites[index - 1], index == -1),
           itemBuilder: (_) => [
-            const PopupMenuItem(value: 0, child: Text('Full network PNG')),
+            const PopupMenuItem(
+              value: 0,
+              child: LocalizedLabel(
+                'Full network PNG',
+                'صورة PNG للشبكة كاملة',
+              ),
+            ),
             if (_compactPositions() != null)
-              const PopupMenuItem(value: -1, child: Text('Compact sites PNG')),
+              const PopupMenuItem(
+                value: -1,
+                child: LocalizedLabel(
+                  'Compact sites PNG',
+                  'صورة PNG مختصرة للمواقع',
+                ),
+              ),
             for (var i = 0; i < sites.length; i++)
               PopupMenuItem(
                 value: i + 1,
-                child: Text('${sites[i]} only · internal links'),
+                child: LocalizedLabel.message(
+                  '{0} only · internal links',
+                  '{0} فقط · وصلات داخلية',
+                  ['${sites[i]}'],
+                ),
               ),
           ],
         ),
@@ -4538,7 +4607,11 @@ class _DownloadState extends State<_DiagramDownloadButton> {
       color: kWorkspaceBackground,
       borderRadius: BorderRadius.circular(4),
       child: IconButton(
-        tooltip: 'Download network image (PNG)',
+        tooltip: localizedCopy(
+          context,
+          'Download network image (PNG)',
+          'تنزيل صورة الشبكة بصيغة PNG',
+        ),
         icon: const Icon(Icons.download_outlined),
         color: kWorkspaceLabel,
         visualDensity: VisualDensity.compact,

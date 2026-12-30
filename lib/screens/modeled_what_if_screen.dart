@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../models/network_intent.dart';
@@ -48,13 +49,18 @@ class _ModeledWhatIfScreenState extends State<ModeledWhatIfScreen> {
               ? null
               : ModeledFlowComparison.withoutCable(plan, _cable!));
     return Scaffold(
-      appBar: AppBar(title: const Text('Modeled path what-if')),
+      appBar: AppBar(
+        title: const LocalizedLabel(
+          'Modeled path what-if',
+          'محاكاة تغييرات المسار',
+        ),
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text(
-            'Compare the same flow before and after masking one cable or device. '
-            'This scratch test does not change or save your plan, send packets, or contact a simulator.',
+          const LocalizedLabel(
+            'Compare the same flow before and after masking one cable or device. This scratch test does not change or save your plan, send packets, or contact a simulator.',
+            'قارن التدفق نفسه قبل تعطيل كابل أو جهاز وبعده. لن تتغير الخطة أو تُحفظ ولن تُرسل حزم أو يُتصل بمحاكي.',
           ),
           _field(
             'Flow source',
@@ -99,15 +105,22 @@ class _ModeledWhatIfScreenState extends State<ModeledWhatIfScreen> {
             ),
           if (!_deviceMode && _cable != null)
             SwitchListTile(
-              title: const Text('Restore selected cable on scratch copy'),
-              subtitle: const Text(
+              title: const LocalizedLabel(
+                'Restore selected cable on scratch copy',
+                'استعادة الكابل المحدد في نسخة مؤقتة',
+              ),
+              subtitle: const LocalizedLabel(
                 'Compare the masked path with the restored plan; this does not measure protocol convergence.',
+                'قارن المسار بعد التعطيل بالمخطط المستعاد. لا يقيس ذلك زمن تقارب البروتوكول.',
               ),
               value: _restore,
               onChanged: (v) => setState(() => _restore = v),
             ),
           if (from != null && to != null && from == to)
-            const Text('Choose two different flow endpoints.'),
+            const LocalizedLabel(
+              'Choose two different flow endpoints.',
+              'اختر طرفين مختلفين لتدفق البيانات.',
+            ),
           if (scratch != null && from != null && to != null && from != to)
             ModeledFlowResult(
               result: !_deviceMode && _restore

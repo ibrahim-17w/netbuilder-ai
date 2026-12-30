@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 import '../models/network_intent.dart';
 import '../services/department_service_matrix.dart';
@@ -26,20 +27,38 @@ class _MatrixState extends State<DepartmentServiceMatrixScreen> {
   Widget build(BuildContext context) {
     final server = servers.where((n) => n.name == target).firstOrNull;
     return Scaffold(
-      appBar: AppBar(title: const Text('Department service matrix')),
+      appBar: AppBar(
+        title: const LocalizedLabel(
+          'Department service matrix',
+          'مصفوفة خدمات الأقسام',
+        ),
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('Saved design revision ${widget.plan.revision}'),
-          const Text(
+          LocalizedLabel.message(
+            'Saved design revision {0}',
+            'نسخة التصميم المحفوظة {0}',
+            ['${widget.plan.revision}'],
+          ),
+          const LocalizedLabel(
             'Departments use explicit site ownership. ICMP path estimates, saved service configuration, and live operation are separate. Nothing is sent to the network.',
+            'تتبع الأقسام للمواقع المحددة صراحةً. تقديرات مسارات ICMP وإعدادات الخدمات المحفوظة والتشغيل الفعلي نتائج مستقلة. لا تُرسل بيانات إلى الشبكة.',
           ),
           if (servers.isEmpty)
-            const Text('No uniquely named server in this plan.')
+            const LocalizedLabel(
+              'No uniquely named server in this plan.',
+              'لا يوجد خادم باسم فريد في هذا المخطط.',
+            )
           else
             DropdownButtonFormField<String>(
               isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Server to review'),
+              decoration: const InputDecoration(
+                label: LocalizedLabel(
+                  'Server to review',
+                  'الخادم المراد مراجعته',
+                ),
+              ),
               items: [
                 for (final n in servers)
                   DropdownMenuItem(value: n.name, child: Text(n.name)),
@@ -52,8 +71,10 @@ class _MatrixState extends State<DepartmentServiceMatrixScreen> {
               }),
             ),
           if (server != null) ...[
-            Text(
-              'Saved service configuration for ${server.name}',
+            LocalizedLabel.message(
+              'Saved service configuration for {0}',
+              'إعدادات الخدمات المحفوظة للجهاز {0}',
+              ['${server.name}'],
               style: Theme.of(context).textTheme.titleMedium,
             ),
             for (final service in ['dhcp', 'dns', 'http'])
@@ -64,11 +85,15 @@ class _MatrixState extends State<DepartmentServiceMatrixScreen> {
                     ? 'declared in plan'
                     : 'not declared in plan'}',
               ),
-            const Text(
+            const LocalizedLabel(
               'Runtime unverified: no DHCP lease, DNS response, HTTP response, or actual ping was tested.',
+              'لم يُتحقق من التشغيل الفعلي أو تأجير DHCP أو استجابة DNS أو HTTP أو اختبار الاتصال الفعلي.',
             ),
             if (rows.isEmpty)
-              const Text('No modeled client devices to review.'),
+              const LocalizedLabel(
+                'No modeled client devices to review.',
+                'لا توجد أجهزة عميلة في النموذج للمراجعة.',
+              ),
             for (final row in rows)
               Card(
                 child: ExpansionTile(
@@ -81,7 +106,10 @@ class _MatrixState extends State<DepartmentServiceMatrixScreen> {
                       ListTile(title: Text(client)),
                     if (row.clients.length > 40)
                       const ListTile(
-                        title: Text('Additional names not listed.'),
+                        title: LocalizedLabel(
+                          'Additional names not listed.',
+                          'توجد أسماء إضافية غير مدرجة.',
+                        ),
                       ),
                   ],
                 ),
@@ -104,16 +132,26 @@ class LocalTeacherRubricScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Teacher rubric')),
+    appBar: AppBar(
+      title: const LocalizedLabel('Teacher rubric', 'معايير تقييم المدرّس'),
+    ),
     body: ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Text('Evaluated saved revision ${rubric.revision}'),
-        const Text(
+        LocalizedLabel.message(
+          'Evaluated saved revision {0}',
+          'تقييم النسخة المحفوظة {0}',
+          ['${rubric.revision}'],
+        ),
+        const LocalizedLabel(
           'This is a design rubric, not a live grade. Each saved expectation is evaluated separately. An unknown result does not earn a match.',
+          'يقيّم هذا المعيار التصميم فقط. يُفحص كل توقع محفوظ على حدة، ولا تُحتسب النتيجة المجهولة كتطابق.',
         ),
         if (rubric.rows.isEmpty)
-          const Text('Add saved project checks before reviewing this rubric.'),
+          const LocalizedLabel(
+            'Add saved project checks before reviewing this rubric.',
+            'أضف فحوصًا محفوظة للمشروع قبل مراجعة معايير التقييم.',
+          ),
         for (final row in rubric.rows)
           Card(
             child: ListTile(

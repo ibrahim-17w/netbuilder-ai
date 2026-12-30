@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 import '../services/labs/offline_practice_lessons.dart';
 
@@ -285,10 +286,9 @@ class _OfflinePracticeLessonScreenState
         'درس IPv6 على الوصلة نفسها. بخلاف بث ARP في IPv4، يستخدم IPv6 اكتشاف الجيران عبر ICMPv6. لا يشمل الدرس اكتشاف الموجّه أو فحص العناوين المكرّرة أو انتهاء صلاحية الذاكرة.',
       ),
     ),
-    Text(
-      'Source: ${NeighborWalkthrough.source}/64',
-      textDirection: TextDirection.ltr,
-    ),
+    LocalizedLabel.message('Source: {0}/64', 'المصدر — {0}/64', [
+      '${NeighborWalkthrough.source}',
+    ], textDirection: TextDirection.ltr),
     Wrap(
       spacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
@@ -369,8 +369,10 @@ class _OfflinePracticeLessonScreenState
           child: Text(t('Load or reset this seed', 'حمّل الحالة أو أعد ضبطها')),
         ),
       ),
-      Text(
-        'Case ${_fault.seed}  ·  PC-A ↔ SW1 ↔ R1 ${_fault.routerIp}/24 ↔ ${_fault.destination}',
+      LocalizedLabel.message(
+        'Case {0}  ·  PC-A ↔ SW1 ↔ R1 {1}/24 ↔ {2}',
+        'الحالة {0} · PC-A ↔ SW1 ↔ R1 {1}/24 ↔ {2}',
+        ['${_fault.seed}', '${_fault.routerIp}', '${_fault.destination}'],
         textDirection: TextDirection.ltr,
       ),
       SwitchListTile(

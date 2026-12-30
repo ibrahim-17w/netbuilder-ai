@@ -1,3 +1,4 @@
+import 'cli_dhcp_pool.dart';
 import '../models/network_intent.dart';
 import 'dhcp_pool_plan.dart';
 import 'network_math.dart';
@@ -670,6 +671,7 @@ class PlanConfigComposer {
     NetworkIntent plan,
     String router, {
     int? maxPools,
+    bool includePlanned = true,
   }) {
     // Pool names, LAN filter, gateway, mask, DNS and excluded range come from
     // the one shared derivation so the drift check and the generated IOS
@@ -677,7 +679,25 @@ class PlanConfigComposer {
     final pools = DhcpPoolPlan.routerPools(plan, router);
     final sb = StringBuffer();
     var count = 0;
+    final authored = [
+      for (final node in plan.nodes.where((n) => n.name == router))
+        for (final pool in CliDhcpPool.read(node))
+          if (pool.validate() == null && pool.network != null) pool,
+    ];
+    for (final pool in authored) {
+      if (maxPools != null && count >= maxPools) break;
+      count++;
+      sb.writeln(pool.config.join('\n'));
+    }
+    if (!includePlanned) return sb.toString();
     for (final pool in pools) {
+      if (authored.any(
+        (a) =>
+            a.name.toLowerCase() == pool.name.toLowerCase() ||
+            (a.network?.network == pool.network &&
+                a.network?.mask == pool.mask),
+      ))
+        continue;
       if (maxPools != null && count >= maxPools) {
         sb.writeln('! plus one pool per remaining LAN subnet');
         break;

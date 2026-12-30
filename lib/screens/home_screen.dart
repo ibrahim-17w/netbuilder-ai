@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -235,7 +236,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child: ListTile(
             dense: true,
             leading: Icon(Icons.folder_open_outlined),
-            title: Text('Packet Tracer files'),
+            title: LocalizedLabel('Packet Tracer files', 'ملفات Packet Tracer'),
           ),
         ),
       if (widget.onInspectPkt != null)
@@ -244,7 +245,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child: ListTile(
             dense: true,
             leading: Icon(Icons.manage_search),
-            title: Text('Open & inspect .pkt'),
+            title: LocalizedLabel('Open & inspect .pkt', 'فتح ملف ‎.pkt وفحصه'),
           ),
         ),
       if (widget.onBlankCanvas != null)
@@ -253,7 +254,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child: ListTile(
             dense: true,
             leading: Icon(Icons.dashboard_customize_outlined),
-            title: Text('Blank canvas'),
+            title: LocalizedLabel('Blank canvas', 'لوحة فارغة'),
           ),
         ),
       const PopupMenuItem(
@@ -261,7 +262,7 @@ class _HomeScreenState extends State<HomeScreen> {
         child: ListTile(
           dense: true,
           leading: Icon(Icons.copy_all_outlined),
-          title: Text('Your blueprints'),
+          title: LocalizedLabel('Your blueprints', 'مخططاتك'),
         ),
       ),
       const PopupMenuItem(
@@ -269,7 +270,7 @@ class _HomeScreenState extends State<HomeScreen> {
         child: ListTile(
           dense: true,
           leading: Icon(Icons.file_open_outlined),
-          title: Text('Import project'),
+          title: LocalizedLabel('Import project', 'استيراد مشروع'),
         ),
       ),
       const PopupMenuItem(
@@ -277,12 +278,18 @@ class _HomeScreenState extends State<HomeScreen> {
         child: ListTile(
           dense: true,
           leading: Icon(Icons.refresh),
-          title: Text('Refresh'),
+          title: LocalizedLabel('Refresh', 'تحديث'),
         ),
       ),
       const PopupMenuDivider(),
-      const PopupMenuItem(value: 'archive', child: Text('Archived projects')),
-      const PopupMenuItem(enabled: false, child: Text('Sort by')),
+      const PopupMenuItem(
+        value: 'archive',
+        child: LocalizedLabel('Archived projects', 'المشاريع المؤرشفة'),
+      ),
+      const PopupMenuItem(
+        enabled: false,
+        child: LocalizedLabel('Sort by', 'الترتيب حسب'),
+      ),
       for (final option in _HistorySort.values)
         CheckedPopupMenuItem<String>(
           value: 'sort:${option.name}',
@@ -868,19 +875,25 @@ class _HomeScreenState extends State<HomeScreen> {
                     itemBuilder: (context) => [
                       const PopupMenuItem(
                         value: 'export-package',
-                        child: Text('Export project package'),
+                        child: LocalizedLabel(
+                          'Export project package',
+                          'تصدير حزمة المشروع',
+                        ),
                       ),
                       const PopupMenuItem(
                         value: 'attachments',
-                        child: Text('Imported attachments'),
+                        child: LocalizedLabel(
+                          'Imported attachments',
+                          'المرفقات المستوردة',
+                        ),
                       ),
                       const PopupMenuItem(
                         value: 'blueprint',
-                        child: Text('Save as blueprint'),
+                        child: LocalizedLabel('Save as blueprint', 'حفظ كمخطط'),
                       ),
                       const PopupMenuItem(
                         value: 'checks',
-                        child: Text('Project checks'),
+                        child: LocalizedLabel('Project checks', 'فحوص المشروع'),
                       ),
                       PopupMenuItem(
                         value: 'site-capacity',
@@ -892,27 +905,42 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       const PopupMenuItem(
                         value: 'checkpoint',
-                        child: Text('Save named checkpoint'),
+                        child: LocalizedLabel(
+                          'Save named checkpoint',
+                          'حفظ نقطة استعادة باسم',
+                        ),
                       ),
                       const PopupMenuItem(
                         value: 'copy-brief',
-                        child: Text('Copy the brief'),
+                        child: LocalizedLabel('Copy the brief', 'نسخ الوصف'),
                       ),
                       const PopupMenuItem(
                         value: 'copy-json',
-                        child: Text('Copy the plan JSON'),
+                        child: LocalizedLabel(
+                          'Copy the plan JSON',
+                          'نسخ المخطط بصيغة JSON',
+                        ),
                       ),
                       const PopupMenuItem(
                         value: 'archive-project',
-                        child: Text('Archive project'),
+                        child: LocalizedLabel(
+                          'Archive project',
+                          'أرشفة المشروع',
+                        ),
                       ),
                       const PopupMenuItem(
                         value: 'restore-version',
-                        child: Text('Restore this version'),
+                        child: LocalizedLabel(
+                          'Restore this version',
+                          'استعادة هذه النسخة',
+                        ),
                       ),
                       const PopupMenuItem(
                         value: 'compare-revisions',
-                        child: Text('Compare saved revisions'),
+                        child: LocalizedLabel(
+                          'Compare saved revisions',
+                          'مقارنة النسخ المحفوظة',
+                        ),
                       ),
                     ],
                   ),
@@ -942,7 +970,13 @@ class _HomeScreenState extends State<HomeScreen> {
           );
         } catch (e) {
           messenger?.showSnackBar(
-            SnackBar(content: Text('Could not save blueprint: $e')),
+            SnackBar(
+              content: LocalizedLabel.message(
+                'Could not save blueprint: {0}',
+                'تعذّر حفظ المخطط — {0}',
+                ['$e'],
+              ),
+            ),
           );
         }
       case 'checks':
@@ -956,7 +990,10 @@ class _HomeScreenState extends State<HomeScreen> {
         if (scope == null) {
           messenger?.showSnackBar(
             const SnackBar(
-              content: Text('Save the project before planning capacity.'),
+              content: LocalizedLabel(
+                'Save the project before planning capacity.',
+                'احفظ المشروع قبل تخطيط السعة.',
+              ),
             ),
           );
           return;
@@ -1019,8 +1056,9 @@ class _HomeScreenState extends State<HomeScreen> {
             current?.intentJson != latest?.intentJson) {
           messenger?.showSnackBar(
             const SnackBar(
-              content: Text(
+              content: LocalizedLabel(
                 'Project history changed. Review the restore again.',
+                'تغيّر سجل المشروع. راجع الاستعادة مجددًا.',
               ),
             ),
           );
@@ -1047,23 +1085,32 @@ class _HomeScreenState extends State<HomeScreen> {
         final checkpointName = await showDialog<String>(
           context: context,
           builder: (dialogContext) => AlertDialog(
-            title: const Text('Save plan checkpoint'),
+            title: const LocalizedLabel(
+              'Save plan checkpoint',
+              'حفظ نقطة استعادة للمخطط',
+            ),
             content: TextField(
               controller: name,
               autofocus: true,
               decoration: const InputDecoration(
-                labelText: 'Checkpoint name',
-                hintText: 'Before adding guest Wi-Fi',
+                label: LocalizedLabel('Checkpoint name', 'اسم نقطة الاستعادة'),
+                hint: LocalizedLabel(
+                  'Before adding guest Wi-Fi',
+                  'قبل إضافة شبكة الضيوف اللاسلكية',
+                ),
               ),
             ),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('Cancel'),
+                child: const LocalizedLabel('Cancel', 'إلغاء'),
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(dialogContext, name.text.trim()),
-                child: const Text('Save checkpoint'),
+                child: const LocalizedLabel(
+                  'Save checkpoint',
+                  'حفظ نقطة استعادة',
+                ),
               ),
             ],
           ),
@@ -1087,22 +1134,42 @@ class _HomeScreenState extends State<HomeScreen> {
           );
           if (!mounted) return;
           messenger?.showSnackBar(
-            const SnackBar(content: Text('Named checkpoint saved in history.')),
+            const SnackBar(
+              content: LocalizedLabel(
+                'Named checkpoint saved in history.',
+                'حُفظت نقطة الاستعادة في السجل.',
+              ),
+            ),
           );
           await _refresh();
         } catch (e) {
           if (!mounted) return;
           messenger?.showSnackBar(
-            SnackBar(content: Text('Could not save checkpoint: $e')),
+            SnackBar(
+              content: LocalizedLabel.message(
+                'Could not save checkpoint: {0}',
+                'تعذّر حفظ نقطة الاستعادة — {0}',
+                ['$e'],
+              ),
+            ),
           );
         }
       case 'copy-brief':
         await Clipboard.setData(ClipboardData(text: record.instruction));
-        messenger?.showSnackBar(const SnackBar(content: Text('Brief copied')));
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: LocalizedLabel('Brief copied', 'تم نسخ الوصف'),
+          ),
+        );
       case 'copy-json':
         await Clipboard.setData(ClipboardData(text: record.intentJson));
         messenger?.showSnackBar(
-          const SnackBar(content: Text('Plan JSON copied')),
+          const SnackBar(
+            content: LocalizedLabel(
+              'Plan JSON copied',
+              'تم نسخ المخطط بصيغة JSON',
+            ),
+          ),
         );
     }
   }
@@ -1112,18 +1179,21 @@ class _HomeScreenState extends State<HomeScreen> {
     final accepted = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text('Archive ${record.projectName}?'),
-        content: const Text(
+        title: LocalizedLabel.message('Archive {0}?', 'أرشفة {0}؟', [
+          '${record.projectName}',
+        ]),
+        content: const LocalizedLabel(
           'Hide this project from the main list. All versions and evidence are kept on this device.',
+          'إخفاء المشروع من القائمة الرئيسية مع الاحتفاظ بجميع النسخ والأدلة على الجهاز.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(c),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(c, true),
-            child: const Text('Archive project'),
+            child: const LocalizedLabel('Archive project', 'أرشفة المشروع'),
           ),
         ],
       ),
@@ -1136,7 +1206,12 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not archive this project.')),
+          const SnackBar(
+            content: LocalizedLabel(
+              'Could not archive this project.',
+              'تعذرت أرشفة المشروع.',
+            ),
+          ),
         );
       }
     }
@@ -1150,7 +1225,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final scope = await showDialog<String>(
         context: context,
         builder: (c) => AlertDialog(
-          title: const Text('Archived projects'),
+          title: const LocalizedLabel('Archived projects', 'المشاريع المؤرشفة'),
           content: SizedBox(
             width: 460,
             child: SingleChildScrollView(
@@ -1158,14 +1233,21 @@ class _HomeScreenState extends State<HomeScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (rows.isEmpty)
-                    const Text('No archived projects on this device.'),
+                    const LocalizedLabel(
+                      'No archived projects on this device.',
+                      'لا توجد مشاريع مؤرشفة على هذا الجهاز.',
+                    ),
                   for (final item in rows)
                     ListTile(
                       title: Text(item.name),
-                      subtitle: Text('${item.versions} saved versions'),
+                      subtitle: LocalizedLabel.message(
+                        '{0} saved versions',
+                        'عدد النسخ المحفوظة {0}',
+                        ['${item.versions}'],
+                      ),
                       trailing: TextButton(
                         onPressed: () => Navigator.pop(c, item.scope),
-                        child: const Text('Restore'),
+                        child: const LocalizedLabel('Restore', 'استعادة'),
                       ),
                     ),
                 ],
@@ -1175,7 +1257,7 @@ class _HomeScreenState extends State<HomeScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(c),
-              child: const Text('Close'),
+              child: const LocalizedLabel('Close', 'إغلاق'),
             ),
           ],
         ),
@@ -1186,7 +1268,12 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not update the local archive.')),
+          const SnackBar(
+            content: LocalizedLabel(
+              'Could not update the local archive.',
+              'تعذر تحديث الأرشيف المحلي.',
+            ),
+          ),
         );
       }
     }
@@ -1219,7 +1306,10 @@ class _HomeScreenState extends State<HomeScreen> {
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Plan version comparison'),
+        title: const LocalizedLabel(
+          'Plan version comparison',
+          'مقارنة نسخ المخطط',
+        ),
         content: SizedBox(
           width: 780,
           child: SingleChildScrollView(
@@ -1230,11 +1320,14 @@ class _HomeScreenState extends State<HomeScreen> {
                 Text(
                   '${records[0].projectName} · ${_whenFull(records[0].createdAt)}',
                 ),
-                Text('compared with ${_whenFull(records[1].createdAt)}'),
+                LocalizedLabel.message('compared with {0}', 'مقارنة مع {0}', [
+                  '${_whenFull(records[1].createdAt)}',
+                ]),
                 const SizedBox(height: AppTheme.s12),
                 if (beforeIntent != null && afterIntent != null) ...[
-                  const Text(
+                  const LocalizedLabel(
                     'Topology preview',
+                    'معاينة الشبكة',
                     style: TextStyle(fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: AppTheme.s8),
@@ -1244,7 +1337,10 @@ class _HomeScreenState extends State<HomeScreen> {
                       Expanded(
                         child: Column(
                           children: [
-                            const Text('A: Earlier version'),
+                            const LocalizedLabel(
+                              'A: Earlier version',
+                              'أ — النسخة الأقدم',
+                            ),
                             SizedBox(
                               height: 230,
                               child: TopologyCanvas(
@@ -1259,7 +1355,10 @@ class _HomeScreenState extends State<HomeScreen> {
                       Expanded(
                         child: Column(
                           children: [
-                            const Text('B: Newer version'),
+                            const LocalizedLabel(
+                              'B: Newer version',
+                              'ب — النسخة الأحدث',
+                            ),
                             SizedBox(
                               height: 230,
                               child: TopologyCanvas(
@@ -1277,7 +1376,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (beforeIntent != null && afterIntent != null)
                   SavedPlanFieldsPanel(before: beforeIntent, after: afterIntent)
                 else
-                  const Text('These saved plan versions could not be read.'),
+                  const LocalizedLabel(
+                    'These saved plan versions could not be read.',
+                    'تعذرت قراءة النسخ المحفوظة.',
+                  ),
               ],
             ),
           ),
@@ -1285,14 +1387,17 @@ class _HomeScreenState extends State<HomeScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Close'),
+            child: const LocalizedLabel('Close', 'إغلاق'),
           ),
           FilledButton(
             onPressed: () {
               Navigator.pop(dialogContext);
               widget.onOpen(records[0]);
             },
-            child: const Text('Open earlier version'),
+            child: const LocalizedLabel(
+              'Open earlier version',
+              'فتح النسخة الأقدم',
+            ),
           ),
         ],
       ),

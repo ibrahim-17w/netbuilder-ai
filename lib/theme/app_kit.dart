@@ -1,3 +1,4 @@
+import '../l10n/ui_copy.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -128,7 +129,7 @@ class AppPageHeader extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(bottom: AppTheme.s6),
             child: Text(
-              eyebrow!.toUpperCase(),
+              uiCopy(context, eyebrow!).toUpperCase(),
               style: theme.textTheme.labelSmall?.copyWith(
                 color: scheme.primary,
                 letterSpacing: 1.2,
@@ -144,7 +145,10 @@ class AppPageHeader extends StatelessWidget {
                 const SizedBox(width: AppTheme.s12),
               ],
               Flexible(
-                child: Text(title, style: theme.textTheme.headlineSmall),
+                child: Text(
+                  uiCopy(context, title),
+                  style: theme.textTheme.headlineSmall,
+                ),
               ),
               if (trailing != null) ...[
                 const SizedBox(width: AppTheme.s10),
@@ -160,7 +164,7 @@ class AppPageHeader extends StatelessWidget {
                 maxWidth: AppTheme.readingMeasure,
               ),
               child: Text(
-                description!,
+                uiCopy(context, description!),
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),
@@ -296,7 +300,7 @@ class AppPanel extends StatelessWidget {
                   children: [
                     if (title != null)
                       Text(
-                        title!,
+                        uiCopy(context, title!),
                         style: theme.textTheme.titleSmall?.copyWith(
                           color: tone == AppTone.neutral
                               ? scheme.onSurface
@@ -307,7 +311,7 @@ class AppPanel extends StatelessWidget {
                       Padding(
                         padding: const EdgeInsets.only(top: 2),
                         child: Text(
-                          subtitle!,
+                          uiCopy(context, subtitle!),
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: scheme.onSurfaceVariant,
                           ),
@@ -425,7 +429,10 @@ class AppRowTile extends StatelessWidget {
                   runSpacing: AppTheme.s4,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Text(title, style: theme.textTheme.titleSmall),
+                    Text(
+                      uiCopy(context, title),
+                      style: theme.textTheme.titleSmall,
+                    ),
                     ...badges,
                   ],
                 ),
@@ -433,7 +440,7 @@ class AppRowTile extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
                     child: Text(
-                      subtitle!,
+                      uiCopy(context, subtitle!),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall?.copyWith(
@@ -524,7 +531,7 @@ class AppBanner extends StatelessWidget {
                 children: [
                   if (title != null && title!.trim().isNotEmpty) ...[
                     Text(
-                      title!,
+                      uiCopy(context, title!),
                       style: theme.textTheme.titleSmall?.copyWith(
                         color: colors.fg,
                       ),
@@ -532,7 +539,7 @@ class AppBanner extends StatelessWidget {
                     const SizedBox(height: 2),
                   ],
                   Text(
-                    message,
+                    uiCopy(context, message),
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: scheme.onSurface,
                       height: 1.5,
@@ -598,7 +605,7 @@ class AppTag extends StatelessWidget {
           // shortens instead of overflowing it.
           Flexible(
             child: Text(
-              label,
+              uiCopy(context, label),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.labelSmall?.copyWith(
@@ -694,7 +701,7 @@ class AppMetric extends StatelessWidget {
                   ],
                   Expanded(
                     child: Text(
-                      label.toUpperCase(),
+                      uiCopy(context, label).toUpperCase(),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.labelSmall?.copyWith(
@@ -715,7 +722,7 @@ class AppMetric extends StatelessWidget {
               ),
               if (hint != null && hint!.trim().isNotEmpty)
                 Text(
-                  hint!,
+                  uiCopy(context, hint!),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall?.copyWith(
@@ -907,8 +914,8 @@ class AppSearchField extends StatelessWidget {
       onSubmitted: onSubmitted,
       textInputAction: TextInputAction.search,
       decoration: InputDecoration(
-        labelText: label,
-        hintText: hint,
+        labelText: label == null ? null : uiCopy(context, label!),
+        hintText: uiCopy(context, hint),
         isDense: true,
         prefixIcon: const Icon(Icons.search, size: 18),
         suffixIcon:
@@ -916,7 +923,7 @@ class AppSearchField extends StatelessWidget {
             (value.isEmpty
                 ? null
                 : IconButton(
-                    tooltip: 'Clear',
+                    tooltip: uiCopy(context, 'Clear'),
                     icon: const Icon(Icons.close, size: 16),
                     onPressed: () {
                       controller?.clear();
@@ -951,14 +958,14 @@ class AppField extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: theme.textTheme.titleSmall),
+          Text(uiCopy(context, label), style: theme.textTheme.titleSmall),
           const SizedBox(height: AppTheme.s6),
           child,
           if (help != null && help!.trim().isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: AppTheme.s6),
               child: Text(
-                help!,
+                uiCopy(context, help!),
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
@@ -1039,7 +1046,7 @@ class AppCodeBlock extends StatelessWidget {
                   const SizedBox(width: AppTheme.s8),
                   Expanded(
                     child: Text(
-                      title ?? 'Output',
+                      uiCopy(context, title ?? 'Output'),
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: AppPalette.consoleText(
                           scheme,
@@ -1051,7 +1058,7 @@ class AppCodeBlock extends StatelessWidget {
                   ?trailing,
                   if (copyable)
                     IconButton(
-                      tooltip: 'Copy',
+                      tooltip: uiCopy(context, 'Copy'),
                       visualDensity: VisualDensity.compact,
                       iconSize: 16,
                       color: AppPalette.consoleText(
@@ -1230,12 +1237,12 @@ class _StepChip extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    step.title,
+                    uiCopy(context, step.title),
                     style: theme.textTheme.labelLarge?.copyWith(color: color),
                   ),
                   if (step.subtitle != null)
                     Text(
-                      step.subtitle!,
+                      uiCopy(context, step.subtitle!),
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: scheme.onSurfaceVariant,
                       ),
@@ -1359,7 +1366,7 @@ class AppDivider extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppTheme.s8),
             child: Text(
-              label!.toUpperCase(),
+              uiCopy(context, label!).toUpperCase(),
               style: theme.textTheme.labelSmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),

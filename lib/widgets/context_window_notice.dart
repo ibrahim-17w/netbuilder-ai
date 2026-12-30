@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 /// The visible explanation when the inference runtime - not the app's context
@@ -65,12 +66,20 @@ class ContextWindowNotice extends StatelessWidget {
           if (onOpenSettings != null)
             TextButton(
               onPressed: onOpenSettings,
-              child: const Text('Settings', style: TextStyle(fontSize: 11)),
+              child: const LocalizedLabel(
+                'Settings',
+                'الإعدادات',
+                style: TextStyle(fontSize: 11),
+              ),
             ),
           if (onDetails != null)
             TextButton(
               onPressed: onDetails,
-              child: const Text('Details', style: TextStyle(fontSize: 11)),
+              child: const LocalizedLabel(
+                'Details',
+                'التفاصيل',
+                style: TextStyle(fontSize: 11),
+              ),
             ),
         ],
       ),

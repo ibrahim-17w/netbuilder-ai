@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'package:flutter/material.dart';
 
 import '../models/network_intent.dart';
@@ -33,18 +34,26 @@ class _SavedPlanFieldsPanelState extends State<SavedPlanFieldsPanel> {
       key: const ValueKey('saved-plan-field-changes'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
+        LocalizedLabel(
           'Changes in the saved plan',
+          'تغييرات المخطط المحفوظ',
           style: Theme.of(context).textTheme.titleMedium,
         ),
-        const Text(
-          'Saved network fields only. Credentials, free-text notes and '
-          'generated commands are not compared. Nothing is restored.',
+        const LocalizedLabel(
+          'Saved network fields only. Credentials, free-text notes and generated commands are not compared. Nothing is restored.',
+          'تقتصر المقارنة على حقول الشبكة المحفوظة وتستثني بيانات الاعتماد والملاحظات والأوامر المولدة. لا تُستعاد بيانات.',
         ),
         if (_changes.isEmpty)
-          const Text('No differences in the compared fields.')
+          const LocalizedLabel(
+            'No differences in the compared fields.',
+            'لا توجد اختلافات في الحقول المقارنة.',
+          )
         else ...[
-          Text('${_changes.length} changed fields'),
+          LocalizedLabel.message(
+            '{0} changed fields',
+            'عدد الحقول المتغيرة {0}',
+            ['${_changes.length}'],
+          ),
           for (final change in _changes.take(_shown))
             Padding(
               padding: const EdgeInsets.only(top: 8),
@@ -73,7 +82,11 @@ class _SavedPlanFieldsPanelState extends State<SavedPlanFieldsPanel> {
           if (_shown < _changes.length)
             TextButton(
               onPressed: () => setState(() => _shown += _pageSize),
-              child: Text('Show more (${_changes.length - _shown} remaining)'),
+              child: LocalizedLabel.message(
+                'Show more ({0} remaining)',
+                'عرض المزيد (المتبقي {0})',
+                ['${_changes.length - _shown}'],
+              ),
             ),
         ],
       ],

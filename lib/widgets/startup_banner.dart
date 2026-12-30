@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -121,7 +122,7 @@ class _StartupBannerState extends State<StartupBanner> {
                   foregroundColor: scheme.onErrorContainer,
                   visualDensity: VisualDensity.compact,
                 ),
-                child: const Text('Details'),
+                child: const LocalizedLabel('Details', 'التفاصيل'),
               ),
           ],
         ),

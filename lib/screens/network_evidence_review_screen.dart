@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -220,14 +221,19 @@ class _NetworkEvidenceReviewScreenState
       OutlinedButton.icon(
         onPressed: _reading ? null : () => _openText(controller),
         icon: const Icon(Icons.upload_file_outlined),
-        label: const Text('Open text file'),
+        label: const LocalizedLabel('Open text file', 'فتح ملف نصي'),
       ),
     ],
   );
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Review network evidence')),
+    appBar: AppBar(
+      title: const LocalizedLabel(
+        'Review network evidence',
+        'مراجعة أدلة الشبكة',
+      ),
+    ),
     body: AppPage(
       maxWidth: 900,
       children: [
@@ -246,7 +252,10 @@ class _NetworkEvidenceReviewScreenState
                 OutlinedButton.icon(
                   onPressed: _reading ? null : _openLab,
                   icon: const Icon(Icons.folder_open_outlined),
-                  label: const Text('Open .pkt file'),
+                  label: const LocalizedLabel(
+                    'Open .pkt file',
+                    'فتح ملف ‎.pkt',
+                  ),
                 ),
                 if (_lab != null)
                   TextButton(
@@ -256,7 +265,7 @@ class _NetworkEvidenceReviewScreenState
                             _lab = null;
                             _clearTrunkResult();
                           }),
-                    child: const Text('Remove file'),
+                    child: const LocalizedLabel('Remove file', 'إزالة الملف'),
                   ),
               ],
             ),
@@ -275,15 +284,18 @@ class _NetworkEvidenceReviewScreenState
                 items: const [
                   DropdownMenuItem(
                     value: _LabCheck.trunk,
-                    child: Text('VLAN trunk'),
+                    child: LocalizedLabel('VLAN trunk', 'وصلة VLAN جذعية'),
                   ),
                   DropdownMenuItem(
                     value: _LabCheck.dhcp,
-                    child: Text('DHCP on a VLAN'),
+                    child: LocalizedLabel(
+                      'DHCP on a VLAN',
+                      'خدمة DHCP على VLAN',
+                    ),
                   ),
                   DropdownMenuItem(
                     value: _LabCheck.ospf,
-                    child: Text('OSPF area'),
+                    child: LocalizedLabel('OSPF area', 'منطقة OSPF'),
                   ),
                 ],
               ),
@@ -310,7 +322,7 @@ class _NetworkEvidenceReviewScreenState
           alignment: AlignmentDirectional.centerStart,
           child: FilledButton(
             onPressed: _reading ? null : _runReview,
-            child: const Text('Review evidence'),
+            child: const LocalizedLabel('Review evidence', 'مراجعة الأدلة'),
           ),
         ),
         if (_error case final error?) Text(error),
@@ -324,18 +336,25 @@ class _NetworkEvidenceReviewScreenState
             title: 'Saved trunk configuration',
             children: [
               Text(result.observation.observed),
-              const Text(
-                'Traffic in Packet Tracer is unverified. Run show interfaces '
-                'trunk on both switches and test between endpoints in the VLAN.',
+              const LocalizedLabel(
+                'Traffic in Packet Tracer is unverified. Run show interfaces trunk on both switches and test between endpoints in the VLAN.',
+                'لم يُتحقق من حركة البيانات في Packet Tracer. نفّذ show interfaces trunk على المبدّلين واختبر الاتصال بين طرفي VLAN.',
               ),
               for (final change in result.changes) SelectableText(change),
               if (result.changes.isNotEmpty && _repaired == null)
                 FilledButton(
                   onPressed: _reading ? null : () => _repairTrunk(_lab!),
-                  child: const Text('Save verified repair copy'),
+                  child: const LocalizedLabel(
+                    'Save verified repair copy',
+                    'حفظ نسخة الإصلاح المتحقق منها',
+                  ),
                 ),
               if (_repaired case final repair?) ...[
-                Text('Saved configuration check passed for ${repair.name}.'),
+                LocalizedLabel.message(
+                  'Saved configuration check passed for {0}.',
+                  'اجتاز {0} فحص الإعدادات المحفوظة.',
+                  ['${repair.name}'],
+                ),
                 OutlinedButton(
                   onPressed: _reading
                       ? null
@@ -345,7 +364,10 @@ class _NetworkEvidenceReviewScreenState
                             fileNameOverrides: [repair.name],
                           ),
                         ),
-                  child: const Text('Share repaired .pkt'),
+                  child: const LocalizedLabel(
+                    'Share repaired .pkt',
+                    'مشاركة ملف ‎.pkt المُصلح',
+                  ),
                 ),
               ],
               if (_repairPath case final path?) SelectableText(path),

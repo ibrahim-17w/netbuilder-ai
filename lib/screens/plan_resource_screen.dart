@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -31,16 +32,25 @@ class _Resources extends State<PlanResourceScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Plan resource worksheet')),
+    appBar: AppBar(
+      title: const LocalizedLabel(
+        'Plan resource worksheet',
+        'ورقة موارد المخطط',
+      ),
+    ),
     body: ListView(
       padding: const EdgeInsets.all(14),
       children: [
-        const Text(
+        const LocalizedLabel(
           'Read-only plan evidence. Portable labels are for handoff only. Empty CSV fields mean unknown or not applicable. No devices are renamed or addressed.',
+          'أدلة المخطط للقراءة فقط. التسميات المحمولة للتسليم فقط. تعني الحقول الفارغة في CSV أن القيمة مجهولة أو لا تنطبق. لن تتغير أسماء الأجهزة أو عناوينها.',
         ),
         TextField(
           decoration: const InputDecoration(
-            labelText: 'What-if growth per subnet',
+            label: LocalizedLabel(
+              'What-if growth per subnet',
+              'النمو المتوقع لكل شبكة فرعية',
+            ),
           ),
           keyboardType: TextInputType.number,
           onChanged: (v) {
@@ -56,18 +66,29 @@ class _Resources extends State<PlanResourceScreen> {
             });
           },
         ),
-        const Text('Addresses and DHCP exclusions'),
+        const LocalizedLabel(
+          'Addresses and DHCP exclusions',
+          'العناوين واستثناءات DHCP',
+        ),
         for (final s in ledger.addresses) Text(s),
         const Divider(),
-        const Text(
+        const LocalizedLabel(
           'Physical capacity by compatible catalog variant (not confirmed installation)',
+          'السعة الفعلية حسب الطراز المتوافق في الدليل دون تأكيد تركيبه',
         ),
         for (final s in ledger.hardware) Text(s),
         const Divider(),
-        Text('${ledger.rows.length} device/port handoff rows'),
+        LocalizedLabel.message(
+          '{0} device/port handoff rows',
+          'عدد صفوف تسليم الأجهزة والمنافذ {0}',
+          ['${ledger.rows.length}'],
+        ),
         FilledButton(
           onPressed: export,
-          child: const Text('Export handoff CSV'),
+          child: const LocalizedLabel(
+            'Export handoff CSV',
+            'تصدير ملف تسليم CSV',
+          ),
         ),
         Text(notice),
       ],

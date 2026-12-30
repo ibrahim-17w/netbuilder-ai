@@ -1,3 +1,4 @@
+import '../l10n/localized_label.dart';
 import '../widgets/offline_lab_dialog.dart';
 import '../widgets/bidirectional_path_dialog.dart';
 import '../widgets/topology_lookup_dialog.dart';
@@ -8,6 +9,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show mapEquals, setEquals;
 import 'package:flutter/material.dart';
+import 'expand_department.dart';
+import 'network_studio_screen.dart';
 import '../services/cable_port_swap.dart';
 import '../widgets/cable_port_swap_sheet.dart';
 import '../services/validator_service.dart';
@@ -706,6 +709,89 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     setState(() {});
   }
 
+  List<PopupMenuEntry<String>> _toolGroups(List<PopupMenuItem<String>> items) {
+    final groups = [
+      (
+        _draftText('Build', 'إنشاء'),
+        {
+          'studio',
+          'expand-department',
+          'compact-undo',
+          'compact-redo',
+          'add-wire',
+          'keyboard-connect',
+          'organize-packet-tracer',
+          'android-pkt-fit',
+          'department-canvas',
+          'copyLegacyLayout',
+          'anchored-notes',
+          'immersive',
+        },
+      ),
+      (
+        _draftText('Configure', 'إعداد'),
+        {
+          'reserve-ranges',
+          'bulk-access-vlan',
+          'bulk-port-descriptions',
+          'bulk-port-label',
+          'address-import',
+          'ip-renumber',
+          'subnet-worksheet',
+        },
+      ),
+      (
+        _draftText('Simulate', 'محاكاة'),
+        {
+          'simulate',
+          'scratch-rehearsal',
+          'modeled-what-if',
+          'classroom-growth',
+          'outage-impact',
+          'unplugged-link-exercise',
+          'fault',
+          'mirror',
+        },
+      ),
+      (
+        _draftText('Diagnose', 'تشخيص'),
+        {
+          'find-device',
+          'topology-outline',
+          'topology-scope',
+          'preflight',
+          'diagnose',
+          'offline-hardware',
+          'address-clashes',
+          'design-invariants',
+          'typed-stp-evidence',
+          'plan-tools',
+          'modeled-link-focus',
+        },
+      ),
+      (
+        _draftText('Export', 'تصدير'),
+        {'department-handout', 'export', 'lab-handout'},
+      ),
+    ];
+    return [
+      for (final group in groups) ...[
+        PopupMenuItem<String>(
+          enabled: false,
+          height: 32,
+          child: Text(
+            group.$1,
+            style: Theme.of(context).textTheme.labelLarge?.copyWith(
+              color: Theme.of(context).colorScheme.primary,
+            ),
+          ),
+        ),
+        ...items.where((i) => group.$2.contains(i.value)),
+      ],
+      ...items.where((i) => !groups.any((g) => g.$2.contains(i.value))),
+    ];
+  }
+
   void _change(NetworkIntent next) {
     if (_saving) return;
     next = AnchoredTopologyNote.reconcile(
@@ -836,25 +922,31 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     final name = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Save reusable network block'),
+        title: const LocalizedLabel(
+          'Save reusable network block',
+          'حفظ مكوّن شبكة قابل لإعادة الاستخدام',
+        ),
         content: TextField(
           controller: controller,
           autofocus: true,
           decoration: const InputDecoration(
-            labelText: 'Block name',
-            hintText: 'Small office, classroom, server room…',
+            label: LocalizedLabel('Block name', 'اسم المكوّن'),
+            hint: LocalizedLabel(
+              'Small office, classroom, server room…',
+              'مكتب صغير، فصل دراسي، غرفة خوادم…',
+            ),
           ),
           onSubmitted: (value) => Navigator.pop(dialogContext, value.trim()),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           FilledButton(
             onPressed: () =>
                 Navigator.pop(dialogContext, controller.text.trim()),
-            child: const Text('Save block'),
+            child: const LocalizedLabel('Save block', 'حفظ المكوّن'),
           ),
         ],
       ),
@@ -869,7 +961,13 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     await NetworkBlockService.save(block);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Saved “$name” for reuse on this device.')),
+      SnackBar(
+        content: LocalizedLabel.message(
+          'Saved “{0}” for reuse on this device.',
+          'حُفظ «{0}» لإعادة استخدامه على هذا الجهاز.',
+          ['$name'],
+        ),
+      ),
     );
   }
 
@@ -883,7 +981,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     final accepted = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Preview selected fragment'),
+        title: const LocalizedLabel(
+          'Preview selected fragment',
+          'معاينة الجزء المحدد',
+        ),
         content: SizedBox(
           width: 420,
           child: SingleChildScrollView(
@@ -899,17 +1000,22 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   "${HumanLanguage.count(proposal.outsideCables, 'cable')} "
                   'to unselected devices will not be copied.',
                 ),
-                const Text(
+                const LocalizedLabel(
                   'Copied devices receive new names. Service settings, credentials and typed configurations are not copied.',
+                  'تحصل الأجهزة المنسوخة على أسماء جديدة. لا تُنسخ إعدادات الخدمات أو بيانات الاعتماد أو الإعدادات المدخلة.',
                 ),
                 if (result.addressConflicts.isNotEmpty) ...[
                   const SizedBox(height: 10),
-                  const Text(
+                  const LocalizedLabel(
                     'Duplicate addresses will stay blank in the copy:',
+                    'ستُترك العناوين المكررة فارغة في النسخة.',
                   ),
                   for (final item in result.addressConflicts) Text(item),
                 ] else
-                  const Text('No duplicate addresses found.'),
+                  const LocalizedLabel(
+                    'No duplicate addresses found.',
+                    'لم تُكتشف عناوين مكررة.',
+                  ),
               ],
             ),
           ),
@@ -917,11 +1023,11 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Insert copy'),
+            child: const LocalizedLabel('Insert copy', 'إدراج نسخة'),
           ),
         ],
       ),
@@ -933,7 +1039,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
         !mapEquals(source.layout, _intentWithCurrentLayout.layout)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('The topology changed. Review the copy again.'),
+          content: LocalizedLabel(
+            'The topology changed. Review the copy again.',
+            'تغيّر تخطيط الشبكة. راجع النسخة مجددًا.',
+          ),
         ),
       );
       return;
@@ -942,8 +1051,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     setState(() => _layout = result.intent.layout);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          'Copied ${proposal.block.nodes.length} devices and ${proposal.block.links.length} internal cables.',
+        content: LocalizedLabel.message(
+          'Copied {0} devices and {1} internal cables.',
+          'نُسخ {0} من الأجهزة و{1} من الكابلات الداخلية.',
+          ['${proposal.block.nodes.length}', '${proposal.block.links.length}'],
         ),
       ),
     );
@@ -968,7 +1079,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     if (blocks.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Save a selected group to create a reusable block.'),
+          content: LocalizedLabel(
+            'Save a selected group to create a reusable block.',
+            'احفظ المجموعة المحددة لإنشاء مكوّن قابل لإعادة الاستخدام.',
+          ),
         ),
       );
       return;
@@ -983,21 +1097,31 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
             child: ListView(
               children: [
                 const ListTile(
-                  title: Text('Reusable network blocks'),
-                  subtitle: Text(
+                  title: LocalizedLabel(
+                    'Reusable network blocks',
+                    'مكوّنات شبكة قابلة لإعادة الاستخدام',
+                  ),
+                  subtitle: LocalizedLabel(
                     'Tap a block to add a fresh copy to this plan.',
+                    'اضغط على مكوّن لإضافة نسخة جديدة إلى المخطط.',
                   ),
                 ),
                 for (final block in blocks)
                   ListTile(
                     leading: const Icon(Icons.account_tree_outlined),
                     title: Text(block.name),
-                    subtitle: Text(
-                      '${block.nodes.length} devices · ${block.links.length} cables',
+                    subtitle: LocalizedLabel.message(
+                      '{0} devices · {1} cables',
+                      '{0} أجهزة · {1} كابلات',
+                      ['${block.nodes.length}', '${block.links.length}'],
                     ),
                     onTap: () => Navigator.pop(sheetContext, block),
                     trailing: IconButton(
-                      tooltip: 'Delete saved block',
+                      tooltip: localizedCopy(
+                        context,
+                        'Delete saved block',
+                        'حذف المكوّن المحفوظ',
+                      ),
                       icon: const Icon(Icons.delete_outline),
                       onPressed: () async {
                         await NetworkBlockService.delete(block.name);
@@ -1040,7 +1164,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, refresh) => AlertDialog(
-          title: const Text('Network path'),
+          title: const LocalizedLabel('Network path', 'مسار الشبكة'),
           content: SizedBox(
             width: 420,
             child: Column(
@@ -1048,7 +1172,9 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
               children: [
                 DropdownButtonFormField<String>(
                   initialValue: start,
-                  decoration: const InputDecoration(labelText: 'From device'),
+                  decoration: const InputDecoration(
+                    label: LocalizedLabel('From device', 'من الجهاز'),
+                  ),
                   items: [
                     for (final node in _intent.nodes)
                       DropdownMenuItem(
@@ -1060,7 +1186,9 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                 ),
                 DropdownButtonFormField<String>(
                   initialValue: end,
-                  decoration: const InputDecoration(labelText: 'To device'),
+                  decoration: const InputDecoration(
+                    label: LocalizedLabel('To device', 'إلى الجهاز'),
+                  ),
                   items: [
                     for (final node in _intent.nodes)
                       DropdownMenuItem(
@@ -1086,14 +1214,14 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Close'),
+              child: const LocalizedLabel('Close', 'إغلاق'),
             ),
             FilledButton.icon(
               onPressed: start == end
                   ? null
                   : () => refresh(() => result = _describePath(start, end)),
               icon: const Icon(Icons.route_outlined),
-              label: const Text('Find path'),
+              label: const LocalizedLabel('Find path', 'إيجاد مسار'),
             ),
           ],
         ),
@@ -1560,19 +1688,21 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       context: context,
       builder: (dialog) => StatefulBuilder(
         builder: (context, refresh) => AlertDialog(
-          title: Text('Add ${choice.device.model}'),
+          title: LocalizedLabel.message('Add {0}', 'إضافة {0}', [
+            '${choice.device.model}',
+          ]),
           content: TextField(
             controller: controller,
             autofocus: true,
             decoration: InputDecoration(
-              labelText: 'Device name',
+              label: LocalizedLabel('Device name', 'اسم الجهاز'),
               errorText: error,
             ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialog),
-              child: const Text('Cancel'),
+              child: const LocalizedLabel('Cancel', 'إلغاء'),
             ),
             FilledButton(
               onPressed: () {
@@ -1586,7 +1716,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                 }
                 Navigator.pop(dialog, value);
               },
-              child: const Text('Add device'),
+              child: const LocalizedLabel('Add device', 'إضافة جهاز'),
             ),
           ],
         ),
@@ -1886,14 +2016,14 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   const SizedBox(height: 6),
-                  const Text(
-                    'Choose the cable type for this connection. Ports that '
-                    'no longer fit move to the first free compatible port; '
-                    'use “Edit ports or cable type” afterwards to adjust them.',
+                  const LocalizedLabel(
+                    'Choose the cable type for this connection. Ports that no longer fit move to the first free compatible port; use “Edit ports or cable type” afterwards to adjust them.',
+                    'اختر نوع الكابل. تنتقل المنافذ غير الملائمة إلى أول منفذ متوافق متاح. استخدم «تعديل المنافذ أو نوع الكابل» لضبطها لاحقًا.',
                   ),
                   const SizedBox(height: 16),
-                  Text(
+                  LocalizedLabel(
                     'Cable type',
+                    'نوع الكابل',
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                   const SizedBox(height: 8),
@@ -1928,8 +2058,9 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   if (selectedId != null &&
                       selectedId!.startsWith('serial')) ...[
                     const SizedBox(height: 16),
-                    Text(
+                    LocalizedLabel(
                       'DCE end (clocking)',
+                      'طرف DCE لتحديد التوقيت',
                       style: Theme.of(context).textTheme.titleSmall,
                     ),
                     const SizedBox(height: 8),
@@ -1937,11 +2068,19 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       segments: [
                         ButtonSegment(
                           value: 'a',
-                          label: Text('A side — ${link.a}'),
+                          label: LocalizedLabel.message(
+                            'A side — {0}',
+                            'الطرف أ — {0}',
+                            ['${link.a}'],
+                          ),
                         ),
                         ButtonSegment(
                           value: 'b',
-                          label: Text('B side — ${link.b}'),
+                          label: LocalizedLabel.message(
+                            'B side — {0}',
+                            'الطرف ب — {0}',
+                            ['${link.b}'],
+                          ),
                         ),
                       ],
                       selected: {dce},
@@ -1951,8 +2090,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       }),
                     ),
                     const SizedBox(height: 6),
-                    Text(
-                      '${dce == 'a' ? link.a : link.b} supplies the serial clock.',
+                    LocalizedLabel.message(
+                      '{0} supplies the serial clock.',
+                      'يوفر {0} توقيت الاتصال التسلسلي.',
+                      ['${dce == 'a' ? link.a : link.b}'],
                     ),
                   ],
                   const SizedBox(height: 20),
@@ -1964,11 +2105,14 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                             dce: dce,
                           )),
                     icon: const Icon(Icons.check),
-                    label: const Text('Apply cable type'),
+                    label: const LocalizedLabel(
+                      'Apply cable type',
+                      'تطبيق نوع الكابل',
+                    ),
                   ),
                   TextButton(
                     onPressed: () => Navigator.pop(sheetContext),
-                    child: const Text('Cancel'),
+                    child: const LocalizedLabel('Cancel', 'إلغاء'),
                   ),
                 ],
               ),
@@ -2014,12 +2158,17 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
           child: Column(
             children: [
               ListTile(
-                title: const Text('Connections'),
-                subtitle: const Text(
+                title: const LocalizedLabel('Connections', 'الاتصالات'),
+                subtitle: const LocalizedLabel(
                   'Edit ports or cable types; remove an unwanted connection.',
+                  'عدّل المنافذ أو أنواع الكابلات أو احذف اتصالًا غير مطلوب.',
                 ),
                 trailing: IconButton(
-                  tooltip: 'Close connections',
+                  tooltip: localizedCopy(
+                    context,
+                    'Close connections',
+                    'إغلاق الاتصالات',
+                  ),
                   onPressed: () => Navigator.pop(context),
                   icon: const Icon(Icons.close),
                 ),
@@ -2027,8 +2176,9 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
               Expanded(
                 child: _intent.links.isEmpty
                     ? const Center(
-                        child: Text(
+                        child: LocalizedLabel(
                           'No connections yet. Choose Connect to link two devices.',
+                          'لا توجد اتصالات بعد. اختر «توصيل» لربط جهازين.',
                         ),
                       )
                     : ListView.builder(
@@ -2081,7 +2231,11 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                                     },
                                   ),
                                 IconButton(
-                                  tooltip: 'Change cable type',
+                                  tooltip: localizedCopy(
+                                    context,
+                                    'Change cable type',
+                                    'تغيير نوع الكابل',
+                                  ),
                                   icon: const Icon(Icons.swap_horiz),
                                   onPressed: () async {
                                     await _changeCableType(link);
@@ -2089,7 +2243,11 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                                   },
                                 ),
                                 IconButton(
-                                  tooltip: 'Remove connection',
+                                  tooltip: localizedCopy(
+                                    context,
+                                    'Remove connection',
+                                    'إزالة الاتصال',
+                                  ),
                                   icon: const Icon(Icons.link_off),
                                   onPressed: () {
                                     _change(
@@ -2162,7 +2320,9 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       themes: InheritedTheme.capture(from: context, to: navigator.context),
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, refresh) => AlertDialog(
-          title: Text('Edit ${node.name}'),
+          title: LocalizedLabel.message('Edit {0}', 'تعديل {0}', [
+            '${node.name}',
+          ]),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -2172,7 +2332,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   title: Text(
                     hardware?.device.model ?? node.model ?? node.type,
                   ),
-                  subtitle: const Text('Change device or installed modules'),
+                  subtitle: const LocalizedLabel(
+                    'Change device or installed modules',
+                    'تغيير الجهاز أو الوحدات المثبتة',
+                  ),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () async {
                     final choice = await PacketTracerCatalogSheet.show(
@@ -2187,14 +2350,16 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                 TextField(
                   controller: nameCtl,
                   decoration: InputDecoration(
-                    labelText: 'Device name',
+                    label: LocalizedLabel('Device name', 'اسم الجهاز'),
                     errorText: error,
                   ),
                 ),
                 if (selectedPort != null) ...[
                   DropdownButtonFormField<String>(
                     initialValue: selectedPort,
-                    decoration: const InputDecoration(labelText: 'Interface'),
+                    decoration: const InputDecoration(
+                      label: LocalizedLabel('Interface', 'الواجهة'),
+                    ),
                     isExpanded: true,
                     items: [
                       for (final port in portNames.values)
@@ -2212,9 +2377,15 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   TextField(
                     controller: addressCtl,
                     decoration: InputDecoration(
-                      labelText: 'IPv4 address / CIDR',
+                      label: LocalizedLabel(
+                        'IPv4 address / CIDR',
+                        'عنوان IPv4 بصيغة CIDR',
+                      ),
                       hintText: '192.168.1.10/24',
-                      helperText: 'A bare IPv4 keeps the existing prefix.',
+                      helper: LocalizedLabel(
+                        'A bare IPv4 keeps the existing prefix.',
+                        'إدخال عنوان IPv4 وحده يحافظ على البادئة الحالية.',
+                      ),
                       errorText: addressError,
                     ),
                     keyboardType: TextInputType.text,
@@ -2226,7 +2397,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel'),
+              child: const LocalizedLabel('Cancel', 'إلغاء'),
             ),
             FilledButton(
               onPressed: () {
@@ -2273,7 +2444,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   port,
                 ));
               },
-              child: const Text('Save device'),
+              child: const LocalizedLabel('Save device', 'حفظ الجهاز'),
             ),
           ],
         ),
@@ -2305,7 +2476,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
           context: context,
           builder: (dialogContext) => AlertDialog(
             scrollable: true,
-            title: const Text('Hardware swap needs port changes'),
+            title: const LocalizedLabel(
+              'Hardware swap needs port changes',
+              'يتطلب استبدال العتاد تغيير المنافذ',
+            ),
             content: Text(
               'These ports are not confirmed on the replacement: '
               '${conflicts.join(', ')}. The plan is unchanged. Review Connections '
@@ -2314,11 +2488,17 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('Keep current hardware'),
+                child: const LocalizedLabel(
+                  'Keep current hardware',
+                  'الإبقاء على العتاد الحالي',
+                ),
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(dialogContext, true),
-                child: const Text('Review connections'),
+                child: const LocalizedLabel(
+                  'Review connections',
+                  'مراجعة الاتصالات',
+                ),
               ),
             ],
           ),
@@ -2442,7 +2622,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Design quality report'),
+        title: const LocalizedLabel(
+          'Design quality report',
+          'تقرير جودة التصميم',
+        ),
         content: SingleChildScrollView(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2466,8 +2649,9 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
               ],
               if (report.capacity.isNotEmpty) ...[
                 const SizedBox(height: AppTheme.s10),
-                Text(
+                LocalizedLabel(
                   'Capacity',
+                  'السعة',
                   style: Theme.of(dialogContext).textTheme.titleSmall,
                 ),
                 for (final line in report.capacity.take(12))
@@ -2477,8 +2661,9 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
               ],
               if (report.billOfMaterials.isNotEmpty) ...[
                 const SizedBox(height: AppTheme.s10),
-                Text(
+                LocalizedLabel(
                   'Bill of materials',
+                  'قائمة المواد',
                   style: Theme.of(dialogContext).textTheme.titleSmall,
                 ),
                 for (final line in report.billOfMaterials)
@@ -2493,7 +2678,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Close'),
+            child: const LocalizedLabel('Close', 'إغلاق'),
           ),
         ],
       ),
@@ -2658,11 +2843,17 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     from ??= await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: const Text('Choose source device'),
+        title: const LocalizedLabel(
+          'Choose source device',
+          'اختيار جهاز المصدر',
+        ),
         children: [
           if (base.nodes.isEmpty)
             const SimpleDialogOption(
-              child: Text('Add a first device before wiring.'),
+              child: LocalizedLabel(
+                'Add a first device before wiring.',
+                'أضف جهازًا قبل التوصيل.',
+              ),
             ),
           for (final node in base.nodes)
             SimpleDialogOption(
@@ -2770,15 +2961,24 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       builder: (context) => StatefulBuilder(
         builder: (context, refresh) => AlertDialog(
           scrollable: true,
-          title: Text('Attach note to $device'),
+          title: LocalizedLabel.message(
+            'Attach note to {0}',
+            'إرفاق ملاحظة بـ{0}',
+            ['$device'],
+          ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               DropdownButtonFormField<String>(
                 initialValue: port,
-                decoration: const InputDecoration(labelText: 'Anchor'),
+                decoration: const InputDecoration(
+                  label: LocalizedLabel('Anchor', 'نقطة الربط'),
+                ),
                 items: [
-                  const DropdownMenuItem(value: '', child: Text('Device')),
+                  const DropdownMenuItem(
+                    value: '',
+                    child: LocalizedLabel('Device', 'الجهاز'),
+                  ),
                   for (final p in ports)
                     DropdownMenuItem(value: p, child: Text(p)),
                 ],
@@ -2787,14 +2987,16 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
               TextField(
                 maxLength: 220,
                 onChanged: (value) => refresh(() => text = value.trim()),
-                decoration: const InputDecoration(labelText: 'Note text'),
+                decoration: const InputDecoration(
+                  label: LocalizedLabel('Note text', 'نص الملاحظة'),
+                ),
               ),
             ],
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
+              child: const LocalizedLabel('Cancel', 'إلغاء'),
             ),
             FilledButton(
               onPressed: text.isEmpty
@@ -2811,7 +3013,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                             Offset.zero,
                       ),
                     ),
-              child: const Text('Attach note'),
+              child: const LocalizedLabel('Attach note', 'إرفاق ملاحظة'),
             ),
           ],
         ),
@@ -2839,9 +3041,12 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       context: context,
       builder: (context) => AlertDialog(
         scrollable: true,
-        title: const Text('Anchored notes'),
+        title: const LocalizedLabel('Anchored notes', 'ملاحظات مرتبطة'),
         content: entries.isEmpty
-            ? const Text('No anchored notes. Add one in a device inspector.')
+            ? const LocalizedLabel(
+                'No anchored notes. Add one in a device inspector.',
+                'لا توجد ملاحظات مرتبطة. أضف ملاحظة من لوحة الجهاز.',
+              )
             : Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -2856,7 +3061,11 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                             : 'Former target: ${note.device}. This note will not reattach automatically.',
                       ),
                       trailing: IconButton(
-                        tooltip: 'Remove anchored note',
+                        tooltip: localizedCopy(
+                          context,
+                          'Remove anchored note',
+                          'إزالة الملاحظة المرتبطة',
+                        ),
                         icon: const Icon(Icons.delete_outline),
                         onPressed: () => Navigator.pop(context, raw),
                       ),
@@ -2866,7 +3075,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
+            child: const LocalizedLabel('Close', 'إغلاق'),
           ),
         ],
       ),
@@ -2899,16 +3108,22 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, refresh) => AlertDialog(
           scrollable: true,
-          title: const Text('Connect devices by keyboard'),
+          title: const LocalizedLabel(
+            'Connect devices by keyboard',
+            'توصيل الأجهزة بلوحة المفاتيح',
+          ),
           content: SizedBox(
             width: 440,
             child: Column(
               children: [
-                const Text(
+                const LocalizedLabel(
                   'Tab between controls. Use arrows and Enter to choose a device. Escape cancels without adding a cable.',
+                  'تنقّل بين الأدوات بمفتاح Tab. اختر الجهاز بالأسهم وEnter. يلغي Escape العملية دون إضافة كابل.',
                 ),
                 DropdownButtonFormField<String>(
-                  decoration: const InputDecoration(labelText: 'From device'),
+                  decoration: const InputDecoration(
+                    label: LocalizedLabel('From device', 'من الجهاز'),
+                  ),
                   autofocus: true,
                   isExpanded: true,
                   items: [
@@ -2918,7 +3133,9 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   onChanged: (value) => refresh(() => from = value),
                 ),
                 DropdownButtonFormField<String>(
-                  decoration: const InputDecoration(labelText: 'To device'),
+                  decoration: const InputDecoration(
+                    label: LocalizedLabel('To device', 'إلى الجهاز'),
+                  ),
                   isExpanded: true,
                   items: [
                     for (final name in names)
@@ -2932,13 +3149,16 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel'),
+              child: const LocalizedLabel('Cancel', 'إلغاء'),
             ),
             FilledButton(
               onPressed: from == null || to == null || from == to
                   ? null
                   : () => Navigator.pop(dialogContext, (from!, to!)),
-              child: const Text('Choose cable and ports'),
+              child: const LocalizedLabel(
+                'Choose cable and ports',
+                'اختيار الكابل والمنافذ',
+              ),
             ),
           ],
         ),
@@ -3126,7 +3346,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                         await _editDevice(name);
                       },
                       icon: const Icon(Icons.edit_outlined, size: 18),
-                      label: const Text('Edit device'),
+                      label: const LocalizedLabel(
+                        'Edit device',
+                        'تعديل الجهاز',
+                      ),
                     ),
                     OutlinedButton.icon(
                       onPressed: () {
@@ -3137,7 +3360,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                         });
                       },
                       icon: const Icon(Icons.route_outlined, size: 18),
-                      label: const Text('Trace path from here'),
+                      label: const LocalizedLabel(
+                        'Trace path from here',
+                        'تتبّع المسار من هنا',
+                      ),
                     ),
                     OutlinedButton.icon(
                       onPressed: () {
@@ -3145,7 +3371,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                         _addAndWire(name);
                       },
                       icon: const Icon(Icons.cable_outlined, size: 18),
-                      label: const Text('Add & Wire from here'),
+                      label: const LocalizedLabel(
+                        'Add & Wire from here',
+                        'إضافة وتوصيل من هنا',
+                      ),
                     ),
                   ],
                 ),
@@ -3155,7 +3384,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                     _attachTopologyNote(name, focusPort);
                   },
                   icon: const Icon(Icons.sticky_note_2_outlined),
-                  label: const Text('Attach device or port note'),
+                  label: const LocalizedLabel(
+                    'Attach device or port note',
+                    'إرفاق ملاحظة بالجهاز أو المنفذ',
+                  ),
                 ),
                 DevicePortRack(
                   plan: _intent,
@@ -3163,13 +3395,17 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   focusPort: focusPort,
                 ),
                 const SizedBox(height: AppTheme.s16),
-                Text(
+                LocalizedLabel(
                   'Interfaces',
+                  'الواجهات',
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
                 const SizedBox(height: AppTheme.s4),
                 if (addressing.isEmpty && myLinks.isEmpty)
-                  const Text('No planned interfaces.')
+                  const LocalizedLabel(
+                    'No planned interfaces.',
+                    'لا توجد واجهات مخططة.',
+                  )
                 else ...[
                   for (final a in addressing)
                     ListTile(
@@ -3191,8 +3427,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                         contentPadding: EdgeInsets.zero,
                         leading: const Icon(Icons.cable_outlined, size: 18),
                         title: Text(l.a == name ? l.aIf : l.bIf),
-                        subtitle: Text(
-                          'to ${l.a == name ? l.b : l.a} · no IP planned',
+                        subtitle: LocalizedLabel.message(
+                          'to {0} · no IP planned',
+                          'إلى {0} · لم يُخطط عنوان IP',
+                          ['${l.a == name ? l.b : l.a}'],
                         ),
                         trailing: AppTag(
                           label: stateFor(l, l.a == name) == PtLinkEndState.down
@@ -3205,15 +3443,19 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       ),
                 ],
                 const SizedBox(height: AppTheme.s12),
-                Text(
+                LocalizedLabel(
                   'Configuration',
+                  'الإعدادات',
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
                 const SizedBox(height: AppTheme.s4),
                 if (cli.isNotEmpty) ...[
                   ExpansionTile(
                     tilePadding: EdgeInsets.zero,
-                    title: const Text('Generated configuration'),
+                    title: const LocalizedLabel(
+                      'Generated configuration',
+                      'الإعدادات المولّدة',
+                    ),
                     children: [
                       Align(
                         alignment: Alignment.centerLeft,
@@ -3229,15 +3471,20 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   ),
                   ExpansionTile(
                     tilePadding: EdgeInsets.zero,
-                    title: const Text('Explain this configuration'),
+                    title: const LocalizedLabel(
+                      'Explain this configuration',
+                      'شرح هذا الإعداد',
+                    ),
                     children: [
                       Align(
                         alignment: Alignment.centerLeft,
                         child: SelectableText(
-                          ConfigExplainer.explain(
-                            cli,
-                            device: name,
-                          ).toMarkdown(readOnly: true),
+                          ConfigExplainer.explain(cli, device: name).toMarkdown(
+                            readOnly: true,
+                            arabic:
+                                Localizations.localeOf(context).languageCode ==
+                                'ar',
+                          ),
                           style: const TextStyle(fontSize: 12.5, height: 1.45),
                         ),
                       ),
@@ -3251,25 +3498,32 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       title: Text(e.key),
                       subtitle: Text(e.value),
                     ),
-                  const Text(
+                  const LocalizedLabel(
                     'Hosts are configured from Desktop > IP Configuration, not CLI.',
+                    'اضبط المضيفين من Desktop ثم IP Configuration بدل سطر الأوامر.',
                   ),
                 ] else
-                  const Text('No generated configuration for this device yet.'),
+                  const LocalizedLabel(
+                    'No generated configuration for this device yet.',
+                    'لم تُولّد إعدادات لهذا الجهاز بعد.',
+                  ),
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(
                     icon: const Icon(Icons.fact_check_outlined, size: 18),
-                    label: const Text('Design quality report'),
+                    label: const LocalizedLabel(
+                      'Design quality report',
+                      'تقرير جودة التصميم',
+                    ),
                     onPressed: () => _showDesignQuality(sheetContext),
                   ),
                 ),
                 ExpansionTile(
                   tilePadding: EdgeInsets.zero,
                   title: const Text('CLI'),
-                  subtitle: const Text(
-                    'Packet Tracer-style terminal over this plan: try '
-                    '"show ip interface brief" or "ping <device>"',
+                  subtitle: const LocalizedLabel(
+                    'Packet Tracer-style terminal over this plan: try "show ip interface brief" or "ping <device>"',
+                    'طرفية تحاكي Packet Tracer لهذا المخطط. جرّب show ip interface brief أو ping متبوعًا باسم الجهاز.',
                   ),
                   children: [
                     _DeviceCliPanel(
@@ -3280,8 +3534,9 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   ],
                 ),
                 const SizedBox(height: AppTheme.s12),
-                Text(
+                LocalizedLabel(
                   'Ask NetBuilder',
+                  'اسأل NetBuilder',
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
                 const SizedBox(height: AppTheme.s6),
@@ -3301,7 +3556,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                     if (cli.isNotEmpty)
                       ActionChip(
                         avatar: const Icon(Icons.school_outlined, size: 16),
-                        label: const Text('Explain this configuration'),
+                        label: const LocalizedLabel(
+                          'Explain this configuration',
+                          'شرح هذا الإعداد',
+                        ),
                         onPressed: () {
                           Navigator.pop(sheetContext);
                           _askInChat(
@@ -3385,8 +3643,9 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            const LocalizedLabel(
               'This changes only the local plan. Undo restores the devices and their settings.',
+              'يتغير المخطط المحلي فقط. يعيد التراجع الأجهزة وإعداداتها.',
             ),
             for (final entry in summary.entries)
               Text('${entry.key}: ${entry.value}'),
@@ -3395,11 +3654,11 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Remove'),
+            child: const LocalizedLabel('Remove', 'إزالة'),
           ),
         ],
       ),
@@ -3509,7 +3768,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialog),
-            child: const Text('Cancel'),
+            child: const LocalizedLabel('Cancel', 'إلغاء'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialog, controller.text.trim()),
@@ -3540,16 +3799,16 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
         final remove = await showDialog<bool>(
           context: context,
           builder: (dialog) => AlertDialog(
-            title: const Text('Note'),
+            title: const LocalizedLabel('Note', 'ملاحظة'),
             content: Text(_canvasNotes[hit].text),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(dialog, false),
-                child: const Text('Cancel'),
+                child: const LocalizedLabel('Cancel', 'إلغاء'),
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(dialog, true),
-                child: const Text('Remove note'),
+                child: const LocalizedLabel('Remove note', 'إزالة الملاحظة'),
               ),
             ],
           ),
@@ -3578,15 +3837,21 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
             context: context,
             builder: (dialog) => AlertDialog(
               title: Text(_canvasRects[inside].label),
-              content: const Text('Remove this rectangle?'),
+              content: const LocalizedLabel(
+                'Remove this rectangle?',
+                'إزالة هذا المستطيل؟',
+              ),
               actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(dialog, false),
-                  child: const Text('Cancel'),
+                  child: const LocalizedLabel('Cancel', 'إلغاء'),
                 ),
                 FilledButton(
                   onPressed: () => Navigator.pop(dialog, true),
-                  child: const Text('Remove rectangle'),
+                  child: const LocalizedLabel(
+                    'Remove rectangle',
+                    'إزالة المستطيل',
+                  ),
                 ),
               ],
             ),
@@ -3655,12 +3920,18 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
               ),
               ListTile(
                 leading: const Icon(Icons.edit_outlined),
-                title: const Text('Edit ports or cable type'),
+                title: const LocalizedLabel(
+                  'Edit ports or cable type',
+                  'تعديل المنافذ أو نوع الكابل',
+                ),
                 onTap: () => Navigator.pop(sheetContext, 'edit'),
               ),
               ListTile(
                 leading: const Icon(Icons.swap_horiz),
-                title: const Text('Change cable type'),
+                title: const LocalizedLabel(
+                  'Change cable type',
+                  'تغيير نوع الكابل',
+                ),
                 onTap: () => Navigator.pop(sheetContext, 'cable'),
               ),
               if (link.exactPorts)
@@ -3675,7 +3946,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                 ),
               ListTile(
                 leading: const Icon(Icons.link_off),
-                title: const Text('Remove this connection'),
+                title: const LocalizedLabel(
+                  'Remove this connection',
+                  'إزالة هذا الاتصال',
+                ),
                 onTap: () => Navigator.pop(sheetContext, 'remove'),
               ),
               const SizedBox(height: 8),
@@ -3733,7 +4007,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
             dense: true,
             contentPadding: EdgeInsets.zero,
             leading: Icon(Icons.touch_app_outlined),
-            title: Text('Open device panel'),
+            title: LocalizedLabel('Open device panel', 'فتح لوحة الجهاز'),
           ),
         ),
         PopupMenuItem(
@@ -3742,7 +4016,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
             dense: true,
             contentPadding: EdgeInsets.zero,
             leading: Icon(Icons.edit_outlined),
-            title: Text('Edit device'),
+            title: LocalizedLabel('Edit device', 'تعديل الجهاز'),
           ),
         ),
         PopupMenuItem(
@@ -3751,7 +4025,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
             dense: true,
             contentPadding: EdgeInsets.zero,
             leading: Icon(Icons.cable_outlined),
-            title: Text('Connect from here'),
+            title: LocalizedLabel('Connect from here', 'التوصيل من هنا'),
           ),
         ),
         PopupMenuItem(
@@ -3760,7 +4034,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
             dense: true,
             contentPadding: EdgeInsets.zero,
             leading: Icon(Icons.route_outlined),
-            title: Text('Start a path here'),
+            title: LocalizedLabel('Start a path here', 'بدء مسار من هنا'),
           ),
         ),
         PopupMenuDivider(),
@@ -3770,7 +4044,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
             dense: true,
             contentPadding: EdgeInsets.zero,
             leading: Icon(Icons.delete_outline),
-            title: Text('Remove device'),
+            title: LocalizedLabel('Remove device', 'إزالة الجهاز'),
           ),
         ),
       ],
@@ -4009,7 +4283,11 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
   }
 
   Widget _canvasToolsMenu({bool compact = false}) => PopupMenuButton<String>(
-    tooltip: 'More network tools',
+    tooltip: localizedCopy(
+      context,
+      'More network tools',
+      'المزيد من أدوات الشبكة',
+    ),
     enabled: !_saving,
     padding: EdgeInsets.zero,
     onSelected: (value) {
@@ -4069,39 +4347,57 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
       ],
       const PopupMenuItem(
         value: 'connections',
-        child: Text('Manage connections'),
+        child: LocalizedLabel('Manage connections', 'إدارة الاتصالات'),
       ),
       const PopupMenuItem(
         value: 'catalog',
-        child: Text('Device and cable catalog'),
+        child: LocalizedLabel(
+          'Device and cable catalog',
+          'دليل الأجهزة والكابلات',
+        ),
       ),
-      const PopupMenuItem(value: 'devices', child: Text('Device list')),
+      const PopupMenuItem(
+        value: 'devices',
+        child: LocalizedLabel('Device list', 'قائمة الأجهزة'),
+      ),
       const PopupMenuDivider(),
       const PopupMenuItem(
         value: 'select',
-        child: Text('Select a device group'),
+        child: LocalizedLabel('Select a device group', 'تحديد مجموعة أجهزة'),
       ),
-      const PopupMenuItem(value: 'remove', child: Text('Remove a device')),
-      const PopupMenuItem(value: 'path', child: Text('Explore a network path')),
+      const PopupMenuItem(
+        value: 'remove',
+        child: LocalizedLabel('Remove a device', 'إزالة جهاز'),
+      ),
+      const PopupMenuItem(
+        value: 'path',
+        child: LocalizedLabel(
+          'Explore a network path',
+          'استكشاف مسار في الشبكة',
+        ),
+      ),
       const PopupMenuItem(
         value: 'blocks',
-        child: Text('Reusable network blocks'),
+        child: LocalizedLabel(
+          'Reusable network blocks',
+          'مكوّنات شبكة قابلة لإعادة الاستخدام',
+        ),
       ),
       const PopupMenuDivider(),
       CheckedPopupMenuItem(
         value: 'snap',
         checked: _snapToGrid,
-        child: const Text('Snap to grid'),
+        child: const LocalizedLabel('Snap to grid', 'محاذاة للشبكة'),
       ),
       CheckedPopupMenuItem(
         value: 'labels',
         checked: _showLabels,
-        child: const Text('Device labels'),
+        child: const LocalizedLabel('Device labels', 'تسميات الأجهزة'),
       ),
       CheckedPopupMenuItem(
         value: 'grid',
         checked: _showGrid,
-        child: const Text('Dot grid'),
+        child: const LocalizedLabel('Dot grid', 'شبكة نقطية'),
       ),
     ],
     child: compact
@@ -4128,7 +4424,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
               children: [
                 Icon(Icons.tune, size: 18),
                 SizedBox(width: 6),
-                Text('More'),
+                LocalizedLabel('More', 'المزيد'),
               ],
             ),
           ),
@@ -4246,12 +4542,12 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   ),
                 if (_editing && !compactToolbar) ...[
                   IconButton(
-                    tooltip: 'Undo',
+                    tooltip: localizedCopy(context, 'Undo', 'تراجع'),
                     onPressed: _undo.isEmpty ? null : _undoEdit,
                     icon: const Icon(Icons.undo),
                   ),
                   IconButton(
-                    tooltip: 'Redo',
+                    tooltip: localizedCopy(context, 'Redo', 'إعادة'),
                     onPressed: _redo.isEmpty ? null : _redoEdit,
                     icon: const Icon(Icons.redo),
                   ),
@@ -4303,9 +4599,49 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                     ),
                   ),
                 PopupMenuButton<String>(
-                  tooltip: 'More actions',
+                  tooltip: localizedCopy(
+                    context,
+                    'More actions',
+                    'إجراءات إضافية',
+                  ),
                   onSelected: (value) async {
-                    if (value == 'compact-undo') {
+                    if (value == 'studio') {
+                      final base = _intentWithCurrentLayout;
+                      final next = await Navigator.push<NetworkIntent>(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => NetworkStudioScreen(
+                            original: base,
+                            positions: Map.of(_displayedBoardPositions),
+                            history: [
+                              for (final item in _undo) item.intent.revision,
+                              base.revision,
+                            ],
+                          ),
+                        ),
+                      );
+                      if (mounted &&
+                          next != null &&
+                          !_saving &&
+                          base.buildRevision ==
+                              _intentWithCurrentLayout.buildRevision) {
+                        _change(next);
+                        _layout = Map.of(next.layout);
+                        _queueDraft();
+                      }
+                    } else if (value == 'expand-department') {
+                      final base = _intentWithCurrentLayout;
+                      final draft = await expandDepartment(context, base);
+                      if (mounted &&
+                          draft != null &&
+                          !_saving &&
+                          base.buildRevision ==
+                              _intentWithCurrentLayout.buildRevision) {
+                        _change(draft);
+                        _layout = Map.of(draft.layout);
+                        _queueDraft();
+                      }
+                    } else if (value == 'compact-undo') {
                       _undoEdit();
                     } else if (value == 'compact-redo') {
                       _redoEdit();
@@ -4514,7 +4850,21 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       setState(() => _immersive = !_immersive);
                     }
                   },
-                  itemBuilder: (context) => [
+                  itemBuilder: (context) => _toolGroups([
+                    if (_editing)
+                      PopupMenuItem(
+                        value: 'studio',
+                        child: Text(
+                          _draftText('Network studio', 'أدوات الشبكة'),
+                        ),
+                      ),
+                    if (_editing)
+                      PopupMenuItem(
+                        value: 'expand-department',
+                        child: Text(
+                          _draftText('Expand network', 'توسيع الشبكة'),
+                        ),
+                      ),
                     PopupMenuItem(
                       value: 'simulate',
                       child: ListTile(
@@ -4567,23 +4917,35 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                     ),
                     const PopupMenuItem(
                       value: 'offline-hardware',
-                      child: Text('Offline hardware preflight'),
+                      child: LocalizedLabel(
+                        'Offline hardware preflight',
+                        'الفحص المحلي المسبق للعتاد',
+                      ),
                     ),
                     const PopupMenuItem(
                       value: 'reserve-ranges',
-                      child: Text('Reserve IP / VLAN ranges'),
+                      child: LocalizedLabel(
+                        'Reserve IP / VLAN ranges',
+                        'حجز نطاقات IP وVLAN',
+                      ),
                     ),
                     const PopupMenuItem(
                       value: 'add-wire',
-                      child: Text('Add & Wire'),
+                      child: LocalizedLabel('Add & Wire', 'إضافة وتوصيل'),
                     ),
                     const PopupMenuItem(
                       value: 'address-clashes',
-                      child: Text('Address clashes'),
+                      child: LocalizedLabel(
+                        'Address clashes',
+                        'تعارض العناوين',
+                      ),
                     ),
                     const PopupMenuItem(
                       value: 'bulk-access-vlan',
-                      child: Text('Bulk access VLAN'),
+                      child: LocalizedLabel(
+                        'Bulk access VLAN',
+                        'تعيين VLAN لمجموعة منافذ وصول',
+                      ),
                     ),
                     PopupMenuItem(
                       value: 'scratch-rehearsal',
@@ -4608,36 +4970,57 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                     ),
                     const PopupMenuItem(
                       value: 'topology-scope',
-                      child: Text('Filter canvas by VLAN or site'),
+                      child: LocalizedLabel(
+                        'Filter canvas by VLAN or site',
+                        'تصفية اللوحة حسب VLAN أو الموقع',
+                      ),
                     ),
                     const PopupMenuItem(
                       value: 'bulk-port-descriptions',
-                      child: Text('Bulk port descriptions'),
+                      child: LocalizedLabel(
+                        'Bulk port descriptions',
+                        'وصف المنافذ دفعة واحدة',
+                      ),
                     ),
                     const PopupMenuItem(
                       value: 'subnet-worksheet',
-                      child: Text('Subnet worksheet'),
+                      child: LocalizedLabel(
+                        'Subnet worksheet',
+                        'ورقة الشبكات الفرعية',
+                      ),
                     ),
                     const PopupMenuItem(
                       value: 'topology-outline',
-                      child: Text('Topology outline'),
+                      child: LocalizedLabel(
+                        'Topology outline',
+                        'ملخص بنية الشبكة',
+                      ),
                     ),
                     const PopupMenuItem(
                       value: 'address-import',
-                      child: Text('Import IP addresses (CSV)'),
+                      child: LocalizedLabel(
+                        'Import IP addresses (CSV)',
+                        'استيراد عناوين IP بصيغة CSV',
+                      ),
                     ),
                     const PopupMenuItem(
                       value: 'ip-renumber',
-                      child: Text('IP renumber preview'),
+                      child: LocalizedLabel(
+                        'IP renumber preview',
+                        'معاينة إعادة ترقيم عناوين IP',
+                      ),
                     ),
                     const PopupMenuItem(
                       value: 'anchored-notes',
-                      child: Text('Anchored notes'),
+                      child: LocalizedLabel('Anchored notes', 'ملاحظات مرتبطة'),
                     ),
                     PopupMenuItem(
                       value: 'keyboard-connect',
                       enabled: _intent.nodes.length >= 2,
-                      child: const Text('Connect by keyboard (Alt+C)'),
+                      child: const LocalizedLabel(
+                        'Connect by keyboard (Alt+C)',
+                        'التوصيل بلوحة المفاتيح ‎(Alt+C)',
+                      ),
                     ),
                     PopupMenuItem(
                       value: 'find-device',
@@ -4675,15 +5058,24 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       ),
                     const PopupMenuItem(
                       value: 'plan-tools',
-                      child: Text('Find fields and build recipe'),
+                      child: LocalizedLabel(
+                        'Find fields and build recipe',
+                        'البحث في الحقول ووصفة البناء',
+                      ),
                     ),
                     const PopupMenuItem(
                       value: 'bulk-port-label',
-                      child: Text('Bulk label access ports'),
+                      child: LocalizedLabel(
+                        'Bulk label access ports',
+                        'تسمية منافذ الوصول دفعة واحدة',
+                      ),
                     ),
                     const PopupMenuItem(
                       value: 'modeled-what-if',
-                      child: Text('Modeled path what-if'),
+                      child: LocalizedLabel(
+                        'Modeled path what-if',
+                        'محاكاة تغييرات المسار',
+                      ),
                     ),
                     PopupMenuItem(
                       value: 'classroom-growth',
@@ -4723,7 +5115,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       child: ListTile(
                         dense: true,
                         leading: Icon(Icons.description_outlined),
-                        title: Text('Export engineering docs'),
+                        title: LocalizedLabel(
+                          'Export engineering docs',
+                          'تصدير المستندات الهندسية',
+                        ),
                       ),
                     ),
                     const PopupMenuItem(
@@ -4731,7 +5126,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       child: ListTile(
                         dense: true,
                         leading: Icon(Icons.school_outlined),
-                        title: Text('Lab handout and answer key'),
+                        title: LocalizedLabel(
+                          'Lab handout and answer key',
+                          'ورقة المختبر ونموذج الإجابة',
+                        ),
                       ),
                     ),
                     const PopupMenuItem(
@@ -4739,7 +5137,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       child: ListTile(
                         dense: true,
                         leading: Icon(Icons.healing_outlined),
-                        title: Text('Practice a fault on this network'),
+                        title: LocalizedLabel(
+                          'Practice a fault on this network',
+                          'التدرّب على عطل في هذه الشبكة',
+                        ),
                       ),
                     ),
                     const PopupMenuItem(
@@ -4747,7 +5148,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                       child: ListTile(
                         dense: true,
                         leading: Icon(Icons.screen_share_outlined),
-                        title: Text('Live Packet Tracer mirror'),
+                        title: LocalizedLabel(
+                          'Live Packet Tracer mirror',
+                          'عرض Packet Tracer المباشر',
+                        ),
                       ),
                     ),
                     PopupMenuItem(
@@ -4764,7 +5168,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                         ),
                       ),
                     ),
-                  ],
+                  ]),
                 ),
               ],
             ),
@@ -4870,8 +5274,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                                   OutlinedButton.icon(
                                     onPressed: _finishGroupSelection,
                                     icon: const Icon(Icons.done),
-                                    label: Text(
-                                      'Done (${_selectedGroup.length})',
+                                    label: LocalizedLabel.message(
+                                      'Done ({0})',
+                                      'تم ({0})',
+                                      ['${_selectedGroup.length}'],
                                     ),
                                   ),
                                   OutlinedButton.icon(
@@ -4879,14 +5285,20 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                                         ? null
                                         : _duplicateSelectedGroup,
                                     icon: const Icon(Icons.copy_outlined),
-                                    label: const Text('Duplicate'),
+                                    label: const LocalizedLabel(
+                                      'Duplicate',
+                                      'تكرار',
+                                    ),
                                   ),
                                   OutlinedButton.icon(
                                     onPressed: _selectedGroup.length < 2
                                         ? null
                                         : _autoWireSelectedGroup,
                                     icon: const Icon(Icons.cable_outlined),
-                                    label: const Text('Auto-wire'),
+                                    label: const LocalizedLabel(
+                                      'Auto-wire',
+                                      'توصيل تلقائي',
+                                    ),
                                   ),
                                   OutlinedButton.icon(
                                     onPressed: _selectedGroup.isEmpty
@@ -4895,14 +5307,20 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                                     icon: const Icon(
                                       Icons.bookmark_add_outlined,
                                     ),
-                                    label: const Text('Save as block'),
+                                    label: const LocalizedLabel(
+                                      'Save as block',
+                                      'حفظ كمكوّن',
+                                    ),
                                   ),
                                 ]
                               : [
                                   OutlinedButton.icon(
                                     onPressed: _addDevice,
                                     icon: const Icon(Icons.add),
-                                    label: const Text('Add device'),
+                                    label: const LocalizedLabel(
+                                      'Add device',
+                                      'إضافة جهاز',
+                                    ),
                                   ),
                                   OutlinedButton.icon(
                                     onPressed: _toggleCanvasConnect,
@@ -4916,7 +5334,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                                     icon: const Icon(
                                       Icons.sticky_note_2_outlined,
                                     ),
-                                    label: const Text('Note'),
+                                    label: const LocalizedLabel(
+                                      'Note',
+                                      'ملاحظة',
+                                    ),
                                     style: _noting
                                         ? OutlinedButton.styleFrom(
                                             backgroundColor: Theme.of(
@@ -4928,7 +5349,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                                   OutlinedButton.icon(
                                     onPressed: _toggleCanvasRectangle,
                                     icon: const Icon(Icons.crop_free_outlined),
-                                    label: const Text('Rectangle'),
+                                    label: const LocalizedLabel(
+                                      'Rectangle',
+                                      'مستطيل',
+                                    ),
                                     style: _recting
                                         ? OutlinedButton.styleFrom(
                                             backgroundColor: Theme.of(
@@ -5009,10 +5433,17 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                           'Explain this topology in plain English: devices, links, routing and anything that looks wrong.',
                         ),
                         icon: const Icon(Icons.chat_bubble_outline, size: 18),
-                        label: const Text('Ask NetBuilder'),
+                        label: const LocalizedLabel(
+                          'Ask NetBuilder',
+                          'اسأل NetBuilder',
+                        ),
                       ),
                       IconButton(
-                        tooltip: 'Exit immersive workspace',
+                        tooltip: localizedCopy(
+                          context,
+                          'Exit immersive workspace',
+                          'الخروج من مساحة العمل بملء الشاشة',
+                        ),
                         onPressed: () => setState(() => _immersive = false),
                         icon: const Icon(Icons.fullscreen_exit),
                       ),
@@ -5141,10 +5572,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
         runSpacing: AppTheme.s6,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          const Text('Simulate ping:'),
+          const LocalizedLabel('Simulate ping:', 'محاكاة اختبار الاتصال'),
           DropdownButton<String>(
             value: from,
-            hint: const Text('Source'),
+            hint: const LocalizedLabel('Source', 'المصدر'),
             items: [
               for (final name in names)
                 DropdownMenuItem(value: name, child: Text(name)),
@@ -5154,7 +5585,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
           const Icon(Icons.arrow_forward, size: 16),
           DropdownButton<String>(
             value: to,
-            hint: const Text('Target'),
+            hint: const LocalizedLabel('Target', 'الهدف'),
             items: [
               for (final name in names)
                 DropdownMenuItem(value: name, child: Text(name)),
@@ -5163,7 +5594,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
           ),
           FilledButton.tonal(
             onPressed: !canTrace ? null : () => _runSimulatedPing(from, to),
-            child: const Text('Trace'),
+            child: const LocalizedLabel('Trace', 'تتبّع'),
           ),
           if (canTrace)
             TextButton(
@@ -5172,7 +5603,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                 builder: (_) =>
                     BidirectionalPathDialog(plan: _intent, from: from, to: to),
               ),
-              child: const Text('Forward & reply'),
+              child: const LocalizedLabel('Forward & reply', 'الذهاب والرد'),
             ),
           if (canTrace)
             TextButton(
@@ -5185,7 +5616,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   linkReplay: false,
                 ),
               ),
-              child: const Text('Service checks'),
+              child: const LocalizedLabel('Service checks', 'فحوص الخدمات'),
             ),
           if (canTrace && _intent.links.isNotEmpty)
             TextButton(
@@ -5198,7 +5629,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   linkReplay: true,
                 ),
               ),
-              child: const Text('Replay link loss'),
+              child: const LocalizedLabel(
+                'Replay link loss',
+                'إعادة محاكاة انقطاع الوصلة',
+              ),
             ),
         ],
       ),
@@ -5484,8 +5918,9 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                 Icon(Icons.devices_outlined, size: 18, color: scheme.primary),
                 const SizedBox(width: AppTheme.s8),
                 const Expanded(
-                  child: Text(
+                  child: LocalizedLabel(
                     'Devices & cables',
+                    'الأجهزة والكابلات',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -5507,13 +5942,18 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
             padding: const EdgeInsets.only(left: AppTheme.s12, right: 2),
             child: Row(
               children: [
-                Text(
+                LocalizedLabel(
                   'Devices & cables',
+                  'الأجهزة والكابلات',
                   style: Theme.of(context).textTheme.labelMedium,
                 ),
                 const Spacer(),
                 IconButton(
-                  tooltip: 'Collapse palette',
+                  tooltip: localizedCopy(
+                    context,
+                    'Collapse palette',
+                    'طي لوحة الأدوات',
+                  ),
                   visualDensity: VisualDensity.compact,
                   onPressed: () => setState(() => _paletteCollapsed = true),
                   icon: const Icon(Icons.expand_less, size: 20),
@@ -5582,7 +6022,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                 if (paletteModels.isEmpty)
                   const Padding(
                     padding: EdgeInsets.all(AppTheme.s12),
-                    child: Text('No placeable models in this category yet.'),
+                    child: LocalizedLabel(
+                      'No placeable models in this category yet.',
+                      'لا توجد طرازات متاحة للإضافة في هذه الفئة بعد.',
+                    ),
                   )
                 else
                   for (final device in paletteModels) modelTile(device),
@@ -5604,8 +6047,9 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
     if (scenario == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text(
+          content: LocalizedLabel(
             'This network needs at least two devices to practise a fault.',
+            'تحتاج الشبكة إلى جهازين على الأقل للتدرّب على عطل.',
           ),
         ),
       );
@@ -5703,7 +6147,11 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                 ),
                 if (nodes.length < 2)
                   IconButton(
-                    tooltip: 'Clear trace',
+                    tooltip: localizedCopy(
+                      context,
+                      'Clear trace',
+                      'مسح التتبّع',
+                    ),
                     onPressed: _clearTrace,
                     icon: const Icon(Icons.close),
                   ),
@@ -5714,7 +6162,11 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
             Row(
               children: [
                 IconButton(
-                  tooltip: 'Previous hop',
+                  tooltip: localizedCopy(
+                    context,
+                    'Previous hop',
+                    'القفزة السابقة',
+                  ),
                   onPressed: _traceIndex <= 0
                       ? null
                       : () {
@@ -5738,8 +6190,10 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   ),
                 ),
                 Expanded(
-                  child: Text(
-                    'Step ${_traceIndex + 1} of ${nodes.length} · $currentHop',
+                  child: LocalizedLabel.message(
+                    'Step {0} of {1} · {2}',
+                    'الخطوة {0} من {1} · {2}',
+                    ['${_traceIndex + 1}', '${nodes.length}', '$currentHop'],
                     style: TextStyle(
                       fontWeight: FontWeight.w600,
                       color: isBlockedEnd
@@ -5749,7 +6203,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Next hop',
+                  tooltip: localizedCopy(context, 'Next hop', 'القفزة التالية'),
                   onPressed: _traceIndex + 1 >= nodes.length
                       ? null
                       : () {
@@ -5764,7 +6218,11 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   icon: const Icon(Icons.chevron_right),
                 ),
                 IconButton(
-                  tooltip: 'Simulation events',
+                  tooltip: localizedCopy(
+                    context,
+                    'Simulation events',
+                    'أحداث المحاكاة',
+                  ),
                   onPressed: () =>
                       setState(() => _simEventsOpen = !_simEventsOpen),
                   icon: Icon(
@@ -5774,7 +6232,7 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Clear trace',
+                  tooltip: localizedCopy(context, 'Clear trace', 'مسح التتبّع'),
                   onPressed: _clearTrace,
                   icon: const Icon(Icons.close),
                 ),
@@ -5851,16 +6309,17 @@ class _TopologyPreviewScreenState extends State<TopologyPreviewScreen> {
                         dense: true,
                         minTileHeight: 30,
                         contentPadding: EdgeInsets.only(left: 12),
-                        title: Text(
+                        title: LocalizedLabel(
                           'Packet walk',
+                          'رحلة الحزمة',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        subtitle: Text(
-                          'Tap any step to learn why it happens. Derived from cables '
-                          'and addressing',
+                        subtitle: LocalizedLabel(
+                          'Tap any step to learn why it happens. Derived from cables and addressing',
+                          'اضغط على أي خطوة لمعرفة سببها حسب الكابلات والعناوين',
                           style: TextStyle(fontSize: 11),
                         ),
                       ),
@@ -6010,7 +6469,7 @@ class _DeviceListSheetState extends State<_DeviceListSheet> {
                 controller: _search,
                 autofocus: true,
                 decoration: const InputDecoration(
-                  labelText: 'Find a device',
+                  label: LocalizedLabel('Find a device', 'البحث عن جهاز'),
                   prefixIcon: Icon(Icons.search),
                 ),
                 onChanged: (value) =>
@@ -6019,7 +6478,12 @@ class _DeviceListSheetState extends State<_DeviceListSheet> {
             ),
             Expanded(
               child: nodes.isEmpty
-                  ? const Center(child: Text('No device matches.'))
+                  ? const Center(
+                      child: LocalizedLabel(
+                        'No device matches.',
+                        'لا يوجد جهاز مطابق.',
+                      ),
+                    )
                   : ListView.builder(
                       itemCount: nodes.length,
                       itemBuilder: (context, index) {
@@ -6165,7 +6629,7 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel>
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('Close'),
+              child: const LocalizedLabel('Close', 'إغلاق'),
             ),
           ],
         ),
@@ -6319,35 +6783,44 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel>
     final draft = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text('CLI guide: ${_session.prompt}'),
+        title: LocalizedLabel.message(
+          'CLI guide: {0}',
+          'دليل سطر الأوامر — {0}',
+          ['${_session.prompt}'],
+        ),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'This is an offline simulation, not a connected device. '
-                'These options match your current prompt. Devices and commands '
-                'not modeled here must be checked manually in your simulator.',
+              const LocalizedLabel(
+                'This is an offline simulation, not a connected device. These options match your current prompt. Devices and commands not modeled here must be checked manually in your simulator.',
+                'محاكاة محلية دون اتصال بجهاز فعلي. تتوافق الخيارات مع وضع الطرفية الحالي. تحقّق يدويًا في المحاكي من الأجهزة والأوامر غير الممثلة هنا.',
               ),
               const SizedBox(height: 8),
               if (choices.isEmpty)
-                const Text(
+                const LocalizedLabel(
                   'No guided command in this mode. Use ? to see available syntax.',
+                  'لا توجد أوامر إرشادية في هذا الوضع. استخدم ? لعرض الصيغ المتاحة.',
                 ),
               for (final choice in choices)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(choice.command),
                   subtitle: Text(choice.why),
-                  trailing: const Icon(
+                  trailing: Icon(
                     Icons.edit_outlined,
-                    semanticLabel: 'Draft only',
+                    semanticLabel: localizedCopy(
+                      context,
+                      'Draft only',
+                      'مسودة فقط',
+                    ),
                   ),
                   onTap: () => Navigator.pop(dialogContext, choice.command),
                 ),
-              const Text(
+              const LocalizedLabel(
                 'Choosing a command fills the input. It does not run it.',
+                'اختيار الأمر يملأ حقل الإدخال دون تنفيذه.',
               ),
             ],
           ),
@@ -6355,7 +6828,7 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel>
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Close'),
+            child: const LocalizedLabel('Close', 'إغلاق'),
           ),
         ],
       ),
@@ -6493,7 +6966,7 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel>
               alignment: Alignment.centerRight,
               child: TextButton(
                 onPressed: _showBeginnerHelp,
-                child: const Text('CLI guide'),
+                child: const LocalizedLabel('CLI guide', 'دليل سطر الأوامر'),
               ),
             ),
             ConstrainedBox(
@@ -6568,7 +7041,11 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel>
                     IconButton(
                       color: const Color(0xFFD6DEE8),
                       disabledColor: const Color(0xFF687481),
-                      tooltip: 'Command help',
+                      tooltip: localizedCopy(
+                        context,
+                        'Command help',
+                        'مساعدة الأوامر',
+                      ),
                       icon: const Text(
                         '?',
                         style: TextStyle(
@@ -6581,7 +7058,11 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel>
                     IconButton(
                       color: const Color(0xFFD6DEE8),
                       disabledColor: const Color(0xFF687481),
-                      tooltip: 'Tab: complete without running',
+                      tooltip: localizedCopy(
+                        context,
+                        'Tab: complete without running',
+                        'إكمال الأمر دون تشغيله بمفتاح Tab',
+                      ),
                       icon: const Text(
                         'Tab',
                         style: TextStyle(color: Color(0xFFD6DEE8)),
@@ -6591,7 +7072,11 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel>
                     IconButton(
                       color: const Color(0xFFD6DEE8),
                       disabledColor: const Color(0xFF687481),
-                      tooltip: 'Previous command',
+                      tooltip: localizedCopy(
+                        context,
+                        'Previous command',
+                        'الأمر السابق',
+                      ),
                       icon: const Icon(Icons.arrow_upward),
                       onPressed: _submittedLines.isEmpty
                           ? null
@@ -6600,7 +7085,11 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel>
                     IconButton(
                       color: const Color(0xFFD6DEE8),
                       disabledColor: const Color(0xFF687481),
-                      tooltip: 'Next command or draft',
+                      tooltip: localizedCopy(
+                        context,
+                        'Next command or draft',
+                        'الأمر التالي أو المسودة',
+                      ),
                       icon: const Icon(Icons.arrow_downward),
                       onPressed: _historyIndex == null
                           ? null
@@ -6609,7 +7098,11 @@ class _DeviceCliPanelState extends State<_DeviceCliPanel>
                     IconButton(
                       color: const Color(0xFFD6DEE8),
                       disabledColor: const Color(0xFF687481),
-                      tooltip: 'Insert slash',
+                      tooltip: localizedCopy(
+                        context,
+                        'Insert slash',
+                        'إدراج شرطة مائلة',
+                      ),
                       icon: const Text(
                         '/',
                         style: TextStyle(color: Color(0xFFD6DEE8)),
@@ -6814,7 +7307,10 @@ class _LiveMirrorSheetState extends State<_LiveMirrorSheet> {
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.screen_share_outlined),
-            title: const Text('Live Packet Tracer mirror'),
+            title: const LocalizedLabel(
+              'Live Packet Tracer mirror',
+              'عرض Packet Tracer المباشر',
+            ),
             subtitle: Text(
               _error.isNotEmpty
                   ? 'Engine unreachable'
@@ -6824,7 +7320,11 @@ class _LiveMirrorSheetState extends State<_LiveMirrorSheet> {
                   : 'Idle - start a build run to watch it here',
             ),
             trailing: IconButton(
-              tooltip: 'Refresh mirror',
+              tooltip: localizedCopy(
+                context,
+                'Refresh mirror',
+                'تحديث العرض المباشر',
+              ),
               icon: const Icon(Icons.refresh),
               onPressed: _refresh,
             ),
@@ -6846,16 +7346,18 @@ class _LiveMirrorSheetState extends State<_LiveMirrorSheet> {
               child: Image.memory(_image!, fit: BoxFit.contain),
             ),
             const SizedBox(height: AppTheme.s6),
-            Text(
-              'Latest screenshot${_shotName == null ? '' : ' · $_shotName'}',
+            LocalizedLabel.message(
+              'Latest screenshot{0}',
+              'آخر لقطة شاشة{0}',
+              ['${_shotName == null ? '' : ' · $_shotName'}'],
               style: Theme.of(
                 context,
               ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ] else if (!_loading)
-            const Text(
-              'No screenshots yet. They appear after a Packet Tracer '
-              'Autopilot run captures the screen.',
+            const LocalizedLabel(
+              'No screenshots yet. They appear after a Packet Tracer Autopilot run captures the screen.',
+              'لا توجد لقطات بعد. تظهر عندما يلتقط التشغيل التلقائي في Packet Tracer صورًا للشاشة.',
             ),
           const SizedBox(height: AppTheme.s12),
           if (nowLine != null)
@@ -6870,7 +7372,11 @@ class _LiveMirrorSheetState extends State<_LiveMirrorSheet> {
               dense: true,
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.devices_outlined, size: 18),
-              title: Text('Devices done: ${_summary!['devices_done']}'),
+              title: LocalizedLabel.message(
+                'Devices done: {0}',
+                'الأجهزة المكتملة — {0}',
+                ['${_summary!['devices_done']}'],
+              ),
             ),
           if (_inventoryLine != null)
             ListTile(
